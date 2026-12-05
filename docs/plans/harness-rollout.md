@@ -1,0 +1,378 @@
+# Harness Rollout Plan
+
+Document type: implementation plan
+Status: active
+Last updated: 2026-12-05
+Normative sources: `README.md` (workflow and gates), `docs/code_style.md`
+(static gate policy), `AGENTS.md` (orientation). On conflict, `README.md` wins.
+
+## 1. Purpose
+
+This plan describes how the harness is built on top of the working static commit
+gate. It is a sequencing document, not a second specification: artifact paths,
+gate criteria and on-fail behaviour are owned by `README.md` §3, §4, §6 and §7.
+
+The harness is complete when the acceptance criteria in `README.md` §11 are
+satisfied for at least two boards, using only board data as input.
+
+## 2. Baseline
+
+Already in place and green:
+
+- the static commit gate (`scripts/checks/run.sh`) with `STY-*`, `SEC-*`,
+  `CMT-*`, `ARCH-001/002/004/006`, `CFG-001/003/004` and `DRIFT-004`;
+- the pinned Python dev environment (`pyproject.toml` + `uv.lock`) and the
+  user-space provisioning path (`toolchain.sh dev`);
+- the versioned hook and installer, and the rule catalog in
+  `docs/code_style.md`;
+- an empty harness package scaffold and an empty schema registry.
+
+Not yet implemented, by design, because they depend on harness code:
+`ARCH-003` (write confinement), `ARCH-005` (workflow hash chaining),
+`DRIFT-001` (`pcb check-gitignore`), `DRIFT-002/003` and a populated `CFG-002`
+schema registry.
+
+## 3. Principles
+
+1. **Gate-first, test-first.** Every phase starts by adding the gate and its
+   fixtures before the code they govern (`docs/code_style.md` §4.5). A gate that
+   passes over an empty tree is the expected initial state.
+2. **Walking skeleton before depth.** Resolve a board, print context, validate
+   configs and regenerate; only then implement stage logic.
+3. **Board-agnostic harness.** No board ids, net names, refdes, part numbers or
+   `boards/...` paths in `harness/` or `lib/`. Variation is data in
+   `board.yaml` and `spec/invariants.yaml`.
+4. **One SSOT, generated consumers.** Schemas are the source for validators;
+   manifests are the source for KiCad tables, millprojects and derived files.
+   Never transcribe a value into prose, tests and code.
+5. **Fail closed.** A missing tool, library, schema, required field or gate input
+   is a FAIL, never a silent default or a skipped warning.
+6. **Human gates stay human.** G1, G2, G3, G5 and G8 are approvals, not agent
+   verdicts (`README.md` §7, §8).
+7. **Runtime properties live in tests and gates**, not in the commit hook. The
+   commit hook stays fast and static.
+8. **Complexity budget.** No abstraction without a current consumer or a gate
+   requirement; no speculative layers.
+
+## 4. Target shape
+
+The directory tree is defined in `README.md` §4. The dependency direction:
+
+```
+cli -> stages -> gates -> {resolve, render, schemas}
+```
+
+`ARCH-004` enforces this direction, including for layers that do not exist yet.
+The command surface is `pcb <command> [--board ID]` (`README.md` §6.5).
+
+Tests are layered:
+
+- unit tests for pure logic (derivations, parsing, selection order);
+- fixture tests for schemas and generic checkers;
+- integration tests against a synthetic board and a synthetic machine profile in
+  `tests/fixtures/` (never real board data);
+- contract tests for CLI output and fail-closed errors.
+
+## 5. Phase overview
+
+| Phase | Scope | Primary gates | Exit criterion |
+|---|---|---|---|
+| 0 | Static commit gate | `STY-*`, `SEC-*`, `CMT-*`, `ARCH-*`, `CFG-*` | green gate, pinned env |
+| 1 | Walking skeleton | schema validation, `DRIFT-001`, resolve, CLI | board switches by data only |
+| 2 | Machine profile / Stage 0 | G0 | derived constraints, no defaults |
+| 3 | Invariants / Stage 1 | G1, `DRIFT-003` | YAML-only invariants, hash approval |
+| 4 | Catalog and BOM / Stage 2 | G2, G-Lib data contract | feasible, approved BOM |
+| 5 | Schematic / Stage 3 | G-Lib, G3 | ERC clean, approved SVG |
+| 6 | Simulation / Stage 4 | G4 | metrics within spec |
+| 7 | Layout / Stage 5 | G-Parity, G5 | parity, DRC, effective minima |
+| 8 | Manufacturing export / Stage 6 | G6 | exact process layer set |
+| 9 | CAM / Stage 7 | G7 | clean G-code, same hash as G5 |
+| 10 | Handoff / Stage 8 | G8 | operator-confirmed board |
+| 11 | Hardening | acceptance suite | `README.md` §11 passes |
+
+## 6. Phases
+
+### Phase 0 — Static commit gate (done)
+
+Goal: prevent dirty code from entering history before harness work starts.
+
+Deliverables: the commit gate, its rule catalog, fixtures, hook, locked dev
+environment and provisioning `dev` phase.
+
+Exit criteria: `scripts/checks/run.sh --all` returns PASS; a violation fails;
+missing dependencies fail closed.
+
+### Phase 1 — Walking skeleton
+
+Goal: a board can be resolved, validated and regenerated as data, without any
+stage logic.
+
+Gate-first work:
+
+- populate `harness/schemas/registry.toml` with the `workspace.yaml` and
+  `board.yaml` schemas, so `CFG-002` has a real mapping;
+- implement `DRIFT-001` / `pcb check-gitignore` and its negative fixtures;
+- add a CLI contract test for the resolved context line
+  (`board=<id> root=... machine=<id> stage=<n>`);
+- add tests for the fail-closed selection order before implementing it.
+
+Deliverables:
+
+- `harness/schemas/` with the manifest schemas and generated validators;
+- `harness/resolve/` with the selection order from `README.md` §4.1;
+- `harness/cli/` with `pcb status`, `pcb check-deps`, `pcb check-gitignore`,
+  `pcb new-board` and a `pcb regenerate` skeleton;
+- `harness/templates/board/` used by `pcb new-board`;
+- a synthetic board and machine profile under `tests/fixtures/`.
+
+Exit criteria:
+
+- `pcb new-board` creates a board from the template and writes the machine
+  binding; adding a board requires no harness edit;
+- `--board`, `PCB_BOARD` and `workspace.yaml` resolve in that order, otherwise
+  the command fails closed;
+- switching boards leaves `git diff -- harness/` empty;
+- `pcb check-gitignore` agrees with `README.md` §4.2 and fails on drift;
+- a generated artifact force-added to the index is rejected.
+
+### Phase 2 — Machine profile and Stage 0 (G0)
+
+Goal: derive manufacturing constraints from raw tool geometry, never from
+transcribed values.
+
+Gate-first work: derivation tests (V-bit, endmill, clearance, width, corner
+radius, annular ring), missing-field tests, profile/board mismatch tests, and
+the `G0` fail-closed cases.
+
+Deliverables:
+
+- inventory and limits loaders with schema validation;
+- derivations and `design/machine_constraints.json` plus
+  `design/rules.kicad_dru` rendering (`README.md` §6.1–§6.3);
+- `pcb machine derive` and `pcb machine check`.
+
+Exit criteria:
+
+- G0 passes on the example profile and fails on any missing required value;
+- a transcribed `effective_diameter_mm` is rejected when it disagrees with the
+  derivation;
+- a board that does not fit the stock fails at G0, not later;
+- generated constraints and rules are reproducible and git-ignored.
+
+### Phase 3 — Invariants and Stage 1 (G1)
+
+Goal: make architectural invariants data, not prose, and bind human approval to
+their hashes.
+
+Gate-first work: schema-version tests, typed target/param tests, one negative
+fixture per checker, Markdown-render drift test, hash-mismatch tests for G3/G5.
+
+Deliverables:
+
+- `spec/invariants.yaml` schema plus the generic checker registry and per-checker
+  param schemas (`README.md` §6.7);
+- `spec/invariants.md` rendering;
+- hash binding between `invariants.yaml`, the rendered Markdown and
+  `spec/decisions.md`;
+- `DRIFT-003` comparing the checker registry with its param schemas.
+
+Exit criteria:
+
+- adding a board's invariants is YAML-only;
+- an unknown checker, mixed target or missing required param fails G1;
+- G3 and G5 refuse an invariants file whose hash differs from the G1 approval;
+- no implicit defaults exist in checker params.
+
+### Phase 4 — Catalog, BOM and Stage 2 (G2)
+
+Goal: select parts that are RU-available, catalog-bound and machine-feasible.
+
+Gate-first work: variant schema tests, `pin_map` bijection tests, feasibility
+tests against derived constraints, and missing-stock/alternative tests.
+
+Deliverables:
+
+- `lib/components/` variant schema and catalog loader;
+- `bom/candidates.csv`, `bom/selected.csv` and sourcing notes flow;
+- machine feasibility checks (pin gap, drill, annular ring, stock);
+- the G-Lib data contract (`symbol + footprint + pin_map`) available to later
+  gates.
+
+Exit criteria:
+
+- every selected part names a concrete catalog variant;
+- a package whose pin gap is below the derived isolation diameter is rejected at
+  G2;
+- the human approval and rationale are recorded in `spec/decisions.md`.
+
+### Phase 5 — Schematic and Stage 3 (G-Lib, G3)
+
+Goal: produce a committed schematic that is the manufacturing snapshot and
+passes ERC, netlist invariants and human approval.
+
+Gate-first work: symbol/footprint identity fixtures, netlist-invariant tests,
+ERC-report tests and approval-hash tests.
+
+Deliverables:
+
+- schematic capture through KiCad/MCP or `kicad-cli`, with symbols embedded in
+  `lib_symbols`;
+- netlist export and `design/schematic.svg` rendering;
+- G-Lib (exact variant pair, not just pin number sets);
+- ERC plus the netlist-phase invariant evaluation;
+- approval binding in `spec/decisions.md`.
+
+Exit criteria:
+
+- G-Lib and G3 pass; non-critical ERC warnings are justified in
+  `reports/erc_report.md`;
+- the approved schematic, netlist and SVG hashes are recorded;
+- a swapped differential pin fails G-Lib/G-Parity, not the bench.
+
+Risk: KiCad authoring may require an explicitly authorized MCP profile. The
+harness must still gate the result through `kicad-cli` and file-level checks.
+
+### Phase 6 — Simulation and Stage 4 (G4)
+
+Goal: verify the schematic numerically before layout.
+
+Gate-first work: metric fixtures, tolerance tests, and a failing-simulation
+loop-back test.
+
+Deliverables: ngspice runner, DC/AC/transient checks, `sim/verdict.md`, and the
+diff-report loop back to G3.
+
+Exit criteria: all target metrics are within spec; a failure produces an
+actionable diff report rather than a silent pass.
+
+### Phase 7 — Layout and Stage 5 (G-Parity, G5)
+
+Goal: prove the board implements the approved schematic and the machine rules.
+
+Gate-first work: netlist↔PCB partition tests, normalized net-name tests,
+effective-minima tests (board setup, every netclass, custom rules), stale-hash
+tests and layout-invariant fixtures.
+
+Deliverables:
+
+- placement/routing with embedded footprints;
+- parity after applying `pin_map`;
+- DRC with generated rules and the effective-minima check;
+- layout invariants and the board SVG approval.
+
+Exit criteria:
+
+- G-Parity passes or refuses on a schematic/netlist hash mismatch;
+- G5 rejects a hand-lowered netclass even when the rules hash matches;
+- approval and hashes are recorded in `spec/decisions.md` and
+  `reports/drc_report.md`.
+
+### Phase 8 — Manufacturing export and Stage 6 (G6)
+
+Goal: export exactly the process layer set.
+
+Gate-first work: layer-manifest fixtures for each process, outline-closure tests
+and drill-inside-outline tests.
+
+Deliverables: copper/outline/drill export, assembly BOM and
+`fabrication/manufacturing_manifest.json`.
+
+Exit criteria: for `milled_single_sided`, mask and silk are absent; the outline
+is closed; every drill is inside it; the bounding box fits the stock.
+
+### Phase 9 — CAM and Stage 7 (G7)
+
+Goal: produce GRBL-compatible G-code from the same constraints that produced the
+DRC rules.
+
+Gate-first work: parser fixtures for unsupported codes, Z excursions, missing
+retracts and depth/clearance mismatches; a constraints-hash mismatch test.
+
+Deliverables: millproject rendering, `pcb2gcode` isolation/drill/outline
+outputs and the G-code linter.
+
+Exit criteria: zero parser errors; depth, clearance, stock and corner radius
+match `machine_constraints.json`; the constraints hash equals the G5 value; no
+physical limit is widened to pass.
+
+### Phase 10 — Handoff and Stage 8 (G8)
+
+Goal: a runbook a human can follow without further explanation.
+
+Deliverables: `gcode/runbook.md` and `reports/postmortem.md`.
+
+Exit criteria: the operator confirms the mill and assembly; the postmortem is
+committed for the next iteration.
+
+### Phase 11 — Hardening and acceptance
+
+Goal: satisfy `README.md` §11 end to end.
+
+Work:
+
+- complete `pcb regenerate` for every git-ignored artifact at the recorded
+  commit;
+- implement the append-only gate ledger (`reports/gates.jsonl`) with hashes,
+  commit, timestamp and agent reasoning;
+- finish hash chaining across G3, G-Parity, G5, G6 and G7;
+- prove board switching with an empty harness diff;
+- add a second board and run the same state machine without harness edits;
+- turn every `README.md` §11 item into an automated acceptance test;
+- retire any remaining `DRIFT-*` gaps.
+
+Exit criteria: the acceptance suite passes for two boards; every generated
+artifact is reproducible from committed inputs; stale evidence fails, never
+warns.
+
+## 7. Cross-cutting workstreams
+
+- **Schemas and drift.** Generate validators from schemas; keep `DRIFT-002/003`
+  green; populate `CFG-002` as schemas land.
+- **Gate ledger.** Introduce it early enough that G1 evidence is not
+  retrofitted.
+- **Error quality.** Every FAIL names the gate, the input and the fix. This is a
+  contract, not a nicety.
+- **Synthetic fixtures.** One fake board and one fake machine profile, committed
+  under `tests/`, keep tests board-agnostic and independent of real designs.
+- **Documentation.** Update `README.md` only when a rule changes; update
+  `AGENTS.md` only with durable pointers; add dates to plan/spec updates.
+
+## 8. Human decision points
+
+- machine profile, tool inventory and process limits;
+- the board technical specification;
+- G1 invariants, G2 BOM, G3 schematic, G5 layout, G8 fabrication;
+- any ambiguity in numbers, protocols or sourcing.
+
+These are asked through the question tool and recorded in the owning artifact,
+never answered by an agent default.
+
+## 9. Risks and mitigations
+
+| Risk | Mitigation |
+|---|---|
+| KiCad authoring mode is unavailable | explicit owner authorization, or manual schematic; the harness still gates the result |
+| KiCad file formats shift | commit snapshots, use `kicad-cli`, never hand-edit generated files |
+| Schema/validator drift | generate consumers, enforce `DRIFT-002/003` |
+| Gate fragility | `docs/code_style.md` budget and kill rule; prefer built-in tools |
+| Scope creep | phase exit criteria; no abstraction without a consumer or gate |
+| Stale evidence | hash chaining and a gate ledger from the first stage |
+
+## 10. Definition of done per phase
+
+A phase is done only when:
+
+1. the specification is updated if a rule or contract changed;
+2. the gate and its negative fixtures exist before the governed code;
+3. unit, fixture and integration tests pass;
+4. `make check-all` returns PASS;
+5. `harness/` contains no board-specific tokens (`ARCH-001`);
+6. evidence is recorded in the owning artifact, not in chat;
+7. any deferred item is written down as `ADVISORY`, not silently skipped.
+
+## 11. Immediate next step
+
+Start Phase 1: write the `workspace.yaml` and `board.yaml` schemas and their
+tests, implement `pcb check-gitignore`, and stand up `pcb status` with the
+fail-closed board resolver. Do not start Stage 0 derivation until the walking
+skeleton can add and switch a board by data alone.
