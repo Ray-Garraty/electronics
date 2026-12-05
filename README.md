@@ -1,101 +1,464 @@
-Workflow Specification: AI-Agent-Driven PCB Prototyping Pipeline
+Workflow Specification: AI-Agent-Driven PCB Prototyping Workspace
 Document type: Agent-operable specification
 Target reader: LLM-based terminal agent (e.g., DeepSeek via MCP) + human operator
 Domain: Analog/mixed-signal PCB design → CNC-milled single-sided prototype
-Reference project: pH/ORP electrode signal conditioning module (bipolar ±1000 mV, 0.1 mV resolution)
+Reference board: pH/ORP electrode signal conditioning module (bipolar ±1000 mV, 0.1 mV resolution)
 
-1. Purpose and Scope
-This specification defines an end-to-end, closed-loop workflow that converts a natural-language technical specification (TS) into a milled and assembled PCB prototype. The workflow is executed by an AI agent orchestrated from the terminal, with a human operator providing strategic constraints and final approvals at defined checkpoints.
+## 1. Purpose and Scope
+This specification defines an end-to-end, closed-loop workflow that converts a
+natural-language technical specification (TS) into a milled and assembled PCB
+prototype. The workflow is executed by an AI agent orchestrated from the terminal,
+with a human operator providing strategic constraints and final approvals at
+defined checkpoints.
 
-The agent MUST follow this specification as a state machine. Each stage produces artifacts and a verification verdict. A stage transition is permitted only after its verification gate returns PASS.
+The workspace supports **more than one board**. It separates board-agnostic code
+and shared data from per-board data, so a board is added or selected without
+editing the harness. Each board independently runs the same state machine and owns
+its own stage, artifacts and gate evidence.
 
-2. Roles and Responsibilities
-Role	Actor	Responsibilities
-Author	Human	Writes TS in Markdown. Approves architectural invariants, BOM, and final Gerbers/G-code. Provides tool inventory (drills, mills).
-Orchestrator	AI Agent	Parses TS, derives invariants, plans task decomposition, routes work to specialized sub-agents/tools, tracks stage state, enforces verification gates.
-Schematic Agent	AI Agent (sub-role)	Proposes component candidates, draws schematic, runs ERC + SPICE.
-Layout Agent	AI Agent (sub-role)	Drives placement/routing, runs DRC, enforces layout invariants (guard ring, star ground).
-CAM Agent	AI Agent (sub-role)	Generates millproject, produces NC files via pcb2gcode, validates G-code.
-Verifier	Deterministic tools + AI	Runs ERC/DRC/simulation/G-code parsing. Returns structured PASS/FAIL with error report.
-Rule: The Orchestrator MUST NOT skip a verification gate or approve its own output where a deterministic checker is available.
+The agent MUST follow this specification as a state machine. Each stage produces
+artifacts and a verification verdict. A stage transition is permitted only after
+its verification gate returns PASS for the resolved board.
 
-3. Pipeline Stages (State Machine)
-Each stage is defined by: Inputs → Actions → Artifacts → Verification Gate → On-Fail behavior.
+## 2. Roles and Responsibilities
+| Role | Actor | Responsibilities |
+|---|---|---|
+| Author | Human | Writes the board TS in Markdown. Approves architectural invariants, BOM, and final Gerbers/G-code. Provides machine profile and tool inventory. |
+| Orchestrator | AI Agent | Resolves the active board, parses its TS, derives invariants, plans task decomposition, routes work to specialized sub-agents/tools, tracks stage state, enforces verification gates. |
+| Schematic Agent | AI Agent (sub-role) | Proposes component candidates, draws schematic, runs ERC + SPICE. |
+| Layout Agent | AI Agent (sub-role) | Drives placement/routing, runs DRC, enforces layout invariants (guard ring, star ground). |
+| CAM Agent | AI Agent (sub-role) | Renders the millproject from the machine profile, produces NC files via pcb2gcode, validates G-code. |
+| Verifier | Deterministic tools + AI | Runs ERC/DRC/simulation/G-code parsing. Returns structured PASS/FAIL with an error report. |
 
-Stage 0 — Intake
-Input: spec/ts.md (technical specification, Markdown).
+Rule: the Orchestrator MUST NOT skip a verification gate or approve its own output
+where a deterministic checker is available.
 
-Actions: Parse TS; extract functional blocks, electrical parameters, environmental constraints, and any pre-stated invariants.
+## 3. Pipeline Stages (State Machine)
+Each stage is defined by: Inputs → Actions → Artifacts → Verification Gate →
+On-Fail behavior. Every artifact path below is relative to the active board root
+`boards/<board_id>/` unless explicitly prefixed `lib/`, `harness/` or `scripts/`
+(see §4). Whether an artifact is committed or git-ignored is governed by §4.2.
+Before any gate runs, the harness MUST regenerate that board's ignored
+prerequisites from committed inputs at the recorded git commit. A gate MUST NOT
+consume stale generated state.
 
-Artifact: spec/parsed.json (structured requirement set).
+### Stage 0 — Intake and Machine Profile
+Input: `spec/ts.md`, `board.yaml` (`machine`, `process`, `cam_overrides`),
+`lib/machine/<profile>/inventory.yaml`, `lib/machine/<profile>/limits.yaml`.
 
-Gate: All numeric parameters must be machine-readable. Ambiguities → ask operator (no silent assumptions).
+Actions:
+- Parse the TS; extract functional blocks, electrical parameters, environmental
+  constraints, and any pre-stated invariants.
+- Validate the machine profile against its schemas.
+- Derive manufacturing constraints from raw tool geometry and planned depth; never
+  trust a transcribed effective diameter:
+  - V-bit isolation: `d_eff = tip_mm + 2·|z_work|·tan(angle_deg/2)`;
+  - endmill: `d_eff = diameter_mm`;
+  - minimum copper clearance = `d_eff` of the isolation tool;
+  - outline corner radius >= outline tool radius;
+  - stock envelope, drill set and annular-ring limits from the profile.
+- Generate `design/machine_constraints.json` and `design/rules.kicad_dru` from the
+  profile plus board overrides.
+- Flag any inventory value that disagrees with its derivation, and any TS-declared
+  board envelope that cannot fit the stock.
 
-Stage 1 — Architectural Invariants
-Input: spec/parsed.json.
+Artifacts: `spec/parsed.json`, `design/machine_constraints.json` (generated),
+`design/rules.kicad_dru` (generated).
 
-Actions: Propose a numbered list of immutable architectural invariants (e.g., differential ADC mode, buffered virtual ground, star ground, guard ring). Each invariant must cite the TS clause it derives from.
+Gate (G0): TS numeric parameters are machine-readable; the machine profile is
+schema-valid; derived values are internally consistent; a TS-declared board envelope
+fits the stock (final fit is re-checked at G5 and G6). Ambiguities or missing process
+limits → ask operator (no silent assumptions). On fail: fix the profile or the
+board's `machine`; never proceed with guessed numbers.
 
-Artifact: spec/invariants.md.
+Machine profile is an input, not a later stage: changing `lib/machine/<profile>/` or
+`board.yaml: machine` invalidates G5 and G7 evidence.
 
-Gate: Human approval required before proceeding. Agent must present invariants as a checklist.
+### Stage 1 — Architectural Invariants (machine-readable)
+Input: `spec/parsed.json`, `spec/ts.md`.
 
-Stage 2 — Component Selection (RU-available)
-Input: spec/invariants.md.
+Actions: Express every immutable architectural invariant as data in
+`spec/invariants.yaml`: `id`, `ts_clause`, `statement`, `phase`, generic `check`
+type, `targets` and `params`. Generate `spec/invariants.md` from it for human review.
 
-Actions: For each functional block, propose ≥2 component options with: part number, key parameters (from datasheet), RU vendor + SKU + price + stock (chipdip.ru, ozon.ru, aliexpress.ru), and a rationale tied to an invariant.
+Artifacts: `spec/invariants.yaml` (committed SSOT), `spec/invariants.md` (generated).
 
-Artifact: bom/candidates.csv, bom/selected.csv.
+Gate (G1): the YAML is schema-valid against a supported `schema_version`; every
+invariant cites an existing TS clause; every `check` is a registered generic checker
+and its typed `target`/`params` validate with all required keys present; the generated
+Markdown matches the YAML. A human approves the rendered checklist; the approval is
+recorded in `spec/decisions.md` together with the YAML and rendered Markdown hashes.
+Any YAML change invalidates that approval and requires G1 again.
 
-Gate: Every selected component must satisfy all applicable invariants. Missing stock → flag alternative. Human approval required.
+### Stage 2 — Component Selection (RU-available, machine-feasible)
+Input: `spec/invariants.yaml`, `design/machine_constraints.json`, `lib/components/`,
+`lib/vendors/`.
 
-Stage 3 — Schematic Capture
-Input: bom/selected.csv, spec/invariants.md.
+Actions: For each functional block, propose ≥2 component options with: part
+number, catalog variant id/package, key parameters (from datasheet), RU vendor + SKU
++ price + stock (chipdip.ru, ozon.ru, aliexpress.ru), and a rationale tied to an
+invariant. Check each package against the machine constraints: pin gap vs effective
+isolation diameter, drill/annular ring, and stock envelope. Every selected option
+names a concrete catalog variant (part + package), which fixes its symbol, footprint
+and pin map (§6.8).
 
-Actions: Generate KiCad schematic (.kicad_sch) programmatically or via MCP tools. Export SVG for human review. Export netlist for simulation and layout.
+Artifacts: `bom/candidates.csv`, `bom/selected.csv`, `bom/sourcing_notes.md`.
 
-Artifacts: design/schematic.kicad_sch, design/schematic.svg, design/netlist.net.
+Gate (G2): every selected component is manufacturable with the derived tool geometry,
+consistent with the TS requirements, and bound to an approved catalog variant. Missing
+stock → flag alternative. Human approval required.
 
-Gate (ERC): kicad-cli sch erc must return zero errors and zero critical warnings. Non-critical warnings must be justified in design/erc_report.md.
+### Stage 3 — Schematic Capture
+Input: `bom/selected.csv`, `spec/invariants.yaml`, shared sheets from `lib/blocks/`
+when the board reuses one.
 
-Stage 4 — Simulation Verification
-Input: design/netlist.net, SPICE models for selected parts.
+Actions: Author the KiCad schematic (`design/schematic.kicad_sch`) programmatically
+or via MCP tools, including any shared sheets by direct relative reference. Symbol
+definitions are snapshotted into the schematic's `lib_symbols`. Export SVG for human
+approval. Export netlist for simulation and layout.
 
-Actions: Run ngspice via KiCad: DC operating point, AC sweep, transient. Verify: quiescent output = 1.25 V ± tolerance; ±1000 mV input stays within ADC range; noise estimate within budget.
+Artifacts: `design/schematic.kicad_sch` (committed), `design/schematic.svg`
+(generated), `design/netlist.net` (generated).
 
-Artifacts: sim/dc.log, sim/ac.log, sim/tran.log, sim/verdict.md.
+Gate (G-Lib, then G3/ERC + approval): every placed symbol is the symbol of the
+BOM-selected catalog variant (§6.8), or the part is declared in
+`board.yaml: local_parts`. A pin/pad number-set match alone is not sufficient. Then
+netlist-phase invariants from `spec/invariants.yaml` are evaluated by the generic
+checkers and PASS. Then `kicad-cli sch erc` must return zero errors and zero critical
+warnings. Non-critical warnings must be justified in `reports/erc_report.md`. Finally
+the human approves `design/schematic.svg`; the approval, schematic hash, netlist hash
+and SVG hash are recorded in `spec/decisions.md`.
 
-Gate: All target metrics within spec. On fail: return to Stage 3 with a diff report (e.g., "swap op-amp, adjust bias divider, re-run").
+### Stage 4 — Simulation Verification
+Input: `design/netlist.net`, SPICE models for selected parts (`lib/components/`,
+`sim/models/`).
 
-Stage 5 — PCB Layout
-Input: design/schematic.kicad_sch, spec/invariants.md.
+Actions: Run ngspice via KiCad: DC operating point, AC sweep, transient. Verify:
+quiescent output within spec tolerance; input extremes stay within ADC range; noise
+estimate within budget.
 
-Actions: Place components honoring signal-chain adjacency. Route (manual, or Freerouting via --mcp). Enforce: guard ring, star-ground single tie point, separation of analog/digital polygons, shielding footprint.
+Artifacts: `sim/*.log` (generated), `sim/verdict.md` (committed).
 
-Artifacts: design/board.kicad_pcb, design/board_top.svg, design/board_bottom.svg.
+Gate: all target metrics within spec. On fail: return to Stage 3 with a diff report
+(e.g., "swap op-amp, adjust bias divider, re-run").
 
-Gate (DRC): kicad-cli pcb drc returns zero errors. Guard-ring and star-ground invariants checked by a layout linter script. Human visual approval.
+### Stage 5 — PCB Layout
+Input: `design/schematic.kicad_sch`, `design/netlist.net`, `spec/invariants.yaml`,
+`design/rules.kicad_dru`, `design/machine_constraints.json`, the BOM's catalog
+variants.
 
-Stage 6 — Manufacturing Data Export
-Input: design/board.kicad_pcb.
+Actions: Place components honoring signal-chain adjacency, using each BOM variant's
+approved footprint. Footprints are embedded in the PCB. Route (manual, or Freerouting
+via `--mcp`). Enforce: guard ring, star-ground single tie point, separation of
+analog/digital polygons, shielding footprint. Regenerate `design/netlist.net` from the
+G3-approved schematic, then run the schematic↔PCB parity check: simulation validates
+the schematic; G-Parity is the only evidence that the board implements it.
 
-Actions: Export Gerbers (copper, mask, silk, outline) and Excellon drill file. Generate BOM for assembly.
+Artifacts: `design/board.kicad_pcb` (committed), `design/board_top.svg` (generated,
+approval artifact), `design/board_bottom.svg` only if the process has bottom-side
+features (generated), `reports/parity_report.md` (committed, with netlist and PCB
+hashes).
 
-Artifacts: fabrication/gerbers/*.gbr, fabrication/drill/*.drl, fabrication/bom_assembly.csv, fabrication/gerber_manifest.json.
+Gate (G-Lib, G-Parity, then G5/DRC + approval): every embedded footprint equals the
+BOM variant's footprint and completes its declared pin map; a pin/pad number-set match
+alone is not sufficient. G-Parity refuses if the schematic or regenerated netlist hash
+differs from the G3 approval, then compares the netlist with the PCB: after applying the
+pin map, the pin-to-net partition and normalized net names are identical, every ref and
+pin is covered, and no undeclared pad is connected. Then layout-phase invariants from
+`spec/invariants.yaml` (for example `geometry_ring`, `single_tie_point`) are evaluated
+by the generic checkers and PASS. Then `kicad-cli pcb drc` with the generated
+`design/rules.kicad_dru` returns zero errors, and that rules file's hash matches the
+constraints recorded at G0. G5 also reads the effective minima from the committed
+`design/*.kicad_pro` (board setup, every netclass, custom rules) and requires
+`effective >= derived`; a matching rules hash alone is not accepted. Finally the human
+approves `design/board_top.svg`; the approval and SVG hash are recorded in
+`spec/decisions.md`, with DRC justification, effective minima and design-source hash in
+`reports/drc_report.md`.
 
-Gate: Gerber/drill file set is complete and matches board outline; no orphan layers.
+### Stage 6 — Manufacturing Data Export
+Input: `design/board.kicad_pcb`, `board.yaml: process`,
+`design/machine_constraints.json`.
 
-Stage 7 — Tool Inventory Ingestion
-Input: Operator-provided tools/inventory.yaml.
+Actions: Export only the layers that exist for the declared process. A
+`milled_single_sided` board has front copper, board outline (Edge.Cuts) and an
+Excellon drill file; there is no solder mask and no silkscreen, so neither is
+exported. Generate the assembly BOM and a layer manifest.
 
-Schema:
+Artifacts: `fabrication/gerbers/copper_front.gbr`,
+`fabrication/gerbers/outline.gbr`, `fabrication/drill/*.drl`,
+`fabrication/bom_assembly.csv`, `fabrication/manufacturing_manifest.json` (all
+generated).
 
+Gate (G6): the layer set exactly matches the process requirement; for
+`milled_single_sided`, mask and silk are absent; the outline is closed; every drill
+is inside the outline; the bounding box fits the stock.
+
+### Stage 7 — CAM and G-Code Generation
+Input: copper and outline Gerbers + drill, `design/machine_constraints.json`,
+`lib/machine/<profile>/inventory.json`,
+`lib/machine/<profile>/millproject.template`, `cam/overrides.yaml` (board-relative,
+optional).
+
+Actions: Render the millproject from the machine profile, parameterized by the
+board. Use the same `design/machine_constraints.json` that produced the DRC rules; do
+not re-derive limits from a second source. Produce isolation, drill, and outline
+G-code via pcb2gcode (with `--nog81` for GRBL compatibility). Run a G-code
+linter/parser to verify no unsupported codes, no Z excursions, safe retracts present.
+
+Artifacts: `gcode/isolation.nc`, `gcode/drill.nc`, `gcode/outline.nc`,
+`gcode/cam_report.md` (all generated).
+
+Gate (G7): the parser returns zero errors; feed, plunge, depth, clearance, stock and
+corner radius match `machine_constraints.json`; the constraints hash equals the one
+recorded at G5. On FAIL: regenerate from the profile; never widen a physical limit to
+make the output pass.
+
+### Stage 8 — Fabrication Handoff (Human)
+Input: NC files.
+
+Actions: The agent produces a runbook (`gcode/runbook.md`) with: file order, tool
+changes, height-map procedure, zeroing instructions, and rollback steps. The
+operator sends files via Universal GCode Sender.
+
+Artifacts: `gcode/runbook.md` (generated), `reports/postmortem.md` (committed).
+
+Gate (G8): operator confirms successful mill + assembly. Post-mortem notes are stored
+in `reports/postmortem.md` for the next iteration.
+
+## 4. Repository Structure
+The repository is a workspace, not a single board. Board-agnostic code and shared
+data are separated from per-board data so that adding or switching a board never
+requires editing `harness/`. The agent MUST create the following layout on
+initialization:
+
+```
+project-root/
+├── AGENTS.md                     # This spec, abbreviated
+├── README.md
+├── opencode.json
+├── workspace.yaml                # active_board (selection only)
+├── harness/                      # CODE: no board ids, net names, part numbers or board paths
+│   ├── cli/                      # pcb <command> [--board ID]
+│   ├── stages/                   # stage implementations (§3)
+│   ├── gates/                    # gate code + generic checker registry (no board names)
+│   ├── schemas/                  # board/workspace/machine manifest schemas
+│   ├── resolve/                  # board selection; machine read from board.yaml
+│   ├── render/                   # manifest → KiCad tables, millproject
+│   └── templates/board/          # skeleton used by `pcb new-board`
+├── lib/                          # SHARED DATA: catalog, sheets, machine profiles
+│   ├── components/               # catalog: part variants (symbol+footprint+pin_map), models, datasheets
+│   ├── blocks/<block_id>/        # plain shared KiCad sheet (no versioning, no resolver)
+│   │   ├── block.kicad_sch       # hierarchical interface = sheet pins/labels
+│   │   ├── sim/                  # optional block testbench (never replaces board gate)
+│   │   └── models/
+│   ├── machine/<profile>/        # inventory.yaml, limits.yaml, millproject.template
+│   └── vendors/                  # sourcing data
+├── boards/
+│   └── <board_id>/               # ALL board-specific data
+│       ├── board.yaml            # board SSOT
+│       ├── spec/                 # ts.md, parsed.json, invariants.yaml, decisions.md; invariants.md generated
+│       ├── bom/                  # candidates.csv, selected.csv, sourcing_notes.md
+│       ├── design/               # committed sources; generated constraints/rules (git-ignored)
+│       ├── sim/                  # models/, *.log (git-ignored), verdict.md
+│       ├── fabrication/          # process layers, drill, assembly BOM (git-ignored)
+│       ├── cam/                  # board overrides only
+│       ├── gcode/                # *.nc, runbook.md (git-ignored)
+│       ├── reports/              # erc, drc, parity, postmortem reports + gates.jsonl
+│       └── logs/                 # raw run logs (git-ignored)
+└── scripts/
+    └── provision/dev_pc/         # system.sh (sudo) + toolchain.sh (user)
+```
+
+Path convention: every artifact path in §3 is relative to the active board root
+`boards/<board_id>/`. Only paths explicitly prefixed `lib/`, `harness/` or
+`scripts/` are global. Machine and component data live once under `lib/`; a board
+MAY reference it, never copy it.
+
+Naming rules: lowercase, snake_case, no spaces. Timestamped logs use ISO-8601.
+
+### 4.1 Workspace and board selection
+The active board is data, never code. Every board command resolves it in this order
+and fails closed if nothing resolves:
+
+1. `--board ID` (explicit flag);
+2. `PCB_BOARD` (environment, for CI and agents);
+3. `workspace.yaml` (`active_board`);
+4. otherwise error. There is no alphabetical or first-directory fallback.
+
+The machine is **owned by the board**: `board.yaml: machine` is the only authoritative
+binding. There is no `--machine`/`PCB_MACHINE`/`workspace.yaml` override on stage or
+gate commands; `--machine` is accepted only by `pcb new-board` (to write the binding)
+and `pcb machine check` (profile diagnostics). To move a board to another machine,
+edit `board.yaml` (a reviewable data change) and re-run the affected gates; a silent
+override is impossible by construction.
+
+Every command MUST print and log the resolved context: `board=<id> root=boards/<id>
+machine=<id> stage=<n>`. Switching boards is a flag or one field in `workspace.yaml`;
+it MUST produce an empty `git diff` under `harness/`.
+
+`boards/<board_id>/board.yaml` is the single source of truth for a board:
+
+```yaml
+id: ph_orp
+machine: cnc3020
+process: milled_single_sided
+cam_overrides: { z_work: -0.12 }
+human_gates: [G1, G2, G3, G5, G8]   # gates that require a human signature on this board
+local_parts: [J1]               # refs with board-local symbol/footprint; rationale in decisions.md
+```
+
+`process` selects the required fabrication layer set. The reference value,
+`milled_single_sided`, requires copper, outline and drill, and forbids mask/silk.
+
+Reproducibility is the git commit: a board and the `lib/` catalog it was built from
+are committed together, and `reports/gates.jsonl` records that commit. There is no
+lock file and no version resolver.
+
+KiCad embeds symbol definitions in the schematic (`lib_symbols`) and footprints in
+the PCB. A board's design file is therefore a **snapshot** and the manufacturing
+truth for that board; `lib/components` is the **catalog** used when placing new
+parts. There is no live link: editing the catalog never changes an existing board.
+The inverse risk, a board silently diverging from the catalog, is handled by:
+- `G-Lib` (hard): every placed part matches an approved catalog variant
+  (`symbol + footprint + pin_map`) or is listed in `board.yaml: local_parts`. A
+  pin/pad number-set match is not accepted.
+- `G-Parity` (hard): after applying `pin_map`, the PCB pin-to-net partition equals the
+  schematic netlist, so a wrong package or swapped pins fail before fabrication.
+- `pcb lib report` (advisory WARN): reports catalog-vs-snapshot definition drift. It
+  does not block, because the snapshot is authoritative for that board.
+
+Shared sheets (`lib/blocks/<block_id>/`) are plain `.kicad_sch` files, not packages:
+- The interface is KiCad hierarchical labels and sheet pins. There is no separate
+  ports schema.
+- A board includes a shared sheet by direct relative path, at repo HEAD. A fix in
+  `lib/` reaches every board that references it; this is the intended behaviour of
+  an in-repo library.
+- If a board must diverge, copy the sheet into that board's `design/` and fork it.
+  Forking is a plain file copy recorded by normal git history; there is no `upgrade`
+  mechanism.
+- A shared sheet MAY have its own ERC/SPICE testbench, but it MUST NOT replace the
+  board-level gate (no gate downgrade).
+- Do not add block manifests, version constraints, lock files or an upgrade command
+  until the complexity budget below is met.
+
+Workspace rules (normative):
+1. `harness/` MUST NOT contain board ids, net names, refdes, part numbers or
+   `boards/...` paths. Generic checkers receive every target from
+   `spec/invariants.yaml`; the drift lint fails the build on any board-specific
+   token.
+2. No `if board == ...` branches. Variation is expressed only through `board.yaml`
+   fields.
+3. Ownership is per scope: `lib/components` owns catalog definitions; the board's
+   `design/` owns its embedded symbol/footprint snapshot; `lib/blocks` is included by
+   direct reference; `lib/machine` is referenced. A board MUST NOT claim a live
+   symbol/footprint link to the catalog.
+4. Writes go only inside `boards/<id>/`. No cross-board writes.
+5. KiCad library tables, millprojects and derived netlists are rendered from
+   manifests; generated outputs are never hand-edited. The board schematic and PCB
+   are committed design sources, edited only through their stage actions.
+6. Gate code is shared; gate evidence and tolerance parameters are per board.
+7. Stage is a property of a board. Batch runs happen only with an explicit
+   `--all`/`--board` selection, never implicitly.
+8. A new board is created with `pcb new-board <id>` from `harness/templates/board`,
+   not by cloning another board's generated artifacts.
+9. Changing `lib/components` never alters an existing board's embedded snapshot.
+   Changing a shared sheet or machine profile affects boards that reference it by
+   path; those boards MUST re-run the affected gates, and the recorded commit makes
+   stale evidence detectable. Catalog drift is reported by `pcb lib report`; it is
+   advisory, not blocking, because the snapshot wins.
+10. One SSOT per fact: board → `board.yaml`; catalog definitions →
+    `lib/components/`; embedded symbol/footprint snapshot → the board design file;
+    machine → `lib/machine/<profile>/`; invariants → `spec/invariants.yaml`
+    (`invariants.md` generated); shared-sheet interface → its KiCad sheet pins;
+    status → that board's `reports/` and `logs/`.
+11. Complexity budget: an abstraction enters `harness/` only when it has at least two
+    current consumers or is required by a gate. Speculative mechanisms are rejected.
+
+### 4.2 Artifact classification and version control
+An artifact MAY be git-ignored only if it is all three: deterministic, regenerable
+from committed inputs, and not a decision, approval or gate verdict. Everything
+else is committed. This table is normative; `.gitignore` implements it and a drift
+check MUST fail if the two diverge.
+
+Committed (source of truth):
+- `workspace.yaml`, `lib/**` shared definitions, `boards/<id>/board.yaml`;
+- `spec/ts.md`, `parsed.json`, `invariants.yaml`, `decisions.md`;
+- `bom/candidates.csv`, `selected.csv`, `sourcing_notes.md`;
+- `design/*.kicad_sch`, `*.kicad_pcb`, `*.kicad_pro` (hand-drawn design intent, not
+  renders); `design/machine_constraints.json` and `design/rules.kicad_dru` are
+  generated, not source;
+- `sim/models/`, `sim/verdict.md`; `cam/*.yaml` board overrides;
+- `reports/erc_report.md`, `reports/drc_report.md`, `reports/parity_report.md`,
+  `reports/postmortem.md` (curated justification) and `reports/gates.jsonl`
+  (append-only gate ledger: verdict, git commit, timestamp, input hashes, evidence
+  path).
+
+Design files are committed together with their embedded symbol (`lib_symbols`) and
+footprint snapshots. Those snapshots are source, not generated output: only library
+tables, netlists and renders are rendered from the catalog. `design/*.kicad_pro`
+remains committed and hand-editable, but its DRC settings are not a second source of
+truth: G5 verifies the effective minima against the derived machine constraints
+(§6.3).
+
+Generated and git-ignored (see `.gitignore`):
+- `spec/invariants.md` (rendered from `invariants.yaml` for the human gate);
+- renders: `design/*.svg`, PDFs, previews;
+- derived netlists, generated KiCad tables and machine rules:
+  `design/netlist.net`, `design/sym-lib-table`, `design/fp-lib-table`,
+  `design/machine_constraints.json`, `design/rules.kicad_dru`;
+- raw tool output: `design/reports/`, `logs/`, `sim/*.log`, `sim/*.raw`;
+- fabrication outputs: the process layer set (for `milled_single_sided`: copper and
+  outline only), `fabrication/drill/`, `fabrication/bom_assembly.csv`,
+  `fabrication/manufacturing_manifest.json`;
+- CAM outputs: `gcode/*.nc`, `gcode/runbook.md`, `gcode/cam_report.md`;
+- `DEPENDENCY_MATRIX.md` and validated `lib/machine/*/inventory.json`.
+
+The gate ledger keeps auditability while bulky outputs stay out of the repository.
+Reproducibility is the git commit recorded in the ledger; `pcb regenerate --board ID`
+recreates every ignored artifact from committed inputs at that commit.
+
+## 5. Toolchain and Dependencies
+The agent MUST verify each dependency is present, installable, and
+version-compatible before proceeding. Preferred package managers: apt (system),
+pipx/pip (Python), cargo (if needed), npm (only for MCP bridges).
+
+| Layer | Tool | Min version | Install / Verify |
+|---|---|---|---|
+| EDA | KiCad | 9.0 | `kicad-cli --version` |
+| EDA bridge | kicad-mcp-pro or dsh-kicad | latest | pipx install … / MCP config |
+| Simulation | ngspice (KiCad-bundled) | 40+ | invoked via kicad-cli or ngspice |
+| Auto-router | Freerouting | 1.9+ | Java jar / via MCP |
+| CAM | pcb2gcode | latest | apt/build from source; `pcb2gcode --version` |
+| G-code send | Universal GCode Sender | 2.x | operator-side |
+| Slicer-alt (fallback) | FlatCAM (legacy) | — | optional |
+| Language | Python | ≥ 3.11 | `python3 --version` |
+| Lang | Java (for Freerouting) | ≥ 17 | `java -version` |
+| CLI util | jq, yq, git, make | — | `which` |
+
+Agent obligation: before Stage 0, run `pcb check-deps`, which prints and writes
+`DEPENDENCY_MATRIX.md` (git-ignored) with each tool, version, path, and status
+(OK/MISSING/VERSION_MISMATCH). Block progression on any MISSING critical dependency
+(KiCad, pcb2gcode, Python). Provisioning itself is owned by
+`scripts/provision/dev_pc/`; the agent runs only the user-space `toolchain.sh`, never
+`system.sh`.
+
+## 6. Data Contracts
+The machine profile is an input consumed at Stage 0, not a late stage. It is the
+single source for both DRC rules and CAM limits: G5 and G7 MUST consume the same
+generated constraints, never two independently maintained sets of numbers. A board
+binds to exactly one profile through `board.yaml: machine`. Invariants are the second
+data contract (§6.7).
+
+### 6.1 Inventory — `lib/machine/<profile>/inventory.yaml`
+Operator-provided tool list. It stores raw geometry, not a transcribed effective
+diameter:
+
+```yaml
 mills:
   - id: vbit_60_0.1
     type: V-bit
     angle_deg: 60
     tip_mm: 0.1
-    effective_diameter_mm: 0.2   # at target depth
     use: isolation
   - id: corn_0.8
     type: endmill
@@ -104,203 +467,427 @@ mills:
 drills:
   - diameter_mm: 0.8
   - diameter_mm: 1.0
+```
 
-Artifact: Validated tools/inventory.json.
+`effective_diameter_mm` is derived by the harness (§6.2). If a profile ever carries a
+cached value, G0 compares it to the derivation and fails on mismatch; the cached value
+is never authoritative.
 
-Gate: Every mill/drill referenced in the CAM plan exists in inventory.
+### 6.2 Limits and derivations — `lib/machine/<profile>/limits.yaml`
+Hard bounds and operator process limits. No value here has a silent default; a missing
+required field fails G0 and asks the operator.
 
-Stage 8 — CAM and G-Code Generation
-Input: Gerbers + drill, tools/inventory.json, cam/millproject.template.
-
-Actions: Generate millproject parameterized by inventory. Produce isolation, drill, and outline G-code via pcb2gcode (with --nog81 for GRBL compatibility). Run a G-code linter/parser to verify no unsupported codes, no Z excursions, safe retracts present.
-
-Artifacts: gcode/isolation.nc, gcode/drill.nc, gcode/outline.nc, gcode/cam_report.md.
-
-Gate: Parser returns zero errors; bounding box within stock; feed/plunge/depth within cam/limits.yaml.
-
-Stage 9 — Fabrication Handoff (Human)
-Input: NC files.
-
-Actions: Agent produces a runbook (gcode/runbook.md) with: file order, tool changes, height-map procedure, zeroing instructions, and rollback steps. Operator sends files via Universal GCode Sender.
-
-Artifact: gcode/runbook.md.
-
-Gate: Operator confirms successful mill + assembly. Post-mortem notes stored in logs/ for the next iteration.
-
-4. Repository Structure
-The agent MUST create the following layout on initialization:
-
-project-root/
-├── AGENTS.md                     # This spec, abbreviated
-├── README.md
-├── spec/
-│   ├── ts.md                     # Operator-written technical spec
-│   ├── parsed.json
-│   ├── invariants.md
-│   └── decisions.md              # Log of human approvals
-├── bom/
-│   ├── candidates.csv
-│   ├── selected.csv
-│   └── sourcing_notes.md
-├── design/
-│   ├── schematic.kicad_sch
-│   ├── board.kicad_pcb
-│   ├── netlist.net
-│   ├── *.svg
-│   └── reports/
-│       ├── erc_report.md
-│       └── drc_report.md
-├── sim/
-│   ├── models/                   # SPICE .lib/.cir files
-│   ├── *.log
-│   └── verdict.md
-├── fabrication/
-│   ├── gerbers/
-│   ├── drill/
-│   ├── bom_assembly.csv
-│   └── gerber_manifest.json
-├── tools/
-│   ├── inventory.yaml            # Operator input
-│   └── inventory.json            # Validated
-├── cam/
-│   ├── millproject.template
-│   ├── limits.yaml
-│   └── pcb2gcode.mk
-├── gcode/
-│   ├── isolation.nc
-│   ├── drill.nc
-│   ├── outline.nc
-│   └── runbook.md
-├── scripts/                      # Agent-authored automation
-│   ├── verify_erc.sh
-│   ├── verify_drc.sh
-│   ├── run_spice.sh
-│   ├── export_gerbers.sh
-│   ├── gen_gcode.sh
-│   └── lint_gcode.py
-├── logs/
-│   └── <stage>_<timestamp>.log
-└── .env.example                  # MCP endpoints, paths
-
-Naming rules: lowercase, snake_case, no spaces. Timestamped logs use ISO-8601.
-
-5. Toolchain and Dependencies
-The agent MUST verify each dependency is present, installable, and version-compatible before proceeding. Preferred package managers: apt (system), pipx/pip (Python), cargo (if needed), npm (only for MCP bridges).
-
-Layer	Tool	Min version	Install / Verify
-EDA	KiCad	9.0	kicad-cli --version
-EDA bridge	kicad-mcp-pro or dsh-kicad	latest	pipx install … / MCP config
-Simulation	ngspice (KiCad-bundled)	40+	invoked via kicad-cli or ngspice
-Auto-router	Freerouting	1.9+	Java jar / via MCP
-CAM	pcb2gcode	latest	apt/build from source; pcb2gcode --version
-G-code send	Universal GCode Sender	2.x	operator-side
-Slicer-alt (fallback)	FlatCAM (legacy)	—	optional
-Language	Python	≥ 3.11	python3 --version
-Lang	Java (for Freerouting)	≥ 17	java -version
-CLI util	jq, yq, git, make	—	which
-Agent obligation: Before Stage 3, run scripts/check_deps.sh (agent-authored) that prints a DEPENDENCY_MATRIX.md with each tool, version, path, and status (OK/MISSING/VERSION_MISMATCH). Block progression on any MISSING critical dependency (KiCad, pcb2gcode, Python).
-
-6. Configuration Contracts
-6.1 cam/limits.yaml — safety envelope for CNC3020
-The agent MUST treat these as hard bounds. Any generated G-code exceeding them fails Stage 8.
-
+```yaml
 machine: CNC3020 / GRBL 1.1 / ATmega328P
 units: mm
 max_feed_xy: 400
 max_feed_z: 200
 safe_z: 2.0
 z_change: 50.0
-max_z_work: -0.15       # copper isolation depth limit
-max_z_cut: -1.9         # outline depth limit (board thickness dependent)
+max_z_work: -0.15
+max_z_cut: -1.9
 max_spindle_rpm: 12000
 require_nog81: true
 require_height_map: true
+default_z_work: -0.12          # operator value
+stock_xy_mm: [100, 70]         # operator stock
+min_annular_ring_mm: 0.15      # operator process limit
+min_copper_width_mm: 0.25      # operator process limit
+```
 
-6.2 cam/millproject.template
-A template with {{MILL_DIAMETER}}, {{DRILL_DIAMETER}}, {{Z_WORK}} placeholders. The CAM agent MUST render it from tools/inventory.json + cam/limits.yaml, never hand-edit the output.
+`z_work` is `board.yaml: cam_overrides.z_work` if present, else `default_z_work`, and
+MUST satisfy `max_z_work <= z_work < 0`.
 
-6.3 AGENTS.md (root)
-A one-page summary the agent loads at startup:
+Derivations are the only definition of these numbers:
+- V-bit isolation diameter: `d_eff = tip_mm + 2·|z_work|·tan(angle_deg/2)`;
+- endmill diameter: `d_eff = diameter_mm`;
+- minimum copper clearance: `min_clearance = d_eff` of the isolation tool;
+- minimum copper width: `min_width = min_copper_width_mm`;
+- outline corner radius: `>= d_eff(outline)/2`;
+- annular ring: `(pad_diameter - drill_diameter)/2 >= min_annular_ring_mm`.
 
-Repo layout pointer
+Worked example (reference machine): 60° V-bit, tip 0.1 mm, `z_work = -0.12` gives
+`d_eff = 0.1 + 2·0.12·tan(30°) ≈ 0.239 mm`. A package whose pin gap is ~0.2 mm (for
+example an MSOP-10) cannot be isolated by this tool and MUST be rejected at G2, not
+discovered at CAM. A transcribed `effective_diameter_mm: 0.2` was a value no gate
+could catch; with derivation it cannot recur.
 
-List of verification gates
+### 6.3 Generated constraints and DRC rules
+Stage 0 generates, from the profile plus board overrides:
+- `design/machine_constraints.json` — all derived values plus hashes of the inputs;
+- `design/rules.kicad_dru` — KiCad custom DRC rules generated from those values.
 
-Command entry points (make erc, make drc, make sim, make gerbers, make gcode)
+Both are generated and git-ignored. They are regenerated before G5 and G7, and the
+constraints hash is recorded in the gate ledger. G5 (DRC) and G7 (G-code) MUST use the
+same hash; a mismatch fails. Neither file may be hand-edited.
 
-Rule: "Do not proceed past a gate on FAIL. Do not modify spec/invariants.md without human approval."
+`design/*.kicad_pro` remains committed design source and is not generated. Its design
+settings and netclasses carry their own minimums, so a matching `rules.kicad_dru` hash
+is not proof that the board was checked against the machine. Therefore G5 MUST also
+read the **effective** minima from the committed project:
+- minimum clearance across board setup, every netclass, and custom rules;
+- minimum track width across board setup, every netclass, and custom rules;
+- minimum annular width across board setup, every netclass, and custom rules.
 
-7. Verification Gates (Hard Rules)
-Gate	Tool	Pass criterion	On FAIL
-G1 (Invariants)	Human	Checklist signed	Revise proposals
-G2 (BOM)	Human + stock check	All parts RU-available, invariants satisfied	Revise
-G3 (ERC)	kicad-cli sch erc	0 errors, 0 critical	Fix schematic
-G4 (Simulation)	ngspice	Metrics in spec	Revise schematic (loop to G3)
-G5 (DRC)	kicad-cli pcb drc + linter	0 errors, invariants verified	Re-route
-G6 (Gerbers)	manifest check	Complete set, outline consistent	Re-export
-G7 (Tools)	schema validation	All referenced tools present	Request from operator
-G8 (G-code)	lint_gcode.py	0 errors, within limits.yaml	Regenerate
-G9 (Fabrication)	Human	Physical board confirmed	Post-mortem
-The agent MUST log each gate outcome to logs/gate_<id>_<timestamp>.json with: verdict, evidence path, timestamp, agent reasoning (≤200 words).
+The effective minimum is the smallest value that can apply on the board. G5 accepts it
+only when `effective >= derived` (clearance, width, annular) from
+`machine_constraints.json`. A hand-lowered netclass clearance fails G5 even when the
+generated rules hash matches. G5 records the design-source hash together with the
+constraints hash and refuses stale inputs.
 
-8. Failure and Rollback Policy
-Single-stage failures (G3, G4, G5, G8): loop to the previous stage, with a diff report describing the hypothesis and the change attempted. Max 3 attempts per stage before escalating to the operator.
+Settings not covered by the machine profile (for example hole-to-hole) remain design
+rules, not machine constraints; they are never given silent machine limits.
 
-Cross-stage failures (e.g., simulation reveals topology is impossible): escalate to operator with a written proposal to revise spec/invariants.md.
+### 6.4 Millproject template — `lib/machine/<profile>/millproject.template`
+A template with `{{MILL_DIAMETER}}`, `{{DRILL_DIAMETER}}`, `{{Z_WORK}}`
+placeholders. The CAM agent MUST render it from `machine_constraints.json`, never
+hand-edit the output and never re-derive values.
 
-Never silently downgrade a gate. If a gate is temporarily unavailable (e.g., no SPICE model), the agent MUST mark it SKIPPED_WITH_RISK and require explicit human override.
+### 6.5 Harness entry points and AGENTS.md
+The single command surface is `pcb <command> [--board ID]`, for example:
+`pcb status`, `pcb erc`, `pcb drc`, `pcb sim`, `pcb gerbers`, `pcb gcode`,
+`pcb new-board`, `pcb regenerate`, `pcb check-deps`, `pcb check-gitignore`,
+`pcb lib report`, `pcb parity`, `pcb machine check`, `pcb machine derive`.
+`--machine` is accepted only by `pcb new-board` and `pcb machine check`; every board
+command takes the machine from `board.yaml`.
 
-All decisions recorded in spec/decisions.md with date, actor, and rationale.
+Root `AGENTS.md` is the one-page orientation the agent loads at startup: it points
+at this specification, the workspace/board selection rules, the verification gates,
+and the command surface. It must not restate facts owned by this file or by a
+manifest.
 
-9. Invariant Enforcement in Layout (Reference Project)
-For the pH/ORP module, the following layout invariants from the TS must be checked programmatically or by explicit human inspection, and logged in design/reports/drc_report.md:
+### 6.6 Manifest schemas — `harness/schemas/`
+`board.yaml`, `workspace.yaml`, machine `inventory.yaml`, `limits.yaml`,
+`spec/invariants.yaml` and component `variant.yaml` each have a JSON schema. The `board.yaml` schema includes
+`machine`, `process` and `local_parts`; `workspace.yaml` holds only `active_board`.
+Validation runs before every stage. Schemas are the single source; validators and
+docs are generated or checked from them, never transcribed.
 
-Differential ADC input (AIN0/AIN1) — verified in netlist.
+### 6.7 Invariants — `spec/invariants.yaml` and generic checkers
+`spec/invariants.yaml` is the machine-readable SSOT for architectural invariants;
+`spec/invariants.md` is rendered from it for the human gate. Harness code contains
+only a registry of generic checkers and their param schemas; it MUST NOT contain net
+names, refdes or part numbers.
 
-Virtual ground tied to BNC shield, not to GND — verified in netlist.
+The file starts with a schema version. A change to the grammar below is a schema
+version bump and a migration of every board's YAML:
 
-REF3025 output buffered by op-amp — verified in netlist.
+```yaml
+schema_version: 1
+invariants:
+  - id: INV-001
+    ts_clause: "TS §4.1"
+    statement: "AIN0 carries the ADC non-inverting input"
+    phase: netlist
+    check: net_membership
+    target:
+      net: AIN0
+    params:
+      includes:
+        - { ref: U1, pin: "3" }
+      excludes: []
+      allow_extra: true
+```
 
-No components on the high-Z input node except R4 — enforced by a netlist linter.
+Required fields: `id`, `ts_clause`, `statement`, `phase`, `check`, `target`,
+`params`. IDs are stable and never reused. Every key in `params` is required by its
+checker schema; there are no implicit defaults. An unused optional slot is written
+explicitly as `null`.
 
-Guard ring present around the high-Z node — verified by a Pcbnew geometry script or human inspection of the SVG.
+Reference grammar. Types are distinct and never share an overloaded list:
 
-Star ground single tie point under ADS1115 — verified by copper-zone connectivity check.
+| Type | YAML form | Meaning |
+|---|---|---|
+| `NetRef` | scalar `VG` | net name |
+| `Ref` | scalar `U1` | reference designator |
+| `PinRef` | `{ ref: U1, pin: "3" }` | component pin by **pin number**, not function name |
+| `ClassRef` | scalar `ANALOG` | netclass name; reserved for a future checker, unused in v1 |
 
-PGA gain programmed in firmware — passed to firmware repo as firmware/ads1115_init.c (stub).
+Each checker's `target` schema fixes which keys are allowed. A mixed or unknown target
+(for example `net` plus `ref`, or a pin written without `ref`) fails G1.
 
-10. Initialization Checklist (Agent startup)
+Checker registry. Each checker declares its own typed `target` and `params`; every
+param is mandatory.
+
+| check | target | params | semantics |
+|---|---|---|---|
+| `net_membership` | `{ net: NetRef }` | `includes: PinRef[]`, `excludes: PinRef[]`, `allow_extra: bool` | Every `includes` pin is on the net; every `excludes` pin is not. If `allow_extra` is false, the set of component pins on the net equals `includes`. |
+| `component_on_net` | `{ net: NetRef }` | `allowed_refs: Ref[]`, `required_refs: Ref[]`, `exact: bool` | Every `required_refs` is on the net. If `exact` is true, the set of refs on the net equals `allowed_refs`; if false, `allowed_refs` is an upper bound. |
+| `single_tie_point` | `{ groups: NetRef[], near: Ref|null }` | `count: int >= 1` | The listed nets are joined at exactly `count` distinct copper locations; `near: null` means anywhere, otherwise inside that ref's keepout. |
+| `geometry_ring` | `{ around_net: NetRef, ring_net: NetRef, closure: bool }` | `gap_mm: number > 0` | A copper loop on `ring_net` encloses the target net with radial clearance >= `gap_mm`; `closure: true` requires a closed loop. |
+| `net_isolation` | `{ nets: NetRef[] }`, at least two | `min_gap_mm: number >= 0` | The listed nets have no conductive path between them. `min_gap_mm: 0` means connectivity only; a positive value also enforces spacing. |
+
+`net_membership` cannot express net-to-net isolation; use `net_isolation` for "VG is
+not GND". The two conditions are written as separate invariants, not overloaded into
+one target list.
+
+Adding a checker requires an implementation plus a param schema under
+`harness/gates/checks/`; adding a board requires only YAML data. G3 and G5 MUST
+refuse to evaluate invariants when the current `invariants.yaml` hash differs from
+the hash approved at G1 in `decisions.md`. Human-only deliverables (for example the
+firmware gain handoff) are not invariants and belong to the Stage 8 runbook.
+
+### 6.8 Component variants and pin maps — `lib/components/`
+A catalog entry is a concrete part + package **variant**, not just a part number. It
+fixes the symbol, the footprint and the mapping between symbol pins and footprint
+pads; the BOM selects the variant and G2 approves it.
+
+```yaml
+id: opa333aidbvr
+package: SOT-23-5
+symbol: local:OPA333AIDBVR
+footprint: local:SOT-23-5
+pin_map: { 1: 1, 2: 2, 3: 3, 4: 4, 5: 5 }   # symbol pin -> footprint pad
+mechanical_pads: []                          # unmapped pads; must be unconnected
+datasheet: "TI SBOS351"
+```
+
+Rules:
+- `pin_map` is a bijection over all symbol pins. Every electrical pad is either mapped
+  or listed in `mechanical_pads` and left unconnected.
+- The placed symbol and footprint MUST equal the selected variant's pair. Equal
+  pin/pad number sets are not enough: SOT-23-5 and SC70-5 can be set-equal while their
+  physical pin functions differ.
+- The pin-function mapping is datasheet data. It is declared here once, cited to the
+  datasheet, and approved with the BOM at G2; the harness never infers it.
+- G-Parity applies `pin_map` and compares schematic pin nets with PCB pad nets. A
+  swapped IN+/IN− is a partition mismatch and fails, even though ERC, DRC and
+  schematic simulation all pass.
+
+## 7. Verification Gates (Hard Rules)
+Gates run for one resolved board. Each outcome is appended to
+`boards/<id>/reports/gates.jsonl` with verdict, git commit, evidence path/hash,
+timestamp, and the agent's reasoning (≤200 words). Raw tool output stays in the
+ignored paths of §4.2 (`logs/`, `design/reports/`, `sim/*.log`).
+
+Hash chaining is normative: a gate MUST refuse stale inputs. G-Parity refuses a
+schematic/netlist that differs from the G3 approval; G5 records the constraints and
+design-source hashes; G6 and G7 refuse a board that differs from the G5-approved board;
+G7 refuses machine constraints that differ from G5. Stale evidence is a FAIL, not a
+warning.
+
+| Gate | Tool | Pass criterion | On FAIL |
+|---|---|---|---|
+| G0 (Intake & machine) | schema + derivation check | TS machine-readable; profile valid; derived values consistent; declared envelope fits stock | Fix profile/board; ask operator |
+| G1 (Invariants) | schema + human | Supported `schema_version`; YAML schema-valid, Markdown matches, YAML hash approved | Revise proposals |
+| G2 (BOM & feasibility) | Human + stock + machine check | Parts RU-available, packages manufacturable, human-approved | Revise |
+| G-Lib (Library identity) | catalog + contract check | Every placed part is an approved catalog variant (symbol+footprint+pin_map) or declared `local`; the pair matches exactly and `pin_map` is a bijection | Fix placement, or declare local with a decision |
+| G3 (ERC & schematic approval) | `kicad-cli sch erc` + netlist checks + human | 0 errors, 0 critical; G1-approved netlist invariants pass; schematic SVG approved | Fix schematic |
+| G4 (Simulation) | ngspice | Metrics in spec | Revise schematic (loop to G3) |
+| G-Parity (Schematic↔PCB) | netlist↔PCB comparison + pin_map | Pin-to-net partition and normalized net names equal; refs/pins complete; no undeclared pad connected | Fix layout or variant |
+| G5 (DRC & layout approval) | `kicad-cli pcb drc` + generated rules + effective-minima check + layout checks + human | 0 errors; effective minima >= derived; G1-approved layout invariants pass; constraints and design-source hashes match; layout SVG approved | Re-route |
+| G6 (Manufacturing data) | layer manifest check | Layer set matches `process`; mask/silk absent for milled; outline closed; drill inside | Re-export |
+| G7 (G-code) | `pcb gcode lint` | 0 errors, constraints hash matches G5 | Regenerate |
+| G8 (Fabrication) | Human | Physical board confirmed | Post-mortem |
+
+## 8. Failure and Rollback Policy
+Single-stage failures (G-Lib, G3, G4, G-Parity, G5, G7): loop to the previous
+stage, with a diff report describing the hypothesis and the change attempted. Max 3
+attempts per stage before escalating to the operator. A G0 failure is never retried
+with guessed numbers: it returns to the operator.
+
+Cross-stage failures (e.g., simulation reveals topology is impossible): escalate to
+the operator with a written proposal to revise `spec/invariants.yaml`.
+
+Lowering a netclass or board minimum to make DRC pass is a G5 failure, not a design
+change; it never substitutes for fixing the geometry or the machine profile.
+
+Never silently downgrade a gate. If a gate is temporarily unavailable (e.g., no
+SPICE model), the agent MUST mark it `SKIPPED_WITH_RISK` and require explicit human
+override.
+
+All decisions are recorded per board in `spec/decisions.md` with date, actor, and
+rationale.
+
+## 9. Invariant Enforcement (reference board)
+For `boards/ph_orp`, invariants are data, not prose. The file
+`boards/ph_orp/spec/invariants.yaml` encodes the requirements (values shown are
+illustrative; the TS and design provide the actual targets):
+
+```yaml
+schema_version: 1
+invariants:
+  - id: INV-001
+    ts_clause: "TS §4.1"
+    statement: "AIN0 carries the ADC non-inverting input"
+    phase: netlist
+    check: net_membership
+    target:
+      net: AIN0
+    params:
+      includes:
+        - { ref: U1, pin: "3" }   # U1 = ADS1115; pin number from the datasheet
+      excludes: []
+      allow_extra: true
+
+  - id: INV-002
+    ts_clause: "TS §4.1"
+    statement: "AIN1 carries the ADC inverting input"
+    phase: netlist
+    check: net_membership
+    target:
+      net: AIN1
+    params:
+      includes:
+        - { ref: U1, pin: "4" }
+      excludes: []
+      allow_extra: true
+
+  - id: INV-003
+    ts_clause: "TS §4.2"
+    statement: "Virtual ground ties to the BNC shield"
+    phase: netlist
+    check: net_membership
+    target:
+      net: VG
+    params:
+      includes:
+        - { ref: J1, pin: "1" }   # J1 = BNC; shield pin number
+      excludes: []
+      allow_extra: true
+
+  - id: INV-004
+    ts_clause: "TS §4.2"
+    statement: "Virtual ground is isolated from GND"
+    phase: netlist
+    check: net_isolation
+    target:
+      nets: [VG, GND]
+    params:
+      min_gap_mm: 0
+
+  - id: INV-005
+    ts_clause: "TS §5.1"
+    statement: "REF3025 output is buffered by an op-amp"
+    phase: netlist
+    check: net_membership
+    target:
+      net: VREF
+    params:
+      includes:
+        - { ref: U2, pin: "3" }   # U2 = buffer input
+        - { ref: U3, pin: "1" }   # U3 = REF3025 output
+      excludes: []
+      allow_extra: true
+
+  - id: INV-006
+    ts_clause: "TS §5.2"
+    statement: "Only R4 is on the high-Z input node"
+    phase: netlist
+    check: component_on_net
+    target:
+      net: HIZ_IN
+    params:
+      allowed_refs: [R4]
+      required_refs: [R4]
+      exact: true
+
+  - id: INV-007
+    ts_clause: "TS §5.3"
+    statement: "Guard ring encloses the high-Z node"
+    phase: layout
+    check: geometry_ring
+    target:
+      around_net: HIZ_IN
+      ring_net: GND
+      closure: true
+    params:
+      gap_mm: 1.0   # gap from TS
+
+  - id: INV-008
+    ts_clause: "TS §6.1"
+    statement: "Star ground has a single tie point under the ADC"
+    phase: layout
+    check: single_tie_point
+    target:
+      groups: [AGND, DGND]
+      near: U1
+    params:
+      count: 1
+```
+
+Every target is a typed field (`NetRef`, `Ref`, `PinRef`), not an overloaded list;
+`params` are mandatory and carry no defaults. VG-to-shield and VG-to-GND are two
+separate invariants, the second using `net_isolation`.
+
+`invariants.md` is rendered from this file for G1. G3 evaluates `phase: netlist`
+entries against the netlist; G5 evaluates `phase: layout` entries against the board
+using the same generic checkers. A new board adds only its own YAML; it does not add
+code to `harness/`. The firmware PGA-gain handoff is not a PCB invariant; it is a
+Stage 8 runbook item.
+
+Manufacturability is a reference-board invariant as well: with the 60°/0.1 mm V-bit
+at `z_work = -0.12`, the derived `d_eff ≈ 0.239 mm` exceeds the ~0.2 mm pin gap of an
+MSOP-10 land pattern. G2 MUST reject that package/process combination and escalate
+the tool/depth/package trade-off to the operator; it is not deferred to CAM.
+
+## 10. Initialization Checklist (Agent startup)
 The agent, upon receiving this document, MUST:
 
-Create the repository tree (§4).
+1. Create the workspace layout (§4): `harness/`, `lib/`, `boards/`,
+   `scripts/provision/dev_pc/`.
+2. Create `workspace.yaml` (`active_board` only) and `harness/schemas/`, including
+   `invariants.schema.json` and the four checker param schemas.
+3. Create `.gitignore` implementing §4.2, and make `pcb check-gitignore` verify it
+   against the classification table.
+4. Run `pcb check-deps` → `DEPENDENCY_MATRIX.md` (git-ignored); install missing
+   user-space items or produce a manual runbook if admin rights are absent. Never
+   run `system.sh` as the agent.
+5. Create the machine profile example under `lib/machine/example/` (inventory, limits,
+   millproject template). All process limits are operator-supplied; provide no silent
+   defaults. Add the shared component/sheet stubs and the generic checker registry
+   under `harness/gates/checks/` (data-driven, no board names).
+6. Scaffold the first board with `pcb new-board <id> --machine <profile>` from
+   `harness/templates/board/`; this writes the single machine binding into
+   `board.yaml`. Leave `boards/<id>/spec/ts.md` for the operator.
+7. Run `pcb machine derive --board <id>` and require G0 before any design work: the
+   profile is valid, the derived constraints are consistent, and the board fits the
+   stock.
+8. Emit a status report to stdout listing: layout created, deps found/missing,
+   resolved active board (or the fail-closed error), derived machine constraints, and
+   the next required human action (Stage 0: drop `spec/ts.md`).
 
-Write AGENTS.md and README.md.
+## 11. Acceptance Criteria for This Specification
+The workflow is correctly implemented when, given a populated workspace, a valid
+`boards/<id>/spec/ts.md`, and a resolved machine profile, the agent can:
 
-Run dependency detection → DEPENDENCY_MATRIX.md; install missing items (prefer pipx/apt/prebuilt) or produce a manual install runbook if admin rights are absent.
+1. Pass G0: derive machine constraints from the board's profile and confirm the
+   board fits the stock, before any design decision.
+2. Author `spec/invariants.yaml`, generate `spec/invariants.md`, and obtain approval
+   recorded in `spec/decisions.md` and bound to the YAML hash.
+3. Produce a human-approved BOM whose parts are purchasable in Russia and
+   machine-feasible.
+4. Produce a schematic passing ERC and simulation, then present
+   `design/schematic.svg` and obtain recorded human approval before layout.
+5. Produce a board passing G-Parity against the schematic netlist and DRC against
+   the generated rules, with a constraints hash equal to the one recorded at G0,
+   then present `design/board_top.svg` and obtain recorded human approval.
+6. Export exactly the process layer set: for `milled_single_sided`, copper, outline
+   and drill, with no solder mask and no silkscreen.
+7. Produce GRBL-compatible G-code (`--nog81`) that lints clean against the same
+   constraints hash as G5; it is the final deliverable and is regenerable from
+   committed inputs.
+8. Produce a runbook that a human can follow without further explanation.
+9. Switch between two boards with `--board` with an empty `git diff` under
+   `harness/`, and get distinct resolved contexts, stages and evidence.
+10. Recreate every git-ignored artifact with `pcb regenerate --board ID` from
+    committed inputs at the recorded git commit.
+11. Add a board with `pcb new-board` without editing harness code.
+12. Pass G-Lib: every placed part matches an approved catalog variant
+    (symbol+footprint+pin_map) or is declared `local`.
+13. Keep a single machine owner: `board.yaml: machine`, with no `--machine` override
+    on stage or gate commands.
+14. Add a board's invariants as YAML only, using a supported `schema_version` and no
+    implicit param defaults, and have G3/G5 enforce them through the generic registry.
+15. Reject a wrong package variant or swapped differential pins at G-Lib/G-Parity,
+    rather than discovering it on the bench.
+16. Fail G5 when a committed netclass or board minimum is lower than the derived
+    machine constraint, even if the generated rules hash matches.
+17. Reject an invariant whose typed `target` or missing required `params` do not match
+    its checker schema, including net-vs-pin confusion.
 
-Create scripts/check_deps.sh, scripts/verify_erc.sh, scripts/verify_drc.sh, scripts/run_spice.sh, scripts/export_gerbers.sh, scripts/gen_gcode.sh, scripts/lint_gcode.py (stubs are acceptable; they must be executable and print TODO where implementation awaits).
+Failure to satisfy any of these is a defect in the implementation, not in this
+specification — and must be reported to the operator before retrying.
 
-Create cam/limits.yaml and cam/millproject.template from §6.
-
-Create tools/inventory.yaml.example as an operator template.
-
-Emit a status report (logs/init_report.md) listing: tree created, deps found/missing, next required human action (Stage 0: drop spec/ts.md).
-
-11. Acceptance Criteria for This Specification
-The workflow is considered correctly implemented when, given a valid spec/ts.md and a populated tools/inventory.yaml, the agent can:
-
-Produce spec/invariants.md and obtain approval.
-
-Produce a BOM with RU-sourcing evidence.
-
-Produce a schematic passing ERC and simulation.
-
-Produce a board passing DRC with invariants checked.
-
-Produce Gerbers and G-code passing the linter within limits.yaml.
-
-Produce a gcode/runbook.md that a human can follow without further explanation.
-
-Failure to satisfy any of these is a defect in the implementation, not in this specification — and must be reported to the operator before retrying.
-
-End of specification. The agent should treat §10 as its first executable instruction set.
+End of specification. The agent should treat §10 as its first executable instruction
+set.

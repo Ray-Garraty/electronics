@@ -81,7 +81,9 @@ duplication cannot be removed, add a drift check that fails on divergence.
 SSOT in sync: design so divergence is structurally impossible or immediately
 visible — generate code from the SSOT where possible, and enforce the rest with
 automated checks/gates at build or commit time. A rule that is only written
-down is not enforcement.
+down is not enforcement. In particular, effective values that a tool derives from
+committed project files (for example KiCad netclass clearance) are read and checked
+against the derived constraint; a generated-file hash is not proof.
 
 This order does not override the gates or approval points owned by `README.md`;
 it governs how the implementation that supports them is produced.
@@ -92,8 +94,15 @@ it governs how the implementation that supports them is produced.
 |---|---|
 | Workflow stages, gates, artifact paths, on-fail policy | `README.md` |
 | Human approvals and decisions | the decision log and gate evidence named in `README.md` |
+| Architectural invariants | `boards/<id>/spec/invariants.yaml` (machine SSOT); `invariants.md` is generated for the human gate |
 | Toolchain, pins, install order, privilege split | `scripts/provision/dev_pc/` |
 | Machine readiness | `toolchain.sh verify` output; the generated dependency matrix is git-ignored |
+| Active board | `workspace.yaml` (selection only) |
+| Machine binding for a board | `board.yaml: machine` (no CLI/env override) |
+| Board and machine definitions | `boards/<id>/board.yaml`, `lib/machine/<profile>/` |
+| Component catalog definitions | `lib/components/` (used for new placements only) |
+| Embedded symbol/footprint snapshots | `boards/<id>/design/` (committed; manufacturing truth) |
+| Shared sheets | `lib/blocks/<id>/` (plain `.kicad_sch`, no versioning) |
 | Agent permissions, MCP servers, formatters | `opencode.json` |
 | Current design facts (parts, nets, checks) | the design artifacts and reports produced by the pipeline |
 
@@ -131,13 +140,22 @@ The privilege split is strict and part of the contract:
 README.md                  workflow specification (source of truth)
 AGENTS.md                  this orientation
 opencode.json              agent config: permissions, MCP, formatters
+workspace.yaml             active board selection
+harness/                   board-agnostic code (CLI, stages, gates, schemas)
+lib/                       shared data (components, blocks, machine profiles)
+boards/<id>/               all board-specific data and evidence
 scripts/provision/dev_pc/  system.sh (sudo) + toolchain.sh (user) + README
 docs/                      project documentation
 ```
 
-The full artifact tree (spec/, bom/, design/, sim/, fabrication/, tools/, cam/,
-gcode/, scripts/, logs/) is defined by `README.md`; create it there, not by
-guessing from this summary.
+The full workspace and per-board artifact tree is defined by `README.md` §4; create
+it there, not by guessing from this summary. Code and shared data never contain
+board ids or board paths.
+
+## When in doubt
+
+Read `README.md` for the rule, then the artifact that owns the fact. If . Code and shared data never contain
+board ids or board paths.
 
 ## When in doubt
 
