@@ -1,0 +1,76 @@
+# dev_pc/ — dev-PC provisioning (2 scripts)
+
+Everything the PCB-prototyping pipeline needs (README.md §5), split by
+privilege into exactly TWO scripts:
+
+| Script | Privilege | Who runs it | What it does |
+|---|---|---|---|
+| `system.sh` | **root (sudo)** | the operator | System packages: KiCad 9 (from `ppa:kicad/kicad-9.0-releases` on Ubuntu/Mint), ngspice, headless JDK 17+, `python3`/`pip`/`venv`/`pipx`, `jq`, `shellcheck` (pre-commit hook), `git`/`make`/`cmake`, `curl`/`unzip`, and the **build dependencies for `pcb2gcode`**. Also applies the Ubuntu 24.04 `libgerbv.pc` empty-`Version` workaround. |
+| `toolchain.sh` | **none (user-space)** | an agent OR the operator | Builds/downloads user-owned tools into `~/.local`: `pcb2gcode` (pinned, from source, with `--mcp`), the Freerouting jar + wrapper, Mike Farah's `yq`, and the KiCad MCP bridge via `uv` (isolated Python). Ends with a `verify` phase that writes `DEPENDENCY_MATRIX.md`. |
+
+`system.sh` refuses to run without root (informative error at the top).
+`toolchain.sh` never asks for sudo and refuses to run as root; if system deps
+are missing it fails loudly pointing at `system.sh`.
+
+## Fresh-PC order
+
+1. `sudo scripts/provision/dev_pc/system.sh`   (operator; root)
+2. `bash scripts/provision/dev_pc/toolchain.sh` (agent or operator; default = all phases)
+3. `bash scripts/provision/dev_pc/toolchain.sh verify`   (certify the machine)
+
+### Why KiCad 9 comes from a PPA
+
+Mint 22.3 / Ubuntu noble ship KiCad **7.x**, but README §5 requires **9.0**
+(`kicad-cli sch erc` / `pcb new drc`). `system.sh` adds the KiCad 9 PPA only
+when the probe (`kicad-cli --version`) reports `< 9`, then re-checks after
+install and hard-fails if KiCad 9 is still absent.
+
+### Why `pcb2gcode` is built locally
+
+There is no `pcb2gcode` package in the Ubuntu/Mint repos. `system.sh` installs
+its `-dev` dependencies (boost, gtkmm-2.4, glibmm-2.4, gerbv, librsvg, geos);
+`toolchain.sh pcb2gcode` clones the pinned tag (default `v3.3.0`, which exposes
+the native MCP server via `--mcp`) and installs it to `~/.local/bin`.
+
+## Modes
+
+```
+toolchain.sh [MODE ...] [--skip-mcp] [-h|--help]
+  pcb2gcode    build pcb2gcode into $PREFIX
+  freerouting  download Freerouting jar + wrapper into $PREFIX
+  yq           install Mike Farah's yq into $PREFIX/bin
+  mcp          uv install kicad-mcp-pro on Python 3.13 (override MCP_PKG / MCP_PYTHON)
+  verify       self-check + DEPENDENCY_MATRIX.md (exit 1 on a critical gap)
+  all          pcb2gcode + freerouting + yq + mcp + verify
+```
+
+Every phase is idempotent and cached (`~/.cache/pcb-provision/`); re-runs
+converge. The MCP bridge is non-critical: an install failure warns and does not
+abort.
+
+## Contract
+
+Thin, self-contained bash orchestrators — no hidden Python SSOT in this repo.
+Paths/package sets/pins live at the top of each script. The system/user split is
+strict: **only `system.sh` touches the package manager or root-owned paths**;
+`toolchain.sh` writes only under `$HOME`.
+
+Env overrides:
+
+- `PREFIX` (default `~/.local`)
+- `PCB2GCODE_PIN` (default `v3.3.0`)
+- `FREEROUTING_PIN` (default `v2.6.0`)
+- `MCP_PKG` (default `kicad-mcp-pro`)
+- `MCP_PYTHON` (default `3.13`; `kicad-mcp-pro` requires ≥3.13, so `uv`
+  provisions an isolated interpreter under `~/.local/share/uv`)
+- `PCB2GCODE_JOBS` (default `nproc`)
+
+## What is NOT provisioned
+
+- **Universal GCode Sender** — operator-side, installed/used by the human at
+  Stage 9.
+- **FlatCAM** — optional legacy fallback; skip unless needed.
+- **KiCad project libraries / footprints** — pulled by the design stage, not a
+  toolchain dependency.
+- Any `sudo` work from `toolchain.sh` by design; if it needs root, that is a
+  bug in the split, not something to work around.
