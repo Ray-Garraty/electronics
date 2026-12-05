@@ -35,12 +35,16 @@ Already in place and green:
   effective-diameter rejection, `machine_constraints.json` plus
   `rules.kicad_dru` rendering, the stock-fit check, `pcb machine derive` /
   `pcb machine check`, and an example profile under `lib/machine/example/`.
+- Phase 3 invariants and G1: `spec/invariants.yaml` schema, the generic checker
+  registry with per-checker target/params schemas, deterministic
+  `spec/invariants.md` rendering, the G1 approval hash binding in
+  `spec/decisions.md`, the `require_g1_approval` guard for G3/G5, `pcb
+  invariants render` / `pcb invariants check`, and `DRIFT-003`.
 
 Not yet implemented, by design, because they depend on later harness code:
-`ARCH-003` (write confinement), `ARCH-005` (workflow hash chaining),
-`DRIFT-002` (schema/validator drift) and `DRIFT-003` (invariant registry drift).
-`CFG-002` is populated for every schema that exists; the invariant and component
-schemas land with their phases.
+`ARCH-003` (write confinement), `ARCH-005` (workflow hash chaining) and
+`DRIFT-002` (schema/validator drift). `CFG-002` is populated for every schema
+that exists; the component schema lands with its phase.
 
 ## 3. Principles
 
@@ -179,7 +183,12 @@ Exit criteria:
 - a board that does not fit the stock fails at G0, not later;
 - generated constraints and rules are reproducible and git-ignored.
 
-### Phase 3 — Invariants and Stage 1 (G1)
+### Phase 3 — Invariants and Stage 1 (G1) (done)
+
+Status: implemented 2026-12-06, covered by `tests/harness/test_invariants.py`,
+`tests/checks/test_drift_003.py` and the CLI contract tests. G3/G5 consume the
+`require_g1_approval` guard; their stage implementations still land with their
+own phases.
 
 Goal: make architectural invariants data, not prose, and bind human approval to
 their hashes.
@@ -394,8 +403,7 @@ A phase is done only when:
 
 ## 11. Immediate next step
 
-Start Phase 3: define the `spec/invariants.yaml` schema and generic checker
-registry with per-checker target/param schemas, then write the typed-target,
-unknown-checker, missing-param and hash-binding tests before implementing the
-Markdown renderer, `DRIFT-003` and the G1 approval binding. Adding invariants to
-a board must remain YAML-only, with no implicit defaults.
+Start Phase 4: define the `lib/components/` variant schema and catalog loader,
+then write the variant, `pin_map` bijection, machine-feasibility and
+missing-stock tests before wiring `bom/candidates.csv`, `bom/selected.csv` and
+the G2 approval into `spec/decisions.md`.

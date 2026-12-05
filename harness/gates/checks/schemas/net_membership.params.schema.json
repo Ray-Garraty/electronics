@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pcb-harness.invalid/checks/net_membership.params.schema.json",
+  "title": "net_membership params",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["includes", "excludes", "allow_extra"],
+  "properties": {
+    "includes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/pin_ref"
+      }
+    },
+    "excludes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/pin_ref"
+      }
+    },
+    "allow_extra": {
+      "type": "boolean"
+    }
+  },
+  "$defs": {
+    "pin_ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ref", "pin"],
+      "properties": {
+        "ref": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9]*$"
+        },
+        "pin": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}

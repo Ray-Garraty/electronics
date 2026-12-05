@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pcb-harness.invalid/schemas/invariants.schema.json",
+  "title": "Architectural invariants",
+  "description": "Machine-readable invariants; owned by README.md section 6.7. Checker-specific target and params schemas live under harness/gates/checks/.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "invariants"],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "invariants": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "ts_clause",
+          "statement",
+          "phase",
+          "check",
+          "target",
+          "params"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^INV-[0-9]+$"
+          },
+          "ts_clause": {
+            "type": "string",
+            "minLength": 1
+          },
+          "statement": {
+            "type": "string",
+            "minLength": 1
+          },
+          "phase": {
+            "enum": ["netlist", "layout"]
+          },
+          "check": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*$"
+          },
+          "target": {
+            "type": "object"
+          },
+          "params": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  }
+}

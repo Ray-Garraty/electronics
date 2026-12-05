@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pcb-harness.invalid/checks/single_tie_point.target.schema.json",
+  "title": "single_tie_point target",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["groups", "near"],
+  "properties": {
+    "groups": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "near": {
+      "type": ["string", "null"],
+      "pattern": "^[A-Z][A-Z0-9]*$"
+    }
+  }
+}

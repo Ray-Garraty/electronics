@@ -16,11 +16,13 @@ from harness.gates.datasheet import (
     check_datasheet_provenance,
 )
 from harness.gates.gitignore import GitignoreError, check_gitignore
+from harness.gates.invariants import InvariantsError
 from harness.gates.machine import MACHINE_DIR, MachineError, check_g0, derive_for_profile
 from harness.resolve.board_create import BoardCreateError, create_board
 from harness.resolve.context import ResolveError, format_context, resolve_context
 from harness.resolve.repo import RepoError, find_repo_root
 from harness.schemas.classification import ClassificationError
+from harness.stages.invariants import check_board, render_board
 from harness.stages.machine import derive_board
 
 
@@ -58,6 +60,15 @@ def _build_parser() -> argparse.ArgumentParser:
         "check", help="check datasheet presence for selected parts"
     )
     _add_board_option(datasheet_check)
+
+    invariants = commands.add_parser("invariants", help="invariants and G1 commands")
+    invariants_commands = invariants.add_subparsers(dest="invariants_command", required=True)
+    invariants_render = invariants_commands.add_parser(
+        "render", help="render spec/invariants.md from spec/invariants.yaml"
+    )
+    _add_board_option(invariants_render)
+    invariants_check = invariants_commands.add_parser("check", help="run the G1 invariants gate")
+    _add_board_option(invariants_check)
 
     commands.add_parser("check-deps", help="verify the pinned dev-PC toolchain")
     commands.add_parser("check-gitignore", help="verify .gitignore against the classification")
@@ -220,6 +231,51 @@ def _machine(args: argparse.Namespace) -> int:
     return _machine_check(args)
 
 
+def _invariants_render(args: argparse.Namespace) -> int:
+    try:
+        root = _root()
+    except RepoError as exc:
+        return _fail(str(exc))
+    try:
+        context = resolve_context(root, board=cast(str | None, args.board))
+        result = render_board(root, context)
+    except (ResolveError, InvariantsError) as exc:
+        return _fail(str(exc))
+    print(format_context(context, root))
+    markdown = result.markdown_path.relative_to(root).as_posix()
+    print(
+        f"invariants_md={markdown} invariants_sha256={result.invariants_sha256} "
+        f"invariants_md_sha256={result.invariants_md_sha256}"
+    )
+    return 0
+
+
+def _invariants_check(args: argparse.Namespace) -> int:
+    try:
+        root = _root()
+    except RepoError as exc:
+        return _fail(str(exc))
+    try:
+        context = resolve_context(root, board=cast(str | None, args.board))
+        result = check_board(root, context)
+    except (ResolveError, InvariantsError) as exc:
+        return _fail(str(exc))
+    print(format_context(context, root))
+    print(
+        f"PASS: G1 invariants={len(result.invariants.items)} "
+        f"invariants_sha256={result.invariants_sha256} "
+        f"invariants_md_sha256={result.invariants_md_sha256} "
+        f"approved_by={result.approval.actor} approved_on={result.approval.date}"
+    )
+    return 0
+
+
+def _invariants(args: argparse.Namespace) -> int:
+    if cast(str, args.invariants_command) == "render":
+        return _invariants_render(args)
+    return _invariants_check(args)
+
+
 def _check_gitignore(_args: argparse.Namespace) -> int:
     try:
         root = _root()
@@ -243,6 +299,7 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "new-board": _new_board,
     "machine": _machine,
     "datasheet": _datasheet,
+    "invariants": _invariants,
     "check-deps": _check_deps,
     "check-gitignore": _check_gitignore,
 }

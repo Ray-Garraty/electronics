@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pcb-harness.invalid/checks/net_membership.target.schema.json",
+  "title": "net_membership target",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["net"],
+  "properties": {
+    "net": {
+      "type": "string",
+      "minLength": 1
+    }
+  }
+}

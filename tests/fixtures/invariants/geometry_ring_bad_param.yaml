@@ -1,0 +1,13 @@
+schema_version: 1
+invariants:
+  - id: INV-001
+    ts_clause: "TS §1.5"
+    statement: "Zero gap must fail"
+    phase: layout
+    check: geometry_ring
+    target:
+      around_net: HIZ_IN
+      ring_net: GND
+      closure: true
+    params:
+      gap_mm: 0

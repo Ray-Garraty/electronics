@@ -1,0 +1,12 @@
+schema_version: 1
+invariants:
+  - id: INV-001
+    ts_clause: "TS §1.6"
+    statement: "Bad target type must fail"
+    phase: layout
+    check: single_tie_point
+    target:
+      groups: [AGND, DGND]
+      near: [U1]
+    params:
+      count: 1

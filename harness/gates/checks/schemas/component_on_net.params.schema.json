@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pcb-harness.invalid/checks/component_on_net.params.schema.json",
+  "title": "component_on_net params",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["allowed_refs", "required_refs", "exact"],
+  "properties": {
+    "allowed_refs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ref"
+      }
+    },
+    "required_refs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ref"
+      }
+    },
+    "exact": {
+      "type": "boolean"
+    }
+  },
+  "$defs": {
+    "ref": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9]*$"
+    }
+  }
+}

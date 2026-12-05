@@ -1,0 +1,15 @@
+schema_version: 1
+invariants:
+  - id: INV-001
+    ts_clause: "TS §1.1"
+    statement: "Mixed target must fail"
+    phase: netlist
+    check: net_membership
+    target:
+      net: AIN0
+      ref: U1
+    params:
+      includes:
+        - { ref: U1, pin: "3" }
+      excludes: []
+      allow_extra: true

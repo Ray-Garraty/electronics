@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -18,6 +19,34 @@ def _workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     subprocess.run(["git", "init", "-q"], cwd=root, check=True)
     monkeypatch.chdir(root)
     return root
+
+
+def _hash(output: str, name: str) -> str:
+    match = re.search(rf"{name}=([0-9a-f]{{64}})", output)
+    assert match is not None
+    return match.group(1)
+
+
+def _write_g1_approval(
+    root: Path,
+    invariants_sha: str,
+    markdown_sha: str,
+    board_id: str = "synth_board",
+) -> None:
+    path = root / "boards" / board_id / "spec" / "decisions.md"
+    path.write_text(
+        "# Decision log\n\n"
+        "```yaml\n"
+        "gate: G1\n"
+        "approved: true\n"
+        "date: 2026-12-06\n"
+        "actor: operator\n"
+        "rationale: Approved the rendered invariant checklist.\n"
+        f"invariants_sha256: {invariants_sha}\n"
+        f"invariants_md_sha256: {markdown_sha}\n"
+        "```\n",
+        encoding="utf-8",
+    )
 
 
 def test_status_prints_context_contract(
@@ -180,3 +209,82 @@ def test_datasheet_check_passes_with_presence(
     out = capsys.readouterr().out
     assert "board=synth_board" in out
     assert "PASS: G-Param" in out
+
+
+def test_invariants_render_and_g1_check(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = _workspace(tmp_path, monkeypatch)
+    assert main(["invariants", "render"]) == 0
+    out = capsys.readouterr().out
+    assert "board=synth_board" in out
+    assert "invariants_md=boards/synth_board/spec/invariants.md" in out
+    invariants_sha = _hash(out, "invariants_sha256")
+    markdown_sha = _hash(out, "invariants_md_sha256")
+    assert (root / "boards" / "synth_board" / "spec" / "invariants.md").is_file()
+    assert main(["invariants", "check"]) == 1
+    assert "no G1 approval" in capsys.readouterr().err
+    _write_g1_approval(root, invariants_sha, markdown_sha)
+    assert main(["invariants", "check"]) == 0
+    out = capsys.readouterr().out
+    assert "PASS: G1 invariants=5" in out
+    assert f"invariants_sha256={invariants_sha}" in out
+
+
+def test_invariants_check_rejects_unknown_checker(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = _workspace(tmp_path, monkeypatch)
+    path = root / "boards" / "synth_board" / "spec" / "invariants.yaml"
+    path.write_text(
+        path.read_text(encoding="utf-8").replace("check: net_membership", "check: missing_check"),
+        encoding="utf-8",
+    )
+    assert main(["invariants", "check"]) == 1
+    assert "not a registered generic checker" in capsys.readouterr().err
+
+
+def test_new_board_invariants_are_yaml_only(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = _workspace(tmp_path, monkeypatch)
+    assert main(["new-board", "fresh_board", "--machine", "synth_mill"]) == 0
+    capsys.readouterr()
+    board = root / "boards" / "fresh_board"
+    (board / "spec" / "ts.md").write_text(
+        "# Fresh specification\n\n## 2.1 Output\n\nOUT drives the load.\n",
+        encoding="utf-8",
+    )
+    (board / "spec" / "invariants.yaml").write_text(
+        "schema_version: 1\n"
+        "invariants:\n"
+        "  - id: INV-001\n"
+        '    ts_clause: "TS §2.1"\n'
+        '    statement: "OUT drives the load"\n'
+        "    phase: netlist\n"
+        "    check: net_membership\n"
+        "    target:\n"
+        "      net: OUT\n"
+        "    params:\n"
+        "      includes:\n"
+        '        - { ref: U1, pin: "1" }\n'
+        "      excludes: []\n"
+        "      allow_extra: true\n",
+        encoding="utf-8",
+    )
+    assert main(["invariants", "render", "--board", "fresh_board"]) == 0
+    out = capsys.readouterr().out
+    _write_g1_approval(
+        root,
+        _hash(out, "invariants_sha256"),
+        _hash(out, "invariants_md_sha256"),
+        board_id="fresh_board",
+    )
+    assert main(["invariants", "check", "--board", "fresh_board"]) == 0
+    assert "PASS: G1 invariants=1" in capsys.readouterr().out

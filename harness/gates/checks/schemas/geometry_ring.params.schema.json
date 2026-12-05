@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pcb-harness.invalid/checks/geometry_ring.params.schema.json",
+  "title": "geometry_ring params",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["gap_mm"],
+  "properties": {
+    "gap_mm": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    }
+  }
+}

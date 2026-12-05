@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pcb-harness.invalid/checks/net_isolation.params.schema.json",
+  "title": "net_isolation params",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["min_gap_mm"],
+  "properties": {
+    "min_gap_mm": {
+      "type": "number",
+      "minimum": 0
+    }
+  }
+}

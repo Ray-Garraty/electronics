@@ -15,6 +15,10 @@ pattern = "*/*/spec/parsed.json"
 schema = "parsed.schema.json"
 
 [[mapping]]
+pattern = "*/*/spec/invariants.yaml"
+schema = "invariants.schema.json"
+
+[[mapping]]
 pattern = "lib/machine/*/inventory.yaml"
 schema = "inventory.schema.json"
 

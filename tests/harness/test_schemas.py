@@ -8,6 +8,7 @@ import yaml
 
 from harness.schemas.manifest import (
     BOARD_SCHEMA,
+    INVARIANTS_SCHEMA,
     INVENTORY_SCHEMA,
     LIMITS_SCHEMA,
     PARSED_SCHEMA,
@@ -32,19 +33,31 @@ def test_registry_maps_workspace_and_board() -> None:
         ("workspace.yaml", WORKSPACE_SCHEMA),
         ("*/*/board.yaml", BOARD_SCHEMA),
         ("*/*/spec/parsed.json", PARSED_SCHEMA),
+        ("*/*/spec/invariants.yaml", INVARIANTS_SCHEMA),
         ("lib/machine/*/inventory.yaml", INVENTORY_SCHEMA),
         ("lib/machine/*/limits.yaml", LIMITS_SCHEMA),
     }
 
 
 def test_registered_schemas_are_valid() -> None:
-    for name in (WORKSPACE_SCHEMA, BOARD_SCHEMA, PARSED_SCHEMA, INVENTORY_SCHEMA, LIMITS_SCHEMA):
+    for name in (
+        WORKSPACE_SCHEMA,
+        BOARD_SCHEMA,
+        PARSED_SCHEMA,
+        INVARIANTS_SCHEMA,
+        INVENTORY_SCHEMA,
+        LIMITS_SCHEMA,
+    ):
         jsonschema.Draft202012Validator.check_schema(load_schema(name))
 
 
 def test_fixture_manifests_validate() -> None:
     assert validation_errors(_fixture("workspace.yaml"), WORKSPACE_SCHEMA) == []
     assert validation_errors(_fixture("boards/synth_board/board.yaml"), BOARD_SCHEMA) == []
+    assert (
+        validation_errors(_fixture("boards/synth_board/spec/invariants.yaml"), INVARIANTS_SCHEMA)
+        == []
+    )
 
 
 def test_board_schema_rejects_missing_required_field() -> None:
@@ -60,6 +73,13 @@ def test_workspace_schema_rejects_unknown_field() -> None:
 
 
 def test_schema_files_are_json_objects() -> None:
-    for name in (WORKSPACE_SCHEMA, BOARD_SCHEMA, PARSED_SCHEMA, INVENTORY_SCHEMA, LIMITS_SCHEMA):
+    for name in (
+        WORKSPACE_SCHEMA,
+        BOARD_SCHEMA,
+        PARSED_SCHEMA,
+        INVARIANTS_SCHEMA,
+        INVENTORY_SCHEMA,
+        LIMITS_SCHEMA,
+    ):
         raw = json.loads((REPO_ROOT / "harness" / "schemas" / name).read_text())
         assert isinstance(raw, dict)

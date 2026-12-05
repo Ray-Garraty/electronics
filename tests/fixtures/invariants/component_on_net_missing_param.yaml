@@ -1,0 +1,12 @@
+schema_version: 1
+invariants:
+  - id: INV-001
+    ts_clause: "TS §1.4"
+    statement: "Missing required param must fail"
+    phase: netlist
+    check: component_on_net
+    target:
+      net: HIZ_IN
+    params:
+      allowed_refs: [R4]
+      required_refs: [R4]

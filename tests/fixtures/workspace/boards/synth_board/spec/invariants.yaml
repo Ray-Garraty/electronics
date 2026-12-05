@@ -1,0 +1,59 @@
+schema_version: 1
+invariants:
+  - id: INV-001
+    ts_clause: "TS §1.1"
+    statement: "AIN0 carries the ADC non-inverting input"
+    phase: netlist
+    check: net_membership
+    target:
+      net: AIN0
+    params:
+      includes:
+        - { ref: U1, pin: "3" }
+      excludes: []
+      allow_extra: true
+
+  - id: INV-002
+    ts_clause: "TS §1.3"
+    statement: "Virtual ground is isolated from GND"
+    phase: netlist
+    check: net_isolation
+    target:
+      nets: [VG, GND]
+    params:
+      min_gap_mm: 0
+
+  - id: INV-003
+    ts_clause: "TS §1.4"
+    statement: "Only R4 is on the high-impedance input node"
+    phase: netlist
+    check: component_on_net
+    target:
+      net: HIZ_IN
+    params:
+      allowed_refs: [R4]
+      required_refs: [R4]
+      exact: true
+
+  - id: INV-004
+    ts_clause: "TS §1.5"
+    statement: "Guard ring encloses the high-impedance node"
+    phase: layout
+    check: geometry_ring
+    target:
+      around_net: HIZ_IN
+      ring_net: GND
+      closure: true
+    params:
+      gap_mm: 1.0
+
+  - id: INV-005
+    ts_clause: "TS §1.6"
+    statement: "Star ground has a single tie point under U1"
+    phase: layout
+    check: single_tie_point
+    target:
+      groups: [AGND, DGND]
+      near: U1
+    params:
+      count: 1

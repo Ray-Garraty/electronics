@@ -548,7 +548,7 @@ The single command surface is `pcb <command> [--board ID]`, for example:
 `pcb status`, `pcb erc`, `pcb drc`, `pcb sim`, `pcb gerbers`, `pcb gcode`,
 `pcb new-board`, `pcb regenerate`, `pcb check-deps`, `pcb check-gitignore`,
 `pcb lib report`, `pcb parity`, `pcb machine check`, `pcb machine derive`,
-`pcb datasheet check`.
+`pcb invariants render`, `pcb invariants check`, `pcb datasheet check`.
 `--machine` is accepted only by `pcb new-board` and `pcb machine check`; every board
 command takes the machine from `board.yaml`.
 
@@ -828,7 +828,8 @@ The agent, upon receiving this document, MUST:
 1. Create the workspace layout (§4): `harness/`, `lib/`, `boards/`,
    `scripts/provision/dev_pc/`.
 2. Create `workspace.yaml` (`active_board` only) and `harness/schemas/`, including
-   `invariants.schema.json` and the four checker param schemas.
+   `invariants.schema.json`, plus the per-checker target/param schemas under
+   `harness/gates/checks/`.
 3. Create `.gitignore` implementing §4.2, and make `pcb check-gitignore` verify it
    against the classification table.
 4. Run `pcb check-deps` → `DEPENDENCY_MATRIX.md` (git-ignored); install missing

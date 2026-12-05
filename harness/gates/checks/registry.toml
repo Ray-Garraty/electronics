@@ -1,0 +1,29 @@
+# Generic invariant checker registry (README.md section 6.7).
+# DRIFT-003 keeps this list and the schema files under schemas/ in agreement.
+# Adding a checker means adding an implementation, a target schema, a params
+# schema and an entry here; adding a board never edits this file.
+
+[[check]]
+name = "net_membership"
+target_schema = "schemas/net_membership.target.schema.json"
+params_schema = "schemas/net_membership.params.schema.json"
+
+[[check]]
+name = "component_on_net"
+target_schema = "schemas/component_on_net.target.schema.json"
+params_schema = "schemas/component_on_net.params.schema.json"
+
+[[check]]
+name = "single_tie_point"
+target_schema = "schemas/single_tie_point.target.schema.json"
+params_schema = "schemas/single_tie_point.params.schema.json"
+
+[[check]]
+name = "geometry_ring"
+target_schema = "schemas/geometry_ring.target.schema.json"
+params_schema = "schemas/geometry_ring.params.schema.json"
+
+[[check]]
+name = "net_isolation"
+target_schema = "schemas/net_isolation.target.schema.json"
+params_schema = "schemas/net_isolation.params.schema.json"
