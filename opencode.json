@@ -1,0 +1,88 @@
+{
+	"$schema": "https://opencode.ai/config.json",
+	"formatter": {
+		"prettier": {
+			"extensions": [
+				".json",
+				".jsonc",
+				".yaml",
+				".yml",
+				".md"
+			]
+		},
+		"ruff": {
+			"extensions": [".py", ".pyi"]
+		},
+		"shfmt": {
+			"extensions": [".sh", ".bash"]
+		}
+	},
+	"references": {
+		"sandbox_folder": {
+			"path": "/tmp/",
+			"description": "Playground for any experiments"
+		}
+	},
+	"compaction": {
+		"auto": false
+	},
+	"experimental": {
+		"continue_loop_on_deny": true
+	},
+	"permission": {
+		"edit": {
+			"*": "allow",
+			"*.env": "deny",
+			"*.env.*": "deny",
+			"*.env.example": "allow",
+			".git/hooks/**": "ask"
+		},
+		"bash": {
+			"*": "allow",
+			"sudo *": "deny",
+			"rm -rf /": "deny",
+			"rm -rf ~*": "deny",
+			"rm -rf $*": "deny",
+			"dd *of=/dev/*": "deny",
+			"git reset --hard*": "deny",
+			"git reset --soft*": "deny",
+			"git reset HEAD*": "deny",
+			"git clean -fdx*": "deny",
+			"git push --force*": "deny"
+		},
+		"external_directory": "allow",
+		"read": {
+			"*": "allow",
+			"*.env": "deny",
+			"*.env.*": "deny",
+			"*.env.example": "allow"
+		}
+	},
+	"mcp": {
+		"context7": {
+			"type": "remote",
+			"url": "https://mcp.context7.com/mcp",
+			"enabled": true
+		},
+		"kicad": {
+			"type": "local",
+			"command": [
+				"/home/vlabe/.local/bin/kicad-mcp-pro",
+				"serve",
+				"--transport",
+				"stdio",
+				"--mode",
+				"write"
+			],
+			"enabled": true
+		},
+		"pcb2gcode": {
+			"type": "local",
+			"command": [
+				"/home/vlabe/.local/bin/pcb2gcode",
+				"--mcp"
+			],
+			"enabled": true
+		}
+	}
+}
