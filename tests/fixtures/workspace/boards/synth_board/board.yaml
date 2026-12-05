@@ -1,0 +1,7 @@
+id: synth_board
+machine: synth_mill
+process: milled_single_sided
+cam_overrides: { z_work: -0.12 }
+human_gates: [G1, G2, G3, G5, G8]
+local_parts: []
+stage: 0

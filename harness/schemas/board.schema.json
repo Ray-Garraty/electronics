@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pcb-harness.invalid/schemas/board.schema.json",
+  "title": "Board manifest",
+  "description": "Board single source of truth; owned by README.md section 4.1.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "machine", "process"],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_]*$"
+    },
+    "machine": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_]*$"
+    },
+    "process": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_]*$"
+    },
+    "cam_overrides": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "number"
+      }
+    },
+    "human_gates": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^G-?[A-Za-z0-9]+$"
+      },
+      "uniqueItems": true
+    },
+    "local_parts": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true
+    },
+    "stage": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 8
+    }
+  }
+}

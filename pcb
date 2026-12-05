@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Thin launcher: command logic lives in harness.cli.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PY="$ROOT/.venv/bin/python"
+if [ ! -x "$PY" ]; then
+	echo "FAIL: dev environment is missing; run scripts/provision/dev_pc/toolchain.sh dev" >&2
+	exit 1
+fi
+
+export PYTHONPATH="$ROOT${PYTHONPATH:+:$PYTHONPATH}"
+exec "$PY" -m harness.cli "$@"

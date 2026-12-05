@@ -1,0 +1,3 @@
+mill-diameter = {{MILL_DIAMETER}}
+drill-diameter = {{DRILL_DIAMETER}}
+z-work = {{Z_WORK}}

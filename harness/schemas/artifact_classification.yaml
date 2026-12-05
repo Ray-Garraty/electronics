@@ -1,0 +1,50 @@
+# Machine form of the README.md section 4.2 artifact classification.
+# The board-relative samples use the {{BOARD_ROOT}} placeholder so that the
+# drift check stays board-agnostic. Keep this file aligned with README.md and
+# .gitignore; pcb check-gitignore fails on any divergence it can observe.
+tracked:
+  - workspace.yaml
+  - lib/machine/example/limits.yaml
+  - "{{BOARD_ROOT}}/board.yaml"
+  - "{{BOARD_ROOT}}/spec/ts.md"
+  - "{{BOARD_ROOT}}/spec/parsed.json"
+  - "{{BOARD_ROOT}}/spec/invariants.yaml"
+  - "{{BOARD_ROOT}}/spec/decisions.md"
+  - "{{BOARD_ROOT}}/bom/candidates.csv"
+  - "{{BOARD_ROOT}}/bom/selected.csv"
+  - "{{BOARD_ROOT}}/bom/sourcing_notes.md"
+  - "{{BOARD_ROOT}}/design/board.kicad_sch"
+  - "{{BOARD_ROOT}}/design/board.kicad_pcb"
+  - "{{BOARD_ROOT}}/design/board.kicad_pro"
+  - "{{BOARD_ROOT}}/sim/models/model.lib"
+  - "{{BOARD_ROOT}}/sim/verdict.md"
+  - "{{BOARD_ROOT}}/cam/overrides.yaml"
+  - "{{BOARD_ROOT}}/reports/erc_report.md"
+  - "{{BOARD_ROOT}}/reports/drc_report.md"
+  - "{{BOARD_ROOT}}/reports/parity_report.md"
+  - "{{BOARD_ROOT}}/reports/postmortem.md"
+  - "{{BOARD_ROOT}}/reports/gates.jsonl"
+ignored:
+  - DEPENDENCY_MATRIX.md
+  - lib/machine/example/inventory.json
+  - "{{BOARD_ROOT}}/spec/invariants.md"
+  - "{{BOARD_ROOT}}/design/schematic.svg"
+  - "{{BOARD_ROOT}}/design/board_top.svg"
+  - "{{BOARD_ROOT}}/design/board.pdf"
+  - "{{BOARD_ROOT}}/design/netlist.net"
+  - "{{BOARD_ROOT}}/design/sym-lib-table"
+  - "{{BOARD_ROOT}}/design/fp-lib-table"
+  - "{{BOARD_ROOT}}/design/machine_constraints.json"
+  - "{{BOARD_ROOT}}/design/rules.kicad_dru"
+  - "{{BOARD_ROOT}}/design/board.kicad_prl"
+  - "{{BOARD_ROOT}}/design/reports/erc.rpt"
+  - "{{BOARD_ROOT}}/logs/run.log"
+  - "{{BOARD_ROOT}}/sim/sim.log"
+  - "{{BOARD_ROOT}}/sim/sim.raw"
+  - "{{BOARD_ROOT}}/fabrication/gerbers/top.gbr"
+  - "{{BOARD_ROOT}}/fabrication/drill/drill.drl"
+  - "{{BOARD_ROOT}}/fabrication/bom_assembly.csv"
+  - "{{BOARD_ROOT}}/fabrication/manufacturing_manifest.json"
+  - "{{BOARD_ROOT}}/gcode/board.nc"
+  - "{{BOARD_ROOT}}/gcode/runbook.md"
+  - "{{BOARD_ROOT}}/gcode/cam_report.md"

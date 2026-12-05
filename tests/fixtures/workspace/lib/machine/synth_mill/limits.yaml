@@ -1,0 +1,15 @@
+machine: synthetic mill
+units: mm
+max_feed_xy: 400
+max_feed_z: 200
+safe_z: 2.0
+z_change: 50.0
+max_z_work: -0.15
+max_z_cut: -1.9
+max_spindle_rpm: 12000
+require_nog81: true
+require_height_map: true
+default_z_work: -0.12
+stock_xy_mm: [100, 70]
+min_annular_ring_mm: 0.15
+min_copper_width_mm: 0.25

@@ -1,3 +1,11 @@
 # Config path -> JSON Schema mapping (CFG-002).
 # Add entries as [[mapping]] with `pattern` (glob) and `schema` (path relative
 # to this directory). No entry means syntax-only validation.
+
+[[mapping]]
+pattern = "workspace.yaml"
+schema = "workspace.schema.json"
+
+[[mapping]]
+pattern = "*/*/board.yaml"
+schema = "board.schema.json"

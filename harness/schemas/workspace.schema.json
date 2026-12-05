@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pcb-harness.invalid/schemas/workspace.schema.json",
+  "title": "Workspace manifest",
+  "description": "Workspace selection only; owned by README.md section 4.1.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["active_board"],
+  "properties": {
+    "active_board": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_]*$"
+    }
+  }
+}

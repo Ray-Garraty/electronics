@@ -2,7 +2,7 @@
 
 Document type: implementation plan
 Status: active
-Last updated: 2026-12-05
+Last updated: 2026-12-06
 Normative sources: `README.md` (workflow and gates), `docs/code_style.md`
 (static gate policy), `AGENTS.md` (orientation). On conflict, `README.md` wins.
 
@@ -25,12 +25,17 @@ Already in place and green:
   user-space provisioning path (`toolchain.sh dev`);
 - the versioned hook and installer, and the rule catalog in
   `docs/code_style.md`;
-- an empty harness package scaffold and an empty schema registry.
+- Phase 1 walking skeleton: `workspace.yaml` and `board.yaml` schemas with
+  runtime validators, a `CFG-002` registry for both manifests, fail-closed board
+  resolution, `DRIFT-001` / `pcb check-gitignore`, the `pcb` CLI (`status`,
+  `check-deps`, `check-gitignore`, `new-board`, `regenerate` skeleton), the
+  board template and synthetic test fixtures.
 
-Not yet implemented, by design, because they depend on harness code:
+Not yet implemented, by design, because they depend on later harness code:
 `ARCH-003` (write confinement), `ARCH-005` (workflow hash chaining),
-`DRIFT-001` (`pcb check-gitignore`), `DRIFT-002/003` and a populated `CFG-002`
-schema registry.
+`DRIFT-002` (schema/validator drift) and `DRIFT-003` (invariant registry drift).
+`CFG-002` is populated only for the manifests whose schemas exist; the machine,
+invariant and component schemas land with their phases.
 
 ## 3. Principles
 
@@ -102,7 +107,12 @@ environment and provisioning `dev` phase.
 Exit criteria: `scripts/checks/run.sh --all` returns PASS; a violation fails;
 missing dependencies fail closed.
 
-### Phase 1 — Walking skeleton
+### Phase 1 — Walking skeleton (done)
+
+Status: implemented 2026-12-06, covered by `tests/harness/` and
+`tests/checks/test_drift_001.py`. `pcb check-deps` delegates to
+`toolchain.sh verify`; `pcb regenerate` remains an intentional no-op skeleton
+until generated artifacts exist.
 
 Goal: a board can be resolved, validated and regenerated as data, without any
 stage logic.
@@ -372,7 +382,8 @@ A phase is done only when:
 
 ## 11. Immediate next step
 
-Start Phase 1: write the `workspace.yaml` and `board.yaml` schemas and their
-tests, implement `pcb check-gitignore`, and stand up `pcb status` with the
-fail-closed board resolver. Do not start Stage 0 derivation until the walking
-skeleton can add and switch a board by data alone.
+Start Phase 2: add the machine `inventory.yaml` / `limits.yaml` schemas and
+schema-version tests, then write the derivation and G0 fail-closed tests for the
+V-bit, endmill, clearance, width, corner-radius and annular-ring constraints
+before implementing `lib/machine/` loaders, `pcb machine derive` and
+`pcb machine check`. No transcribed effective values and no silent defaults.

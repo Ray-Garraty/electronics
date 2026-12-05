@@ -1,0 +1,7 @@
+id: "{{board_id}}"
+machine: "{{machine}}"
+process: "{{process}}"
+cam_overrides: {}
+human_gates: [G1, G2, G3, G5, G8]
+local_parts: []
+stage: 0
