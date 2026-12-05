@@ -547,7 +547,8 @@ hand-edit the output and never re-derive values.
 The single command surface is `pcb <command> [--board ID]`, for example:
 `pcb status`, `pcb erc`, `pcb drc`, `pcb sim`, `pcb gerbers`, `pcb gcode`,
 `pcb new-board`, `pcb regenerate`, `pcb check-deps`, `pcb check-gitignore`,
-`pcb lib report`, `pcb parity`, `pcb machine check`, `pcb machine derive`.
+`pcb lib report`, `pcb parity`, `pcb machine check`, `pcb machine derive`,
+`pcb datasheet check`.
 `--machine` is accepted only by `pcb new-board` and `pcb machine check`; every board
 command takes the machine from `board.yaml`.
 

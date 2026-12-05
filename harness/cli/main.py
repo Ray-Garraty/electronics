@@ -8,6 +8,13 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import cast
 
+from harness.gates.datasheet import (
+    RULE as DATASHEET_RULE,
+)
+from harness.gates.datasheet import (
+    ProvenanceError,
+    check_datasheet_provenance,
+)
 from harness.gates.gitignore import GitignoreError, check_gitignore
 from harness.gates.machine import MACHINE_DIR, MachineError, check_g0, derive_for_profile
 from harness.resolve.board_create import BoardCreateError, create_board
@@ -44,6 +51,13 @@ def _build_parser() -> argparse.ArgumentParser:
     selector = check.add_mutually_exclusive_group()
     selector.add_argument("--board", metavar="ID", help="board id override")
     selector.add_argument("--machine", metavar="ID", help="check a profile directly")
+
+    datasheet = commands.add_parser("datasheet", help="datasheet provenance commands")
+    datasheet_commands = datasheet.add_subparsers(dest="datasheet_command", required=True)
+    datasheet_check = datasheet_commands.add_parser(
+        "check", help="check datasheet presence for selected parts"
+    )
+    _add_board_option(datasheet_check)
 
     commands.add_parser("check-deps", help="verify the pinned dev-PC toolchain")
     commands.add_parser("check-gitignore", help="verify .gitignore against the classification")
@@ -106,6 +120,29 @@ def _new_board(args: argparse.Namespace) -> int:
         return _fail(str(exc))
     print(format_context(context, root))
     return 0
+
+
+def _datasheet_check(args: argparse.Namespace) -> int:
+    try:
+        root = _root()
+    except RepoError as exc:
+        return _fail(str(exc))
+    try:
+        context = resolve_context(root, board=cast(str | None, args.board))
+        findings = check_datasheet_provenance(root, context.root)
+    except (ResolveError, ProvenanceError) as exc:
+        return _fail(str(exc))
+    print(format_context(context, root))
+    if findings:
+        for finding in findings:
+            sys.stderr.write(f"{finding.ref}: {finding.path}: {finding.message}\n")
+        return 1
+    print(f"PASS: {DATASHEET_RULE} datasheet presence")
+    return 0
+
+
+def _datasheet(args: argparse.Namespace) -> int:
+    return _datasheet_check(args)
 
 
 def _check_deps(_args: argparse.Namespace) -> int:
@@ -205,6 +242,7 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "regenerate": _regenerate,
     "new-board": _new_board,
     "machine": _machine,
+    "datasheet": _datasheet,
     "check-deps": _check_deps,
     "check-gitignore": _check_gitignore,
 }

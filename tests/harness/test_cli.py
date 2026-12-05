@@ -147,3 +147,36 @@ def test_machine_check_requires_parsed_spec(
     (root / "boards" / "synth_board" / "spec" / "parsed.json").unlink()
     assert main(["machine", "check"]) == 1
     assert "parsed" in capsys.readouterr().err
+
+
+def test_datasheet_check_reports_missing_bom(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _workspace(tmp_path, monkeypatch)
+    assert main(["datasheet", "check"]) == 1
+    err = capsys.readouterr().err
+    assert "G-Param" in err
+    assert "selected.csv is missing" in err
+
+
+def test_datasheet_check_passes_with_presence(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = _workspace(tmp_path, monkeypatch)
+    component = root / "lib" / "components" / "opa333aidbvr"
+    (component / "datasheets").mkdir(parents=True)
+    (component / "opa333aidbvr.yaml").write_text("id: opa333aidbvr\n", encoding="utf-8")
+    (component / "datasheets" / "doc.page.png").write_text("page", encoding="utf-8")
+    (component / "params.yaml").write_text('- id: ib_max\n  raw: "1"\n', encoding="utf-8")
+    bom = root / "boards" / "synth_board" / "bom"
+    bom.mkdir()
+    (bom / "selected.csv").write_text("ref,variant\nU1,opa333aidbvr\n", encoding="utf-8")
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    assert main(["datasheet", "check"]) == 0
+    out = capsys.readouterr().out
+    assert "board=synth_board" in out
+    assert "PASS: G-Param" in out

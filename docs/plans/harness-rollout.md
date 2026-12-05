@@ -208,7 +208,9 @@ Exit criteria:
 Goal: select parts that are RU-available, catalog-bound and machine-feasible.
 
 Gate-first work: variant schema tests, `pin_map` bijection tests, feasibility
-tests against derived constraints, and missing-stock/alternative tests.
+tests against derived constraints, and missing-stock/alternative tests. Datasheet
+presence (ADR 0001 Increment 0) is already implemented as
+`harness/gates/datasheet.py`; Phase 4 wires it into G2.
 
 Deliverables:
 
