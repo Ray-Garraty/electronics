@@ -1,0 +1,275 @@
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from harness.gates.machine import (
+    MachineError,
+    annular_ring_mm,
+    board_fits_stock,
+    check_g0,
+    derive_for_board,
+    derive_for_profile,
+    endmill_effective_diameter_mm,
+    load_inventory,
+    load_limits,
+    vbit_effective_diameter_mm,
+)
+from harness.resolve.context import resolve_context
+from harness.stages.machine import derive_board
+
+FIXTURE = Path(__file__).parents[1] / "fixtures" / "workspace"
+REPO_ROOT = Path(__file__).parents[2]
+
+
+def _root(tmp_path: Path) -> Path:
+    target = tmp_path / "repo"
+    shutil.copytree(FIXTURE, target)
+    return target
+
+
+def _context(root: Path):
+    return resolve_context(root, "synth_board", {})
+
+
+def test_vbit_effective_diameter_matches_worked_example() -> None:
+    assert vbit_effective_diameter_mm(0.1, 60, -0.12) == pytest.approx(0.238564, abs=1e-6)
+
+
+def test_vbit_requires_negative_z_work() -> None:
+    with pytest.raises(MachineError, match="negative"):
+        vbit_effective_diameter_mm(0.1, 60, 0.1)
+
+
+def test_endmill_effective_diameter_is_raw_diameter() -> None:
+    assert endmill_effective_diameter_mm(0.8) == 0.8
+
+
+def test_annular_ring_formula() -> None:
+    assert annular_ring_mm(1.0, 0.8) == pytest.approx(0.1)
+
+
+def test_stock_fit_allows_rotation() -> None:
+    stock = (100.0, 70.0)
+    assert board_fits_stock((80.0, 50.0), stock)
+    assert board_fits_stock((60.0, 90.0), stock)
+    assert not board_fits_stock((90.0, 80.0), stock)
+
+
+def test_loaders_validate_fixture_profile() -> None:
+    inventory = load_inventory(FIXTURE / "lib" / "machine" / "synth_mill" / "inventory.yaml")
+    limits = load_limits(FIXTURE / "lib" / "machine" / "synth_mill" / "limits.yaml")
+    assert [tool.id for tool in inventory.mills] == ["vbit_60_0.1", "corn_0.8"]
+    assert [drill.diameter_mm for drill in inventory.drills] == [0.8, 1.0]
+    assert limits.stock_xy_mm == (100.0, 70.0)
+
+
+def test_missing_inventory_field_fails_schema(tmp_path: Path) -> None:
+    path = tmp_path / "inventory.yaml"
+    path.write_text(
+        "mills:\n"
+        "  - id: vbit\n"
+        "    type: V-bit\n"
+        "    angle_deg: 60\n"
+        "    use: isolation\n"
+        "  - id: outline\n"
+        "    type: endmill\n"
+        "    diameter_mm: 0.8\n"
+        "    use: outline\n"
+        "drills: []\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(MachineError, match=r"inventory\.schema\.json"):
+        load_inventory(path)
+
+
+def test_duplicate_mill_id_fails(tmp_path: Path) -> None:
+    path = tmp_path / "inventory.yaml"
+    path.write_text(
+        "mills:\n"
+        "  - id: same\n"
+        "    type: V-bit\n"
+        "    angle_deg: 60\n"
+        "    tip_mm: 0.1\n"
+        "    use: isolation\n"
+        "  - id: same\n"
+        "    type: endmill\n"
+        "    diameter_mm: 0.8\n"
+        "    use: outline\n"
+        "drills: []\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(MachineError, match="repeats mill id"):
+        load_inventory(path)
+
+
+def test_derive_for_board(tmp_path: Path) -> None:
+    root = _root(tmp_path)
+    context = _context(root)
+    constraints = derive_for_board(
+        root,
+        context.board_id,
+        context.machine,
+        context.cam_overrides,
+        context.root / "board.yaml",
+    )
+    assert constraints.z_work_mm == -0.12
+    assert constraints.isolation_effective_diameter_mm == pytest.approx(0.238564)
+    assert constraints.min_clearance_mm == pytest.approx(0.238564)
+    assert constraints.min_width_mm == 0.25
+    assert constraints.outline_corner_radius_mm == 0.4
+    assert constraints.stock_xy_mm == (100.0, 70.0)
+    assert constraints.constraints_sha256
+
+
+def test_transcribed_effective_diameter_is_rejected(tmp_path: Path) -> None:
+    root = _root(tmp_path)
+    inventory = root / "lib" / "machine" / "synth_mill" / "inventory.yaml"
+    inventory.write_text(
+        inventory.read_text(encoding="utf-8").replace(
+            "    tip_mm: 0.1\n",
+            "    tip_mm: 0.1\n    effective_diameter_mm: 0.2\n",
+        ),
+        encoding="utf-8",
+    )
+    context = _context(root)
+    with pytest.raises(MachineError, match="transcribed"):
+        derive_for_board(
+            root,
+            context.board_id,
+            context.machine,
+            context.cam_overrides,
+            context.root / "board.yaml",
+        )
+
+
+def test_matching_cached_effective_diameter_is_accepted(tmp_path: Path) -> None:
+    root = _root(tmp_path)
+    inventory = root / "lib" / "machine" / "synth_mill" / "inventory.yaml"
+    inventory.write_text(
+        inventory.read_text(encoding="utf-8").replace(
+            "    tip_mm: 0.1\n",
+            "    tip_mm: 0.1\n    effective_diameter_mm: 0.238564\n",
+        ),
+        encoding="utf-8",
+    )
+    context = _context(root)
+    constraints = derive_for_board(
+        root,
+        context.board_id,
+        context.machine,
+        context.cam_overrides,
+        context.root / "board.yaml",
+    )
+    assert constraints.isolation_effective_diameter_mm == pytest.approx(0.238564)
+
+
+@pytest.mark.parametrize("override", [-0.2, 0.0, -0.150001])
+def test_z_work_outside_limits_fails(tmp_path: Path, override: float) -> None:
+    root = _root(tmp_path)
+    context = _context(root)
+    with pytest.raises(MachineError, match="max_z_work"):
+        derive_for_board(
+            root,
+            context.board_id,
+            context.machine,
+            {"z_work": override},
+            context.root / "board.yaml",
+        )
+
+
+def test_unknown_cam_override_fails(tmp_path: Path) -> None:
+    root = _root(tmp_path)
+    context = _context(root)
+    with pytest.raises(MachineError, match="unsupported cam override"):
+        derive_for_board(
+            root,
+            context.board_id,
+            context.machine,
+            {"spindle": 1000.0},
+            context.root / "board.yaml",
+        )
+
+
+def test_missing_machine_profile_fails(tmp_path: Path) -> None:
+    root = _root(tmp_path)
+    with pytest.raises(MachineError, match="inventory"):
+        derive_for_profile(root, "missing_machine")
+
+
+def test_check_g0_passes_fixture(tmp_path: Path) -> None:
+    root = _root(tmp_path)
+    context = _context(root)
+    constraints = check_g0(
+        root,
+        context.board_id,
+        context.machine,
+        context.cam_overrides,
+        context.root,
+    )
+    assert constraints.board_id == "synth_board"
+
+
+def test_check_g0_rejects_oversized_board(tmp_path: Path) -> None:
+    root = _root(tmp_path)
+    parsed = root / "boards" / "synth_board" / "spec" / "parsed.json"
+    parsed.write_text(
+        json.dumps({"schema_version": 1, "board_envelope_mm": [200, 300]}),
+        encoding="utf-8",
+    )
+    context = _context(root)
+    with pytest.raises(MachineError, match="does not fit stock"):
+        check_g0(
+            root,
+            context.board_id,
+            context.machine,
+            context.cam_overrides,
+            context.root,
+        )
+
+
+def test_check_g0_requires_parsed_spec(tmp_path: Path) -> None:
+    root = _root(tmp_path)
+    (root / "boards" / "synth_board" / "spec" / "parsed.json").unlink()
+    context = _context(root)
+    with pytest.raises(MachineError, match="parsed"):
+        check_g0(
+            root,
+            context.board_id,
+            context.machine,
+            context.cam_overrides,
+            context.root,
+        )
+
+
+def test_generated_artifacts_are_reproducible(tmp_path: Path) -> None:
+    root = _root(tmp_path)
+    context = _context(root)
+    first = derive_board(root, context)
+    first_constraints = first.constraints_path.read_bytes()
+    first_rules = first.rules_path.read_bytes()
+    second = derive_board(root, context)
+    assert second.constraints_path.read_bytes() == first_constraints
+    assert second.rules_path.read_bytes() == first_rules
+    rules = first_rules.decode(encoding="utf-8")
+    assert "(constraint clearance" in rules
+    assert "0.238564mm" in rules
+    assert "0.250000mm" in rules
+    assert "0.150000mm" in rules
+
+
+def test_generated_artifacts_are_git_ignored() -> None:
+    for name in ("machine_constraints.json", "rules.kicad_dru"):
+        path = f"boards/example/design/{name}"
+        result = subprocess.run(
+            ["git", "check-ignore", "--no-index", path],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 0, path

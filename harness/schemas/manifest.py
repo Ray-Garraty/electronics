@@ -10,6 +10,9 @@ SCHEMA_DIR = Path(__file__).resolve().parent
 
 BOARD_SCHEMA = "board.schema.json"
 WORKSPACE_SCHEMA = "workspace.schema.json"
+INVENTORY_SCHEMA = "inventory.schema.json"
+LIMITS_SCHEMA = "limits.schema.json"
+PARSED_SCHEMA = "parsed.schema.json"
 
 
 class ManifestError(Exception):

@@ -9,3 +9,15 @@ schema = "workspace.schema.json"
 [[mapping]]
 pattern = "*/*/board.yaml"
 schema = "board.schema.json"
+
+[[mapping]]
+pattern = "*/*/spec/parsed.json"
+schema = "parsed.schema.json"
+
+[[mapping]]
+pattern = "lib/machine/*/inventory.yaml"
+schema = "inventory.schema.json"
+
+[[mapping]]
+pattern = "lib/machine/*/limits.yaml"
+schema = "limits.schema.json"

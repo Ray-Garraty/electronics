@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pcb-harness.invalid/schemas/parsed.schema.json",
+  "title": "Stage 0 parsed specification",
+  "description": "Machine-readable TS fields consumed by Stage 0 and G0.",
+  "type": "object",
+  "required": ["schema_version", "board_envelope_mm"],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "board_envelope_mm": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      }
+    }
+  },
+  "additionalProperties": true
+}

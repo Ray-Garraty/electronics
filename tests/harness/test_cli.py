@@ -94,3 +94,56 @@ def test_check_gitignore(
     shutil.copy2(REPO_ROOT / ".gitignore", root / ".gitignore")
     assert main(["check-gitignore"]) == 0
     assert "PASS" in capsys.readouterr().out
+
+
+def test_machine_derive_and_check(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = _workspace(tmp_path, monkeypatch)
+    assert main(["machine", "derive"]) == 0
+    out = capsys.readouterr().out
+    assert "board=synth_board" in out
+    assert (root / "boards" / "synth_board" / "design" / "machine_constraints.json").is_file()
+    assert (root / "boards" / "synth_board" / "design" / "rules.kicad_dru").is_file()
+    assert main(["machine", "check"]) == 0
+    assert "PASS: G0" in capsys.readouterr().out
+
+
+def test_machine_check_rejects_oversized_board(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = _workspace(tmp_path, monkeypatch)
+    parsed = root / "boards" / "synth_board" / "spec" / "parsed.json"
+    parsed.write_text(
+        '{"schema_version": 1, "board_envelope_mm": [200, 300]}\n',
+        encoding="utf-8",
+    )
+    assert main(["machine", "check"]) == 1
+    assert "does not fit stock" in capsys.readouterr().err
+
+
+def test_machine_check_profile_only(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _workspace(tmp_path, monkeypatch)
+    assert main(["machine", "check", "--machine", "synth_mill"]) == 0
+    out = capsys.readouterr().out
+    assert "machine=synth_mill" in out
+    assert "PASS: G0" in out
+
+
+def test_machine_check_requires_parsed_spec(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = _workspace(tmp_path, monkeypatch)
+    (root / "boards" / "synth_board" / "spec" / "parsed.json").unlink()
+    assert main(["machine", "check"]) == 1
+    assert "parsed" in capsys.readouterr().err

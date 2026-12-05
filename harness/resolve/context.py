@@ -5,6 +5,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 from typing import cast
 
 import yaml
@@ -22,6 +23,7 @@ BOARD_FILENAME = "board.yaml"
 ENV_SELECTOR = "PCB_BOARD"
 
 _ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_]*$")
+EMPTY_OVERRIDES: Mapping[str, float] = MappingProxyType({})
 
 
 class ResolveError(Exception):
@@ -35,6 +37,8 @@ class Context:
     machine: str
     stage: int
     source: str
+    process: str = ""
+    cam_overrides: Mapping[str, float] = EMPTY_OVERRIDES
 
 
 def _load_yaml_mapping(path: Path, label: str) -> dict[str, object]:
@@ -117,6 +121,22 @@ def _board_context(repo_root: Path, board_id: str, source: str) -> Context:
     machine = document.get("machine")
     if not isinstance(machine, str):
         raise ResolveError(f"board manifest {manifest_path.relative_to(repo_root)} has no machine")
+    process = document.get("process")
+    if not isinstance(process, str):
+        raise ResolveError(f"board manifest {manifest_path.relative_to(repo_root)} has no process")
+    overrides = document.get("cam_overrides", {})
+    if not isinstance(overrides, dict):
+        raise ResolveError(
+            f"board manifest {manifest_path.relative_to(repo_root)} has invalid cam_overrides"
+        )
+    cam_overrides: dict[str, float] = {}
+    for key, value in cast(dict[str, object], overrides).items():
+        if not isinstance(value, int | float) or isinstance(value, bool):
+            raise ResolveError(
+                f"board manifest {manifest_path.relative_to(repo_root)} has a non-numeric "
+                f"cam override '{key}'"
+            )
+        cam_overrides[key] = float(value)
     stage_value = document.get("stage", 0)
     if not isinstance(stage_value, int) or isinstance(stage_value, bool):
         raise ResolveError(
@@ -128,6 +148,8 @@ def _board_context(repo_root: Path, board_id: str, source: str) -> Context:
         machine=machine,
         stage=stage_value,
         source=source,
+        process=process,
+        cam_overrides=cam_overrides,
     )
 
 

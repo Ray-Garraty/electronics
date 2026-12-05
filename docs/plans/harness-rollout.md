@@ -29,13 +29,18 @@ Already in place and green:
   runtime validators, a `CFG-002` registry for both manifests, fail-closed board
   resolution, `DRIFT-001` / `pcb check-gitignore`, the `pcb` CLI (`status`,
   `check-deps`, `check-gitignore`, `new-board`, `regenerate` skeleton), the
-  board template and synthetic test fixtures.
+  board template and synthetic test fixtures;
+- Phase 2 machine profile and G0: `inventory.yaml`, `limits.yaml` and
+  `spec/parsed.json` schemas, typed loaders, deterministic derivations, cached
+  effective-diameter rejection, `machine_constraints.json` plus
+  `rules.kicad_dru` rendering, the stock-fit check, `pcb machine derive` /
+  `pcb machine check`, and an example profile under `lib/machine/example/`.
 
 Not yet implemented, by design, because they depend on later harness code:
 `ARCH-003` (write confinement), `ARCH-005` (workflow hash chaining),
 `DRIFT-002` (schema/validator drift) and `DRIFT-003` (invariant registry drift).
-`CFG-002` is populated only for the manifests whose schemas exist; the machine,
-invariant and component schemas land with their phases.
+`CFG-002` is populated for every schema that exists; the invariant and component
+schemas land with their phases.
 
 ## 3. Principles
 
@@ -145,7 +150,12 @@ Exit criteria:
 - `pcb check-gitignore` agrees with `README.md` §4.2 and fails on drift;
 - a generated artifact force-added to the index is rejected.
 
-### Phase 2 — Machine profile and Stage 0 (G0)
+### Phase 2 — Machine profile and Stage 0 (G0) (done)
+
+Status: implemented 2026-12-06, covered by `tests/harness/test_machine.py` and
+the CLI contract tests. G0 board fit consumes
+`spec/parsed.json:board_envelope_mm`; the broader TS parse remains an explicit
+Stage 0 action, not a machine-profile concern.
 
 Goal: derive manufacturing constraints from raw tool geometry, never from
 transcribed values.
@@ -382,8 +392,8 @@ A phase is done only when:
 
 ## 11. Immediate next step
 
-Start Phase 2: add the machine `inventory.yaml` / `limits.yaml` schemas and
-schema-version tests, then write the derivation and G0 fail-closed tests for the
-V-bit, endmill, clearance, width, corner-radius and annular-ring constraints
-before implementing `lib/machine/` loaders, `pcb machine derive` and
-`pcb machine check`. No transcribed effective values and no silent defaults.
+Start Phase 3: define the `spec/invariants.yaml` schema and generic checker
+registry with per-checker target/param schemas, then write the typed-target,
+unknown-checker, missing-param and hash-binding tests before implementing the
+Markdown renderer, `DRIFT-003` and the G1 approval binding. Adding invariants to
+a board must remain YAML-only, with no implicit defaults.

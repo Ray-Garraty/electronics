@@ -1,0 +1,14 @@
+# Example values from README.md section 6.1. Replace with the operator's tools.
+mills:
+  - id: vbit_60_0.1
+    type: V-bit
+    angle_deg: 60
+    tip_mm: 0.1
+    use: isolation
+  - id: corn_0.8
+    type: endmill
+    diameter_mm: 0.8
+    use: outline
+drills:
+  - diameter_mm: 0.8
+  - diameter_mm: 1.0

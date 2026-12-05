@@ -9,10 +9,12 @@ from pathlib import Path
 from typing import cast
 
 from harness.gates.gitignore import GitignoreError, check_gitignore
+from harness.gates.machine import MACHINE_DIR, MachineError, check_g0, derive_for_profile
 from harness.resolve.board_create import BoardCreateError, create_board
 from harness.resolve.context import ResolveError, format_context, resolve_context
 from harness.resolve.repo import RepoError, find_repo_root
 from harness.schemas.classification import ClassificationError
+from harness.stages.machine import derive_board
 
 
 def _add_board_option(parser: argparse.ArgumentParser) -> None:
@@ -33,6 +35,15 @@ def _build_parser() -> argparse.ArgumentParser:
     new_board.add_argument("board_id", metavar="ID")
     new_board.add_argument("--machine", required=True, metavar="ID")
     new_board.add_argument("--process", default="milled_single_sided")
+
+    machine = commands.add_parser("machine", help="machine profile and G0 commands")
+    machine_commands = machine.add_subparsers(dest="machine_command", required=True)
+    derive = machine_commands.add_parser("derive", help="derive constraints and DRC rules")
+    _add_board_option(derive)
+    check = machine_commands.add_parser("check", help="run the G0 machine gate")
+    selector = check.add_mutually_exclusive_group()
+    selector.add_argument("--board", metavar="ID", help="board id override")
+    selector.add_argument("--machine", metavar="ID", help="check a profile directly")
 
     commands.add_parser("check-deps", help="verify the pinned dev-PC toolchain")
     commands.add_parser("check-gitignore", help="verify .gitignore against the classification")
@@ -116,6 +127,62 @@ def _check_deps(_args: argparse.Namespace) -> int:
     return result.returncode
 
 
+def _machine_derive(args: argparse.Namespace) -> int:
+    try:
+        root = _root()
+    except RepoError as exc:
+        return _fail(str(exc))
+    try:
+        context = resolve_context(root, board=cast(str | None, args.board))
+        artifacts = derive_board(root, context)
+    except (ResolveError, MachineError) as exc:
+        return _fail(str(exc))
+    print(format_context(context, root))
+    constraints = artifacts.constraints_path.relative_to(root).as_posix()
+    rules = artifacts.rules_path.relative_to(root).as_posix()
+    print(f"constraints={constraints} rules={rules}")
+    return 0
+
+
+def _machine_check(args: argparse.Namespace) -> int:
+    try:
+        root = _root()
+    except RepoError as exc:
+        return _fail(str(exc))
+    machine = cast(str | None, args.machine)
+    if machine is not None:
+        try:
+            constraints = derive_for_profile(root, machine)
+        except MachineError as exc:
+            return _fail(str(exc))
+        profile = (MACHINE_DIR / machine).as_posix()
+        print(
+            f"machine={machine} profile={profile} constraints_sha256={constraints.constraints_sha256}"
+        )
+        print("PASS: G0 machine profile")
+        return 0
+    try:
+        context = resolve_context(root, board=cast(str | None, args.board))
+        constraints = check_g0(
+            root,
+            context.board_id,
+            context.machine,
+            context.cam_overrides,
+            context.root,
+        )
+    except (ResolveError, MachineError) as exc:
+        return _fail(str(exc))
+    print(format_context(context, root))
+    print(f"PASS: G0 constraints_sha256={constraints.constraints_sha256}")
+    return 0
+
+
+def _machine(args: argparse.Namespace) -> int:
+    if cast(str, args.machine_command) == "derive":
+        return _machine_derive(args)
+    return _machine_check(args)
+
+
 def _check_gitignore(_args: argparse.Namespace) -> int:
     try:
         root = _root()
@@ -137,6 +204,7 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "status": _status,
     "regenerate": _regenerate,
     "new-board": _new_board,
+    "machine": _machine,
     "check-deps": _check_deps,
     "check-gitignore": _check_gitignore,
 }

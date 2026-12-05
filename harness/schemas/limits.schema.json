@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pcb-harness.invalid/schemas/limits.schema.json",
+  "title": "Machine limits",
+  "description": "Operator process limits; owned by README.md section 6.2.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "machine",
+    "units",
+    "max_feed_xy",
+    "max_feed_z",
+    "safe_z",
+    "z_change",
+    "max_z_work",
+    "max_z_cut",
+    "max_spindle_rpm",
+    "require_nog81",
+    "require_height_map",
+    "default_z_work",
+    "stock_xy_mm",
+    "min_annular_ring_mm",
+    "min_copper_width_mm"
+  ],
+  "properties": {
+    "machine": {
+      "type": "string",
+      "minLength": 1
+    },
+    "units": {
+      "const": "mm"
+    },
+    "max_feed_xy": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "max_feed_z": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "safe_z": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "z_change": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "max_z_work": {
+      "type": "number",
+      "exclusiveMaximum": 0
+    },
+    "max_z_cut": {
+      "type": "number",
+      "exclusiveMaximum": 0
+    },
+    "max_spindle_rpm": {
+      "type": "integer",
+      "exclusiveMinimum": 0
+    },
+    "require_nog81": {
+      "type": "boolean"
+    },
+    "require_height_map": {
+      "type": "boolean"
+    },
+    "default_z_work": {
+      "type": "number",
+      "exclusiveMaximum": 0
+    },
+    "stock_xy_mm": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      }
+    },
+    "min_annular_ring_mm": {
+      "type": "number",
+      "minimum": 0
+    },
+    "min_copper_width_mm": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    }
+  }
+}
