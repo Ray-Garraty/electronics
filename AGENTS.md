@@ -95,7 +95,7 @@ it governs how the implementation that supports them is produced.
 | Workflow stages, gates, artifact paths, on-fail policy | `README.md` |
 | Human approvals and decisions | the decision log and gate evidence named in `README.md` |
 | Architectural invariants | `boards/<id>/spec/invariants.yaml` (machine SSOT); `invariants.md` is generated for the human gate |
-| Toolchain, pins, install order, privilege split | `scripts/provision/dev_pc/` |
+| Toolchain, pins, install order, privilege split | `scripts/provision/dev_pc/` (system/user tools); `pyproject.toml` + `uv.lock` (Python dev env) |
 | Machine readiness | `toolchain.sh verify` output; the generated dependency matrix is git-ignored |
 | Active board | `workspace.yaml` (selection only) |
 | Machine binding for a board | `board.yaml: machine` (no CLI/env override) |
@@ -104,6 +104,7 @@ it governs how the implementation that supports them is produced.
 | Embedded symbol/footprint snapshots | `boards/<id>/design/` (committed; manufacturing truth) |
 | Shared sheets | `lib/blocks/<id>/` (plain `.kicad_sch`, no versioning) |
 | Agent permissions, MCP servers, formatters | `opencode.json` |
+| Code style, static gate policy, rule catalog | `docs/code_style.md` |
 | Current design facts (parts, nets, checks) | the design artifacts and reports produced by the pipeline |
 
 Do not restate a fact owned by another file. Point at it.
@@ -128,8 +129,9 @@ The privilege split is strict and part of the contract:
 - Do not hand-edit generated artifacts (Gerbers, G-code, reports, matrices);
   regenerate them from their inputs.
 - Keep run logs and captures out of the repo, or under a git-ignored path.
-- Staged shell scripts must pass `shellcheck`; a staged `opencode.json` must load
-  via `opencode debug config`. The local pre-commit hook enforces both.
+- Staged files must pass the commit gate (`scripts/checks/run.sh`, also
+  `make check`), which enforces the policy in `docs/code_style.md`. The gate is
+  PASS/FAIL only and fails closed on a missing tool, library or package.
 - Comments carry the contract, not the session: cite the spec section, not a
   date, status or one-off task.
 - Do not create documentation files unless asked.
@@ -144,17 +146,17 @@ workspace.yaml             active board selection
 harness/                   board-agnostic code (CLI, stages, gates, schemas)
 lib/                       shared data (components, blocks, machine profiles)
 boards/<id>/               all board-specific data and evidence
+scripts/checks/            versioned commit gate (Python logic + thin shell entry)
+scripts/dev/               thin hook installer
+scripts/git-hooks/         versioned hooks
 scripts/provision/dev_pc/  system.sh (sudo) + toolchain.sh (user) + README
+tests/                     gate self-tests and fixtures
+pyproject.toml, uv.lock    pinned Python dev toolchain
 docs/                      project documentation
 ```
 
 The full workspace and per-board artifact tree is defined by `README.md` §4; create
 it there, not by guessing from this summary. Code and shared data never contain
-board ids or board paths.
-
-## When in doubt
-
-Read `README.md` for the rule, then the artifact that owns the fact. If . Code and shared data never contain
 board ids or board paths.
 
 ## When in doubt

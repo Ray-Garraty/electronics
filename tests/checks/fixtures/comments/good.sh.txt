@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# See the provisioning contract.
+echo ok

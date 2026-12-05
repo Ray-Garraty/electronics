@@ -8,6 +8,7 @@
 #  scripts/provision/dev_pc/system.sh — run it FIRST.
 #
 #  Phases (default: all):
+#    dev          materialize the locked Python dev environment (uv sync)
 #    pcb2gcode    build the pinned pcb2gcode (native gerber -> gcode, --mcp)
 #                 from source into $PREFIX (~/.local). Not packaged on
 #                 Ubuntu/Mint, hence the local build.
@@ -57,6 +58,7 @@ PCB_SRC="$CACHE/pcb2gcode-src"
 PCB_BUILD="$CACHE/pcb2gcode-build"
 FR_DIR="$PREFIX/share/freerouting"
 FR_JAR="$FR_DIR/freerouting.jar"
+UV=""
 
 die() {
 	echo "ERROR: $*" >&2
@@ -78,7 +80,7 @@ fi
 [ -n "${HOME:-}" ] || die "HOME unset"
 
 # Single source of truth for the mode vocabulary.
-MODES=(pcb2gcode freerouting yq mcp verify all)
+MODES=(dev pcb2gcode freerouting yq mcp verify all)
 DO_MCP=1
 
 usage() {
@@ -87,12 +89,13 @@ Usage:
   toolchain.sh [MODE ...] [--skip-mcp] [-h|--help]
 
 Modes (default: all):
+  dev          materialize the locked Python dev environment (.venv) via uv
   pcb2gcode    build pcb2gcode ${PCB2GCODE_PIN} into ${PREFIX}
   freerouting  download Freerouting ${FREEROUTING_PIN} jar + wrapper into ${PREFIX}
   yq           install Mike Farah's yq into ${BIN} (skipped if already on PATH)
   mcp          uv install ${MCP_PKG} on Python ${MCP_PYTHON} (non-critical; warns on failure)
   verify       self-check provisioning, write DEPENDENCY_MATRIX.md
-  all          pcb2gcode + freerouting + yq + mcp + verify
+  all          dev + pcb2gcode + freerouting + yq + mcp + verify
 
 Flags:
   --skip-mcp   do not install the MCP bridge
@@ -300,6 +303,17 @@ cmd_mcp() {
 	fi
 }
 
+# ── dev Python environment (uv, locked) ────────────────────────────
+cmd_dev() {
+	echo "==== dev Python environment (uv, locked) ===="
+	ensure_uv
+	[ -f "$REPO_ROOT/pyproject.toml" ] || die "pyproject.toml not found at $REPO_ROOT"
+	[ -f "$REPO_ROOT/uv.lock" ] ||
+		die "uv.lock not found at $REPO_ROOT — generate it once with: uv lock"
+	"${UV}" sync --frozen --group dev
+	echo "OK: dev environment at $REPO_ROOT/.venv"
+}
+
 # ── verify + DEPENDENCY_MATRIX.md ──────────────────────────────────
 cmd_verify() {
 	echo "==== verify dev-PC provisioning ===="
@@ -420,6 +434,7 @@ parse_args() {
 
 run_mode() {
 	case "$1" in
+	dev) cmd_dev ;;
 	pcb2gcode) cmd_pcb2gcode ;;
 	freerouting) cmd_freerouting ;;
 	yq) cmd_yq ;;
@@ -428,6 +443,7 @@ run_mode() {
 		;;
 	verify) cmd_verify ;;
 	all)
+		cmd_dev
 		cmd_pcb2gcode
 		cmd_freerouting
 		cmd_yq

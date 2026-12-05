@@ -1,0 +1,288 @@
+from __future__ import annotations
+
+import argparse
+import shutil
+import subprocess
+import sys
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import cast
+
+IN_SCOPE_ROOTS = ("harness/", "lib/", "scripts/", "tests/")
+IN_SCOPE_FILES = frozenset({"pyproject.toml", "uv.lock", "opencode.json"})
+PYTHON_SUFFIXES = (".py", ".pyi")
+SHELL_SUFFIXES = (".sh", ".bash")
+DATA_SUFFIXES = (".yaml", ".yml", ".json")
+
+
+@dataclass(frozen=True)
+class Layout:
+    python: tuple[str, ...]
+    shell: tuple[str, ...]
+    harness: tuple[str, ...]
+    harness_python: tuple[str, ...]
+    data: tuple[str, ...]
+
+
+def _run(argv: list[str], root: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(  # noqa: S603  # ARCH-006: explicit argv list, shell=False
+        argv,
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def _which(name: str) -> str:
+    path = shutil.which(name)
+    if path is None:
+        sys.stderr.write(
+            f"FAIL: required tool '{name}' is missing; "
+            "run scripts/provision/dev_pc/toolchain.sh verify\n"
+        )
+        raise SystemExit(1)
+    return path
+
+
+def _venv_tool(name: str) -> str:
+    path = Path(sys.executable).parent / name
+    if not path.is_file():
+        sys.stderr.write(
+            f"FAIL: dev environment is incomplete ('{path}'); "
+            "run scripts/provision/dev_pc/toolchain.sh dev\n"
+        )
+        raise SystemExit(1)
+    return str(path)
+
+
+def repo_root() -> Path:
+    result = _run([_which("git"), "rev-parse", "--show-toplevel"], Path.cwd())
+    if result.returncode != 0:
+        sys.stderr.write("FAIL: not a git repository\n")
+        raise SystemExit(1)
+    return Path(result.stdout.strip())
+
+
+def _git_paths(git: str, root: Path, args: list[str]) -> list[str]:
+    result = _run([git, *args], root)
+    if result.returncode != 0:
+        sys.stderr.write(f"FAIL: git {' '.join(args)} failed\n")
+        raise SystemExit(1)
+    return [item for item in result.stdout.split("\0") if item]
+
+
+def in_scope(path: str) -> bool:
+    return path.startswith(IN_SCOPE_ROOTS) or path in IN_SCOPE_FILES
+
+
+def is_python(path: str) -> bool:
+    return path.endswith(PYTHON_SUFFIXES)
+
+
+def is_shell(path: str) -> bool:
+    return path.startswith("scripts/git-hooks/") or path.endswith(SHELL_SUFFIXES)
+
+
+def is_data(path: str) -> bool:
+    return path.endswith(DATA_SUFFIXES)
+
+
+def classify(files: list[str]) -> Layout:
+    python: list[str] = []
+    shell: list[str] = []
+    harness: list[str] = []
+    harness_python: list[str] = []
+    data: list[str] = []
+    for name in files:
+        if is_python(name):
+            python.append(name)
+        if is_shell(name):
+            shell.append(name)
+        if is_data(name):
+            data.append(name)
+        if name.startswith(("harness/", "lib/")):
+            harness.append(name)
+        if name.startswith("harness/") and is_python(name):
+            harness_python.append(name)
+    return Layout(
+        python=tuple(python),
+        shell=tuple(shell),
+        harness=tuple(harness),
+        harness_python=tuple(harness_python),
+        data=tuple(data),
+    )
+
+
+def _fail_if_partially_staged(files: list[str], dirty: list[str]) -> None:
+    dirty_set = set(dirty)
+    for name in files:
+        if name not in dirty_set:
+            continue
+        sys.stderr.write(
+            f"FAIL: '{name}' is staged but also has unstaged changes; stage or stash first\n"
+        )
+        raise SystemExit(1)
+
+
+def _run_check(label: str, argv: list[str], root: Path) -> None:
+    result = _run(argv, root)
+    if result.returncode == 0:
+        return
+    for text in (result.stdout, result.stderr):
+        if not text:
+            continue
+        sys.stderr.write(text)
+        if not text.endswith("\n"):
+            sys.stderr.write("\n")
+    sys.stderr.write(f"FAIL: {label}\n")
+    raise SystemExit(1)
+
+
+def _parse_mode(argv: Sequence[str] | None) -> bool:
+    parser = argparse.ArgumentParser(description="Harness commit gate: PASS or FAIL only")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--staged",
+        action="store_true",
+        help="check the staged set (default)",
+    )
+    mode.add_argument(
+        "--all",
+        action="store_true",
+        help="check every tracked in-scope file instead of the staged set",
+    )
+    args = parser.parse_args(argv)
+    return cast(bool, args.all)
+
+
+def _collect_files(check_all: bool, root: Path) -> tuple[list[str], list[str]]:
+    git = _which("git")
+    if check_all:
+        tracked = _git_paths(git, root, ["ls-files", "-z"])
+        untracked = _git_paths(
+            git,
+            root,
+            ["ls-files", "--others", "--exclude-standard", "-z"],
+        )
+        return sorted(set(tracked) | set(untracked)), []
+    all_files = _git_paths(
+        git,
+        root,
+        ["diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z"],
+    )
+    dirty = _git_paths(git, root, ["diff", "--name-only", "-z"])
+    return all_files, dirty
+
+
+def _run_python_checks(layout: Layout, root: Path) -> None:
+    if not layout.python:
+        return
+    ruff = _venv_tool("ruff")
+    pyright = _venv_tool("pyright")
+    _run_check("STY-001", [ruff, "format", "--check", *layout.python], root)
+    _run_check("STY-002", [ruff, "check", *layout.python], root)
+    _run_check("STY-003", [pyright], root)
+
+
+def _run_shell_checks(layout: Layout, root: Path) -> None:
+    if not layout.shell:
+        return
+    shfmt = _which("shfmt")
+    shellcheck = _which("shellcheck")
+    _run_check("STY-004", [shfmt, "-d", "-ln", "bash", *layout.shell], root)
+    _run_check("STY-005", [shellcheck, *layout.shell], root)
+
+
+def _run_architecture_checks(layout: Layout, files: list[str], root: Path) -> None:
+    python = sys.executable
+    if layout.harness:
+        _run_check(
+            "ARCH-001",
+            [
+                python,
+                "-m",
+                "scripts.checks.arch_001",
+                "--boards-root",
+                "boards",
+                *layout.harness,
+            ],
+            root,
+        )
+    comment_files = (*layout.python, *layout.shell)
+    if comment_files:
+        _run_check(
+            "CMT-001/CMT-002",
+            [python, "-m", "scripts.checks.comments", *comment_files],
+            root,
+        )
+    if layout.harness_python:
+        _run_check(
+            "ARCH-004",
+            [python, "-m", "scripts.checks.import_layers", *layout.harness_python],
+            root,
+        )
+    _run_check("STY-006", [python, "-m", "scripts.checks.paths", *files], root)
+    if layout.data:
+        _run_check(
+            "CFG-001/CFG-002",
+            [
+                python,
+                "-m",
+                "scripts.checks.configs",
+                "--registry",
+                "harness/schemas/registry.toml",
+                *layout.data,
+            ],
+            root,
+        )
+    _run_check(
+        "ARCH-002",
+        [
+            python,
+            "-m",
+            "scripts.checks.generated",
+            "--repo-root",
+            str(root),
+            *files,
+        ],
+        root,
+    )
+    if layout.shell:
+        _run_check(
+            "ARCH-006",
+            [python, "-m", "scripts.checks.shell_wrappers", *layout.shell],
+            root,
+        )
+
+
+def _run_external_config_checks(files: list[str], root: Path) -> None:
+    if "opencode.json" in files:
+        _run_check("CFG-003", [_which("opencode"), "debug", "config"], root)
+    if "pyproject.toml" in files or "uv.lock" in files:
+        _run_check("CFG-004", [_which("uv"), "lock", "--check"], root)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    check_all = _parse_mode(argv)
+    root = repo_root()
+    all_files, dirty = _collect_files(check_all, root)
+    files = [name for name in all_files if in_scope(name) and (root / name).is_file()]
+    if not files:
+        sys.stdout.write("PASS: no in-scope files to check\n")
+        return 0
+    if not check_all:
+        _fail_if_partially_staged(files, dirty)
+    layout = classify(files)
+    _run_python_checks(layout, root)
+    _run_shell_checks(layout, root)
+    _run_architecture_checks(layout, files, root)
+    _run_external_config_checks(files, root)
+    _run_check("DRIFT-004", [_venv_tool("pytest"), "-q", "tests/checks"], root)
+    sys.stdout.write("PASS: commit gate\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

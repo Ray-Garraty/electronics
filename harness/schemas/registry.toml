@@ -1,0 +1,3 @@
+# Config path -> JSON Schema mapping (CFG-002).
+# Add entries as [[mapping]] with `pattern` (glob) and `schema` (path relative
+# to this directory). No entry means syntax-only validation.

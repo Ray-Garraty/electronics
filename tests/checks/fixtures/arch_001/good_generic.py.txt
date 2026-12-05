@@ -1,0 +1,2 @@
+def status(board_id: str) -> str:
+    return board_id

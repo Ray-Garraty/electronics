@@ -49,3 +49,11 @@ boards/*/fabrication/manufacturing_manifest.json
 boards/*/gcode/*.nc
 boards/*/gcode/runbook.md
 boards/*/gcode/cam_report.md
+
+# Dev toolchain state and caches
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/

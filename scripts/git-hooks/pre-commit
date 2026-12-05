@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Versioned commit hook: a thin wrapper over the gate.
+set -euo pipefail
+
+if ! ROOT="$(git rev-parse --show-toplevel 2>/dev/null)"; then
+	echo "FAIL: not a git repository" >&2
+	exit 1
+fi
+
+exec "$ROOT/scripts/checks/run.sh" --staged

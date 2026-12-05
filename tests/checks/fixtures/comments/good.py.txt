@@ -1,0 +1,2 @@
+# See README.md §6.3 for the constraint.
+value = 1

@@ -1,0 +1,2 @@
+# see foo.py:123 for details
+value = 1

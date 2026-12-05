@@ -1,12 +1,14 @@
 # dev_pc/ — dev-PC provisioning (2 scripts)
 
+Last updated: 2026-12-05
+
 Everything the PCB-prototyping pipeline needs (README.md §5), split by
 privilege into exactly TWO scripts:
 
 | Script | Privilege | Who runs it | What it does |
 |---|---|---|---|
 | `system.sh` | **root (sudo)** | the operator | System packages: KiCad 9 (from `ppa:kicad/kicad-9.0-releases` on Ubuntu/Mint), ngspice, headless JDK 17+, `python3`/`pip`/`venv`/`pipx`, `jq`, `shellcheck` (pre-commit hook), `git`/`make`/`cmake`, `curl`/`unzip`, and the **build dependencies for `pcb2gcode`**. Also applies the Ubuntu 24.04 `libgerbv.pc` empty-`Version` workaround. |
-| `toolchain.sh` | **none (user-space)** | an agent OR the operator | Builds/downloads user-owned tools into `~/.local`: `pcb2gcode` (pinned, from source, with `--mcp`), the Freerouting jar + wrapper, Mike Farah's `yq`, and the KiCad MCP bridge via `uv` (isolated Python). Ends with a `verify` phase that writes `DEPENDENCY_MATRIX.md`. |
+| `toolchain.sh` | **none (user-space)** | an agent OR the operator | Builds/downloads user-owned tools into `~/.local`: `pcb2gcode` (pinned, from source, with `--mcp`), the Freerouting jar + wrapper, Mike Farah's `yq`, and the KiCad MCP bridge via `uv` (isolated Python). Also materializes the locked harness dev Python environment. Ends with a `verify` phase that writes `DEPENDENCY_MATRIX.md`. |
 
 `system.sh` refuses to run without root (informative error at the top).
 `toolchain.sh` never asks for sudo and refuses to run as root; if system deps
@@ -15,7 +17,7 @@ are missing it fails loudly pointing at `system.sh`.
 ## Fresh-PC order
 
 1. `sudo scripts/provision/dev_pc/system.sh`   (operator; root)
-2. `bash scripts/provision/dev_pc/toolchain.sh` (agent or operator; default = all phases)
+2. `bash scripts/provision/dev_pc/toolchain.sh` (agent or operator; default = all phases, including the locked dev Python env)
 3. `bash scripts/provision/dev_pc/toolchain.sh verify`   (certify the machine)
 
 ### Why KiCad 9 comes from a PPA
@@ -36,17 +38,22 @@ the native MCP server via `--mcp`) and installs it to `~/.local/bin`.
 
 ```
 toolchain.sh [MODE ...] [--skip-mcp] [-h|--help]
+  dev          materialize the locked Python dev environment (.venv) via uv
   pcb2gcode    build pcb2gcode into $PREFIX
   freerouting  download Freerouting jar + wrapper into $PREFIX
   yq           install Mike Farah's yq into $PREFIX/bin
   mcp          uv install kicad-mcp-pro on Python 3.13 (override MCP_PKG / MCP_PYTHON)
   verify       self-check + DEPENDENCY_MATRIX.md (exit 1 on a critical gap)
-  all          pcb2gcode + freerouting + yq + mcp + verify
+  all          dev + pcb2gcode + freerouting + yq + mcp + verify
 ```
 
 Every phase is idempotent and cached (`~/.cache/pcb-provision/`); re-runs
 converge. The MCP bridge is non-critical: an install failure warns and does not
 abort.
+
+The `dev` phase installs exactly the versions pinned in `pyproject.toml` +
+`uv.lock`; the commit gate runs from that environment and fails closed if it is
+missing. `toolchain.sh dev` needs network on a cold cache, the gate does not.
 
 ## Contract
 
