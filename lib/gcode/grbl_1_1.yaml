@@ -1,0 +1,181 @@
+dialect: grbl_1_1
+firmware: "Grbl v1.1"
+source: "https://github.com/gnea/grbl/wiki/Grbl-v1.1-Commands"
+generator_flags:
+  - "--nog81"
+  - "--nog91-1"
+  - "--nog64"
+  - "--nom6"
+words: [F, I, J, K, L, N, P, R, S, T, X, Y, Z]
+modal_groups:
+  motion: [G0, G1, G2, G3, G38.2, G38.3, G38.4, G38.5, G80]
+  feed_rate: [G93, G94]
+  units: [G20, G21]
+  distance: [G90, G91]
+  arc_distance: [G91.1]
+  plane: [G17, G18, G19]
+  tool_length: [G43.1, G49]
+  cutter_compensation: [G40]
+  coordinate_system: [G54, G55, G56, G57, G58, G59]
+  control: [G61]
+  program_flow: [M0, M1, M2, M30]
+  coolant: [M7, M8, M9]
+  spindle: [M3, M4, M5]
+g_codes:
+  G0:
+    params: [X, Y, Z]
+    permitted: true
+  G1:
+    params: [X, Y, Z, F]
+    permitted: true
+  G2:
+    params: [X, Y, Z, I, J, K, R, F]
+    permitted: true
+    requires_one_of: [I, J, R]
+  G3:
+    params: [X, Y, Z, I, J, K, R, F]
+    permitted: true
+    requires_one_of: [I, J, R]
+  G4:
+    params: [P]
+    permitted: true
+    requires: [P]
+  G10:
+    params: [L, P, X, Y, Z]
+    permitted: false
+    requires: [L, P]
+    values:
+      L: [2, 20]
+  G17:
+    params: []
+    permitted: true
+  G18:
+    params: []
+    permitted: false
+  G19:
+    params: []
+    permitted: false
+  G20:
+    params: []
+    permitted: false
+  G21:
+    params: []
+    permitted: true
+  G28:
+    params: [X, Y, Z]
+    permitted: false
+  G28.1:
+    params: []
+    permitted: false
+  G30:
+    params: [X, Y, Z]
+    permitted: false
+  G30.1:
+    params: []
+    permitted: false
+  G38.2:
+    params: [X, Y, Z, F]
+    permitted: false
+    requires_one_of: [X, Y, Z]
+  G38.3:
+    params: [X, Y, Z, F]
+    permitted: false
+    requires_one_of: [X, Y, Z]
+  G38.4:
+    params: [X, Y, Z, F]
+    permitted: false
+    requires_one_of: [X, Y, Z]
+  G38.5:
+    params: [X, Y, Z, F]
+    permitted: false
+    requires_one_of: [X, Y, Z]
+  G40:
+    params: []
+    permitted: true
+  G43.1:
+    params: [X, Y, Z]
+    permitted: false
+    requires_one_of: [X, Y, Z]
+  G49:
+    params: []
+    permitted: false
+  G53:
+    params: [X, Y, Z]
+    permitted: false
+  G54:
+    params: []
+    permitted: false
+  G55:
+    params: []
+    permitted: false
+  G56:
+    params: []
+    permitted: false
+  G57:
+    params: []
+    permitted: false
+  G58:
+    params: []
+    permitted: false
+  G59:
+    params: []
+    permitted: false
+  G61:
+    params: []
+    permitted: false
+  G80:
+    params: []
+    permitted: false
+  G90:
+    params: []
+    permitted: true
+  G91:
+    params: []
+    permitted: false
+  G91.1:
+    params: []
+    permitted: false
+  G92:
+    params: [X, Y, Z]
+    permitted: false
+    requires_one_of: [X, Y, Z]
+  G92.1:
+    params: []
+    permitted: false
+  G93:
+    params: []
+    permitted: false
+  G94:
+    params: []
+    permitted: true
+m_codes:
+  M0:
+    params: [P]
+    permitted: true
+  M1:
+    params: [P]
+    permitted: true
+  M2:
+    params: []
+    permitted: true
+  M3:
+    params: [S]
+    permitted: true
+  M4:
+    params: [S]
+    permitted: true
+  M5:
+    params: []
+    permitted: true
+  M7:
+    params: []
+    permitted: true
+  M8:
+    params: []
+    permitted: true
+  M9:
+    params: []
+    permitted: true
+  M30:
+    params: []
+    permitted: false

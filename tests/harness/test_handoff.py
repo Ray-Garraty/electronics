@@ -25,6 +25,7 @@ from harness.resolve.context import Context, resolve_context
 from harness.stages.machine import derive_board
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "workspace"
+REPO_ROOT = Path(__file__).parents[2]
 BOARD = Path("boards") / "synth_board"
 DECISIONS = BOARD / "spec" / "decisions.md"
 TEMPLATE = Path("lib") / "machine" / "synth_mill" / "millproject.template"
@@ -43,6 +44,7 @@ EXPECTED_G8_HASHES = {
 def _workspace(tmp_path: Path) -> Path:
     root = tmp_path / "repo"
     shutil.copytree(FIXTURE, root)
+    shutil.copytree(REPO_ROOT / "lib" / "gcode", root / "lib" / "gcode")
     subprocess.run(["git", "init", "-q"], cwd=root, check=True)
     return root
 

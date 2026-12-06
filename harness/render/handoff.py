@@ -36,7 +36,7 @@ class RunbookData:
     max_feed_xy_mm_min: float
     max_feed_z_mm_min: float
     require_height_map: bool
-    require_nog81: bool
+    gcode_dialect: str
     files: tuple[RunbookFile, ...]
     assembly_bom_path: str
     assembly_items: tuple[tuple[str, str, int, str], ...]
@@ -135,7 +135,7 @@ def render_runbook(data: RunbookData) -> str:
         f"- Tool-change Z: {format_number(data.z_change_mm)} mm",
         f"- Maximum cut depth: {format_number(data.max_z_cut_mm)} mm",
         f"- Spindle: {data.spindle_rpm} rpm",
-        f"- GRBL safe `--nog81`: {'yes' if data.require_nog81 else 'no'}",
+        f"- GRBL-safe G-code dialect: `{data.gcode_dialect}`",
         f"- Height map required: {'yes' if data.require_height_map else 'no'}",
         "",
         "## 1. Before you start",

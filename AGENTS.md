@@ -100,6 +100,7 @@ it governs how the implementation that supports them is produced.
 | Active board | `workspace.yaml` (selection only) |
 | Machine binding for a board | `board.yaml: machine` (no CLI/env override) |
 | Board and machine definitions | `boards/<id>/board.yaml`, `lib/machine/<profile>/` |
+| G-code compatibility contract | `lib/gcode/<dialect>.yaml` (selected by `limits.yaml: gcode_dialect`) |
 | Component catalog definitions | `lib/components/` (used for new placements only) |
 | Embedded symbol/footprint snapshots | `boards/<id>/design/` (committed; manufacturing truth) |
 | Shared sheets | `lib/blocks/<id>/` (plain `.kicad_sch`, no versioning) |

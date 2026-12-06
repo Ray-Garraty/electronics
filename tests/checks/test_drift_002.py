@@ -18,6 +18,7 @@ CONSTANTS = {
     "variant": manifest.VARIANT_SCHEMA,
     "manufacturing_manifest": manifest.MANUFACTURING_MANIFEST_SCHEMA,
     "cam_overrides": manifest.CAM_OVERRIDES_SCHEMA,
+    "gcode_dialect": manifest.GCODE_DIALECT_SCHEMA,
 }
 
 

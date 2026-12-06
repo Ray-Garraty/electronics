@@ -36,6 +36,10 @@ pattern = "lib/machine/*/limits.yaml"
 schema = "limits.schema.json"
 
 [[mapping]]
+pattern = "lib/gcode/*.yaml"
+schema = "gcode_dialect.schema.json"
+
+[[mapping]]
 pattern = "*/*/fabrication/manufacturing_manifest.json"
 schema = "manufacturing_manifest.schema.json"
 

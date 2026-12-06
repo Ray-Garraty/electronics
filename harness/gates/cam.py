@@ -14,11 +14,13 @@ from harness.gates.constraints import ConstraintsError, LoadedConstraints, load_
 from harness.gates.decisions import Decision, DecisionError, require_approval
 from harness.gates.fabrication import MANIFEST_PATH
 from harness.gates.gcode import (
+    Dialect,
     GcodeError,
     GcodeExpectation,
     GcodeLimits,
     GcodeLint,
     lint_gcode,
+    load_dialect,
 )
 from harness.gates.machine import (
     MACHINE_DIR,
@@ -82,6 +84,9 @@ class G7Result:
     isolation: GcodeLint
     drill: GcodeLint
     outline: GcodeLint
+    dialect_id: str
+    dialect_sha256: str
+    generator_flags: tuple[str, ...]
     settings: CamSettings
     board_xy_mm: tuple[float, float]
     report_path: Path
@@ -295,19 +300,14 @@ def _render_millproject(
     return path
 
 
-def _run_pcb2gcode(board_root: Path, millproject: Path, source: G6Source) -> None:
-    directory = board_root / GCODE_DIR
-    directory.mkdir(parents=True, exist_ok=True)
-    staging = directory / ".pcb2gcode"
-    if staging.exists():
-        shutil.rmtree(staging)
-    staging.mkdir()
-    command = [
+def _pcb2gcode_command(
+    board_root: Path, millproject: Path, source: G6Source, staging: Path, dialect: Dialect
+) -> list[str]:
+    return [
         _tool(),
         "--config",
         str(millproject),
-        "--nog81",
-        "--nog91-1",
+        *dialect.generator_flags,
         "--front",
         str(board_root / source.copper_front),
         "--outline",
@@ -323,6 +323,31 @@ def _run_pcb2gcode(board_root: Path, millproject: Path, source: G6Source) -> Non
         "--outline-output",
         "outline.nc",
     ]
+
+
+def _pcb2gcode_version() -> str:
+    try:
+        result = subprocess.run(  # noqa: S603  # G7: explicit argv, trusted pcb2gcode binary
+            [_tool(), "--version"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return "unknown"
+    version = result.stdout.strip().splitlines()
+    return version[0] if version else "unknown"
+
+
+def _run_pcb2gcode(board_root: Path, millproject: Path, source: G6Source, dialect: Dialect) -> None:
+    directory = board_root / GCODE_DIR
+    directory.mkdir(parents=True, exist_ok=True)
+    staging = directory / ".pcb2gcode"
+    if staging.exists():
+        shutil.rmtree(staging)
+    staging.mkdir()
+    command = _pcb2gcode_command(board_root, millproject, source, staging, dialect)
     try:
         result = subprocess.run(  # noqa: S603  # G7: explicit argv, trusted pcb2gcode binary
             command,
@@ -353,7 +378,7 @@ def _run_pcb2gcode(board_root: Path, millproject: Path, source: G6Source) -> Non
 
 
 def _lint(
-    board_root: Path, limits: Limits, constraints: LoadedConstraints
+    board_root: Path, limits: Limits, constraints: LoadedConstraints, dialect: Dialect
 ) -> tuple[GcodeLint, GcodeLint, GcodeLint]:
     gcode_limits = GcodeLimits(
         max_z_cut_mm=limits.max_z_cut,
@@ -396,7 +421,7 @@ def _lint(
         except OSError as exc:
             raise CamError(f"{GATE}: cannot read '{path}': {exc}") from exc
         try:
-            results.append(lint_gcode(text, gcode_limits, expected))
+            results.append(lint_gcode(text, gcode_limits, expected, dialect))
         except GcodeError as exc:
             raise CamError(str(exc)) from exc
     return results[0], results[1], results[2]
@@ -433,10 +458,12 @@ def _write_report(
     board_sha: str,
     constraints: LoadedConstraints,
     millproject: Path,
+    dialect: Dialect,
     isolation: GcodeLint,
     drill: GcodeLint,
     outline: GcodeLint,
 ) -> Path:
+    flags = " ".join(dialect.generator_flags)
     lines = [
         "# CAM report",
         "",
@@ -445,6 +472,10 @@ def _write_report(
         f"- board_sha256: {board_sha}",
         f"- constraints_sha256: {constraints.constraints_sha256}",
         f"- millproject_sha256: {_sha256_file(millproject)}",
+        f"- gcode_dialect: {dialect.dialect}",
+        f"- gcode_dialect_sha256: {dialect.sha256}",
+        f"- pcb2gcode_version: {_pcb2gcode_version()}",
+        f"- pcb2gcode_flags: {flags}",
         "- parser_errors: 0",
         "",
         "| file | sha256 | min_z_mm | max_feed_mm_min | moves |",
@@ -481,16 +512,28 @@ def check_g7(repo_root: Path, board_root: Path, board_id: str, machine: str) -> 
         limits = load_limits(limits_path)
     except MachineError as exc:
         raise CamError(f"{GATE}: {exc}") from exc
+    try:
+        dialect = load_dialect(repo_root, limits.gcode_dialect)
+    except GcodeError as exc:
+        raise CamError(str(exc)) from exc
     source = _load_g6(board_root, board_sha, constraints.constraints_sha256)
     settings = load_cam_settings(board_root, limits)
     millproject = _render_millproject(repo_root, machine, board_root, constraints, limits, settings)
-    _run_pcb2gcode(board_root, millproject, source)
+    _run_pcb2gcode(board_root, millproject, source, dialect)
     _check_corner_radius(constraints)
-    isolation, outline, drill = _lint(board_root, limits, constraints)
+    isolation, outline, drill = _lint(board_root, limits, constraints, dialect)
     board_xy = _board_xy(isolation, drill, outline)
     _check_stock(board_xy, constraints)
     report = _write_report(
-        board_root, board_id, board_sha, constraints, millproject, isolation, drill, outline
+        board_root,
+        board_id,
+        board_sha,
+        constraints,
+        millproject,
+        dialect,
+        isolation,
+        drill,
+        outline,
     )
     return G7Result(
         board_sha256=board_sha,
@@ -503,6 +546,9 @@ def check_g7(repo_root: Path, board_root: Path, board_id: str, machine: str) -> 
         isolation=isolation,
         drill=drill,
         outline=outline,
+        dialect_id=dialect.dialect,
+        dialect_sha256=dialect.sha256,
+        generator_flags=dialect.generator_flags,
         settings=settings,
         board_xy_mm=board_xy,
         report_path=report,

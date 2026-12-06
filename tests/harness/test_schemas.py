@@ -9,6 +9,7 @@ import yaml
 from harness.schemas.manifest import (
     BOARD_SCHEMA,
     CAM_OVERRIDES_SCHEMA,
+    GCODE_DIALECT_SCHEMA,
     INVARIANTS_SCHEMA,
     INVENTORY_SCHEMA,
     LIMITS_SCHEMA,
@@ -42,6 +43,7 @@ def test_registry_maps_workspace_and_board() -> None:
         ("lib/machine/*/limits.yaml", LIMITS_SCHEMA),
         ("*/*/fabrication/manufacturing_manifest.json", MANUFACTURING_MANIFEST_SCHEMA),
         ("*/*/cam/overrides.yaml", CAM_OVERRIDES_SCHEMA),
+        ("lib/gcode/*.yaml", GCODE_DIALECT_SCHEMA),
     }
 
 
@@ -56,6 +58,7 @@ def test_registered_schemas_are_valid() -> None:
         LIMITS_SCHEMA,
         MANUFACTURING_MANIFEST_SCHEMA,
         CAM_OVERRIDES_SCHEMA,
+        GCODE_DIALECT_SCHEMA,
     ):
         jsonschema.Draft202012Validator.check_schema(load_schema(name))
 

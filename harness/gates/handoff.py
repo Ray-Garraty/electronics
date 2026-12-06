@@ -187,7 +187,7 @@ def _runbook_data(
         max_feed_xy_mm_min=limits.max_feed_xy,
         max_feed_z_mm_min=limits.max_feed_z,
         require_height_map=limits.require_height_map,
-        require_nog81=limits.require_nog81,
+        gcode_dialect=limits.gcode_dialect,
         files=files,
         assembly_bom_path=assembly_bom_path,
         assembly_items=assembly_items,

@@ -653,6 +653,7 @@ def _gcode(args: argparse.Namespace) -> int:
     print(format_context(context, root))
     print(
         f"PASS: G7 parser_errors=0 "
+        f"dialect={result.dialect_id} "
         f"millproject_sha256={result.millproject_sha256} "
         f"board_xy_mm={result.board_xy_mm[0]:g}x{result.board_xy_mm[1]:g} "
         f"isolation_min_z={result.isolation.min_z_mm:g} "

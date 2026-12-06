@@ -66,7 +66,7 @@ class Limits:
     max_z_work: float
     max_z_cut: float
     max_spindle_rpm: int
-    require_nog81: bool
+    gcode_dialect: str
     require_height_map: bool
     default_z_work: float
     stock_xy_mm: tuple[float, float]
@@ -277,7 +277,7 @@ def load_limits(path: Path) -> Limits:
         max_z_work=_as_float(document.get("max_z_work"), "limits.max_z_work"),
         max_z_cut=_as_float(document.get("max_z_cut"), "limits.max_z_cut"),
         max_spindle_rpm=_as_int(document.get("max_spindle_rpm"), "limits.max_spindle_rpm"),
-        require_nog81=_as_bool(document.get("require_nog81"), "limits.require_nog81"),
+        gcode_dialect=_as_string(document.get("gcode_dialect"), "limits.gcode_dialect"),
         require_height_map=_as_bool(
             document.get("require_height_map"), "limits.require_height_map"
         ),

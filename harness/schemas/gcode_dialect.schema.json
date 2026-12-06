@@ -1,0 +1,127 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pcb-harness.invalid/schemas/gcode_dialect.schema.json",
+  "title": "Machine G-code dialect",
+  "description": "Supported and permitted G-code commands, words and generator flags for a machine firmware; owned by README.md section 6.4.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "dialect",
+    "firmware",
+    "source",
+    "generator_flags",
+    "words",
+    "g_codes",
+    "m_codes",
+    "modal_groups"
+  ],
+  "properties": {
+    "dialect": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_]*$"
+    },
+    "firmware": {
+      "type": "string",
+      "minLength": 1
+    },
+    "source": {
+      "type": "string",
+      "minLength": 1
+    },
+    "generator_flags": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^--[a-z0-9][a-z0-9-]*$"
+      },
+      "uniqueItems": true
+    },
+    "words": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/word"
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "g_codes": {
+      "$ref": "#/$defs/commands"
+    },
+    "m_codes": {
+      "$ref": "#/$defs/commands"
+    },
+    "modal_groups": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[GM][0-9]+(?:\\.[0-9]+)?$"
+        },
+        "minItems": 1,
+        "uniqueItems": true
+      }
+    }
+  },
+  "$defs": {
+    "word": {
+      "type": "string",
+      "enum": ["F", "I", "J", "K", "L", "N", "P", "R", "S", "T", "X", "Y", "Z"]
+    },
+    "param": {
+      "type": "string",
+      "enum": ["F", "I", "J", "K", "L", "P", "R", "S", "X", "Y", "Z"]
+    },
+    "commands": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "pattern": "^[GM][0-9]+(?:\\.[0-9]+)?$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["params", "permitted"],
+        "properties": {
+          "params": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/param"
+            },
+            "uniqueItems": true
+          },
+          "permitted": {
+            "type": "boolean"
+          },
+          "requires": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/param"
+            },
+            "uniqueItems": true
+          },
+          "requires_one_of": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/param"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "values": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 1
+            }
+          }
+        }
+      }
+    }
+  }
+}

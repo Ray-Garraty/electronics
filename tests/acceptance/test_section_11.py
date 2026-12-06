@@ -169,6 +169,7 @@ def _run_pipeline(root: Path, context: Context) -> Pipeline:
 def _workspace(tmp_path: Path) -> Path:
     root = tmp_path / "repo"
     shutil.copytree(FIXTURE, root)
+    shutil.copytree(REPO_ROOT / "lib" / "gcode", root / "lib" / "gcode")
     shutil.copy2(REPO_ROOT / ".gitignore", root / ".gitignore")
     subprocess.run(["git", "init", "-q"], cwd=root, check=True)
     _write_bom(root, BOARD)
@@ -215,6 +216,7 @@ def _prepare_two_boards(root: Path) -> tuple[Pipeline, Pipeline]:
 def two_boards(tmp_path_factory: pytest.TempPathFactory) -> tuple[Pipeline, Pipeline]:
     root = tmp_path_factory.mktemp("acceptance") / "repo"
     shutil.copytree(FIXTURE, root)
+    shutil.copytree(REPO_ROOT / "lib" / "gcode", root / "lib" / "gcode")
     subprocess.run(["git", "init", "-q"], cwd=root, check=True)
     _write_bom(root, BOARD)
     _track(root)

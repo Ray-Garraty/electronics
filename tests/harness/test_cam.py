@@ -22,6 +22,7 @@ from harness.gates.gcode import (
     GcodeExpectation,
     GcodeLimits,
     lint_gcode,
+    load_dialect,
 )
 from harness.gates.invariants import render_board
 from harness.gates.layout_gate import G5Error, check_g5
@@ -31,6 +32,7 @@ from harness.resolve.context import Context, resolve_context
 from harness.stages.machine import derive_board
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "workspace"
+REPO_ROOT = Path(__file__).parents[2]
 BOARD = Path("boards") / "synth_board"
 DECISIONS = BOARD / "spec" / "decisions.md"
 PCB = BOARD / "design" / "board.kicad_pcb"
@@ -53,6 +55,7 @@ ISOLATION = GcodeExpectation(
     depth_mm=-0.12,
     diameter_mm=0.238564,
 )
+DIALECT = load_dialect(REPO_ROOT, "grbl_1_1")
 VALID = (
     "(MSG, Change tool bit to mill diameter 0.23856mm)\n"
     "G21\n"
@@ -73,6 +76,7 @@ VALID = (
 def _workspace(tmp_path: Path) -> Path:
     root = tmp_path / "repo"
     shutil.copytree(FIXTURE, root)
+    shutil.copytree(REPO_ROOT / "lib" / "gcode", root / "lib" / "gcode")
     subprocess.run(["git", "init", "-q"], cwd=root, check=True)
     return root
 
@@ -196,10 +200,18 @@ def test_g7_passes_and_writes_artifacts(tmp_path: Path) -> None:
     assert result.drill.min_z_mm == pytest.approx(-1.9)
     assert "G81" not in result.drill.codes
     assert "G91.1" not in result.drill.codes
+    assert "G64" not in result.isolation.codes
+    assert "M6" not in result.isolation.codes
+    assert result.dialect_id == "grbl_1_1"
+    assert "--nog64" in result.generator_flags
+    assert "--nom6" in result.generator_flags
     assert (root / BOARD / ISOLATION_PATH).is_file()
     assert (root / BOARD / MILLPROJECT_PATH).is_file()
     assert (root / BOARD / REPORT_PATH).is_file()
-    assert result.constraints_sha256 in (root / BOARD / REPORT_PATH).read_text(encoding="utf-8")
+    report = (root / BOARD / REPORT_PATH).read_text(encoding="utf-8")
+    assert result.constraints_sha256 in report
+    assert "gcode_dialect: grbl_1_1" in report
+    assert result.dialect_sha256 in report
 
 
 def test_g7_requires_g6_outputs(tmp_path: Path) -> None:
@@ -278,7 +290,7 @@ def test_cam_override_above_limit_fails(tmp_path: Path) -> None:
 
 
 def test_linter_accepts_valid_isolation() -> None:
-    result = lint_gcode(VALID, LIMITS, ISOLATION)
+    result = lint_gcode(VALID, LIMITS, ISOLATION, DIALECT)
     assert result.min_z_mm == pytest.approx(-0.12)
     assert result.max_feed_mm_min == pytest.approx(400)
     assert result.max_plunge_feed_mm_min == pytest.approx(200)
@@ -286,44 +298,149 @@ def test_linter_accepts_valid_isolation() -> None:
 
 def test_linter_rejects_unsupported_code() -> None:
     with pytest.raises(GcodeError, match="unsupported G-code"):
-        lint_gcode(VALID.replace("G21\n", "G81\n"), LIMITS, ISOLATION)
+        lint_gcode(VALID.replace("G21\n", "G81\n"), LIMITS, ISOLATION, DIALECT)
 
 
 def test_linter_rejects_z_excursion() -> None:
     with pytest.raises(GcodeError, match="outside"):
-        lint_gcode(VALID.replace("Z-0.12000", "Z-2.00000"), LIMITS, ISOLATION)
+        lint_gcode(VALID.replace("Z-0.12000", "Z-2.00000"), LIMITS, ISOLATION, DIALECT)
 
 
 def test_linter_rejects_missing_retract() -> None:
     text = VALID.replace("\nG00 Z2.00000\nM2", "\nG00 X5.00000 Y5.00000\nM2")
     with pytest.raises(GcodeError, match="without a safe retract"):
-        lint_gcode(text, LIMITS, ISOLATION)
+        lint_gcode(text, LIMITS, ISOLATION, DIALECT)
 
 
 def test_linter_rejects_depth_mismatch() -> None:
     with pytest.raises(GcodeError, match="require"):
-        lint_gcode(VALID.replace("Z-0.12000", "Z-0.10000"), LIMITS, ISOLATION)
+        lint_gcode(VALID.replace("Z-0.12000", "Z-0.10000"), LIMITS, ISOLATION, DIALECT)
 
 
 def test_linter_rejects_clearance_mismatch() -> None:
     with pytest.raises(GcodeError, match="uses diameter"):
-        lint_gcode(VALID.replace("0.23856", "0.20000"), LIMITS, ISOLATION)
+        lint_gcode(VALID.replace("0.23856", "0.20000"), LIMITS, ISOLATION, DIALECT)
 
 
 def test_linter_rejects_feed_over_max() -> None:
     with pytest.raises(GcodeError, match="max_feed_xy"):
-        lint_gcode(VALID.replace("F400.00000", "F500.00000"), LIMITS, ISOLATION)
+        lint_gcode(VALID.replace("F400.00000", "F500.00000"), LIMITS, ISOLATION, DIALECT)
 
 
 def test_linter_rejects_plunge_over_max() -> None:
     text = VALID.replace("G01 F200.00000", "G01 F400.00000")
     with pytest.raises(GcodeError, match="plunge feed"):
-        lint_gcode(text, LIMITS, ISOLATION)
+        lint_gcode(text, LIMITS, ISOLATION, DIALECT)
 
 
 def test_linter_rejects_spindle_over_max() -> None:
     with pytest.raises(GcodeError, match="spindle"):
-        lint_gcode(VALID.replace("S12000", "S20000"), LIMITS, ISOLATION)
+        lint_gcode(VALID.replace("S12000", "S20000"), LIMITS, ISOLATION, DIALECT)
+
+
+def test_linter_accepts_tool_word_without_tool_change() -> None:
+    text = VALID.replace("G21\n", "G21\nT1\n")
+    result = lint_gcode(text, LIMITS, ISOLATION, DIALECT)
+    assert "M6" not in result.codes
+
+
+def test_linter_rejects_tool_change_m6() -> None:
+    text = VALID.replace("G21\n", "G21\nT1\nM6\n")
+    with pytest.raises(GcodeError, match="unsupported M-code"):
+        lint_gcode(text, LIMITS, ISOLATION, DIALECT)
+
+
+def test_linter_rejects_flatcam_tool_length_offset() -> None:
+    text = VALID.replace("G21\n", "G21\nG43 H1\n")
+    with pytest.raises(GcodeError, match="unsupported word"):
+        lint_gcode(text, LIMITS, ISOLATION, DIALECT)
+
+
+def test_linter_rejects_g64_path_blending() -> None:
+    text = VALID.replace("G21\n", "G21\nG64 P0.01\n")
+    with pytest.raises(GcodeError, match="unsupported G-code"):
+        lint_gcode(text, LIMITS, ISOLATION, DIALECT)
+
+
+def test_linter_rejects_supported_but_unpermitted_code() -> None:
+    text = VALID.replace("G21\n", "G21\nG28\n")
+    with pytest.raises(GcodeError, match="not permitted"):
+        lint_gcode(text, LIMITS, ISOLATION, DIALECT)
+
+
+def test_linter_rejects_inverse_time_feed_mode() -> None:
+    text = VALID.replace("G21\n", "G21\nG93\n")
+    with pytest.raises(GcodeError, match="not permitted"):
+        lint_gcode(text, LIMITS, ISOLATION, DIALECT)
+
+
+def test_linter_rejects_inch_units() -> None:
+    text = VALID.replace("G21\n", "G20\n")
+    with pytest.raises(GcodeError, match="not permitted"):
+        lint_gcode(text, LIMITS, ISOLATION, DIALECT)
+
+
+def test_linter_accepts_arc_with_offsets() -> None:
+    text = VALID.replace(
+        "G01 X10.00000 Y10.00000",
+        "G02 X10.00000 Y10.00000 I1.00000 J0.00000",
+    )
+    result = lint_gcode(text, LIMITS, ISOLATION, DIALECT)
+    assert "G2" in result.codes
+
+
+def test_linter_rejects_arc_without_offsets() -> None:
+    text = VALID.replace("G01 X10.00000 Y10.00000", "G02 X10.00000 Y10.00000")
+    with pytest.raises(GcodeError, match="requires one of"):
+        lint_gcode(text, LIMITS, ISOLATION, DIALECT)
+
+
+def test_linter_rejects_missing_required_word() -> None:
+    text = VALID.replace("G21\n", "G4\n")
+    with pytest.raises(GcodeError, match="requires word"):
+        lint_gcode(text, LIMITS, ISOLATION, DIALECT)
+
+
+def test_linter_rejects_modal_group_conflict() -> None:
+    text = VALID.replace("G90\n", "G90\nG0 G1 X1.0\n")
+    with pytest.raises(GcodeError, match="conflicts"):
+        lint_gcode(text, LIMITS, ISOLATION, DIALECT)
+
+
+def test_linter_rejects_word_outside_block_grammar() -> None:
+    text = VALID.replace("G21\n", "G21\nG4 P1.0 X1.0\n")
+    with pytest.raises(GcodeError, match="not valid"):
+        lint_gcode(text, LIMITS, ISOLATION, DIALECT)
+
+
+def test_linter_rejects_missing_distance_mode() -> None:
+    text = VALID.replace("G90\n", "")
+    with pytest.raises(GcodeError, match="distance mode"):
+        lint_gcode(text, LIMITS, ISOLATION, DIALECT)
+
+
+def test_linter_rejects_missing_unit_mode() -> None:
+    text = VALID.replace("G21\n", "")
+    with pytest.raises(GcodeError, match="unit mode"):
+        lint_gcode(text, LIMITS, ISOLATION, DIALECT)
+
+
+def test_linter_rejects_absolute_arc_distance_mode() -> None:
+    text = VALID.replace("G21\n", "G21\nG90.1\n")
+    with pytest.raises(GcodeError, match="unsupported G-code"):
+        lint_gcode(text, LIMITS, ISOLATION, DIALECT)
+
+
+def test_linter_rejects_sender_program_delimiters() -> None:
+    text = "%\n" + VALID + "%\n"
+    with pytest.raises(GcodeError, match="unsupported token"):
+        lint_gcode(text, LIMITS, ISOLATION, DIALECT)
+
+
+def test_linter_rejects_unsupported_word() -> None:
+    text = VALID.replace("G21\n", "G21\nH1\n")
+    with pytest.raises(GcodeError, match="unsupported word"):
+        lint_gcode(text, LIMITS, ISOLATION, DIALECT)
 
 
 def test_cli_gcode_contract(

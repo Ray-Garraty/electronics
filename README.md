@@ -221,15 +221,18 @@ optional).
 Actions: Render the millproject from the machine profile, parameterized by the
 board. Use the same `design/machine_constraints.json` that produced the DRC rules; do
 not re-derive limits from a second source. Produce isolation, drill, and outline
-G-code via pcb2gcode (with `--nog81` and `--nog91-1` for GRBL compatibility). Run a
-G-code linter/parser to verify no unsupported codes, no Z excursions, safe retracts
-present.
+G-code via pcb2gcode using the generator flags owned by the profile's G-code dialect
+(`lib/gcode/<gcode_dialect>.yaml`; for Grbl 1.1: `--nog81`, `--nog91-1`, `--nog64`,
+`--nom6`). Run the dialect linter to verify every G/M code and every word is
+supported and permitted, no Z excursions, and safe retracts are present.
 
 Artifacts: `gcode/isolation.nc`, `gcode/drill.nc`, `gcode/outline.nc`,
 `gcode/cam_report.md` (all generated).
 
-Gate (G7): the parser returns zero errors; feed, plunge, depth, clearance, stock and
-corner radius match `machine_constraints.json`; the constraints hash equals the one
+Gate (G7): the parser returns zero errors; every emitted G/M code is `permitted` by
+the profile's G-code dialect and every word fits its block grammar; feed, plunge,
+depth, clearance, stock and corner radius match `machine_constraints.json`; the
+constraints hash equals the one
 recorded at G5. On FAIL: regenerate from the profile; never widen a physical limit to
 make the output pass.
 
@@ -272,6 +275,7 @@ project-root/
 │   │   ├── sim/                  # optional block testbench (never replaces board gate)
 │   │   └── models/
 │   ├── machine/<profile>/        # inventory.yaml, limits.yaml, millproject.template
+│   ├── gcode/<dialect>.yaml      # firmware G-code contract consumed by G7
 │   └── vendors/                  # sourcing data
 ├── boards/
 │   └── <board_id>/               # ALL board-specific data
@@ -509,13 +513,16 @@ z_change: 50.0
 max_z_work: -0.15
 max_z_cut: -1.9
 max_spindle_rpm: 12000
-require_nog81: true
+gcode_dialect: grbl_1_1
 require_height_map: true
 default_z_work: -0.12          # operator value
 stock_xy_mm: [100, 70]         # operator stock
 min_annular_ring_mm: 0.15      # operator process limit
 min_copper_width_mm: 0.25      # operator process limit
 ```
+
+`gcode_dialect` names the firmware contract consumed by G7 (`lib/gcode/<id>.yaml`).
+It is not a limit; it selects the command set and generator flags for this machine.
 
 `z_work` is `board.yaml: cam_overrides.z_work` if present, else `default_z_work`, and
 MUST satisfy `max_z_work <= z_work < 0`.
@@ -560,7 +567,7 @@ constraints hash and refuses stale inputs.
 Settings not covered by the machine profile (for example hole-to-hole) remain design
 rules, not machine constraints; they are never given silent machine limits.
 
-### 6.4 Millproject template — `lib/machine/<profile>/millproject.template`
+### 6.4 Millproject template and G-code dialect — `lib/machine/<profile>/`
 A pcb2gcode configuration with `{{MILL_DIAMETER}}`, `{{DRILL_DIAMETER}}`,
 `{{Z_WORK}}`, `{{OUTLINE_DIAMETER}}`, `{{Z_SAFE}}`, `{{Z_CHANGE}}`, `{{Z_CUT}}`,
 `{{Z_DRILL}}`, `{{CUT_INFEED}}`, `{{MILL_FEED}}`, `{{CUT_FEED}}`, `{{DRILL_FEED}}`
@@ -571,6 +578,31 @@ maximum allowed by `limits.yaml`; an optional `cam/overrides.yaml` may lower
 `mill_feed`, `cut_feed`, `drill_feed` or `spindle_rpm` within those limits.
 The template MUST also set `zero-start = 1` so the Stage 8 runbook can instruct a
 board-relative work origin; `pcb handoff` rejects negative or off-stock toolpaths.
+
+`limits.yaml: gcode_dialect` names the firmware contract in
+`lib/gcode/<dialect>.yaml`. That file is the single source of truth for the
+supported and permitted G/M codes, valid words, per-block parameter grammar, modal
+groups and the pcb2gcode generator flags. `permitted` marks the subset the CAM
+process may emit; every commanded G/M code must be present and permitted, and every
+word must fit the block that carries it. The generator flags
+are owned here, not in the millproject template, so the generator cannot emit a code
+the linter does not accept:
+
+```yaml
+dialect: grbl_1_1
+firmware: Grbl v1.1
+source: https://github.com/gnea/grbl/wiki/Grbl-v1.1-Commands
+generator_flags: [--nog81, --nog91-1, --nog64, --nom6]
+words: [F, I, J, K, L, N, P, R, S, T, X, Y, Z]
+g_codes:
+  G0: {params: [X, Y, Z], permitted: true}
+  G4: {params: [P], permitted: true, requires: [P]}
+  G10: {params: [L, P, X, Y, Z], permitted: false, requires: [L, P], values: {L: [2, 20]}}
+  # ... every supported code, with explicit permitted and parameter grammar
+modal_groups:
+  motion: [G0, G1, G2, G3, G38.2, G38.3, G38.4, G38.5, G80]
+  # ... every modal group
+```
 
 ### 6.5 Harness entry points and AGENTS.md
 The single command surface is `pcb <command> [--board ID]`, for example:
@@ -589,7 +621,8 @@ manifest.
 
 ### 6.6 Manifest schemas — `harness/schemas/`
 `board.yaml`, `workspace.yaml`, machine `inventory.yaml`, `limits.yaml`,
-`spec/invariants.yaml` and component `variant.yaml` each have a JSON schema. The `board.yaml` schema includes
+`spec/invariants.yaml`, component `variant.yaml` and G-code dialect
+`gcode/<dialect>.yaml` each have a JSON schema. The `board.yaml` schema includes
 `machine`, `process` and `local_parts`; `workspace.yaml` holds only `active_board`.
 Validation runs before every stage. Schemas are the single source; validators and
 docs are generated or checked from them, never transcribed.
@@ -790,7 +823,7 @@ warning.
 | G-Parity (Schematic↔PCB) | netlist↔PCB comparison + pin_map | Pin-to-net partition and normalized net names equal; refs/pins complete; no undeclared pad connected | Fix layout or variant |
 | G5 (DRC & layout approval) | `kicad-cli pcb drc` + generated rules + effective-minima check + layout checks + human | 0 errors; effective minima >= derived; G1-approved layout invariants pass; constraints and design-source hashes match; layout SVG approved | Re-route |
 | G6 (Manufacturing data) | layer manifest check | Layer set matches `process`; mask/silk absent for milled; outline closed; drill inside | Re-export |
-| G7 (G-code) | `pcb gcode lint` | 0 errors, constraints hash matches G5 | Regenerate |
+| G7 (G-code) | `pcb gcode lint` | 0 errors; every G/M code is `permitted` and every word fits its block; constraints hash matches G5 | Regenerate |
 | G8 (Fabrication) | Human | Physical board confirmed | Post-mortem |
 
 ## 8. Failure and Rollback Policy
@@ -978,9 +1011,9 @@ The workflow is correctly implemented when, given a populated workspace, a valid
    then present `design/board_top.svg` and obtain recorded human approval.
 6. Export exactly the process layer set: for `milled_single_sided`, copper, outline
    and drill, with no solder mask and no silkscreen.
-7. Produce GRBL-compatible G-code (`--nog81`) that lints clean against the same
-   constraints hash as G5; it is the final deliverable and is regenerable from
-   committed inputs.
+7. Produce GRBL-compatible G-code using the dialect's generator flags that lints
+   clean against the same constraints hash as G5 and contains only `permitted`
+   codes; it is the final deliverable and is regenerable from committed inputs.
 8. Produce a runbook that a human can follow without further explanation.
 9. Switch between two boards with `--board` with an empty `git diff` under
    `harness/`, and get distinct resolved contexts, stages and evidence.

@@ -15,7 +15,7 @@
     "max_z_work",
     "max_z_cut",
     "max_spindle_rpm",
-    "require_nog81",
+    "gcode_dialect",
     "require_height_map",
     "default_z_work",
     "stock_xy_mm",
@@ -58,8 +58,9 @@
       "type": "integer",
       "exclusiveMinimum": 0
     },
-    "require_nog81": {
-      "type": "boolean"
+    "gcode_dialect": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_]*$"
     },
     "require_height_map": {
       "type": "boolean"
