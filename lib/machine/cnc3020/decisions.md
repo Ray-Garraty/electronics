@@ -1,0 +1,66 @@
+# CNC3020 — machine profile decisions
+
+Status: draft. `limits.yaml` and `millproject.template` are written when the
+agreed model changes below land, together with the first board's Stage 0. The
+board technical specification is authored in a later session.
+
+## Tools
+
+See `inventory.yaml`. Shank diameter is 3.175 mm for every tool (not stored).
+
+- Isolation default: V-bit 20°, tip 0.1 mm.
+- Outline default: corn 2.0 mm; alternatives corn 1.0 / 1.5 / 2.5 / 3.0 mm.
+- Drills: 0.3–1.2 mm in 0.1 mm steps.
+
+## Agreed limits
+
+```yaml
+machine: "CNC3020 / GRBL 1.1 / ATmega328P"
+units: mm
+max_feed_xy: 350
+max_feed_z: 200
+safe_z: 3.0
+z_change: 25.0
+max_z_work: -0.15
+max_z_cut: -1.6
+max_cut_infeed_mm: 0.54
+max_spindle_rpm: 12000
+spindle_s_max: 1000
+gcode_dialect: grbl_1_1
+min_annular_ring_mm: 0.6
+min_copper_width_mm: 0.4
+```
+
+## CAM and process
+
+- Outline through-cut: 1.5 mm stock in 3 passes; `max_z_cut: -1.6`,
+  `max_cut_infeed_mm: 0.54`.
+- Plunge feeds: isolation `mill-vertfeed` 80, outline `cut-vertfeed` 80;
+  `drill-feed` 200.
+- Horizontal feeds default to `max_feed_xy` = 350; lower per board via
+  `cam_overrides`.
+- Spindle `S` is GRBL PWM 0–1000, not rpm: `S = round(rpm / 12000 * 1000)`.
+- Height map and probing are handled by UGS, not the harness.
+
+## Agreed model changes (not yet implemented)
+
+- Remove `stock_xy_mm`: stock is a per-run physical choice, never stored; the
+  board-fit check is dropped. G-code is board-relative and stock-agnostic.
+- Remove `require_height_map`: UGS owns probing and height compensation.
+- Remove `default_z_work`: `z_work` is derived by the harness from bit geometry,
+  copper thickness and trace gap; `max_z_work` is the safety cap.
+- Add `spindle_s_max`; G7 checks `S` in `1..spindle_s_max`, not rpm.
+- Multiple mills per role with `default: true` (implemented).
+- Multi-pass outline with `max_cut_infeed_mm` (implemented).
+
+## Board material
+
+Defaults from the board template: FR-4, 1.5 mm, 18 µm/side, 2 sides,
+`back_copper: floating`, `surface_finish: chemical_tin`. Override per board when
+a project needs something else.
+
+## Open
+
+- `z_work` derivation: the margin above copper and the target trace gap are not
+  finalized; settle at Stage 0.
+- Board technical specification (TS): authored in a later session.

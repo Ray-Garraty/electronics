@@ -1,0 +1,40 @@
+# Operator tool inventory for the CNC3020. Shank diameter 3.175 mm for every tool.
+mills:
+  - id: vbit_20_0.1
+    type: V-bit
+    angle_deg: 20
+    tip_mm: 0.1
+    use: isolation
+    default: true
+  - id: corn_1.0
+    type: endmill
+    diameter_mm: 1.0
+    use: outline
+  - id: corn_1.5
+    type: endmill
+    diameter_mm: 1.5
+    use: outline
+  - id: corn_2.0
+    type: endmill
+    diameter_mm: 2.0
+    use: outline
+    default: true
+  - id: corn_2.5
+    type: endmill
+    diameter_mm: 2.5
+    use: outline
+  - id: corn_3.0
+    type: endmill
+    diameter_mm: 3.0
+    use: outline
+drills:
+  - diameter_mm: 0.3
+  - diameter_mm: 0.4
+  - diameter_mm: 0.5
+  - diameter_mm: 0.6
+  - diameter_mm: 0.7
+  - diameter_mm: 0.8
+  - diameter_mm: 0.9
+  - diameter_mm: 1.0
+  - diameter_mm: 1.1
+  - diameter_mm: 1.2
