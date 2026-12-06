@@ -43,8 +43,9 @@ prerequisites from committed inputs at the recorded git commit. A gate MUST NOT
 consume stale generated state.
 
 ### Stage 0 — Intake and Machine Profile
-Input: `spec/ts.md`, `board.yaml` (`machine`, `process`, `cam_overrides`),
-`lib/machine/<profile>/inventory.yaml`, `lib/machine/<profile>/limits.yaml`.
+Input: `spec/ts.md`, `board.yaml` (`machine`, `process`, `cam_overrides`,
+`material`), `lib/machine/<profile>/inventory.yaml`,
+`lib/machine/<profile>/limits.yaml`.
 
 Actions:
 - Parse the TS; extract functional blocks, electrical parameters, environmental
@@ -56,9 +57,14 @@ Actions:
   - endmill: `d_eff = diameter_mm`;
   - minimum copper clearance = `d_eff` of the isolation tool;
   - outline corner radius >= outline tool radius;
-  - stock envelope, drill set and annular-ring limits from the profile.
+  - stock envelope, drill set and annular-ring limits from the profile;
+  - `|max_z_cut|` exceeds the declared stock `thickness_mm` (the cut must pierce the
+    board);
+  - `|z_work|` exceeds `copper_um_per_side / 1000` (the isolation cut must clear the
+    copper foil).
 - Generate `design/machine_constraints.json` and `design/rules.kicad_dru` from the
-  profile plus board overrides.
+  profile plus board overrides. The generated constraints include the material
+  contract, so changing the stock invalidates G5/G6/G7 evidence.
 - Flag any inventory value that disagrees with its derivation, and any TS-declared
   board envelope that cannot fit the stock.
 
@@ -66,7 +72,8 @@ Artifacts: `spec/parsed.json`, `design/machine_constraints.json` (generated),
 `design/rules.kicad_dru` (generated).
 
 Gate (G0): TS numeric parameters are machine-readable; the machine profile is
-schema-valid; derived values are internally consistent; a TS-declared board envelope
+schema-valid; derived values are internally consistent; the material can be cut
+through and the isolation depth clears its copper; a TS-declared board envelope
 fits the stock (final fit is re-checked at G5 and G6). Ambiguities or missing process
 limits → ask operator (no silent assumptions). On fail: fix the profile or the
 board's `machine`; never proceed with guessed numbers.
@@ -201,7 +208,10 @@ Input: `design/board.kicad_pcb`, `board.yaml: process`,
 Actions: Export only the layers that exist for the declared process. A
 `milled_single_sided` board has front copper, board outline (Edge.Cuts) and an
 Excellon drill file; there is no solder mask and no silkscreen, so neither is
-exported. Generate the assembly BOM and a layer manifest.
+exported. Generate the assembly BOM and a layer manifest. Check the declared
+`material.back_copper` against the process: a `ground_plane` needs a process that
+exports bottom copper, so it fails under `milled_single_sided`; `floating` and
+`removed` are allowed and are carried into the runbook.
 
 Artifacts: `fabrication/gerbers/copper_front.gbr`,
 `fabrication/gerbers/outline.gbr`, `fabrication/drill/*.drl`,
@@ -240,8 +250,9 @@ make the output pass.
 Input: NC files.
 
 Actions: The agent produces a runbook (`gcode/runbook.md`) with: file order, tool
-changes, height-map procedure, zeroing instructions, and rollback steps. The
-operator sends files via Universal GCode Sender.
+changes, height-map procedure, zeroing instructions, the declared stock/back-copper
+handling, surface-finish procedure, and rollback steps. The operator sends files via
+Universal GCode Sender.
 
 Artifacts: `gcode/runbook.md` (generated), `reports/postmortem.md` (committed).
 
@@ -326,10 +337,25 @@ it MUST produce an empty `git diff` under `harness/`.
 id: ph_orp
 machine: cnc3020
 process: milled_single_sided
+material:
+  substrate: FR-4
+  thickness_mm: 1.5
+  copper_um_per_side: 18        # 18 default; 35 allowed
+  sides: 2
+  back_copper: floating         # floating | removed | absent | ground_plane
+  surface_finish: chemical_tin  # chemical_tin | bare_copper
 cam_overrides: { z_work: -0.12 }
 human_gates: [G1, G2, G3, G5, G8]   # gates that require a human signature on this board
 local_parts: [J1]               # refs with board-local symbol/footprint; rationale in decisions.md
 ```
+
+`material` is explicit, not defaulted in code. The default stock for this workspace is
+FR-4, 1.5 mm, 18 µm copper per side, two copper sides; 35 µm is allowed when a board
+declares it. `back_copper: floating` means the second side is left physically present
+and electrically unconnected; it is not a verified GND plane. `back_copper:
+ground_plane` requires a process that exports bottom copper, so it fails G6 under
+`milled_single_sided`. `surface_finish` is a hand step recorded in the runbook, not
+part of the CAM output.
 
 `process` selects the required fabrication layer set. The reference value,
 `milled_single_sided`, requires copper, outline and drill, and forbids mask/silk.
@@ -814,7 +840,7 @@ warning.
 
 | Gate | Tool | Pass criterion | On FAIL |
 |---|---|---|---|
-| G0 (Intake & machine) | schema + derivation check | TS machine-readable; profile valid; derived values consistent; declared envelope fits stock | Fix profile/board; ask operator |
+| G0 (Intake & machine) | schema + derivation check | TS machine-readable; profile valid; derived values consistent; material thickness/copper cleared by cut depths; declared envelope fits stock | Fix profile/board; ask operator |
 | G1 (Invariants) | schema + human | Supported `schema_version`; YAML schema-valid, Markdown matches, YAML hash approved | Revise proposals |
 | G2 (BOM & feasibility) | Human + stock + machine check | Parts RU-available, packages manufacturable, human-approved | Revise |
 | G-Lib (Library identity) | catalog + contract check | Every placed part is an approved catalog variant (symbol+footprint+pin_map) or declared `local`; the pair matches exactly and `pin_map` is a bijection | Fix placement, or declare local with a decision |
@@ -822,7 +848,7 @@ warning.
 | G4 (Simulation) | ngspice | Metrics in spec | Revise schematic (loop to G3) |
 | G-Parity (Schematic↔PCB) | netlist↔PCB comparison + pin_map | Pin-to-net partition and normalized net names equal; refs/pins complete; no undeclared pad connected | Fix layout or variant |
 | G5 (DRC & layout approval) | `kicad-cli pcb drc` + generated rules + effective-minima check + layout checks + human | 0 errors; effective minima >= derived; G1-approved layout invariants pass; constraints and design-source hashes match; layout SVG approved | Re-route |
-| G6 (Manufacturing data) | layer manifest check | Layer set matches `process`; mask/silk absent for milled; outline closed; drill inside | Re-export |
+| G6 (Manufacturing data) | layer manifest check | Layer set matches `process`; back-copper declaration is consistent with the process; mask/silk absent for milled; outline closed; drill inside | Re-export |
 | G7 (G-code) | `pcb gcode lint` | 0 errors; every G/M code is `permitted` and every word fits its block; constraints hash matches G5 | Regenerate |
 | G8 (Fabrication) | Human | Physical board confirmed | Post-mortem |
 
@@ -998,8 +1024,9 @@ The agent, upon receiving this document, MUST:
 The workflow is correctly implemented when, given a populated workspace, a valid
 `boards/<id>/spec/ts.md`, and a resolved machine profile, the agent can:
 
-1. Pass G0: derive machine constraints from the board's profile and confirm the
-   board fits the stock, before any design decision.
+1. Pass G0: derive machine constraints from the board's profile and material, confirm
+   the cut depths clear the declared thickness and copper, and confirm the board fits
+   the stock, before any design decision.
 2. Author `spec/invariants.yaml`, generate `spec/invariants.md`, and obtain approval
    recorded in `spec/decisions.md` and bound to the YAML hash.
 3. Produce a human-approved BOM whose parts are purchasable in Russia and

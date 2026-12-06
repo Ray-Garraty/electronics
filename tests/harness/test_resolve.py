@@ -19,6 +19,16 @@ def _root(tmp_path: Path) -> Path:
 def _write_board(root: Path, board_id: str, body: str) -> None:
     board_dir = root / "boards" / board_id
     board_dir.mkdir(parents=True, exist_ok=True)
+    if "material:" not in body:
+        body += (
+            "material:\n"
+            "  substrate: FR-4\n"
+            "  thickness_mm: 1.5\n"
+            "  copper_um_per_side: 18\n"
+            "  sides: 2\n"
+            "  back_copper: floating\n"
+            "  surface_finish: chemical_tin\n"
+        )
     (board_dir / "board.yaml").write_text(body, encoding="utf-8")
 
 

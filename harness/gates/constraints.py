@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
+from harness.gates.material import Material, MaterialError, material_from_mapping
+
 CONSTRAINTS_PATH = Path("design") / "machine_constraints.json"
 
 
@@ -27,6 +29,7 @@ class LoadedConstraints:
     outline_corner_radius_mm: float
     min_annular_ring_mm: float
     drill_diameters_mm: tuple[float, ...]
+    material: Material
 
 
 def canonical_sha(payload: object) -> str:
@@ -66,6 +69,15 @@ def _tool(derived: dict[str, object], key: str) -> dict[str, object]:
     if not isinstance(tool, dict):
         raise ConstraintsError(f"design/machine_constraints.json has no '{key}'")
     return cast(dict[str, object], tool)
+
+
+def _material(record: dict[str, object]) -> Material:
+    try:
+        return material_from_mapping(
+            record.get("material"), "design/machine_constraints.json derived.material"
+        )
+    except MaterialError as exc:
+        raise ConstraintsError(str(exc)) from exc
 
 
 def _load_document(path: Path) -> dict[str, object]:
@@ -124,6 +136,7 @@ def load_constraints(board_root: Path, board_id: str) -> LoadedConstraints:
         outline_corner_radius_mm=_number(record, "outline_corner_radius_mm"),
         min_annular_ring_mm=_number(record, "min_annular_ring_mm"),
         drill_diameters_mm=_numbers(record, "drill_diameters_mm"),
+        material=_material(record),
     )
 
 

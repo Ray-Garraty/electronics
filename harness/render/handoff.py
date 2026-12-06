@@ -25,6 +25,12 @@ class RunbookData:
     machine: str
     board_sha256: str
     constraints_sha256: str
+    material_substrate: str
+    material_thickness_mm: float
+    copper_um_per_side: int
+    material_sides: int
+    back_copper: str
+    surface_finish: str
     stock_xy_mm: tuple[float, float]
     toolpath_x_mm: tuple[float, float]
     toolpath_y_mm: tuple[float, float]
@@ -73,6 +79,33 @@ def _assembly_rows(items: tuple[tuple[str, str, int, str], ...]) -> list[str]:
     for value, footprint, quantity, refs in items:
         lines.append(f"| {value} | `{footprint}` | {quantity} | {refs} |")
     return lines
+
+
+def _back_copper_text(value: str) -> str:
+    if value == "floating":
+        return "left in place but electrically unconnected; do not treat it as GND"
+    if value == "removed":
+        return "removed before milling; verify no foil remains around holes"
+    if value == "ground_plane":
+        return "used as a GND plane; verify the connection and hole clearances"
+    if value == "absent":
+        return "absent (single-sided stock)"
+    return value
+
+
+def _surface_finish_steps(data: RunbookData) -> list[str]:
+    if data.surface_finish == "chemical_tin":
+        return [
+            "1. Clean the milled copper with IPA or a mild abrasive and remove all dust.",
+            "2. Apply chemical tin following the manufacturer's instructions.",
+            "3. Rinse and dry before soldering.",
+            "4. Wear gloves and eye protection, ventilate, and dispose of the spent solution "
+            "as instructed.",
+        ]
+    return [
+        "No chemical finish is declared. Clean and flux the copper immediately before "
+        "soldering; bare copper oxidizes."
+    ]
 
 
 def _height_map(data: RunbookData) -> list[str]:
@@ -126,6 +159,10 @@ def render_runbook(data: RunbookData) -> str:
         f"- Board SHA-256: `{data.board_sha256}`",
         f"- Constraints SHA-256: `{data.constraints_sha256}`",
         f"- Stock: {format_number(data.stock_xy_mm[0])} x {format_number(data.stock_xy_mm[1])} mm",
+        f"- Material: {data.material_substrate} {format_number(data.material_thickness_mm)} mm, "
+        f"{data.copper_um_per_side} um copper/side, {data.material_sides} copper side(s)",
+        f"- Back copper: {data.back_copper} ({_back_copper_text(data.back_copper)})",
+        f"- Surface finish: {data.surface_finish}",
         f"- Toolpath X: {format_number(data.toolpath_x_mm[0])}.."
         f"{format_number(data.toolpath_x_mm[1])} mm",
         f"- Toolpath Y: {format_number(data.toolpath_y_mm[0])}.."
@@ -183,6 +220,10 @@ def render_runbook(data: RunbookData) -> str:
         f"Assembly BOM: `{data.assembly_bom_path}`",
         "",
         *_assembly_rows(data.assembly_items),
+        "",
+        "### Surface finish",
+        "",
+        *_surface_finish_steps(data),
         "",
         "## 7. Verification",
         "",

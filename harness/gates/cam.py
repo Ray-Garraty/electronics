@@ -471,6 +471,11 @@ def _write_report(
         f"- board: {board_id}",
         f"- board_sha256: {board_sha}",
         f"- constraints_sha256: {constraints.constraints_sha256}",
+        f"- material: {constraints.material.substrate} "
+        f"{constraints.material.thickness_mm:g} mm, "
+        f"{constraints.material.copper_um_per_side} um/side, "
+        f"{constraints.material.sides} sides, back={constraints.material.back_copper}, "
+        f"finish={constraints.material.surface_finish}",
         f"- millproject_sha256: {_sha256_file(millproject)}",
         f"- gcode_dialect: {dialect.dialect}",
         f"- gcode_dialect_sha256: {dialect.sha256}",

@@ -84,6 +84,25 @@ def test_board_schema_rejects_missing_required_field() -> None:
     assert validation_errors(document, BOARD_SCHEMA)
 
 
+def test_board_schema_requires_material() -> None:
+    document = _fixture("boards/synth_board/board.yaml")
+    assert isinstance(document, dict)
+    document.pop("material")
+    assert validation_errors(document, BOARD_SCHEMA)
+
+
+def test_board_material_must_match_copper_sides() -> None:
+    document = _fixture("boards/synth_board/board.yaml")
+    assert isinstance(document, dict)
+    material = document["material"]
+    assert isinstance(material, dict)
+    material["sides"] = 1
+    material["back_copper"] = "floating"
+    assert validation_errors(document, BOARD_SCHEMA)
+    material["back_copper"] = "absent"
+    assert validation_errors(document, BOARD_SCHEMA) == []
+
+
 def test_workspace_schema_rejects_unknown_field() -> None:
     document = {"active_board": "synth_board", "extra": True}
     assert validation_errors(document, WORKSPACE_SCHEMA)

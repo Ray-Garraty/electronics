@@ -123,7 +123,78 @@ def test_derive_for_board(tmp_path: Path) -> None:
     assert constraints.min_width_mm == 0.25
     assert constraints.outline_corner_radius_mm == 0.4
     assert constraints.stock_xy_mm == (100.0, 70.0)
+    assert constraints.material is not None
+    assert constraints.material.thickness_mm == 1.5
+    assert constraints.material.copper_um_per_side == 18
+    assert constraints.material.back_copper == "floating"
     assert constraints.constraints_sha256
+
+
+def test_stock_thicker_than_max_z_cut_fails(tmp_path: Path) -> None:
+    root = _root(tmp_path)
+    manifest = root / "boards" / "synth_board" / "board.yaml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace("thickness_mm: 1.5", "thickness_mm: 2.0"),
+        encoding="utf-8",
+    )
+    context = _context(root)
+    with pytest.raises(MachineError, match="does not cut through"):
+        derive_for_board(
+            root,
+            context.board_id,
+            context.machine,
+            context.cam_overrides,
+            context.root / "board.yaml",
+        )
+
+
+def test_z_work_must_clear_copper_foil(tmp_path: Path) -> None:
+    root = _root(tmp_path)
+    limits = root / "lib" / "machine" / "synth_mill" / "limits.yaml"
+    limits.write_text(
+        limits.read_text(encoding="utf-8")
+        .replace("max_z_work: -0.15", "max_z_work: -0.01")
+        .replace("default_z_work: -0.12", "default_z_work: -0.005"),
+        encoding="utf-8",
+    )
+    context = _context(root)
+    with pytest.raises(MachineError, match="does not clear copper"):
+        derive_for_board(
+            root,
+            context.board_id,
+            context.machine,
+            {"z_work": -0.005},
+            context.root / "board.yaml",
+        )
+
+
+def test_material_is_bound_into_constraints_hash(tmp_path: Path) -> None:
+    root = _root(tmp_path)
+    context = _context(root)
+    first = derive_for_board(
+        root,
+        context.board_id,
+        context.machine,
+        context.cam_overrides,
+        context.root / "board.yaml",
+    )
+    manifest = root / "boards" / "synth_board" / "board.yaml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(
+            "copper_um_per_side: 18", "copper_um_per_side: 35"
+        ),
+        encoding="utf-8",
+    )
+    second = derive_for_board(
+        root,
+        context.board_id,
+        context.machine,
+        context.cam_overrides,
+        context.root / "board.yaml",
+    )
+    assert second.material is not None
+    assert second.material.copper_um_per_side == 35
+    assert second.constraints_sha256 != first.constraints_sha256
 
 
 def test_transcribed_effective_diameter_is_rejected(tmp_path: Path) -> None:

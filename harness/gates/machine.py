@@ -11,6 +11,7 @@ from typing import cast
 
 import yaml
 
+from harness.gates.material import Material, MaterialError, load_material
 from harness.resolve.context import BOARD_FILENAME
 from harness.schemas.manifest import (
     INVENTORY_SCHEMA,
@@ -90,6 +91,7 @@ class MachineConstraints:
     stock_xy_mm: tuple[float, float]
     drill_diameters_mm: tuple[float, ...]
     inputs: Mapping[str, str]
+    material: Material | None = None
     constraints_sha256: str = ""
 
     def derived(self) -> dict[str, object]:
@@ -116,6 +118,7 @@ class MachineConstraints:
             "min_annular_ring_mm": self.min_annular_ring_mm,
             "stock_xy_mm": list(self.stock_xy_mm),
             "drill_diameters_mm": list(self.drill_diameters_mm),
+            "material": None if self.material is None else self.material.document(),
         }
 
     def document(self) -> dict[str, object]:
@@ -361,18 +364,37 @@ def _check_limits(limits: Limits) -> None:
         )
 
 
+def _check_material(material: Material, limits: Limits, z_work: float) -> None:
+    if abs(limits.max_z_cut) <= material.thickness_mm:
+        raise MachineError(
+            f"{GATE}: max_z_cut={limits.max_z_cut} does not cut through "
+            f"material.thickness_mm={material.thickness_mm}; ask the operator for a "
+            "deeper cut limit or thinner stock"
+        )
+    copper_mm = material.copper_um_per_side / 1000.0
+    if abs(z_work) <= copper_mm:
+        raise MachineError(
+            f"{GATE}: z_work={z_work} does not clear copper "
+            f"({material.copper_um_per_side} um); ask the operator for a deeper isolation "
+            "depth"
+        )
+
+
 def _derive(
     repo_root: Path,
     machine: str,
     board_id: str,
     cam_overrides: Mapping[str, float],
     board_manifest: Path | None,
+    material: Material | None = None,
 ) -> MachineConstraints:
     inventory_path, limits_path = profile_paths(repo_root, machine)
     inventory = load_inventory(inventory_path)
     limits = load_limits(limits_path)
     _check_limits(limits)
     z_work = _resolve_z_work(limits, cam_overrides)
+    if material is not None:
+        _check_material(material, limits, z_work)
     isolation = _select_tool(inventory, "isolation", "V-bit")
     outline = _select_tool(inventory, "outline", "endmill")
     if isolation.angle_deg is None or isolation.tip_mm is None:
@@ -406,6 +428,7 @@ def _derive(
         stock_xy_mm=limits.stock_xy_mm,
         drill_diameters_mm=tuple(drill.diameter_mm for drill in inventory.drills),
         inputs=inputs,
+        material=material,
     )
     digest = _canonical_sha(
         {"schema_version": 1, "machine": machine, "derived": constraints.derived()}
@@ -420,7 +443,11 @@ def derive_for_board(
     cam_overrides: Mapping[str, float],
     board_manifest: Path,
 ) -> MachineConstraints:
-    return _derive(repo_root, machine, board_id, cam_overrides, board_manifest)
+    try:
+        material = load_material(board_manifest)
+    except MaterialError as exc:
+        raise MachineError(str(exc)) from exc
+    return _derive(repo_root, machine, board_id, cam_overrides, board_manifest, material)
 
 
 def derive_for_profile(repo_root: Path, machine: str) -> MachineConstraints:

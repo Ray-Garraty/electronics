@@ -10,9 +10,10 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from harness.gates.constraints import ConstraintsError, load_constraints
+from harness.gates.constraints import ConstraintsError, LoadedConstraints, load_constraints
 from harness.gates.decisions import Decision, DecisionError, require_approval
 from harness.gates.machine import board_fits_stock
+from harness.gates.material import Material
 from harness.gates.pcb import BOARD_PATH, Pcb, PcbError, Point, Segment, load_pcb
 from harness.gates.process import (
     Process,
@@ -410,12 +411,19 @@ def _write_text(path: Path, text: str) -> None:
         raise FabricationError(f"{GATE}: cannot write '{path}': {exc}") from exc
 
 
-def _load_constraints(board_root: Path, board_id: str) -> tuple[str, tuple[float, float]]:
+def _load_constraints(board_root: Path, board_id: str) -> LoadedConstraints:
     try:
-        constraints = load_constraints(board_root, board_id)
+        return load_constraints(board_root, board_id)
     except ConstraintsError as exc:
         raise FabricationError(f"{GATE}: {exc}") from exc
-    return constraints.constraints_sha256, constraints.stock_xy_mm
+
+
+def _check_material(process: Process, material: Material) -> None:
+    if material.back_copper == "ground_plane" and not process.bottom_side:
+        raise FabricationError(
+            f"{GATE}: material.back_copper=ground_plane requires a process with bottom "
+            f"copper; '{process.id}' exports only the top side"
+        )
 
 
 def _require_g5(board_root: Path, board_sha: str, constraints_sha: str) -> Decision:
@@ -497,7 +505,10 @@ def check_g6(board_root: Path, board_id: str, process_id: str) -> G6Result:
     except PcbError as exc:
         raise FabricationError(str(exc)) from exc
     board_sha = _sha256_file(_board_path(board_root))
-    constraints_sha, stock = _load_constraints(board_root, board_id)
+    constraints = _load_constraints(board_root, board_id)
+    constraints_sha = constraints.constraints_sha256
+    stock = constraints.stock_xy_mm
+    _check_material(process, constraints.material)
     approval = _require_g5(board_root, board_sha, constraints_sha)
     outline = _outline(pcb)
     layers = _export_gerbers(board_root, process)

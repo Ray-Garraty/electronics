@@ -5,7 +5,7 @@
   "description": "Board single source of truth; owned by README.md section 4.1.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["id", "machine", "process"],
+  "required": ["id", "machine", "process", "material"],
   "properties": {
     "id": {
       "type": "string",
@@ -18,6 +18,72 @@
     "process": {
       "type": "string",
       "pattern": "^[a-z0-9][a-z0-9_]*$"
+    },
+    "material": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "substrate",
+        "thickness_mm",
+        "copper_um_per_side",
+        "sides",
+        "back_copper",
+        "surface_finish"
+      ],
+      "properties": {
+        "substrate": {
+          "const": "FR-4"
+        },
+        "thickness_mm": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "copper_um_per_side": {
+          "type": "integer",
+          "enum": [18, 35]
+        },
+        "sides": {
+          "type": "integer",
+          "enum": [1, 2]
+        },
+        "back_copper": {
+          "type": "string",
+          "enum": ["floating", "removed", "absent", "ground_plane"]
+        },
+        "surface_finish": {
+          "type": "string",
+          "enum": ["chemical_tin", "bare_copper"]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "sides": { "const": 1 } },
+            "required": ["sides"]
+          },
+          "then": {
+            "properties": { "back_copper": { "const": "absent" } }
+          }
+        },
+        {
+          "if": {
+            "properties": { "sides": { "const": 2 } },
+            "required": ["sides"]
+          },
+          "then": {
+            "properties": { "back_copper": { "not": { "const": "absent" } } }
+          }
+        },
+        {
+          "if": {
+            "properties": { "back_copper": { "const": "ground_plane" } },
+            "required": ["back_copper"]
+          },
+          "then": {
+            "properties": { "sides": { "const": 2 } }
+          }
+        }
+      ]
     },
     "cam_overrides": {
       "type": "object",

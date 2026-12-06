@@ -222,6 +222,10 @@ def test_runbook_has_required_sections(tmp_path: Path) -> None:
     assert "`gcode/outline.nc`" in text
     assert "Set the probe area" in text
     assert "tool change" in text
+    assert "Material: FR-4 1.5 mm" in text
+    assert "Back copper: floating" in text
+    assert "Surface finish: chemical_tin" in text
+    assert "### Surface finish" in text
 
 
 def test_g8_requires_postmortem(tmp_path: Path) -> None:

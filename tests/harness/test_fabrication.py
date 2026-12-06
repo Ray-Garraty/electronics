@@ -200,6 +200,20 @@ def test_g6_exports_only_process_layers(tmp_path: Path) -> None:
     assert manifest["drill"]["tools"]
 
 
+def test_g6_rejects_ground_plane_on_single_sided(tmp_path: Path) -> None:
+    root = _workspace(tmp_path)
+    manifest = root / BOARD / "board.yaml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(
+            "back_copper: floating", "back_copper: ground_plane"
+        ),
+        encoding="utf-8",
+    )
+    _ready(root)
+    with pytest.raises(FabricationError, match="ground_plane"):
+        check_g6(root / BOARD, "synth_board", "milled_single_sided")
+
+
 def test_g6_requires_g5_approval(tmp_path: Path) -> None:
     root = _workspace(tmp_path)
     _setup(root)

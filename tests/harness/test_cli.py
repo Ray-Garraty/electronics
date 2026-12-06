@@ -70,7 +70,17 @@ def test_status_flag_overrides_workspace(
     other = root / "boards" / "other_board"
     other.mkdir()
     (other / "board.yaml").write_text(
-        "id: other_board\nmachine: synth_mill\nprocess: milled_single_sided\nstage: 2\n",
+        "id: other_board\n"
+        "machine: synth_mill\n"
+        "process: milled_single_sided\n"
+        "material:\n"
+        "  substrate: FR-4\n"
+        "  thickness_mm: 1.5\n"
+        "  copper_um_per_side: 18\n"
+        "  sides: 2\n"
+        "  back_copper: floating\n"
+        "  surface_finish: chemical_tin\n"
+        "stage: 2\n",
         encoding="utf-8",
     )
     assert main(["status", "--board", "other_board"]) == 0
