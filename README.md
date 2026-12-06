@@ -436,7 +436,8 @@ Generated and git-ignored (see `.gitignore`):
 
 The gate ledger keeps auditability while bulky outputs stay out of the repository.
 Reproducibility is the git commit recorded in the ledger; `pcb regenerate --board ID`
-recreates every ignored artifact from committed inputs at that commit.
+recreates every ignored artifact from committed inputs at that commit. It refuses a
+dirty working tree so the inputs match the committed state.
 
 ## 5. Toolchain and Dependencies
 The agent MUST verify each dependency is present, installable, and
@@ -768,7 +769,8 @@ Rules:
 ## 7. Verification Gates (Hard Rules)
 Gates run for one resolved board. Each outcome is appended to
 `boards/<id>/reports/gates.jsonl` with verdict, git commit, evidence path/hash,
-timestamp, and the agent's reasoning (≤200 words). Raw tool output stays in the
+timestamp, and the agent's reasoning (≤200 words); gate commands accept
+`--reason TEXT` for that field. Raw tool output stays in the
 ignored paths of §4.2 (`logs/`, `design/reports/`, `sim/*.log`).
 
 Hash chaining is normative: a gate MUST refuse stale inputs. G-Parity refuses a

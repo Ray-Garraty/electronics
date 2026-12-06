@@ -103,16 +103,14 @@ def test_new_board_creates_and_resolves(
     assert "board=fresh_board" in capsys.readouterr().out
 
 
-def test_regenerate_is_a_skeleton(
+def test_regenerate_refuses_dirty_tree(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     _workspace(tmp_path, monkeypatch)
-    assert main(["regenerate"]) == 0
-    out = capsys.readouterr().out
-    assert "board=synth_board" in out
-    assert "no generators" in out
+    assert main(["regenerate"]) == 1
+    assert "committed inputs" in capsys.readouterr().err
 
 
 def test_check_gitignore(

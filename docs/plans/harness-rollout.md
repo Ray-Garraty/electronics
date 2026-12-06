@@ -58,10 +58,9 @@ Already in place and green:
   the parity/DRC reports, canonical SVG hashing and the G5 approval; `pcb parity`
   and `pcb drc`.
 
-Not yet implemented, by design, because they depend on later harness code:
 `ARCH-003` (write confinement), `ARCH-005` (workflow hash chaining) and
-`DRIFT-002` (schema/validator drift). `CFG-002` is populated for every schema
-that exists.
+`DRIFT-002` (schema/validator drift) are now covered by the acceptance and drift
+suites. `CFG-002` is populated for every schema that exists.
 
 ## 3. Principles
 
@@ -403,6 +402,15 @@ committed for the next iteration.
 
 ### Phase 11 — Hardening and acceptance
 
+Status: implemented 2026-12-06, covered by `tests/acceptance/test_section_11.py`,
+`tests/harness/test_ledger.py` and `tests/checks/test_drift_002.py`.
+`pcb regenerate` runs the full state machine from a clean tree and recreates the
+gate artifacts; tool output with embedded timestamps is re-validated through the
+canonical hashes recorded in `spec/decisions.md`. Gate commands append PASS and
+FAIL outcomes to `reports/gates.jsonl`; `--reason` supplies the agent note. The
+acceptance suite runs the same pipeline for two boards, checks that `harness/`
+is unchanged, and covers every `README.md` §11 item.
+
 Goal: satisfy `README.md` §11 end to end.
 
 Work:
@@ -469,7 +477,8 @@ A phase is done only when:
 
 ## 11. Immediate next step
 
-Start Phase 11: complete `pcb regenerate` for every git-ignored artifact, add the
-append-only `reports/gates.jsonl` gate ledger, finish hash chaining across G3,
-G-Parity, G5, G6, G7 and G8, and turn the `README.md` §11 acceptance criteria into
-an automated suite for two boards.
+All phases are implemented. The next work is operating the workflow on real
+boards: populate `boards/<id>/spec/ts.md`, obtain G1/G2/G3/G5/G8 approvals, and
+use the gate ledger as the audit trail. Any defect found on a real board returns
+to the phase that owns the failing gate; the acceptance suite records the
+expected behaviour.
