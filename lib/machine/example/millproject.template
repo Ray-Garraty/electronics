@@ -1,5 +1,19 @@
-mill-diameter = {{MILL_DIAMETER}}
-drill-diameter = {{DRILL_DIAMETER}}
-z-work = {{Z_WORK}}
+metric = 1
+metricoutput = 1
+mill-diameters = {{MILL_DIAMETER}}
+drills-available = {{DRILL_DIAMETER}}
+zwork = {{Z_WORK}}
+cutter-diameter = {{OUTLINE_DIAMETER}}
+zcut = {{Z_CUT}}
+zdrill = {{Z_DRILL}}
+cut-infeed = {{CUT_INFEED}}
+zsafe = {{Z_SAFE}}
+zchange = {{Z_CHANGE}}
+mill-feed = {{MILL_FEED}}
+cut-feed = {{CUT_FEED}}
+drill-feed = {{DRILL_FEED}}
+mill-speed = {{SPINDLE_RPM}}
+cut-speed = {{SPINDLE_RPM}}
+drill-speed = {{SPINDLE_RPM}}
 
 zero-start = 1

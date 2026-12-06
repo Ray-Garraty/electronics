@@ -40,6 +40,7 @@ class MillTool:
     id: str
     kind: str
     use: str
+    is_default: bool
     angle_deg: float | None
     tip_mm: float | None
     diameter_mm: float | None
@@ -66,6 +67,7 @@ class Limits:
     z_change: float
     max_z_work: float
     max_z_cut: float
+    max_cut_infeed_mm: float
     max_spindle_rpm: int
     gcode_dialect: str
     require_height_map: bool
@@ -239,6 +241,7 @@ def _mill(record: Mapping[str, object], index: int) -> MillTool:
         id=_as_string(record.get("id"), f"{label}.id"),
         kind=_as_string(record.get("type"), f"{label}.type"),
         use=_as_string(record.get("use"), f"{label}.use"),
+        is_default=_as_bool(record.get("default", False), f"{label}.default"),
         angle_deg=_optional_float(record, "angle_deg", label),
         tip_mm=_optional_float(record, "tip_mm", label),
         diameter_mm=_optional_float(record, "diameter_mm", label),
@@ -279,6 +282,7 @@ def load_limits(path: Path) -> Limits:
         z_change=_as_float(document.get("z_change"), "limits.z_change"),
         max_z_work=_as_float(document.get("max_z_work"), "limits.max_z_work"),
         max_z_cut=_as_float(document.get("max_z_cut"), "limits.max_z_cut"),
+        max_cut_infeed_mm=_as_float(document.get("max_cut_infeed_mm"), "limits.max_cut_infeed_mm"),
         max_spindle_rpm=_as_int(document.get("max_spindle_rpm"), "limits.max_spindle_rpm"),
         gcode_dialect=_as_string(document.get("gcode_dialect"), "limits.gcode_dialect"),
         require_height_map=_as_bool(
@@ -311,10 +315,22 @@ def _select_tool(inventory: Inventory, use: str, expected_kind: str) -> MillTool
     matches = [tool for tool in inventory.mills if tool.use == use]
     if not matches:
         raise MachineError(f"{GATE}: inventory has no mill with use '{use}'")
-    if len(matches) > 1:
+    defaults = [tool for tool in matches if tool.is_default]
+    if len(defaults) > 1:
+        names = ", ".join(tool.id for tool in defaults)
+        raise MachineError(
+            f"{GATE}: inventory marks multiple '{use}' mills as default ({names}); keep one"
+        )
+    if defaults:
+        tool = defaults[0]
+    elif len(matches) == 1:
+        tool = matches[0]
+    else:
         names = ", ".join(tool.id for tool in matches)
-        raise MachineError(f"{GATE}: inventory has multiple '{use}' mills ({names}); keep one")
-    tool = matches[0]
+        raise MachineError(
+            f"{GATE}: inventory has {len(matches)} '{use}' mills ({names}) but none is "
+            "default; mark one 'default: true'"
+        )
     if tool.kind != expected_kind:
         raise MachineError(
             f"{GATE}: '{use}' tool '{tool.id}' must be a {expected_kind}, got {tool.kind}"

@@ -5,10 +5,12 @@ mills:
     angle_deg: 60
     tip_mm: 0.1
     use: isolation
+    default: true
   - id: corn_0.8
     type: endmill
     diameter_mm: 0.8
     use: outline
+    default: true
 drills:
   - diameter_mm: 0.8
   - diameter_mm: 1.0

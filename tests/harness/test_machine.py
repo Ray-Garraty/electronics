@@ -107,6 +107,65 @@ def test_duplicate_mill_id_fails(tmp_path: Path) -> None:
         load_inventory(path)
 
 
+def _write_outline_inventory(root: Path, first: str, second: str) -> None:
+    path = root / "lib" / "machine" / "synth_mill" / "inventory.yaml"
+    path.write_text(
+        "mills:\n"
+        "  - id: vbit\n"
+        "    type: V-bit\n"
+        "    angle_deg: 60\n"
+        "    tip_mm: 0.1\n"
+        "    use: isolation\n"
+        "  - id: corn_1\n"
+        "    type: endmill\n"
+        "    diameter_mm: 1.0\n"
+        "    use: outline\n"
+        f"{first}"
+        "  - id: corn_2\n"
+        "    type: endmill\n"
+        "    diameter_mm: 2.0\n"
+        "    use: outline\n"
+        f"{second}"
+        "drills:\n"
+        "  - diameter_mm: 0.8\n"
+        "  - diameter_mm: 1.0\n",
+        encoding="utf-8",
+    )
+
+
+def _constraints(root: Path):
+    context = _context(root)
+    return derive_for_board(
+        root,
+        context.board_id,
+        context.machine,
+        context.cam_overrides,
+        context.root / "board.yaml",
+    )
+
+
+def test_multiple_outline_mills_select_the_default(tmp_path: Path) -> None:
+    root = _root(tmp_path)
+    _write_outline_inventory(root, "", "    default: true\n")
+    constraints = _constraints(root)
+    assert constraints.outline_tool.id == "corn_2"
+    assert constraints.outline_corner_radius_mm == 1.0
+
+
+def test_multiple_outline_mills_without_default_fail(tmp_path: Path) -> None:
+    root = _root(tmp_path)
+    _write_outline_inventory(root, "", "")
+    with pytest.raises(MachineError, match="none is default"):
+        _constraints(root)
+
+
+def test_multiple_default_outline_mills_fail(tmp_path: Path) -> None:
+    root = _root(tmp_path)
+    _write_outline_inventory(root, "    default: true\n", "    default: true\n")
+    with pytest.raises(MachineError, match="multiple 'outline' mills as default"):
+        _constraints(root)
+
+
 def test_derive_for_board(tmp_path: Path) -> None:
     root = _root(tmp_path)
     context = _context(root)

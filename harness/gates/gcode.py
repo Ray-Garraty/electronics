@@ -71,6 +71,7 @@ class GcodeExpectation:
     depth_mm: float
     diameter_mm: float | None = None
     drill_diameters_mm: tuple[float, ...] = ()
+    max_stepdown_mm: float | None = None
 
 
 @dataclass(frozen=True)
@@ -117,6 +118,7 @@ class _State:
     max_y: float | None = None
     moves: int = 0
     codes: set[str] = field(default_factory=lambda: set[str]())
+    cut_levels: set[float] = field(default_factory=lambda: set[float]())
 
 
 def _mapping(value: object, label: str) -> Mapping[str, object]:
@@ -470,6 +472,8 @@ def _apply_motion(state: _State, words: _Words, limits: GcodeLimits, lineno: int
     xy_move = target_x is not None or target_y is not None
     if target_z is not None:
         _apply_z(state, target_z, limits, lineno)
+        if target_z < 0:
+            state.cut_levels.add(target_z)
     _check_retract(state, xy_move, old_z, limits, lineno)
     if xy_move and state.motion in {"G1", "G2", "G3"} and state.feed is None:
         raise GcodeError(f"{GATE}: XY move on line {lineno} has no feed rate")
@@ -526,6 +530,20 @@ def _finite(value: float | None, label: str) -> float:
     return value
 
 
+def _check_stepdown(levels: set[float], expected: GcodeExpectation) -> None:
+    limit = expected.max_stepdown_mm
+    if limit is None:
+        return
+    previous = 0.0
+    for level in sorted((value for value in levels if value < 0.0), reverse=True):
+        if previous - level > limit + _TOLERANCE:
+            raise GcodeError(
+                f"{GATE}: {expected.kind} steps from Z{previous:g} to Z{level:g}, "
+                f"exceeding max cut-infeed {limit:g} mm; cut in multiple passes"
+            )
+        previous = level
+
+
 def lint_gcode(
     text: str, limits: GcodeLimits, expected: GcodeExpectation, dialect: Dialect
 ) -> GcodeLint:
@@ -549,6 +567,7 @@ def lint_gcode(
             f"{GATE}: {expected.kind} reaches Z{min_z:g}, but the constraints require "
             f"Z{expected.depth_mm:g}"
         )
+    _check_stepdown(state.cut_levels, expected)
     found = _tool_diameters(expected.kind, " ".join(comments))
     _check_diameter(expected.kind, found, expected)
     return GcodeLint(

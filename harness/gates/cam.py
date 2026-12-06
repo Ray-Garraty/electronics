@@ -281,7 +281,7 @@ def _render_millproject(
         "Z_CHANGE": format_number(limits.z_change),
         "Z_CUT": format_number(limits.max_z_cut),
         "Z_DRILL": format_number(limits.max_z_cut),
-        "CUT_INFEED": format_number(abs(limits.max_z_cut)),
+        "CUT_INFEED": format_number(limits.max_cut_infeed_mm),
         "MILL_FEED": format_number(settings.mill_feed_mm_min),
         "CUT_FEED": format_number(settings.cut_feed_mm_min),
         "DRILL_FEED": format_number(settings.drill_feed_mm_min),
@@ -403,6 +403,7 @@ def _lint(
                 kind="outline",
                 depth_mm=limits.max_z_cut,
                 diameter_mm=constraints.outline_effective_diameter_mm,
+                max_stepdown_mm=limits.max_cut_infeed_mm,
             ),
         ),
         (

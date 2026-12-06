@@ -55,6 +55,12 @@ ISOLATION = GcodeExpectation(
     depth_mm=-0.12,
     diameter_mm=0.238564,
 )
+OUTLINE = GcodeExpectation(
+    kind="outline",
+    depth_mm=-1.9,
+    diameter_mm=0.8,
+    max_stepdown_mm=0.4,
+)
 DIALECT = load_dialect(REPO_ROOT, "grbl_1_1")
 VALID = (
     "(MSG, Change tool bit to mill diameter 0.23856mm)\n"
@@ -294,6 +300,49 @@ def test_linter_accepts_valid_isolation() -> None:
     assert result.min_z_mm == pytest.approx(-0.12)
     assert result.max_feed_mm_min == pytest.approx(400)
     assert result.max_plunge_feed_mm_min == pytest.approx(200)
+
+
+def _outline_gcode(levels: list[float]) -> str:
+    lines = [
+        "(MSG, cutter diameter 0.8 mm)",
+        "G21",
+        "G90",
+        "G00 S12000",
+        "G00 Z50.00000",
+        "G00 Z2.00000",
+        "G00 X0.00000 Y0.00000",
+    ]
+    for level in levels:
+        lines.extend(
+            [
+                "G01 F200.00000",
+                f"G01 Z{level:.5f}",
+                "G01 F400.00000",
+                "G01 X10.00000 Y0.00000",
+                "G00 Z2.00000",
+                "G00 X0.00000 Y0.00000",
+            ]
+        )
+    lines.append("M2")
+    return "\n".join(lines) + "\n"
+
+
+def test_linter_accepts_multipass_outline() -> None:
+    text = _outline_gcode([-0.4, -0.8, -1.2, -1.6, -1.9])
+    result = lint_gcode(text, LIMITS, OUTLINE, DIALECT)
+    assert result.min_z_mm == pytest.approx(-1.9)
+
+
+def test_linter_rejects_single_pass_outline() -> None:
+    text = _outline_gcode([-1.9])
+    with pytest.raises(GcodeError, match="cut-infeed"):
+        lint_gcode(text, LIMITS, OUTLINE, DIALECT)
+
+
+def test_linter_rejects_stepdown_over_limit() -> None:
+    text = _outline_gcode([-0.5, -1.9])
+    with pytest.raises(GcodeError, match="cut-infeed"):
+        lint_gcode(text, LIMITS, OUTLINE, DIALECT)
 
 
 def test_linter_rejects_unsupported_code() -> None:

@@ -503,7 +503,9 @@ data contract (§6.7).
 
 ### 6.1 Inventory — `lib/machine/<profile>/inventory.yaml`
 Operator-provided tool list. It stores raw geometry, not a transcribed effective
-diameter:
+diameter. A role may list several mills; the active one is marked `default: true`.
+When a role has more than one candidate, exactly one MUST be the default. A role with
+a single candidate is the default implicitly.
 
 ```yaml
 mills:
@@ -512,10 +514,16 @@ mills:
     angle_deg: 60
     tip_mm: 0.1
     use: isolation
+    default: true
   - id: corn_0.8
     type: endmill
     diameter_mm: 0.8
     use: outline
+  - id: corn_1.0
+    type: endmill
+    diameter_mm: 1.0
+    use: outline
+    default: true
 drills:
   - diameter_mm: 0.8
   - diameter_mm: 1.0
@@ -523,7 +531,9 @@ drills:
 
 `effective_diameter_mm` is derived by the harness (§6.2). If a profile ever carries a
 cached value, G0 compares it to the derivation and fails on mismatch; the cached value
-is never authoritative.
+is never authoritative. G0 selects the isolation and outline tools by `use` and
+`default`; it fails when a role has several candidates but no default, or more than one
+default.
 
 ### 6.2 Limits and derivations — `lib/machine/<profile>/limits.yaml`
 Hard bounds and operator process limits. No value here has a silent default; a missing
@@ -538,6 +548,7 @@ safe_z: 2.0
 z_change: 50.0
 max_z_work: -0.15
 max_z_cut: -1.9
+max_cut_infeed_mm: 0.4        # operator step-down per outline pass
 max_spindle_rpm: 12000
 gcode_dialect: grbl_1_1
 require_height_map: true
@@ -550,6 +561,10 @@ min_copper_width_mm: 0.25      # operator process limit
 `gcode_dialect` names the firmware contract consumed by G7 (`lib/gcode/<id>.yaml`).
 It is not a limit; it selects the command set and generator flags for this machine.
 
+`max_cut_infeed_mm` is the operator's maximum depth of cut per outline pass. The
+through-cut MUST be split into passes of at most this depth; a single full-thickness
+pass is a tool-breakage risk and fails G7.
+
 `z_work` is `board.yaml: cam_overrides.z_work` if present, else `default_z_work`, and
 MUST satisfy `max_z_work <= z_work < 0`.
 
@@ -559,6 +574,7 @@ Derivations are the only definition of these numbers:
 - minimum copper clearance: `min_clearance = d_eff` of the isolation tool;
 - minimum copper width: `min_width = min_copper_width_mm`;
 - outline corner radius: `>= d_eff(outline)/2`;
+- outline passes: `passes = ceil(|max_z_cut| / max_cut_infeed_mm)`;
 - annular ring: `(pad_diameter - drill_diameter)/2 >= min_annular_ring_mm`.
 
 Worked example (reference machine): 60° V-bit, tip 0.1 mm, `z_work = -0.12` gives
@@ -599,7 +615,9 @@ A pcb2gcode configuration with `{{MILL_DIAMETER}}`, `{{DRILL_DIAMETER}}`,
 `{{Z_DRILL}}`, `{{CUT_INFEED}}`, `{{MILL_FEED}}`, `{{CUT_FEED}}`, `{{DRILL_FEED}}`
 and `{{SPINDLE_RPM}}` placeholders. The CAM agent MUST render every placeholder
 from `machine_constraints.json` plus the profile limits, never hand-edit the
-output and never re-derive values. Feeds and spindle speed default to the profile
+output and never re-derive values. `{{Z_CUT}}` renders the total `max_z_cut` and
+`{{CUT_INFEED}}` renders `max_cut_infeed_mm`, so pcb2gcode steps the outline down in
+multiple passes instead of one full-thickness cut. Feeds and spindle speed default to the profile
 maximum allowed by `limits.yaml`; an optional `cam/overrides.yaml` may lower
 `mill_feed`, `cut_feed`, `drill_feed` or `spindle_rpm` within those limits.
 The template MUST also set `zero-start = 1` so the Stage 8 runbook can instruct a
@@ -849,7 +867,7 @@ warning.
 | G-Parity (Schematic↔PCB) | netlist↔PCB comparison + pin_map | Pin-to-net partition and normalized net names equal; refs/pins complete; no undeclared pad connected | Fix layout or variant |
 | G5 (DRC & layout approval) | `kicad-cli pcb drc` + generated rules + effective-minima check + layout checks + human | 0 errors; effective minima >= derived; G1-approved layout invariants pass; constraints and design-source hashes match; layout SVG approved | Re-route |
 | G6 (Manufacturing data) | layer manifest check | Layer set matches `process`; back-copper declaration is consistent with the process; mask/silk absent for milled; outline closed; drill inside | Re-export |
-| G7 (G-code) | `pcb gcode lint` | 0 errors; every G/M code is `permitted` and every word fits its block; constraints hash matches G5 | Regenerate |
+| G7 (G-code) | `pcb gcode lint` | 0 errors; every G/M code is `permitted` and every word fits its block; outline depth per pass <= `max_cut_infeed_mm`; constraints hash matches G5 | Regenerate |
 | G8 (Fabrication) | Human | Physical board confirmed | Post-mortem |
 
 ## 8. Failure and Rollback Policy

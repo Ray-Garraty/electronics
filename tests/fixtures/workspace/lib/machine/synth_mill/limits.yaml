@@ -6,6 +6,7 @@ safe_z: 2.0
 z_change: 50.0
 max_z_work: -0.15
 max_z_cut: -1.9
+max_cut_infeed_mm: 0.4
 max_spindle_rpm: 12000
 gcode_dialect: grbl_1_1
 require_height_map: true
