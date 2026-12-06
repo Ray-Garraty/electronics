@@ -176,16 +176,23 @@ BOM variant's footprint and completes its declared pin map; a pin/pad number-set
 alone is not sufficient. G-Parity refuses if the schematic or regenerated netlist hash
 differs from the G3 approval, then compares the netlist with the PCB: after applying the
 pin map, the pin-to-net partition and normalized net names are identical, every ref and
-pin is covered, and no undeclared pad is connected. Then layout-phase invariants from
-`spec/invariants.yaml` (for example `geometry_ring`, `single_tie_point`) are evaluated
-by the generic checkers and PASS. Then `kicad-cli pcb drc` with the generated
-`design/rules.kicad_dru` returns zero errors, and that rules file's hash matches the
-constraints recorded at G0. G5 also reads the effective minima from the committed
-`design/*.kicad_pro` (board setup, every netclass, custom rules) and requires
+pin is covered, and no undeclared pad is connected; `reports/parity_report.md` records
+the schematic, netlist and PCB hashes together with the partition. Then layout-phase
+invariants from `spec/invariants.yaml` (for example `geometry_ring`,
+`single_tie_point`) are evaluated by the generic checkers and PASS. Then
+`kicad-cli pcb drc` with the generated `design/rules.kicad_dru` returns zero errors and
+zero unconnected items, and that rules file exactly matches the constraints recorded at
+G0. Every remaining DRC warning type must be justified on its own
+`- <drc_type>: <reason>` line in `reports/drc_report.md`. G5 also reads the effective
+minima from the committed `design/*.kicad_pro` (board setup and every netclass) plus
+the generated custom rules in `design/rules.kicad_dru`, and requires
 `effective >= derived`; a matching rules hash alone is not accepted. Finally the human
-approves `design/board_top.svg`; the approval and SVG hash are recorded in
-`spec/decisions.md`, with DRC justification, effective minima and design-source hash in
-`reports/drc_report.md`.
+approves `design/board_top.svg` (and `design/board_bottom.svg` when the process has
+bottom-side features); the approval, `board_sha256`, canonical `svg_sha256` and
+`constraints_sha256` are recorded in `spec/decisions.md`, with DRC justification,
+effective minima and design-source hash in `reports/drc_report.md`. The SVG hash
+excludes the renderer's generated timestamp title, so a re-export cannot invalidate an
+otherwise unchanged approval.
 
 ### Stage 6 — Manufacturing Data Export
 Input: `design/board.kicad_pcb`, `board.yaml: process`,

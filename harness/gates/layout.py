@@ -1,0 +1,609 @@
+from __future__ import annotations
+
+import json
+import math
+from dataclasses import dataclass
+from pathlib import Path
+from typing import cast
+
+from harness.gates.invariants import Invariant, Invariants
+from harness.gates.machine import MachineConstraints
+from harness.gates.pcb import Pad, Pcb, Point, Segment, Via, Zone
+from harness.render.machine import render_rules
+
+GATE = "G5"
+PROJECT_DIR = Path("design")
+CONSTRAINTS_PATH = Path("design") / "machine_constraints.json"
+RULES_PATH = Path("design") / "rules.kicad_dru"
+_EPSILON = 1e-6
+_MAX_CYCLE_EDGES = 64
+_MAX_CYCLES = 16
+
+
+class LayoutError(Exception):
+    """The PCB layout cannot satisfy G5 effective minima or layout invariants."""
+
+
+@dataclass(frozen=True)
+class Minima:
+    clearance_mm: float
+    track_width_mm: float
+    annular_ring_mm: float
+
+
+@dataclass(frozen=True)
+class NetclassMinima:
+    name: str
+    minima: Minima
+
+
+@dataclass(frozen=True)
+class EffectiveMinima:
+    board: Minima
+    netclasses: tuple[NetclassMinima, ...]
+    custom: Minima
+
+
+@dataclass(frozen=True)
+class _Edge:
+    start: int
+    end: int
+    segment: Segment
+
+
+def _number(value: object, label: str) -> float:
+    if not isinstance(value, int | float) or isinstance(value, bool):
+        raise LayoutError(f"{GATE}: {label} must be a number")
+    return float(value)
+
+
+def _mapping(value: object, label: str) -> dict[str, object]:
+    if not isinstance(value, dict):
+        raise LayoutError(f"{GATE}: {label} must be a mapping")
+    return cast(dict[str, object], value)
+
+
+def _project(board_root: Path) -> dict[str, object]:
+    projects = sorted((board_root / PROJECT_DIR).glob("*.kicad_pro"))
+    if not projects:
+        raise LayoutError(
+            f"{GATE}: design/*.kicad_pro is missing; commit the KiCad project settings"
+        )
+    if len(projects) > 1:
+        names = ", ".join(path.name for path in projects)
+        raise LayoutError(f"{GATE}: design/ has multiple .kicad_pro files ({names}); keep one")
+    try:
+        raw = cast(object, json.loads(projects[0].read_text(encoding="utf-8")))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise LayoutError(f"{GATE}: {projects[0].name} cannot be read: {exc}") from exc
+    return _mapping(raw, projects[0].name)
+
+
+def _compare(scope: str, value: float, required: float, kind: str) -> None:
+    if value + _EPSILON >= required:
+        return
+    raise LayoutError(
+        f"{GATE}: {scope} {kind}={value:g} mm is below the derived minimum {required:g} mm; "
+        "raise the setting instead of lowering the machine constraint"
+    )
+
+
+def _board_minima(project: dict[str, object]) -> Minima:
+    board = _mapping(project.get("board"), "board")
+    settings = _mapping(board.get("design_settings"), "board.design_settings")
+    rules = _mapping(settings.get("rules"), "board.design_settings.rules")
+    return Minima(
+        clearance_mm=_number(rules.get("min_clearance"), "board rules.min_clearance"),
+        track_width_mm=_number(rules.get("min_track_width"), "board rules.min_track_width"),
+        annular_ring_mm=_number(
+            rules.get("min_via_annular_width"), "board rules.min_via_annular_width"
+        ),
+    )
+
+
+def _netclass_minima(project: dict[str, object]) -> tuple[NetclassMinima, ...]:
+    net_settings = _mapping(project.get("net_settings"), "net_settings")
+    raw_classes = net_settings.get("classes")
+    if not isinstance(raw_classes, list) or not raw_classes:
+        raise LayoutError(f"{GATE}: net_settings.classes must be a non-empty list")
+    classes: list[NetclassMinima] = []
+    for index, item in enumerate(cast(list[object], raw_classes)):
+        record = _mapping(item, f"net_settings.classes[{index}]")
+        name = record.get("name")
+        if not isinstance(name, str) or not name:
+            raise LayoutError(f"{GATE}: net_settings.classes[{index}] has no name")
+        via_diameter = _number(record.get("via_diameter"), f"netclass '{name}' via_diameter")
+        via_drill = _number(record.get("via_drill"), f"netclass '{name}' via_drill")
+        classes.append(
+            NetclassMinima(
+                name=name,
+                minima=Minima(
+                    clearance_mm=_number(record.get("clearance"), f"netclass '{name}' clearance"),
+                    track_width_mm=_number(
+                        record.get("track_width"), f"netclass '{name}' track_width"
+                    ),
+                    annular_ring_mm=(via_diameter - via_drill) / 2.0,
+                ),
+            )
+        )
+    return tuple(classes)
+
+
+def _check_machine_artifacts(board_root: Path, constraints: MachineConstraints) -> None:
+    path = board_root / CONSTRAINTS_PATH
+    if not path.is_file():
+        raise LayoutError(
+            f"{GATE}: design/machine_constraints.json is missing; run pcb machine derive"
+        )
+    try:
+        raw = cast(object, json.loads(path.read_text(encoding="utf-8")))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise LayoutError(f"{GATE}: design/machine_constraints.json cannot be read: {exc}") from exc
+    document = _mapping(raw, "machine_constraints.json")
+    recorded = document.get("constraints_sha256")
+    if recorded != constraints.constraints_sha256:
+        raise LayoutError(
+            f"{GATE}: design/machine_constraints.json records {recorded}, but G0 derives "
+            f"{constraints.constraints_sha256}; re-run pcb machine derive"
+        )
+    rules_path = board_root / RULES_PATH
+    if not rules_path.is_file():
+        raise LayoutError(f"{GATE}: design/rules.kicad_dru is missing; run pcb machine derive")
+    expected = render_rules(
+        min_clearance_mm=constraints.min_clearance_mm,
+        min_width_mm=constraints.min_width_mm,
+        min_annular_ring_mm=constraints.min_annular_ring_mm,
+    )
+    try:
+        actual = rules_path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise LayoutError(f"{GATE}: design/rules.kicad_dru cannot be read: {exc}") from exc
+    if actual != expected:
+        raise LayoutError(
+            f"{GATE}: design/rules.kicad_dru does not match the G0 constraints; "
+            "re-run pcb machine derive instead of editing it"
+        )
+
+
+def check_effective_minima(board_root: Path, constraints: MachineConstraints) -> EffectiveMinima:
+    _check_machine_artifacts(board_root, constraints)
+    project = _project(board_root)
+    board = _board_minima(project)
+    _compare("board min_clearance", board.clearance_mm, constraints.min_clearance_mm, "clearance")
+    _compare("board min_track_width", board.track_width_mm, constraints.min_width_mm, "track width")
+    _compare(
+        "board min_via_annular_width",
+        board.annular_ring_mm,
+        constraints.min_annular_ring_mm,
+        "annular ring",
+    )
+    classes = _netclass_minima(project)
+    for entry in classes:
+        minima = entry.minima
+        _compare(
+            f"netclass '{entry.name}'",
+            minima.clearance_mm,
+            constraints.min_clearance_mm,
+            "clearance",
+        )
+        _compare(
+            f"netclass '{entry.name}'",
+            minima.track_width_mm,
+            constraints.min_width_mm,
+            "track width",
+        )
+        _compare(
+            f"netclass '{entry.name}'",
+            minima.annular_ring_mm,
+            constraints.min_annular_ring_mm,
+            "annular ring",
+        )
+    custom = Minima(
+        clearance_mm=constraints.min_clearance_mm,
+        track_width_mm=constraints.min_width_mm,
+        annular_ring_mm=constraints.min_annular_ring_mm,
+    )
+    return EffectiveMinima(board=board, netclasses=classes, custom=custom)
+
+
+def _point_segment_distance(point: Point, start: Point, end: Point) -> float:
+    dx = end.x - start.x
+    dy = end.y - start.y
+    length_squared = dx * dx + dy * dy
+    if length_squared <= _EPSILON:
+        return math.hypot(point.x - start.x, point.y - start.y)
+    t = ((point.x - start.x) * dx + (point.y - start.y) * dy) / length_squared
+    t = max(0.0, min(1.0, t))
+    nearest = Point(start.x + t * dx, start.y + t * dy)
+    return math.hypot(point.x - nearest.x, point.y - nearest.y)
+
+
+def _orientation(a: Point, b: Point, c: Point) -> float:
+    return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+
+
+def _segments_intersect(a: Point, b: Point, c: Point, d: Point) -> bool:
+    o1 = _orientation(a, b, c)
+    o2 = _orientation(a, b, d)
+    o3 = _orientation(c, d, a)
+    o4 = _orientation(c, d, b)
+    return (o1 * o2 <= 0) and (o3 * o4 <= 0)
+
+
+def _segment_distance(first: Segment, second: Segment) -> float:
+    if _segments_intersect(first.start, first.end, second.start, second.end):
+        return 0.0
+    distances = [
+        _point_segment_distance(first.start, second.start, second.end),
+        _point_segment_distance(first.end, second.start, second.end),
+        _point_segment_distance(second.start, first.start, first.end),
+        _point_segment_distance(second.end, first.start, first.end),
+    ]
+    return min(distances)
+
+
+def _point_in_polygon(point: Point, polygon: tuple[Point, ...]) -> bool:
+    inside = False
+    count = len(polygon)
+    for index in range(count):
+        a = polygon[index]
+        b = polygon[(index + 1) % count]
+        if (a.y > point.y) != (b.y > point.y):
+            x = (b.x - a.x) * (point.y - a.y) / (b.y - a.y) + a.x
+            if point.x < x:
+                inside = not inside
+    return inside
+
+
+def _point_polygon_distance(point: Point, polygon: tuple[Point, ...]) -> float:
+    if _point_in_polygon(point, polygon):
+        return 0.0
+    count = len(polygon)
+    return min(
+        _point_segment_distance(point, polygon[index], polygon[(index + 1) % count])
+        for index in range(count)
+    )
+
+
+def _pad_radius(pad: Pad) -> float:
+    return max(pad.size) / 2.0
+
+
+def _pad_segment_distance(pad: Pad, segment: Segment) -> float:
+    return max(
+        0.0,
+        _point_segment_distance(pad.position, segment.start, segment.end)
+        - _pad_radius(pad)
+        - segment.width / 2.0,
+    )
+
+
+def _pad_pad_distance(first: Pad, second: Pad) -> float:
+    distance = math.hypot(
+        first.position.x - second.position.x, first.position.y - second.position.y
+    )
+    return max(0.0, distance - _pad_radius(first) - _pad_radius(second))
+
+
+def _via_segment_distance(via: Via, segment: Segment) -> float:
+    return max(
+        0.0,
+        _point_segment_distance(via.position, segment.start, segment.end)
+        - via.diameter / 2.0
+        - segment.width / 2.0,
+    )
+
+
+def _center(item: Pad | Segment | Via) -> Point:
+    if isinstance(item, Pad):
+        return item.position
+    if isinstance(item, Via):
+        return item.position
+    return Point((item.start.x + item.end.x) / 2.0, (item.start.y + item.end.y) / 2.0)
+
+
+def _pad_touch(pad: Pad, other: object) -> bool:
+    if isinstance(other, Pad):
+        return _pad_pad_distance(pad, other) <= _EPSILON
+    if isinstance(other, Segment):
+        return _pad_segment_distance(pad, other) <= _EPSILON
+    if isinstance(other, Via):
+        distance = math.hypot(pad.position.x - other.position.x, pad.position.y - other.position.y)
+        return distance <= (other.diameter / 2.0 + _pad_radius(pad)) + _EPSILON
+    if isinstance(other, Zone):
+        return _point_polygon_distance(pad.position, other.polygon) <= _EPSILON
+    return False
+
+
+def _segment_touch(segment: Segment, other: object) -> bool:
+    if isinstance(other, Pad):
+        return _pad_segment_distance(other, segment) <= _EPSILON
+    if isinstance(other, Segment):
+        return _segment_distance(segment, other) <= (segment.width + other.width) / 2.0 + _EPSILON
+    if isinstance(other, Via):
+        return _via_segment_distance(other, segment) <= _EPSILON
+    if isinstance(other, Zone):
+        return _point_polygon_distance(_center(segment), other.polygon) <= _EPSILON
+    return False
+
+
+def _via_touch(via: Via, other: object) -> bool:
+    if isinstance(other, Pad):
+        return _pad_touch(other, via)
+    if isinstance(other, Segment):
+        return _via_segment_distance(via, other) <= _EPSILON
+    if isinstance(other, Via):
+        return (
+            math.hypot(via.position.x - other.position.x, via.position.y - other.position.y)
+            <= (via.diameter + other.diameter) / 2.0 + _EPSILON
+        )
+    if isinstance(other, Zone):
+        return _point_polygon_distance(via.position, other.polygon) <= _EPSILON
+    return False
+
+
+def _zone_touch(zone: Zone, other: object) -> bool:
+    if isinstance(other, Zone):
+        return any(_point_in_polygon(point, other.polygon) for point in zone.polygon) or any(
+            _point_in_polygon(point, zone.polygon) for point in other.polygon
+        )
+    if isinstance(other, (Pad, Segment, Via)):
+        return _point_polygon_distance(_center(other), zone.polygon) <= _EPSILON
+    return False
+
+
+def _touching(first: object, second: object) -> bool:
+    if isinstance(first, Pad):
+        return _pad_touch(first, second)
+    if isinstance(first, Segment):
+        return _segment_touch(first, second)
+    if isinstance(first, Via):
+        return _via_touch(first, second)
+    if isinstance(first, Zone):
+        return _zone_touch(first, second)
+    return False
+
+
+def _net_copper(pcb: Pcb, net: str) -> list[Pad | Segment | Via | Zone]:
+    copper: list[Pad | Segment | Via | Zone] = []
+    for footprint in pcb.footprints:
+        copper.extend(pad for pad in footprint.pads if pad.net == net)
+    copper.extend(segment for segment in pcb.segments if segment.net == net)
+    copper.extend(via for via in pcb.vias if via.net == net)
+    copper.extend(zone for zone in pcb.zones if zone.net == net)
+    return copper
+
+
+def _components(items: list[Pad | Segment | Via | Zone]) -> list[list[Pad | Segment | Via | Zone]]:
+    parent = list(range(len(items)))
+
+    def find(index: int) -> int:
+        while parent[index] != index:
+            parent[index] = parent[parent[index]]
+            index = parent[index]
+        return index
+
+    def union(first: int, second: int) -> None:
+        a = find(first)
+        b = find(second)
+        if a != b:
+            parent[b] = a
+
+    for i in range(len(items)):
+        for j in range(i + 1, len(items)):
+            if _touching(items[i], items[j]):
+                union(i, j)
+    groups: dict[int, list[Pad | Segment | Via | Zone]] = {}
+    for index, item in enumerate(items):
+        groups.setdefault(find(index), []).append(item)
+    return list(groups.values())
+
+
+def _footprint_bbox(pcb: Pcb, reference: str) -> tuple[float, float, float, float]:
+    footprint = pcb.footprint(reference)
+    if footprint is None:
+        raise LayoutError(f"{GATE}: single_tie_point names ref '{reference}', not on the PCB")
+    points = [footprint.position]
+    points.extend(pad.position for pad in footprint.pads)
+    return (
+        min(point.x for point in points),
+        min(point.y for point in points),
+        max(point.x for point in points),
+        max(point.y for point in points),
+    )
+
+
+def _intersects_bbox(
+    item: Pad | Segment | Via | Zone, bbox: tuple[float, float, float, float]
+) -> bool:
+    x_min, y_min, x_max, y_max = bbox
+    if isinstance(item, Zone):
+        return any(
+            x_min <= point.x <= x_max and y_min <= point.y <= y_max for point in item.polygon
+        )
+    point = item.position if isinstance(item, (Pad, Via)) else _center(item)
+    return x_min <= point.x <= x_max and y_min <= point.y <= y_max
+
+
+def _check_single_tie_point(invariant: Invariant, pcb: Pcb) -> None:
+    raw_groups = invariant.target.get("groups")
+    if not isinstance(raw_groups, list):
+        raise LayoutError(f"{GATE}: invariant {invariant.id} groups must be a list")
+    groups = [entry for entry in cast(list[object], raw_groups) if isinstance(entry, str)]
+    count = invariant.params.get("count")
+    if not isinstance(count, int) or isinstance(count, bool) or count < 1:
+        raise LayoutError(f"{GATE}: invariant {invariant.id} count must be an integer >= 1")
+    items: list[Pad | Segment | Via | Zone] = []
+    for net in groups:
+        copper = _net_copper(pcb, net)
+        if not copper:
+            raise LayoutError(
+                f"{GATE}: invariant {invariant.id} names net '{net}', but the PCB has no copper on it"
+            )
+        items.extend(copper)
+    near = invariant.target.get("near")
+    bbox = _footprint_bbox(pcb, near) if isinstance(near, str) else None
+    components = _components(items)
+    if bbox is not None:
+        components = [
+            component
+            for component in components
+            if any(_intersects_bbox(item, bbox) for item in component)
+        ]
+    if len(components) != count:
+        raise LayoutError(
+            f"{GATE}: invariant {invariant.id} expected {count} ground tie component(s), "
+            f"found {len(components)}"
+        )
+
+
+def _segment_graph(
+    segments: list[Segment],
+) -> tuple[list[Point], dict[int, list[tuple[int, int]]]]:
+    vertices: list[Point] = []
+    index: dict[tuple[float, float], int] = {}
+
+    def vertex(point: Point) -> int:
+        key = (round(point.x, 6), round(point.y, 6))
+        if key not in index:
+            index[key] = len(vertices)
+            vertices.append(Point(key[0], key[1]))
+        return index[key]
+
+    edges = [
+        _Edge(start=vertex(segment.start), end=vertex(segment.end), segment=segment)
+        for segment in segments
+    ]
+    adjacency: dict[int, list[tuple[int, int]]] = {}
+    for edge_index, edge in enumerate(edges):
+        adjacency.setdefault(edge.start, []).append((edge.end, edge_index))
+        adjacency.setdefault(edge.end, []).append((edge.start, edge_index))
+    return vertices, adjacency
+
+
+def _walk_cycles(
+    start: int,
+    adjacency: dict[int, list[tuple[int, int]]],
+    vertices: list[Point],
+) -> dict[frozenset[int], tuple[Point, ...]]:
+    found: dict[frozenset[int], tuple[Point, ...]] = {}
+    stack: list[tuple[int, tuple[int, ...], tuple[int, ...]]] = [(start, (start,), ())]
+    while stack:
+        current, path, path_edges = stack.pop()
+        if len(path_edges) > _MAX_CYCLE_EDGES or len(found) >= _MAX_CYCLES:
+            continue
+        for neighbor, edge_index in adjacency[current]:
+            if edge_index in path_edges:
+                continue
+            if neighbor == start and len(path_edges) >= 3:
+                cycle = tuple(vertices[path[i]] for i in range(len(path)))
+                found.setdefault(frozenset((*path_edges, edge_index)), cycle)
+                continue
+            if neighbor in path:
+                continue
+            stack.append((neighbor, (*path, neighbor), (*path_edges, edge_index)))
+    return found
+
+
+def _cycle_polygons(segments: list[Segment]) -> list[tuple[Point, ...]]:
+    vertices, adjacency = _segment_graph(segments)
+    found: dict[frozenset[int], tuple[Point, ...]] = {}
+    for start in adjacency:
+        found.update(_walk_cycles(start, adjacency, vertices))
+    return list(found.values())
+
+
+def _around_points(pcb: Pcb, net: str) -> list[tuple[Point, float]]:
+    around: list[tuple[Point, float]] = [
+        (pad.position, _pad_radius(pad))
+        for footprint in pcb.footprints
+        for pad in footprint.pads
+        if pad.net == net
+    ]
+    around.extend((segment.start, 0.0) for segment in pcb.segments if segment.net == net)
+    around.extend((segment.end, 0.0) for segment in pcb.segments if segment.net == net)
+    around.extend((via.position, via.diameter / 2.0) for via in pcb.vias if via.net == net)
+    if not around:
+        raise LayoutError(f"{GATE}: net '{net}' has no copper on the PCB")
+    return around
+
+
+def _ring_polygons(
+    pcb: Pcb, ring_net: str, closure: bool
+) -> tuple[list[Segment], list[tuple[Point, ...]]]:
+    ring = [segment for segment in pcb.segments if segment.net == ring_net]
+    if not ring:
+        raise LayoutError(f"{GATE}: ring net '{ring_net}' has no tracks on the PCB")
+    polygons = _cycle_polygons(ring)
+    if closure and not polygons:
+        raise LayoutError(f"{GATE}: ring net '{ring_net}' has no closed copper loop")
+    if not polygons:
+        polygons = [zone.polygon for zone in pcb.zones if zone.net == ring_net]
+    return ring, polygons
+
+
+def _encloses(
+    polygon: tuple[Point, ...],
+    around: list[tuple[Point, float]],
+    ring: list[Segment],
+    gap: float,
+) -> bool:
+    if not all(_point_in_polygon(point, polygon) for point, _radius in around):
+        return False
+    return all(
+        min(_point_segment_distance(point, segment.start, segment.end) for segment in ring)
+        >= gap + radius - _EPSILON
+        for point, radius in around
+    )
+
+
+def _check_geometry_ring(invariant: Invariant, pcb: Pcb) -> None:
+    around_net = invariant.target.get("around_net")
+    ring_net = invariant.target.get("ring_net")
+    closure = invariant.target.get("closure")
+    gap = _number(invariant.params.get("gap_mm"), f"invariant {invariant.id} gap_mm")
+    if not isinstance(around_net, str) or not isinstance(ring_net, str):
+        raise LayoutError(f"{GATE}: invariant {invariant.id} needs string nets")
+    if not isinstance(closure, bool):
+        raise LayoutError(f"{GATE}: invariant {invariant.id} closure must be a boolean")
+    around = _around_points(pcb, around_net)
+    ring, polygons = _ring_polygons(pcb, ring_net, closure)
+    if any(_encloses(polygon, around, ring, gap) for polygon in polygons):
+        return
+    raise LayoutError(
+        f"{GATE}: invariant {invariant.id} found no '{ring_net}' loop enclosing '{around_net}' "
+        f"with a {gap:g} mm gap"
+    )
+
+
+_LAYOUT_CHECKS = {
+    "single_tie_point": _check_single_tie_point,
+    "geometry_ring": _check_geometry_ring,
+}
+
+
+def check_layout_invariants(invariants: Invariants, pcb: Pcb) -> int:
+    evaluated = 0
+    for invariant in invariants.items:
+        if invariant.phase != "layout":
+            continue
+        checker = _LAYOUT_CHECKS.get(invariant.check)
+        if checker is None:
+            raise LayoutError(
+                f"{GATE}: invariant {invariant.id} uses check '{invariant.check}', "
+                "which cannot be evaluated against a PCB"
+            )
+        evaluated += 1
+        checker(invariant, pcb)
+    return evaluated
+
+
+__all__ = [
+    "GATE",
+    "EffectiveMinima",
+    "LayoutError",
+    "Minima",
+    "NetclassMinima",
+    "check_effective_minima",
+    "check_layout_invariants",
+]

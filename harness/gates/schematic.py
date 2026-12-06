@@ -18,6 +18,7 @@ from harness.gates.netlist import (
     check_netlist_invariants,
     parse_netlist,
 )
+from harness.render.svg import canonical_svg_sha256
 from harness.resolve.context import Context
 
 GATE = "G3"
@@ -27,7 +28,6 @@ SVG_FILENAME = "schematic.svg"
 ERC_RAW_PATH = Path("design") / "reports" / "erc.rpt"
 ERC_REPORT_PATH = Path("reports") / "erc_report.md"
 
-_TITLE = re.compile(r"<title>.*?</title>", re.DOTALL)
 _JUSTIFICATION = re.compile(r"^\s*[-*]\s+([a-z][a-z0-9_]*)\s*:\s*(\S.*)$")
 
 
@@ -260,12 +260,11 @@ def _sha256_file(path: Path) -> str:
         raise SchematicError(f"{GATE}: cannot hash '{path}': {exc}") from exc
 
 
-def _canonical_svg(path: Path) -> bytes:
+def _svg_sha256(path: Path) -> str:
     try:
-        text = path.read_text(encoding="utf-8")
+        return canonical_svg_sha256(path)
     except OSError as exc:
         raise SchematicError(f"{GATE}: design/{SVG_FILENAME} cannot be read: {exc}") from exc
-    return _TITLE.sub("<title></title>", text).encode("utf-8")
 
 
 def _require_g3_approval(
@@ -315,7 +314,7 @@ def check_g3(repo_root: Path, context: Context) -> G3Result:
     svg_path = export_svg(board_root)
     schematic_sha = _sha256_file(board_root / SCHEMATIC_PATH)
     netlist_sha = _sha256_bytes(netlist.canonical().encode("utf-8"))
-    svg_sha = _sha256_bytes(_canonical_svg(svg_path))
+    svg_sha = _svg_sha256(svg_path)
     approval = _require_g3_approval(board_root, schematic_sha, netlist_sha, svg_sha)
     return G3Result(
         glib=glib,

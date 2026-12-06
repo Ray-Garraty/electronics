@@ -22,7 +22,7 @@ A grounded guard ring encloses the high-impedance node.
 
 ## 1.6 Star ground
 
-The analog and digital grounds meet at a single tie point under U1.
+All ground copper meets at a single tie point under U1.
 
 ## 1.7 Simulation targets
 

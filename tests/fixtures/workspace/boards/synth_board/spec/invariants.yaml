@@ -49,11 +49,11 @@ invariants:
 
   - id: INV-005
     ts_clause: "TS §1.6"
-    statement: "Star ground has a single tie point under U1"
+    statement: "Ground copper forms a single tie point under U1"
     phase: layout
     check: single_tie_point
     target:
-      groups: [AGND, DGND]
+      groups: [GND]
       near: U1
     params:
       count: 1

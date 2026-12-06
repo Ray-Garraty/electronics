@@ -18,7 +18,9 @@ from harness.gates.datasheet import (
 )
 from harness.gates.gitignore import GitignoreError, check_gitignore
 from harness.gates.invariants import InvariantsError
+from harness.gates.layout_gate import G5Error
 from harness.gates.machine import MACHINE_DIR, MachineError, check_g0, derive_for_profile
+from harness.gates.parity import ParityError
 from harness.gates.schematic import SchematicError
 from harness.gates.simulation import SimulationError
 from harness.resolve.board_create import BoardCreateError, create_board
@@ -28,7 +30,9 @@ from harness.schemas.classification import ClassificationError
 from harness.stages.bom import check_board as check_bom_board
 from harness.stages.invariants import check_board as check_invariants_board
 from harness.stages.invariants import render_board
+from harness.stages.layout import check_board as check_layout_board
 from harness.stages.machine import derive_board
+from harness.stages.parity import check_board as check_parity_board
 from harness.stages.schematic import check_board as check_schematic_board
 from harness.stages.simulation import check_board as check_simulation_board
 
@@ -87,6 +91,12 @@ def _build_parser() -> argparse.ArgumentParser:
 
     sim = commands.add_parser("sim", help="run the Stage 4 ngspice G4 gate")
     _add_board_option(sim)
+
+    parity = commands.add_parser("parity", help="run the G-Parity schematic-to-PCB gate")
+    _add_board_option(parity)
+
+    drc = commands.add_parser("drc", help="run G5 layout, DRC and approval")
+    _add_board_option(drc)
 
     commands.add_parser("check-deps", help="verify the pinned dev-PC toolchain")
     commands.add_parser("check-gitignore", help="verify .gitignore against the classification")
@@ -366,6 +376,46 @@ def _sim(args: argparse.Namespace) -> int:
     return 0
 
 
+def _parity(args: argparse.Namespace) -> int:
+    try:
+        root = _root()
+    except RepoError as exc:
+        return _fail(str(exc))
+    try:
+        context = resolve_context(root, board=cast(str | None, args.board))
+        result = check_parity_board(root, context)
+    except (ResolveError, ParityError) as exc:
+        return _fail(str(exc))
+    print(format_context(context, root))
+    print(
+        f"PASS: G-Parity refs={result.refs} nets={result.nets} "
+        f"board_sha256={result.board_sha256} netlist_sha256={result.netlist_sha256}"
+    )
+    return 0
+
+
+def _drc(args: argparse.Namespace) -> int:
+    try:
+        root = _root()
+    except RepoError as exc:
+        return _fail(str(exc))
+    try:
+        context = resolve_context(root, board=cast(str | None, args.board))
+        result = check_layout_board(root, context)
+    except (ResolveError, G5Error, MachineError) as exc:
+        return _fail(str(exc))
+    print(format_context(context, root))
+    print(
+        f"PASS: G5 layout_invariants={result.layout_invariants_evaluated} "
+        f"drc_warnings={len(result.drc.warnings)} "
+        f"board_sha256={result.board_sha256} "
+        f"svg_sha256={result.svg_sha256} "
+        f"constraints_sha256={result.constraints_sha256} "
+        f"approved_by={result.approval.actor} approved_on={result.approval.date}"
+    )
+    return 0
+
+
 def _check_gitignore(_args: argparse.Namespace) -> int:
     try:
         root = _root()
@@ -393,6 +443,8 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "bom": _bom,
     "erc": _erc,
     "sim": _sim,
+    "parity": _parity,
+    "drc": _drc,
     "check-deps": _check_deps,
     "check-gitignore": _check_gitignore,
 }

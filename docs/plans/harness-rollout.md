@@ -52,6 +52,11 @@ Already in place and green:
   the committed ngspice `sim/testbench.sp`, batch execution for dc/ac/tran/noise,
   `.meas` and emitted-scalar parsing, min/max tolerance evaluation, G3
   stale-input refusal, `sim/verdict.md` and `pcb sim`.
+- Phase 7 layout and G5: the committed PCB/project snapshot, the PCB parser,
+  G-Parity with `pin_map` and normalized net names, layout-invariant checkers,
+  effective-minima comparison, DRC with generated rules and justified warnings,
+  the parity/DRC reports, canonical SVG hashing and the G5 approval; `pcb parity`
+  and `pcb drc`.
 
 Not yet implemented, by design, because they depend on later harness code:
 `ARCH-003` (write confinement), `ARCH-005` (workflow hash chaining) and
@@ -308,6 +313,14 @@ actionable diff report rather than a silent pass.
 
 ### Phase 7 — Layout and Stage 5 (G-Parity, G5)
 
+Status: implemented 2026-12-06, covered by `tests/harness/test_layout.py` and the
+CLI contract tests. `pcb parity` binds the PCB to the G3-approved schematic and
+netlist, applies each variant's `pin_map`, compares the normalized pad-to-net
+partition and writes `reports/parity_report.md`. `pcb drc` enforces G-Lib
+footprint identity, layout invariants, the generated DRC rules and effective
+minima, justifies every DRC warning, exports the board SVG, and binds the G5
+approval to the board, SVG and constraints hashes.
+
 Goal: prove the board implements the approved schematic and the machine rules.
 
 Gate-first work: netlist↔PCB partition tests, normalized net-name tests,
@@ -433,6 +446,8 @@ A phase is done only when:
 
 ## 11. Immediate next step
 
-Start Phase 7: implement the G-Parity schematic↔PCB comparison and the G5 layout
-path (DRC with generated rules, effective-minima check, layout invariants and the
-board SVG approval), with the netlist-partition and stale-hash fixtures first.
+Start Phase 8: implement the manufacturing export for `milled_single_sided`
+(copper and outline only, no mask or silk), the closed-outline and
+drill-inside-outline checks, the assembly BOM and
+`fabrication/manufacturing_manifest.json`, then bind G6 to the G5-approved
+board.
