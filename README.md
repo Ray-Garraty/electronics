@@ -134,17 +134,25 @@ the rendered content with the renderer's generated timestamp title excluded, so 
 re-export cannot invalidate an otherwise unchanged approval.
 
 ### Stage 4 — Simulation Verification
-Input: `design/netlist.net`, SPICE models for selected parts (`lib/components/`,
-`sim/models/`).
+Input: `design/netlist.net`, the G3 approval, the committed SPICE deck
+`sim/testbench.sp`, SPICE models for selected parts (`lib/components/`,
+`sim/models/`) and the target metrics in `spec/parsed.json:simulation` (§6.10).
 
-Actions: Run ngspice via KiCad: DC operating point, AC sweep, transient. Verify:
-quiescent output within spec tolerance; input extremes stay within ADC range; noise
-estimate within budget.
+Actions: Refuse stale input: the current schematic and canonical netlist hashes must
+match the G3 approval. Run the committed testbench with `ngspice -b`; the deck must
+declare every analysis and either a matching `.meas` or, for a noise metric, an
+emitted scalar for every metric. Compare each measured value with its min/max band
+and write `sim/verdict.md` with the verdict, the input hashes and the metric table.
+Verify: quiescent output within spec tolerance; input extremes stay within ADC range;
+noise estimate within budget.
 
-Artifacts: `sim/*.log` (generated), `sim/verdict.md` (committed).
+Artifacts: `sim/sim.log` (generated), `sim/testbench.sp` and `sim/verdict.md`
+(committed).
 
-Gate: all target metrics within spec. On fail: return to Stage 3 with a diff report
-(e.g., "swap op-amp, adjust bias divider, re-run").
+Gate (G4): every target metric is within its spec band and ngspice reports no error.
+A metric, analysis or measurement that cannot be evaluated is a FAIL, never a silent
+skip. On fail: write an actionable diff report into `sim/verdict.md` and return to
+Stage 3 (e.g., "swap op-amp, adjust bias divider, re-run").
 
 ### Stage 5 — PCB Layout
 Input: `design/schematic.kicad_sch`, `design/netlist.net`, `spec/invariants.yaml`,
@@ -263,7 +271,7 @@ project-root/
 │       ├── spec/                 # ts.md, parsed.json, invariants.yaml, decisions.md; invariants.md generated
 │       ├── bom/                  # candidates.csv, selected.csv, sourcing_notes.md
 │       ├── design/               # committed sources; generated constraints/rules (git-ignored)
-│       ├── sim/                  # models/, *.log (git-ignored), verdict.md
+│       ├── sim/                  # testbench.sp, models/, *.log (git-ignored), verdict.md
 │       ├── fabrication/          # process layers, drill, assembly BOM (git-ignored)
 │       ├── cam/                  # board overrides only
 │       ├── gcode/                # *.nc, runbook.md (git-ignored)
@@ -391,7 +399,7 @@ Committed (source of truth):
 - `design/*.kicad_sch`, `*.kicad_pcb`, `*.kicad_pro` (hand-drawn design intent, not
   renders); `design/machine_constraints.json` and `design/rules.kicad_dru` are
   generated, not source;
-- `sim/models/`, `sim/verdict.md`; `cam/*.yaml` board overrides;
+- `sim/testbench.sp`, `sim/models/`, `sim/verdict.md`; `cam/*.yaml` board overrides;
 - `reports/erc_report.md`, `reports/drc_report.md`, `reports/parity_report.md`,
   `reports/postmortem.md` (curated justification) and `reports/gates.jsonl`
   (append-only gate ledger: verdict, git commit, timestamp, input hashes, evidence
@@ -703,6 +711,43 @@ Rules:
   `gate: G2`, `approved: true`, `date`, `actor`, `rationale`, `selected_sha256` and
   `candidates_sha256`. Any change to either CSV invalidates the approval and
   requires G2 again.
+
+### 6.10 Simulation plan — `spec/parsed.json:simulation` and `sim/testbench.sp`
+The target metrics and tolerance bands are machine-readable TS data, not prose. The
+optional `simulation` object in `spec/parsed.json` is:
+
+```json
+"simulation": {
+  "testbench": "sim/testbench.sp",
+  "metrics": [
+    {
+      "id": "SIM-001",
+      "ts_clause": "TS §1.7",
+      "statement": "Quiescent output sits at half the reference divider",
+      "analysis": "dc",
+      "measure": "vout_dc",
+      "min": 0.49,
+      "max": 0.51,
+      "unit": "V"
+    }
+  ]
+}
+```
+
+Rules:
+- `testbench` is a board-relative path under `sim/` to a committed ngspice deck.
+- Each metric has a unique `SIM-<n>` id and a unique `measure` name; `analysis` is
+  `dc`, `ac`, `tran` or `noise`.
+- `min` and `max` are explicit numbers or `null`; at least one is present and
+  `min <= max`. There is no implicit tolerance: the band is the tolerance.
+- `ts_clause` cites an existing heading in `spec/ts.md`.
+- The deck declares every referenced analysis and either a matching
+  `.meas <analysis> <measure>` or, for a `noise` metric, an `echo "<measure> =
+  <value>"` scalar produced by the `.control` block. A missing directive or
+  measurement fails G4 rather than skipping the metric.
+- `sim/verdict.md` records the verdict, the schematic/netlist/testbench hashes and
+  the measured-versus-target table; on failure it carries the diff report that drives
+  the loop back to Stage 3.
 
 ## 7. Verification Gates (Hard Rules)
 Gates run for one resolved board. Each outcome is appended to

@@ -20,6 +20,7 @@ from harness.gates.gitignore import GitignoreError, check_gitignore
 from harness.gates.invariants import InvariantsError
 from harness.gates.machine import MACHINE_DIR, MachineError, check_g0, derive_for_profile
 from harness.gates.schematic import SchematicError
+from harness.gates.simulation import SimulationError
 from harness.resolve.board_create import BoardCreateError, create_board
 from harness.resolve.context import ResolveError, format_context, resolve_context
 from harness.resolve.repo import RepoError, find_repo_root
@@ -29,6 +30,7 @@ from harness.stages.invariants import check_board as check_invariants_board
 from harness.stages.invariants import render_board
 from harness.stages.machine import derive_board
 from harness.stages.schematic import check_board as check_schematic_board
+from harness.stages.simulation import check_board as check_simulation_board
 
 
 def _add_board_option(parser: argparse.ArgumentParser) -> None:
@@ -82,6 +84,9 @@ def _build_parser() -> argparse.ArgumentParser:
 
     erc = commands.add_parser("erc", help="run G-Lib, export the netlist/SVG and run G3")
     _add_board_option(erc)
+
+    sim = commands.add_parser("sim", help="run the Stage 4 ngspice G4 gate")
+    _add_board_option(sim)
 
     commands.add_parser("check-deps", help="verify the pinned dev-PC toolchain")
     commands.add_parser("check-gitignore", help="verify .gitignore against the classification")
@@ -340,6 +345,27 @@ def _erc(args: argparse.Namespace) -> int:
     return 0
 
 
+def _sim(args: argparse.Namespace) -> int:
+    try:
+        root = _root()
+    except RepoError as exc:
+        return _fail(str(exc))
+    try:
+        context = resolve_context(root, board=cast(str | None, args.board))
+        result = check_simulation_board(root, context)
+    except (ResolveError, SimulationError) as exc:
+        return _fail(str(exc))
+    print(format_context(context, root))
+    print(
+        f"PASS: G4 metrics={len(result.results)} "
+        f"verdict={result.verdict_path.relative_to(root).as_posix()} "
+        f"testbench_sha256={result.testbench_sha256} "
+        f"netlist_sha256={result.netlist_sha256} "
+        f"approved_by={result.approval.actor} approved_on={result.approval.date}"
+    )
+    return 0
+
+
 def _check_gitignore(_args: argparse.Namespace) -> int:
     try:
         root = _root()
@@ -366,6 +392,7 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "invariants": _invariants,
     "bom": _bom,
     "erc": _erc,
+    "sim": _sim,
     "check-deps": _check_deps,
     "check-gitignore": _check_gitignore,
 }

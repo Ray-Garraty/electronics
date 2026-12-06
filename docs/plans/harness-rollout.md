@@ -44,6 +44,14 @@ Already in place and green:
   loader, package geometry, `bom/candidates.csv` / `bom/selected.csv` /
   `bom/sourcing_notes.md` validation, machine feasibility, G-Param wiring,
   G2 approval hashes in `spec/decisions.md`, and `pcb bom check`.
+- Phase 5 schematic and G3: the committed schematic snapshot, G-Lib identity
+  checking, netlist export and canonicalisation, SVG rendering, netlist-phase
+  invariants, ERC warning justification, the G3 approval hash binding and
+  `pcb erc`.
+- Phase 6 simulation and G4: the `spec/parsed.json:simulation` metric schema,
+  the committed ngspice `sim/testbench.sp`, batch execution for dc/ac/tran/noise,
+  `.meas` and emitted-scalar parsing, min/max tolerance evaluation, G3
+  stale-input refusal, `sim/verdict.md` and `pcb sim`.
 
 Not yet implemented, by design, because they depend on later harness code:
 `ARCH-003` (write confinement), `ARCH-005` (workflow hash chaining) and
@@ -280,6 +288,13 @@ harness must still gate the result through `kicad-cli` and file-level checks.
 
 ### Phase 6 — Simulation and Stage 4 (G4)
 
+Status: implemented 2026-12-06, covered by `tests/harness/test_simulation.py` and
+the CLI contract tests. `pcb sim` refuses a schematic or canonical netlist that
+differs from the G3 approval, validates the committed testbench against
+`spec/parsed.json:simulation`, runs ngspice in batch mode, evaluates every metric
+band and writes `sim/verdict.md` with the measured-versus-target table and the
+loop-back diff report. Noise metrics read a scalar emitted by the `.control` block.
+
 Goal: verify the schematic numerically before layout.
 
 Gate-first work: metric fixtures, tolerance tests, and a failing-simulation
@@ -418,6 +433,6 @@ A phase is done only when:
 
 ## 11. Immediate next step
 
-Start Phase 6: implement the ngspice simulation path behind G4, with metric
-fixtures, tolerance tests and the failing-simulation loop back to G3, then record
-the metrics and evidence in `sim/verdict.md`.
+Start Phase 7: implement the G-Parity schematic↔PCB comparison and the G5 layout
+path (DRC with generated rules, effective-minima check, layout invariants and the
+board SVG approval), with the netlist-partition and stale-hash fixtures first.

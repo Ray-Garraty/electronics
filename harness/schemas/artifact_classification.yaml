@@ -16,6 +16,7 @@ tracked:
   - "{{BOARD_ROOT}}/design/schematic.kicad_sch"
   - "{{BOARD_ROOT}}/design/board.kicad_pcb"
   - "{{BOARD_ROOT}}/design/board.kicad_pro"
+  - "{{BOARD_ROOT}}/sim/testbench.sp"
   - "{{BOARD_ROOT}}/sim/models/model.lib"
   - "{{BOARD_ROOT}}/sim/verdict.md"
   - "{{BOARD_ROOT}}/cam/overrides.yaml"

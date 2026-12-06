@@ -23,3 +23,8 @@ A grounded guard ring encloses the high-impedance node.
 ## 1.6 Star ground
 
 The analog and digital grounds meet at a single tie point under U1.
+
+## 1.7 Simulation targets
+
+The quiescent output is half the reference divider. The low-frequency gain stays
+within the passband target. The settled output remains inside the ADC input range.

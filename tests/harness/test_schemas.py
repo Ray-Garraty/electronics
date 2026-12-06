@@ -61,6 +61,7 @@ def test_fixture_manifests_validate() -> None:
         validation_errors(_fixture("boards/synth_board/spec/invariants.yaml"), INVARIANTS_SCHEMA)
         == []
     )
+    assert validation_errors(_fixture("boards/synth_board/spec/parsed.json"), PARSED_SCHEMA) == []
     assert (
         validation_errors(_fixture("lib/components/synth_opamp/synth_opamp.yaml"), VARIANT_SCHEMA)
         == []

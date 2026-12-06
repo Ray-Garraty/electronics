@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://pcb-harness.invalid/schemas/parsed.schema.json",
   "title": "Stage 0 parsed specification",
-  "description": "Machine-readable TS fields consumed by Stage 0 and G0.",
+  "description": "Machine-readable TS fields consumed by Stage 0, G0 and Stage 4 (README.md sections 3 and 6.10).",
   "type": "object",
   "required": ["schema_version", "board_envelope_mm"],
   "properties": {
@@ -17,7 +17,75 @@
         "type": "number",
         "exclusiveMinimum": 0
       }
+    },
+    "simulation": {
+      "$ref": "#/$defs/simulation"
     }
   },
-  "additionalProperties": true
+  "additionalProperties": true,
+  "$defs": {
+    "simulation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["testbench", "metrics"],
+      "properties": {
+        "testbench": {
+          "type": "string",
+          "pattern": "^sim/[A-Za-z0-9_./-]+\\.(sp|cir|net)$"
+        },
+        "metrics": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/metric"
+          }
+        }
+      }
+    },
+    "metric": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "ts_clause",
+        "statement",
+        "analysis",
+        "measure",
+        "min",
+        "max",
+        "unit"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^SIM-[0-9]+$"
+        },
+        "ts_clause": {
+          "type": "string",
+          "minLength": 1
+        },
+        "statement": {
+          "type": "string",
+          "minLength": 1
+        },
+        "analysis": {
+          "enum": ["dc", "ac", "tran", "noise"]
+        },
+        "measure": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+        },
+        "min": {
+          "type": ["number", "null"]
+        },
+        "max": {
+          "type": ["number", "null"]
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
 }
