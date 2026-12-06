@@ -34,6 +34,9 @@ boards/*/design/fp-lib-table
 boards/*/design/machine_constraints.json
 boards/*/design/rules.kicad_dru
 
+# Candidate layout output (review only)
+boards/*/output/
+
 # Raw tool output
 boards/*/design/reports/
 boards/*/logs/

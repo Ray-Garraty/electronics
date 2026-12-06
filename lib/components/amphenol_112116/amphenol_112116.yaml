@@ -1,13 +1,10 @@
 id: amphenol_112116
 package: BNC 50ohm PCB jack
-symbol: local:BNC_5PIN
+symbol: local:BNC
 footprint: local:BNC_5PIN
 pin_map:
   1: 1
   2: 2
-  3: 3
-  4: 4
-  5: 5
 mechanical_pads: []
 datasheet: Amphenol 112116
 package_geometry:

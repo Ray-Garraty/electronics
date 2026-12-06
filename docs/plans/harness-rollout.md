@@ -276,6 +276,9 @@ Deliverables:
 - schematic capture through KiCad/MCP or `kicad-cli`, with symbols embedded in
   `lib_symbols`;
 - netlist export and `design/schematic.svg` rendering;
+- candidate layout generation through `pcb schematic relayout` (schematizer engine)
+  with a netlist read-back check, ERC and visual review; the candidate never
+  overwrites the committed schematic without a fresh G3 approval;
 - G-Lib (exact variant pair, not just pin number sets);
 - ERC plus the netlist-phase invariant evaluation;
 - approval binding in `spec/decisions.md`.

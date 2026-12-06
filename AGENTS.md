@@ -95,6 +95,8 @@ it governs how the implementation that supports them is produced.
 | Workflow stages, gates, artifact paths, on-fail policy | `README.md` |
 | Human approvals and decisions | the decision log and gate evidence named in `README.md` |
 | Architectural invariants | `boards/<id>/spec/invariants.yaml` (machine SSOT); `invariants.md` is generated for the human gate |
+| Schematic drawing, layout and self-check rules | `docs/specs/schematic_generation.md` |
+| Board schematic sheets and symbol substitutions | `boards/<id>/design/schematic_layout.yaml` |
 | Toolchain, pins, install order, privilege split | `scripts/provision/dev_pc/` (system/user tools); `pyproject.toml` + `uv.lock` (Python dev env) |
 | Machine readiness | `toolchain.sh verify` output; the generated dependency matrix is git-ignored |
 | Active board | `workspace.yaml` (selection only) |

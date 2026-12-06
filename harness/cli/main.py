@@ -42,6 +42,8 @@ from harness.stages.layout import check_board as check_layout_board
 from harness.stages.machine import derive_board
 from harness.stages.parity import check_board as check_parity_board
 from harness.stages.schematic import check_board as check_schematic_board
+from harness.stages.schematic import promote_board as promote_schematic_board
+from harness.stages.schematic import relayout_board as relayout_schematic_board
 from harness.stages.schematic import render_board as render_schematic_board
 from harness.stages.simulation import check_board as check_simulation_board
 
@@ -118,6 +120,27 @@ def _build_parser() -> argparse.ArgumentParser:
         "svg", help="export the netlist and render design/schematic.svg + design/schematic.json"
     )
     _add_board_option(schematic_svg)
+    schematic_relayout = schematic_commands.add_parser(
+        "relayout", help="generate a candidate schematizer layout under output/"
+    )
+    _add_board_option(schematic_relayout)
+    schematic_relayout.add_argument(
+        "--out", metavar="DIR", help="output directory (default: <board>/output/schematizer)"
+    )
+    schematic_relayout.add_argument(
+        "--seed", type=int, default=42, help="schematizer layout seed (default: 42)"
+    )
+    schematic_promote = schematic_commands.add_parser(
+        "promote",
+        help="regenerate the flat layout and replace design/schematic.kicad_sch",
+    )
+    _add_board_option(schematic_promote)
+    schematic_promote.add_argument(
+        "--seed", type=int, default=42, help="schematizer layout seed (default: 42)"
+    )
+    schematic_promote.add_argument(
+        "--tries", type=int, default=8, help="layout candidates to score (default: 8)"
+    )
 
     sim = commands.add_parser("sim", help="run the Stage 4 ngspice G4 gate")
     _add_board_option(sim)
@@ -552,7 +575,68 @@ def _schematic_svg(args: argparse.Namespace) -> int:
     return 0
 
 
+def _schematic_relayout(args: argparse.Namespace) -> int:
+    try:
+        root = _root()
+    except RepoError as exc:
+        return _fail(str(exc))
+    try:
+        context = resolve_context(root, board=cast(str | None, args.board))
+    except ResolveError as exc:
+        return _fail(str(exc))
+    output = Path(cast(str, args.out)) if args.out else None
+    try:
+        result = relayout_schematic_board(context, output, seed=cast(int, args.seed))
+    except SchematicError as exc:
+        return _fail(str(exc))
+
+    def _display(path: Path) -> str:
+        try:
+            return path.relative_to(root).as_posix()
+        except ValueError:
+            return str(path)
+
+    print(format_context(context, root))
+    print(
+        f"kicad={_display(result.kicad_dir)} svg={_display(result.svg_dir)} "
+        f"components={result.components} nets={result.nets} "
+        f"sheets={','.join(result.sheets) or 'single'}"
+    )
+    return 0
+
+
+def _schematic_promote(args: argparse.Namespace) -> int:
+    try:
+        root = _root()
+    except RepoError as exc:
+        return _fail(str(exc))
+    try:
+        context = resolve_context(root, board=cast(str | None, args.board))
+    except ResolveError as exc:
+        return _fail(str(exc))
+    try:
+        promoted = promote_schematic_board(
+            context, seed=cast(int, args.seed), tries=cast(int, args.tries)
+        )
+        rendered = render_schematic_board(context)
+    except SchematicError as exc:
+        return _fail(str(exc))
+    print(format_context(context, root))
+    print(
+        f"promoted={promoted.schematic_path.relative_to(root).as_posix()} "
+        f"svg={rendered.svg_path.relative_to(root).as_posix()} "
+        f"sidecar={rendered.sidecar_path.relative_to(root).as_posix()} "
+        f"components={promoted.components} nets={promoted.nets}"
+    )
+    return 0
+
+
 def _schematic(args: argparse.Namespace) -> int:
+    command = cast(str, args.schematic_command)
+    if command == "relayout":
+        return _schematic_relayout(args)
+    if command == "promote":
+        return _schematic_promote(args)
     return _schematic_svg(args)
 
 

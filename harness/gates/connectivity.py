@@ -267,13 +267,13 @@ def _transform(lx: float, ly: float, angle: int, mirror: str | None) -> Point:
     if rotation is None:
         raise WireConnectivityError(f"{GATE}: unsupported symbol rotation {angle} degrees")
     base = (1.0, 0.0, 0.0, -1.0)
-    transform = _multiply(rotation, base)
     if mirror is not None:
         mirrors = {"x": (1.0, 0.0, 0.0, -1.0), "y": (-1.0, 0.0, 0.0, 1.0)}
         mirror_matrix = mirrors.get(mirror)
         if mirror_matrix is None:
             raise WireConnectivityError(f"{GATE}: unsupported symbol mirror '{mirror}'")
-        transform = _multiply(mirror_matrix, transform)
+        rotation = _multiply(rotation, mirror_matrix)
+    transform = _multiply(rotation, base)
     a, b, c, d = transform
     return (a * lx + b * ly, c * lx + d * ly)
 
