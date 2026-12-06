@@ -1,0 +1,313 @@
+schema_version: 1
+
+# Machine-readable architectural invariants for ph_orp_ise.
+# Derived from spec/ts.md; approved by the operator at G1.
+# IDs are stable and never reused. Net and ref names are the design contract.
+
+invariants:
+  - id: INV-001
+    ts_clause: "TS §2.12"
+    statement: "U1A is the unity-gain high-impedance input buffer: R4 feeds U1 IN A+ and U1 OUT A is fed back to IN A-."
+    phase: netlist
+    check: net_membership
+    target:
+      net: VIN_BUF
+    params:
+      includes:
+        - { ref: U1, pin: "3" }
+        - { ref: R4, pin: "2" }
+      excludes:
+        - { ref: U1, pin: "1" }
+        - { ref: U1, pin: "2" }
+        - { ref: U3, pin: "4" }
+        - { ref: U3, pin: "5" }
+      allow_extra: true
+
+  - id: INV-002
+    ts_clause: "TS §2.12"
+    statement: "U1A output drives the guard node and reaches the ADC only through R5; it is not tied directly to an ADC input."
+    phase: netlist
+    check: net_membership
+    target:
+      net: VOUT_A
+    params:
+      includes:
+        - { ref: U1, pin: "1" }
+        - { ref: U1, pin: "2" }
+        - { ref: R5, pin: "1" }
+      excludes:
+        - { ref: U3, pin: "4" }
+        - { ref: U3, pin: "5" }
+      allow_extra: true
+
+  - id: INV-003
+    ts_clause: "TS §2.5"
+    statement: "R4 is the series element between the electrode input and the high-impedance node; U1 IN A+ is not directly on the input net."
+    phase: netlist
+    check: net_membership
+    target:
+      net: VIN_ELEC
+    params:
+      includes:
+        - { ref: R4, pin: "1" }
+      excludes:
+        - { ref: U1, pin: "3" }
+      allow_extra: true
+
+  - id: INV-004
+    ts_clause: "TS §2.3"
+    statement: "U1B buffers the divided reference into VG; VG is the reference node and reaches AIN1 through R6."
+    phase: netlist
+    check: net_membership
+    target:
+      net: VG
+    params:
+      includes:
+        - { ref: U1, pin: "6" }
+        - { ref: U1, pin: "7" }
+        - { ref: R6, pin: "1" }
+      excludes:
+        - { ref: U1, pin: "1" }
+        - { ref: U3, pin: "4" }
+        - { ref: U3, pin: "5" }
+      allow_extra: true
+
+  - id: INV-005
+    ts_clause: "TS §2.12"
+    statement: "The 2x10k divider midpoint sets U1 IN B+; it is not the buffered VG output."
+    phase: netlist
+    check: net_membership
+    target:
+      net: VG_REF
+    params:
+      includes:
+        - { ref: U1, pin: "5" }
+        - { ref: R1, pin: "2" }
+        - { ref: R2, pin: "1" }
+      excludes:
+        - { ref: U1, pin: "7" }
+      allow_extra: true
+
+  - id: INV-006
+    ts_clause: "TS §2.12"
+    statement: "REF3025 output feeds the divider top through R1 and is not connected directly to U1 IN B+."
+    phase: netlist
+    check: net_membership
+    target:
+      net: VREF_2V5
+    params:
+      includes:
+        - { ref: U2, pin: "2" }
+        - { ref: R1, pin: "1" }
+      excludes:
+        - { ref: U1, pin: "5" }
+      allow_extra: true
+
+  - id: INV-007
+    ts_clause: "TS §2.3"
+    statement: "VG has no conductive path to analog ground; the only reference is the U1B buffer."
+    phase: netlist
+    check: net_isolation
+    target:
+      nets: [VG, AGND]
+    params:
+      min_gap_mm: 0
+
+  - id: INV-008
+    ts_clause: "TS §2.3"
+    statement: "VG has no conductive path to digital ground; the only reference is the U1B buffer."
+    phase: netlist
+    check: net_isolation
+    target:
+      nets: [VG, DGND]
+    params:
+      min_gap_mm: 0
+
+  - id: INV-009
+    ts_clause: "TS §2.10"
+    statement: "AIN0 reaches U3 through series R5; the op-amp output is not directly on the ADC pin."
+    phase: netlist
+    check: net_membership
+    target:
+      net: AIN0
+    params:
+      includes:
+        - { ref: U3, pin: "4" }
+        - { ref: R5, pin: "2" }
+      excludes:
+        - { ref: U1, pin: "1" }
+      allow_extra: true
+
+  - id: INV-010
+    ts_clause: "TS §2.10"
+    statement: "AIN1 reaches U3 through series R6; the VG buffer output is not directly on the ADC pin."
+    phase: netlist
+    check: net_membership
+    target:
+      net: AIN1
+    params:
+      includes:
+        - { ref: U3, pin: "5" }
+        - { ref: R6, pin: "2" }
+      excludes:
+        - { ref: U1, pin: "7" }
+      allow_extra: true
+
+  - id: INV-011
+    ts_clause: "TS §2.12"
+    statement: "ADS1115 ADDR is tied to analog ground for I2C address 0x48."
+    phase: netlist
+    check: net_membership
+    target:
+      net: AGND
+    params:
+      includes:
+        - { ref: U3, pin: "1" }
+      excludes: []
+      allow_extra: true
+
+  - id: INV-012
+    ts_clause: "TS §3.1"
+    statement: "The 5 V analog rail powers U1 and U2 and the header pin 1; it does not power the 3.3 V ADC."
+    phase: netlist
+    check: net_membership
+    target:
+      net: "+5V"
+    params:
+      includes:
+        - { ref: U1, pin: "8" }
+        - { ref: U2, pin: "1" }
+        - { ref: J1, pin: "1" }
+      excludes:
+        - { ref: U3, pin: "8" }
+      allow_extra: true
+
+  - id: INV-013
+    ts_clause: "TS §3.1"
+    statement: "The 3.3 V digital rail powers the ADS1115, the I2C pull-ups and header pin 2; it does not power the 5 V analog parts."
+    phase: netlist
+    check: net_membership
+    target:
+      net: "+3V3"
+    params:
+      includes:
+        - { ref: U3, pin: "8" }
+        - { ref: R3, pin: "1" }
+        - { ref: R7, pin: "1" }
+        - { ref: J1, pin: "2" }
+      excludes:
+        - { ref: U1, pin: "8" }
+        - { ref: U2, pin: "1" }
+      allow_extra: true
+
+  - id: INV-014
+    ts_clause: "TS §2.12"
+    statement: "Analog ground carries U1, U2 and U3 ground pins, the divider bottom and the unused ADC inputs."
+    phase: netlist
+    check: net_membership
+    target:
+      net: AGND
+    params:
+      includes:
+        - { ref: U1, pin: "4" }
+        - { ref: U2, pin: "3" }
+        - { ref: U3, pin: "3" }
+        - { ref: U3, pin: "6" }
+        - { ref: U3, pin: "7" }
+        - { ref: R2, pin: "2" }
+      excludes:
+        - { ref: U1, pin: "7" }
+      allow_extra: true
+
+  - id: INV-015
+    ts_clause: "TS §3.2"
+    statement: "SDA is pulled up to 3.3 V through R3 and reaches header pin 4."
+    phase: netlist
+    check: net_membership
+    target:
+      net: SDA
+    params:
+      includes:
+        - { ref: U3, pin: "9" }
+        - { ref: R3, pin: "2" }
+        - { ref: J1, pin: "4" }
+      excludes: []
+      allow_extra: true
+
+  - id: INV-016
+    ts_clause: "TS §3.2"
+    statement: "SCL is pulled up to 3.3 V through R7 and reaches header pin 5."
+    phase: netlist
+    check: net_membership
+    target:
+      net: SCL
+    params:
+      includes:
+        - { ref: U3, pin: "10" }
+        - { ref: R7, pin: "2" }
+        - { ref: J1, pin: "5" }
+      excludes: []
+      allow_extra: true
+
+  - id: INV-017
+    ts_clause: "TS §3.3"
+    statement: "Header ground is digital ground, separate from the analog ground except at the star tie."
+    phase: netlist
+    check: net_membership
+    target:
+      net: DGND
+    params:
+      includes:
+        - { ref: J1, pin: "3" }
+      excludes:
+        - { ref: U1, pin: "4" }
+        - { ref: U2, pin: "3" }
+        - { ref: U3, pin: "3" }
+      allow_extra: true
+
+  - id: INV-018
+    ts_clause: "TS §2.3"
+    statement: "The BNC shell and the banana reference jack are both tied to the single VG node."
+    phase: netlist
+    check: component_on_net
+    target:
+      net: VG
+    params:
+      allowed_refs: [U1, R6, J2, J3]
+      required_refs: [J2, J3]
+      exact: false
+
+  - id: INV-019
+    ts_clause: "TS §2.2"
+    statement: "The BNC centre conductor feeds R4 and is not directly on the high-impedance node."
+    phase: netlist
+    check: component_on_net
+    target:
+      net: VIN_ELEC
+    params:
+      allowed_refs: [R4, J2]
+      required_refs: [R4, J2]
+      exact: false
+
+  - id: INV-020
+    ts_clause: "TS §2.5"
+    statement: "A driven guard ring on the U1A output encloses the high-impedance input node."
+    phase: layout
+    check: geometry_ring
+    target:
+      around_net: VIN_BUF
+      ring_net: VOUT_A
+      closure: true
+    params:
+      gap_mm: 0.2
+
+  - id: INV-021
+    ts_clause: "TS §4.3"
+    statement: "Analog and digital ground are joined at exactly one copper tie point."
+    phase: layout
+    check: single_tie_point
+    target:
+      groups: [AGND, DGND]
+      near: null
+    params:
+      count: 1

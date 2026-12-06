@@ -1,6 +1,6 @@
 # Техническое задание: ph_orp_ise — модуль первичной обработки сигнала электрохимических электродов
 
-Status: draft for operator approval (Stage 0).
+Status: approved by operator (2026-12-06); Stage 1 baseline.
 Owner: operator. The harness never invents requirements.
 
 Плата принимает аналоговый потенциал с электрохимического электрода (pH, ОВП,

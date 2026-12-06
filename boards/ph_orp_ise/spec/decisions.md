@@ -83,6 +83,12 @@ decisions:
     topic: future_upgrade
     decision: "future: femtoampere input op-amp (LMP7721/ADA4530-1) for guaranteed 0.1 mV at 150 MOhm and +/-2 V"
     rationale: "Только femtoampere Ib снимает ограничение TLC4502; TLC4502 может остаться буфером VG."
+  - id: REQ-013
+    date: 2026-12-06
+    actor: operator
+    topic: ts_approval
+    decision: "ts.md approved as the Stage 0 baseline for Stage 1 invariants"
+    rationale: "Operator approved the draft TS in session; no requirement changes requested."
 ```
 
 ## Datasheet verification (pre-G2)
@@ -122,6 +128,16 @@ Record the human approval as a fenced `yaml` block with `gate: G1`,
 `approved: true`, `date`, `actor`, `rationale`, `invariants_sha256` and
 `invariants_md_sha256`. `pcb invariants render` prints both hashes after writing
 `spec/invariants.md`; approve only after reviewing that rendering.
+
+```yaml
+gate: G1
+approved: true
+date: 2026-12-06
+actor: operator
+rationale: "Operator reviewed the 21-invariant checklist in spec/invariants.md and approved it, including J1 pin order 5V/3V3/DGND/SDA/SCL and AIN2/AIN3 tied to AGND."
+invariants_sha256: 1ea9cabc5fe406db4b779d2397017ce70186aa9befe94ac894ffb75315932a87
+invariants_md_sha256: bcd9e6153ac97e09c539fcc7e695a005e30dbdb42729f52abdd07b033e358fd8
+```
 
 ## G8 approval
 
