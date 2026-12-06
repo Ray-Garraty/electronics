@@ -89,6 +89,24 @@ decisions:
     topic: ts_approval
     decision: "ts.md approved as the Stage 0 baseline for Stage 1 invariants"
     rationale: "Operator approved the draft TS in session; no requirement changes requested."
+  - id: REQ-014
+    date: 2026-12-06
+    actor: operator
+    topic: vg_divider_tolerance
+    decision: "R1/R2 are 10 kOhm +/-1 % 0603 from the on-hand kit, selected as a measured pair so the divider ratio error is <=0.1 %; no 0.1 % parts purchased"
+    rationale: "On-hand resistor stock is a 0603 +/-1 % assortment only. Pair-matching keeps VG within the TS 1.240-1.260 V window (REF3025 0.2 % + divider 0.1 % + Vos 0.1 mV); the differential reading (AIN0-AIN1) is independent of VG anyway. Procedure: measure R1/R2, pick a pair with R2/(R1+R2) within 0.1 % of 0.5, record measured values in the assembly notes. The 0.1 % thin film part remains a purchase alternative. Operator confirmed the kit holds >=5 pieces of 10 kOhm."
+  - id: REQ-015
+    date: 2026-12-06
+    actor: operator
+    topic: adc_clamp
+    decision: "keep the on-hand BAT54 single Schottky clamp (D1-D4) instead of buying BAV199"
+    rationale: "BAT54 is on hand and sits after R5/R6 = 1 kOhm on the low-impedance side, so its higher reverse leakage (~10-100 nA at the 1-3 V operating point) gives an error well below the 1 mV target. TS 2.12 already defers the exact clamp device to Stage 2."
+  - id: REQ-016
+    date: 2026-12-06
+    actor: operator
+    topic: reference_accuracy
+    decision: "keep the on-hand REF3025A (0.2 %) rather than buying the 0.1 % REF3025E"
+    rationale: "With the measured divider pair, VG = 1.244-1.256 V, inside the TS 1.240-1.260 V window. A tighter reference adds no required margin and needs a purchase; REF3025E remains a candidate alternative."
 ```
 
 ## Datasheet verification (pre-G2)
@@ -137,6 +155,22 @@ actor: operator
 rationale: "Operator reviewed the 21-invariant checklist in spec/invariants.md and approved it, including J1 pin order 5V/3V3/DGND/SDA/SCL and AIN2/AIN3 tied to AGND."
 invariants_sha256: 1ea9cabc5fe406db4b779d2397017ce70186aa9befe94ac894ffb75315932a87
 invariants_md_sha256: bcd9e6153ac97e09c539fcc7e695a005e30dbdb42729f52abdd07b033e358fd8
+```
+
+## G2 approval
+
+Record the human approval as a fenced `yaml` block with `gate: G2`,
+`approved: true`, `date`, `actor`, `rationale`, `selected_sha256` and
+`candidates_sha256`. Any change to either CSV invalidates the approval.
+
+```yaml
+gate: G2
+approved: true
+date: 2026-12-06
+actor: operator
+rationale: "Operator approved the Stage 2 BOM: on-hand stock parts, ADS1115 from ChipDip, BAT54 clamp, RC0603 1% resistors with an R1/R2 measured pair, REF3025A kept."
+selected_sha256: 57fff4036b3df3f7a2def597306e8d7e9cff476177e0b403341a56c95bd3bc31
+candidates_sha256: c34b5bf3284523f19307c2f7add4c3524c6aa2572a0c8d4946bb9123fb0a59f7
 ```
 
 ## G8 approval

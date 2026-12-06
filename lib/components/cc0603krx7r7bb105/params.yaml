@@ -1,0 +1,12 @@
+- id: value
+  raw: 1 uF
+  source: Yageo CC series
+- id: dielectric
+  raw: X7R
+  source: Yageo CC series
+- id: voltage
+  raw: 16 V
+  source: Yageo CC series
+- id: package
+  raw: '0603'
+  source: Yageo CC series

@@ -1,0 +1,3 @@
+Source: Amphenol RF 112116 BNC PCB jack datasheet.
+Key: 50 ohm, through-hole, center + 4 shield pins.
+Text provenance only; PDF not committed per operator decision.

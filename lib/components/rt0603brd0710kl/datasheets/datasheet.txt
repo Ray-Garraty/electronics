@@ -1,0 +1,3 @@
+Source: Yageo RT series thin-film resistor datasheet.
+Key: 10 kOhm, 0.1 %, 25 ppm/C, 0603.
+Text provenance only; PDF not committed per operator decision.

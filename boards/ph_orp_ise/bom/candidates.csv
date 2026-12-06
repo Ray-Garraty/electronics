@@ -1,0 +1,31 @@
+block,variant,vendor,sku,price_rub,stock,rationale
+opamp,tlc4502cdr,on-hand,on-hand,0,1,selected: lowest typ Ib stock part
+opamp,tlc2652aidr,not-purchased,n/a,0,0,alternative rejected by TS 2.12 (higher typ Ib)
+voltage_reference,ref3025aidbzr,on-hand,on-hand,0,1,selected: TS 2.12 stock part
+voltage_reference,ref3025eaidbzr,not-purchased,n/a,0,0,higher-accuracy alternative (0.1 %)
+adc,ads1115idgsr,chipdip,9000555897,200,1,"selected: ChipDip 200 RUB/unit, in stock Moscow"
+adc,ads1115idgst,not-purchased,n/a,0,0,"same die, small-reel alternative"
+clamp,bat54_umw,on-hand,on-hand,0,1,"selected: 4x single BAT54, on hand (ChipDip SKU 9001106102)"
+clamp,bav199,not-purchased,n/a,0,0,"alternative: lower-leakage dual series, one package per channel"
+clamp,bav99,not-purchased,n/a,0,0,alternative: higher-leakage dual series
+resistor_10k,rc0603fr0710kl,on-hand,on-hand,0,1,selected: 1 % from on-hand 0603 kit; R1/R2 paired to <=0.1 % ratio (REQ-014)
+resistor_10k,rt0603brd0710kl,not-purchased,n/a,0,0,0.1 % thin film alternative; not on hand, needs purchase
+resistor_10k,rt0805brd0710kl,not-purchased,n/a,0,0,0805 0.1 % alternative
+resistor_4k7,rc0603fr074k7l,on-hand,on-hand,0,1,selected: 1 % thick film
+resistor_4k7,rc0805fr074k7l,not-purchased,n/a,0,0,0805 alternative
+resistor_1m,rc0603fr071ml,on-hand,on-hand,0,1,selected: 1 % thick film
+resistor_1m,rc0805fr071ml,not-purchased,n/a,0,0,0805 alternative
+resistor_1k,rc0603fr071kl,on-hand,on-hand,0,1,selected: 1 % thick film
+resistor_1k,rc0805fr071kl,not-purchased,n/a,0,0,0805 alternative
+cap_100n,y5v_0805_100n,on-hand,on-hand,0,1,selected: 0805 Y5V on-hand assortment
+cap_100n,cc0805krx7r9bb104,not-purchased,n/a,0,0,X7R 0805 alternative (better stability)
+cap_100n,cc0603krx7r9bb104,not-purchased,n/a,0,0,X7R 0603 alternative
+cap_1u,y5v_0805_1u,on-hand,on-hand,0,1,selected: 0805 Y5V on-hand assortment
+cap_1u,cc0805krx7r7bb105,not-purchased,n/a,0,0,X7R 0805 alternative (better stability)
+cap_1u,cc0603krx7r7bb105,not-purchased,n/a,0,0,X7R 0603 alternative
+header,connfly_ds1023_1x05,on-hand,on-hand,0,1,selected: 5-pin 2.54 mm
+header,amphenol_68000105,not-purchased,n/a,0,0,alternative 5-pin 2.54 mm
+bnc,amphenol_112116,on-hand,on-hand,0,1,selected: 50 ohm PCB BNC
+bnc,te_1_1337482_0,not-purchased,n/a,0,0,alternative 50 ohm PCB BNC
+banana,keystone_5754,on-hand,on-hand,0,1,selected: 4 mm PCB jack
+banana,cal_test_ct2240,not-purchased,n/a,0,0,alternative 4 mm PCB jack

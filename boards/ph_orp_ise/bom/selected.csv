@@ -1,0 +1,24 @@
+ref,variant,block,vendor,sku,price_rub,stock,rationale
+U1,tlc4502cdr,opamp,on-hand,on-hand,0,1,TS 2.12 stock part; on hand
+U2,ref3025aidbzr,voltage_reference,on-hand,on-hand,0,1,TS 2.12 stock part; on hand
+U3,ads1115idgsr,adc,chipdip,9000555897,200,1,"ChipDip 200 RUB/unit, in stock Moscow"
+R1,rc0603fr0710kl,resistor_10k,on-hand,on-hand,0,1,1 % 0603 kit; measured pair R1:R2 ratio <=0.1 % (REQ-014)
+R2,rc0603fr0710kl,resistor_10k,on-hand,on-hand,0,1,1 % 0603 kit; measured pair R1:R2 ratio <=0.1 % (REQ-014)
+R3,rc0603fr074k7l,resistor_4k7,on-hand,on-hand,0,1,I2C pull-up; on hand
+R4,rc0603fr071ml,resistor_1m,on-hand,on-hand,0,1,high-Z series input; on hand
+R5,rc0603fr071kl,resistor_1k,on-hand,on-hand,0,1,ADC series protection; on hand
+R6,rc0603fr071kl,resistor_1k,on-hand,on-hand,0,1,ADC series protection; on hand
+R7,rc0603fr074k7l,resistor_4k7,on-hand,on-hand,0,1,I2C pull-up; on hand
+C1,y5v_0805_100n,cap_100n,on-hand,on-hand,0,1,U1 decoupling; 0805 Y5V on hand
+C2,y5v_0805_1u,cap_1u,on-hand,on-hand,0,1,U1 decoupling; 0805 Y5V on hand
+C3,y5v_0805_100n,cap_100n,on-hand,on-hand,0,1,U2 decoupling; 0805 Y5V on hand
+C4,y5v_0805_1u,cap_1u,on-hand,on-hand,0,1,U2 decoupling; 0805 Y5V on hand
+C5,y5v_0805_100n,cap_100n,on-hand,on-hand,0,1,U3 decoupling; 0805 Y5V on hand
+C6,y5v_0805_1u,cap_1u,on-hand,on-hand,0,1,U3 decoupling; 0805 Y5V on hand
+D1,bat54_umw,clamp,on-hand,on-hand,0,1,clamp AIN0 to AGND; on hand
+D2,bat54_umw,clamp,on-hand,on-hand,0,1,clamp AIN0 to +3V3; on hand
+D3,bat54_umw,clamp,on-hand,on-hand,0,1,clamp AIN1 to AGND; on hand
+D4,bat54_umw,clamp,on-hand,on-hand,0,1,clamp AIN1 to +3V3; on hand
+J1,connfly_ds1023_1x05,header,on-hand,on-hand,0,1,5-pin interface header; on hand
+J2,amphenol_112116,bnc,on-hand,on-hand,0,1,BNC electrode input; on hand
+J3,keystone_5754,banana,on-hand,on-hand,0,1,4 mm reference jack; on hand

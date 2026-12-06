@@ -1,0 +1,3 @@
+Source: Connfly DS1023 series 2.54 mm pin header.
+Key: 1x5, 2.54 mm pitch, through-hole.
+Text provenance only; PDF not committed per operator decision.

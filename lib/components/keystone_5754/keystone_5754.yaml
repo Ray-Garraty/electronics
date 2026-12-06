@@ -1,0 +1,18 @@
+id: keystone_5754
+package: 4mm banana jack
+symbol: local:BANANA
+footprint: local:BANANA_4MM
+pin_map:
+  1: 1
+mechanical_pads:
+- 2
+datasheet: Keystone 5754
+package_geometry:
+  mount: through_hole
+  pin_pitch_mm: 5.0
+  pad_width_mm: 3.0
+  pad_diameter_mm: 3.0
+  drill_diameter_mm: 1.2
+  envelope_mm:
+  - 10.0
+  - 10.0

@@ -1,0 +1,4 @@
+Source: operator's 0805 Y5V MLCC assortment, E12 0.01-1 uF.
+Key: 1 uF, Y5V, 0805. Voltage rating >= 10 V confirmed by operator (2026-12-06).
+Y5V has strong temperature and DC-bias derating; used for supply decoupling only.
+Text provenance only; PDF not committed per operator decision.

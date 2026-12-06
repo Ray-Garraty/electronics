@@ -1,0 +1,4 @@
+Source: Nexperia BAV199 dual series switching diode datasheet.
+URL: https://assets.nexperia.com/documents/data-sheet/BAV199.pdf
+Key: low-leakage dual series diode, SOT-23.
+Text provenance only; PDF not committed per operator decision.

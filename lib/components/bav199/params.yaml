@@ -1,0 +1,9 @@
+- id: type
+  raw: dual series switching diode
+  source: Nexperia BAV199
+- id: leakage
+  raw: low leakage (pA range)
+  source: Nexperia BAV199
+- id: package
+  raw: SOT-23
+  source: Nexperia BAV199

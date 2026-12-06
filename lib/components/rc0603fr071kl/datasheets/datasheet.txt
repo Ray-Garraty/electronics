@@ -1,0 +1,3 @@
+Source: Yageo RC series thick-film resistor datasheet.
+Key: 1 kOhm, 1 %, 0603.
+Text provenance only; PDF not committed per operator decision.

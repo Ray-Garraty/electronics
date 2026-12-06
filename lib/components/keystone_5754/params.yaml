@@ -1,0 +1,9 @@
+- id: connector
+  raw: 4 mm banana jack
+  source: Keystone 5754
+- id: pins
+  raw: 1 electrical + 1 mechanical
+  source: Keystone 5754
+- id: mount
+  raw: through-hole
+  source: Keystone 5754

@@ -1,0 +1,9 @@
+- id: connector
+  raw: BNC 50 ohm PCB jack
+  source: Amphenol 112116
+- id: pins
+  raw: center + 4 shield
+  source: Amphenol 112116
+- id: mount
+  raw: through-hole
+  source: Amphenol 112116

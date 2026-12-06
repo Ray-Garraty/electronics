@@ -1,0 +1,18 @@
+id: rt0603brd0710kl
+package: '0603'
+symbol: local:R
+footprint: local:R_0603
+pin_map:
+  1: 1
+  2: 2
+mechanical_pads: []
+datasheet: Yageo RT series
+package_geometry:
+  mount: smd
+  pad_diameter_mm: null
+  drill_diameter_mm: null
+  pin_pitch_mm: 1.6
+  pad_width_mm: 0.8
+  envelope_mm:
+  - 1.6
+  - 0.8

@@ -1,0 +1,21 @@
+id: connfly_ds1023_1x05
+package: PinHeader 1x05 P2.54
+symbol: local:CONN_1X05
+footprint: local:PINHEADER_1X05_2.54
+pin_map:
+  1: 1
+  2: 2
+  3: 3
+  4: 4
+  5: 5
+mechanical_pads: []
+datasheet: Connfly DS1023-1x5
+package_geometry:
+  mount: through_hole
+  pin_pitch_mm: 2.54
+  pad_width_mm: 2.0
+  pad_diameter_mm: 2.0
+  drill_diameter_mm: 0.8
+  envelope_mm:
+  - 12.7
+  - 2.54

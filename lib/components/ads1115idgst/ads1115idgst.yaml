@@ -1,0 +1,26 @@
+id: ads1115idgst
+package: VSSOP-10
+symbol: local:ADS1115
+footprint: local:VSSOP-10
+pin_map:
+  1: 1
+  2: 2
+  3: 3
+  4: 4
+  5: 5
+  6: 6
+  7: 7
+  8: 8
+  9: 9
+  10: 10
+mechanical_pads: []
+datasheet: TI SBAS444E
+package_geometry:
+  mount: smd
+  pad_diameter_mm: null
+  drill_diameter_mm: null
+  pin_pitch_mm: 0.5
+  pad_width_mm: 0.3
+  envelope_mm:
+  - 3.0
+  - 3.0

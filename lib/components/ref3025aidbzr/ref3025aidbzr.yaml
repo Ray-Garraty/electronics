@@ -1,0 +1,19 @@
+id: ref3025aidbzr
+package: SOT-23-3
+symbol: local:REF3025
+footprint: local:SOT-23-3
+pin_map:
+  1: 1
+  2: 2
+  3: 3
+mechanical_pads: []
+datasheet: TI SBVS032K
+package_geometry:
+  mount: smd
+  pad_diameter_mm: null
+  drill_diameter_mm: null
+  pin_pitch_mm: 0.95
+  pad_width_mm: 0.6
+  envelope_mm:
+  - 2.9
+  - 1.3

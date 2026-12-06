@@ -1,0 +1,18 @@
+- id: resolution
+  raw: 16 bit
+  source: TI SBAS444E
+- id: interface
+  raw: I2C
+  source: TI SBAS444E
+- id: pga
+  raw: "\xB16.144 V to \xB10.256 V"
+  source: TI SBAS444E
+- id: data_rate
+  raw: 8 to 860 SPS
+  source: TI SBAS444E
+- id: supply
+  raw: 2.0 V to 5.5 V
+  source: TI SBAS444E
+- id: package
+  raw: VSSOP-10 (DGS)
+  source: TI SBAS444E

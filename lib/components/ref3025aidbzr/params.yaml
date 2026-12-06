@@ -1,0 +1,15 @@
+- id: vout
+  raw: 2.5 V
+  source: TI SBVS032K
+- id: initial_accuracy
+  raw: 0.2 %
+  source: TI SBVS032K
+- id: tempco_max
+  raw: 50 ppm/C (0-70 C)
+  source: TI SBVS032K
+- id: iq_typ
+  raw: 42 uA
+  source: TI SBVS032K
+- id: package
+  raw: SOT-23-3 (DBZ)
+  source: TI SBVS032K

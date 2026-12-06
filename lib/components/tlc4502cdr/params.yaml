@@ -1,0 +1,21 @@
+- id: channels
+  raw: '2'
+  source: TI SLOS221B
+- id: ib_typ
+  raw: 1 pA
+  source: TI SLOS221B, Electrical Characteristics
+- id: ib_max_25c
+  raw: 60 pA
+  source: TI SLOS221B, Electrical Characteristics
+- id: vos_max
+  raw: 40 uV
+  source: TI SLOS221B, front page
+- id: gbw
+  raw: 4.7 MHz
+  source: TI SLOS221B
+- id: supply
+  raw: 4 V to 6 V
+  source: TI SLOS221B
+- id: package
+  raw: SOIC-8 (D)
+  source: TI SLOS221B

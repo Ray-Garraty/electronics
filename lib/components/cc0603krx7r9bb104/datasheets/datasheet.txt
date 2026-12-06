@@ -1,0 +1,3 @@
+Source: Yageo CC series MLCC datasheet.
+Key: 100 nF, X7R, 50 V, 0603.
+Text provenance only; PDF not committed per operator decision.

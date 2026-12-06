@@ -1,0 +1,24 @@
+id: tlc4502cdr
+package: SOIC-8
+symbol: local:TLC4502
+footprint: local:SOIC-8
+pin_map:
+  1: 1
+  2: 2
+  3: 3
+  4: 4
+  5: 5
+  6: 6
+  7: 7
+  8: 8
+mechanical_pads: []
+datasheet: TI SLOS221B
+package_geometry:
+  mount: smd
+  pad_diameter_mm: null
+  drill_diameter_mm: null
+  pin_pitch_mm: 1.27
+  pad_width_mm: 0.6
+  envelope_mm:
+  - 4.9
+  - 3.9

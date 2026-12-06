@@ -1,0 +1,5 @@
+Source: Texas Instruments SLOS221B (TLC4501/TLC4502), Rev. B.
+URL: https://www.ti.com/lit/ds/slos221b/slos221b.pdf
+sha256(pdf): 4b4b5b81cf89ac762281dbd54e11ebac2303f23e5352107ef193922504728fec
+Key: Ib 1 pA typ / 60 pA max at 25 C, Vos 40 uV max, GBW 4.7 MHz, SOIC-8.
+PDF not committed per operator decision; this text is the provenance record.

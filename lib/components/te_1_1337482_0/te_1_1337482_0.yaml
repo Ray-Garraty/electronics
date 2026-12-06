@@ -1,0 +1,21 @@
+id: te_1_1337482_0
+package: BNC 50ohm PCB jack
+symbol: local:BNC_5PIN
+footprint: local:BNC_5PIN
+pin_map:
+  1: 1
+  2: 2
+  3: 3
+  4: 4
+  5: 5
+mechanical_pads: []
+datasheet: TE 1-1337482-0
+package_geometry:
+  mount: through_hole
+  pin_pitch_mm: 2.54
+  pad_width_mm: 2.2
+  pad_diameter_mm: 2.2
+  drill_diameter_mm: 1.0
+  envelope_mm:
+  - 14.5
+  - 14.5

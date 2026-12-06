@@ -1,0 +1,9 @@
+- id: value
+  raw: 1 MOhm
+  source: Yageo RC series
+- id: tolerance
+  raw: 1 %
+  source: Yageo RC series
+- id: package
+  raw: '0603'
+  source: Yageo RC series

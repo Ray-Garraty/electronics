@@ -1,0 +1,18 @@
+- id: type
+  raw: single Schottky barrier diode
+  source: UMW BAT54
+- id: vr
+  raw: 30 V
+  source: UMW BAT54
+- id: if
+  raw: 200 mA
+  source: UMW BAT54
+- id: vf
+  raw: 0.32 V at 1 mA
+  source: Diodes BAT54 datasheet
+- id: ir
+  raw: 2 uA max at 25 V, 25 C
+  source: Diodes BAT54 datasheet
+- id: package
+  raw: SOT-23-3
+  source: UMW BAT54

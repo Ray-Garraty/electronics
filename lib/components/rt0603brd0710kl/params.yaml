@@ -1,0 +1,12 @@
+- id: value
+  raw: 10 kOhm
+  source: Yageo RT series
+- id: tolerance
+  raw: 0.1 %
+  source: Yageo RT series
+- id: tempco
+  raw: 25 ppm/C
+  source: Yageo RT series
+- id: package
+  raw: '0603'
+  source: Yageo RT series

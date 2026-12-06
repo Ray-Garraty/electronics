@@ -1,0 +1,9 @@
+- id: positions
+  raw: '5'
+  source: Connfly DS1023-1x5
+- id: pitch
+  raw: 2.54 mm
+  source: Connfly DS1023-1x5
+- id: mount
+  raw: through-hole
+  source: Connfly DS1023-1x5

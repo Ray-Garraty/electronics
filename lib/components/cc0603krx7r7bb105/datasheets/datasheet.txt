@@ -1,0 +1,3 @@
+Source: Yageo CC series MLCC datasheet.
+Key: 1 uF, X7R, 16 V, 0603.
+Text provenance only; PDF not committed per operator decision.

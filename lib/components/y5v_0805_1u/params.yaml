@@ -1,0 +1,15 @@
+- id: value
+  raw: 1 uF
+  source: operator 0805 Y5V assortment
+- id: dielectric
+  raw: Y5V
+  source: operator 0805 Y5V assortment
+- id: package
+  raw: 0805
+  source: operator 0805 Y5V assortment
+- id: voltage_rating
+  raw: '>= 10 V (operator confirmed 2026-12-06)'
+  source: operator assortment
+- id: derating
+  raw: 'Y5V: +22/-82 % over -30..+85 C, strong DC-bias loss'
+  source: general Y5V MLCC data

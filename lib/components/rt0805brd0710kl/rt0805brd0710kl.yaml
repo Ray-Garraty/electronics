@@ -1,0 +1,18 @@
+id: rt0805brd0710kl
+package: 0805
+symbol: local:R
+footprint: local:R_0805
+pin_map:
+  1: 1
+  2: 2
+mechanical_pads: []
+datasheet: Yageo RT series
+package_geometry:
+  mount: smd
+  pad_diameter_mm: null
+  drill_diameter_mm: null
+  pin_pitch_mm: 2.0
+  pad_width_mm: 1.0
+  envelope_mm:
+  - 2.0
+  - 1.25

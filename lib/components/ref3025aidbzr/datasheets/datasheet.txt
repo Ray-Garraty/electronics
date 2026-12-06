@@ -1,0 +1,5 @@
+Source: Texas Instruments SBVS032K (REF30/REF30E).
+URL: https://www.ti.com/lit/ds/symlink/ref30.pdf
+sha256(pdf): 71c2732f824439ab82a323975a167d637ff1f03c3eaf0b9b974c0d5829ac4d0a
+Key: 2.5 V, 0.2 % initial, 42 uA typ, SOT-23-3 (DBZ).
+PDF not committed per operator decision; this text is the provenance record.

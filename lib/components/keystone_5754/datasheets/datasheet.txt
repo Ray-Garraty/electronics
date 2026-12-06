@@ -1,0 +1,3 @@
+Source: Keystone 5754 4 mm banana jack datasheet.
+Key: 4 mm banana jack, through-hole.
+Text provenance only; PDF not committed per operator decision.

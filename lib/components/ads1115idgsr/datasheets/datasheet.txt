@@ -1,0 +1,8 @@
+Source: Texas Instruments SBAS444E (ADS111x); local cached PDF.
+TI URL: https://www.ti.com/lit/ds/symlink/ads1115.pdf
+sha256(TI pdf): eefff4d412ce2dcd7e659f47238edc9b2fa02e5971f2625af730502033701834
+ChipDip SKU: 9000555897
+ChipDip product: https://www.chipdip.ru/product/ads1115idgsr-16-bit-atsp-i2c-s-texas-instruments-9000555897
+ChipDip datasheet: https://static.chipdip.ru/lib/992/DOC012992223.pdf
+Key: 16 bit, I2C, PGA, 8-860 SPS, 2.0-5.5 V, VSSOP-10 (DGS).
+PDF not committed per operator decision; this text is the provenance record.
