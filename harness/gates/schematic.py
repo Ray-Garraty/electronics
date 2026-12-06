@@ -33,6 +33,7 @@ from harness.gates.sexpr import (
     parse,
     scalar,
 )
+from harness.gates.symbol_style import SymbolStyleError, check_board_symbols
 from harness.render.schematic import (
     SchematicRenderError,
     build_sidecar,
@@ -404,6 +405,10 @@ def check_g3(repo_root: Path, context: Context) -> G3Result:
     try:
         glib = check_g_lib(repo_root, board_root, context.local_parts)
     except LibraryError as exc:
+        raise SchematicError(str(exc)) from exc
+    try:
+        check_board_symbols(board_root)
+    except SymbolStyleError as exc:
         raise SchematicError(str(exc)) from exc
     try:
         schematic_text = (board_root / SCHEMATIC_PATH).read_text(encoding="utf-8")

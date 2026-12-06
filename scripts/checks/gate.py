@@ -257,6 +257,16 @@ def _run_architecture_checks(layout: Layout, files: list[str], root: Path) -> No
         )
 
 
+def _run_symbol_checks(files: list[str], root: Path) -> None:
+    if not files:
+        return
+    _run_check(
+        "DSG-001",
+        [sys.executable, "-m", "scripts.checks.symbols", "--repo-root", str(root), *files],
+        root,
+    )
+
+
 def _run_external_config_checks(files: list[str], root: Path) -> None:
     if "opencode.json" in files:
         _run_check("CFG-003", [_which("opencode"), "debug", "config"], root)
@@ -278,6 +288,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     _run_python_checks(layout, root)
     _run_shell_checks(layout, root)
     _run_architecture_checks(layout, files, root)
+    board_schematics = [
+        name
+        for name in all_files
+        if name.startswith("boards/")
+        and name.endswith("/design/schematic.kicad_sch")
+        and (root / name).is_file()
+    ]
+    _run_symbol_checks(board_schematics, root)
     _run_external_config_checks(files, root)
     _run_check("DRIFT-004", [_venv_tool("pytest"), "-q", "tests/checks"], root)
     sys.stdout.write("PASS: commit gate\n")

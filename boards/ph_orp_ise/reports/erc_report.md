@@ -12,3 +12,4 @@ types remain and are justified here; every other type is absent.
   catalog variant (G-Lib); no external `local` footprint library table is
   loaded during schematic ERC. Package manufacturability is checked by G2 and
   footprint parity by G-Parity.
+- endpoint_off_grid: the schematic is generated from the netlist on a 0.01 mm placement grid; this ERC warning is cosmetic, and the wire-connectivity gate verifies that every component pin is actually joined by a wire.

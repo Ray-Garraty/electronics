@@ -20,6 +20,7 @@ IMPLEMENTED: dict[str, str] = {
     "ARCH-004": "scripts.checks.import_layers",
     "ARCH-005": "scripts.checks.generated",
     "ARCH-006": "scripts.checks.shell_wrappers",
+    "DSG-001": "scripts.checks.symbols",
     "CFG-001": "scripts.checks.configs",
     "CFG-002": "scripts.checks.configs",
     "CFG-003": "opencode debug config",
@@ -36,6 +37,7 @@ CUSTOM_RULES: frozenset[str] = frozenset(
         "ARCH-002",
         "ARCH-004",
         "ARCH-006",
+        "DSG-001",
         "CFG-001",
         "CFG-002",
     }

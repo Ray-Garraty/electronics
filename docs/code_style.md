@@ -223,6 +223,16 @@ logic belong to importable, tested Python. Provisioning scripts
 (`scripts/provision/`) are system orchestration and are exempt from the wrapper
 rule, but keep their logic declarative: pins and package lists at the top.
 
+### 6.2.1 Schematic symbol conventions
+
+| ID | Rule | Level | Enforced by |
+|---|---|---|---|
+| `DSG-001` | A committed board schematic uses the accepted symbol geometry: resistor is the IEC rectangle, capacitor is two parallel plates (never a rectangle), diode is the triangle-and-bar, resistor/capacitor pin numbering is hidden, and `AGND`/`DGND` use ground power symbols rather than plain labels | ERROR | `scripts.checks.symbols` in the commit gate and G3 |
+
+A rectangular capacitor, a non-rectangular resistor or visible resistor/capacitor pin
+numbers fail the commit gate. The rule is evaluated on every committed
+`boards/*/design/schematic.kicad_sch`; it is not a matter of visual review.
+
 ### 6.3 Configuration and repository hygiene
 
 | ID | Rule | Level | Enforced by |

@@ -144,7 +144,10 @@ Artifacts: `design/schematic.kicad_sch` (committed), `design/schematic.svg`
 
 Gate (G-Lib, then G3/ERC + approval): every placed symbol is the symbol of the
 BOM-selected catalog variant (§6.8), or the part is declared in
-`board.yaml: local_parts`. A pin/pad number-set match alone is not sufficient. Then
+`board.yaml: local_parts`. A pin/pad number-set match alone is not sufficient. Every
+embedded symbol MUST follow the drawing convention in §6.8.1: a capacitor is two
+parallel plates and never a rectangle, a resistor is the IEC rectangle, and resistor
+and capacitor pin numbers are hidden. Then
 every component pin MUST be joined by a drawn wire to another component pin; a net
 label is an annotation for an external reference and does not establish connectivity.
 An unused IC pin is allowed only when explicitly marked with a no-connect (X) or an
@@ -786,6 +789,29 @@ Rules:
   swapped IN+/IN− is a partition mismatch and fails, even though ERC, DRC and
   schematic simulation all pass.
 
+#### 6.8.1 Symbol drawing conventions
+Embedded symbol geometry is part of the design contract, not a rendering preference.
+Use the official KiCad library symbol where one exists and snapshot it into
+`lib_symbols`; a project-local symbol is allowed only when no official symbol exists
+and must reproduce the standard geometry.
+
+- Resistor: IEC rectangle, pin numbers hidden.
+- Capacitor: two parallel plates with a gap; a rectangle is forbidden; pin numbers
+  hidden.
+- Diode: triangle with a cathode bar; a rectangle is forbidden.
+- Op-amp: the standard triangle with `+`/`−` inputs; a multi-unit package is split
+  into signal and power units rather than a single all-pin box.
+- Ground and power: IEC 60417 symbols. `AGND` and `DGND` are functional signal
+  grounds, not protective earth; chassis and PE are used only for the enclosure and
+  protective conductor. `AGND` and `DGND` are placed as ground power symbols (bar and
+  triangle respectively); a plain net label is not sufficient.
+- ICs and connectors: the official body or connector symbol.
+
+The commit gate (`DSG-001`, `docs/code_style.md` §6.2.1) and G3 enforce the resistor,
+capacitor and diode rules; a rectangular capacitor blocks the commit. The remaining
+symbols are enforced by the same official-symbol rule as the library snapshots are
+migrated.
+
 ### 6.9 BOM and sourcing — `bom/candidates.csv` and `bom/selected.csv`
 Stage 2 records proposed alternatives and the selected BOM as committed CSV.
 `bom/sourcing_notes.md` records the sourcing rationale; it is not machine-parsed.
@@ -869,7 +895,7 @@ warning.
 | G1 (Invariants) | schema + human | Supported `schema_version`; YAML schema-valid, Markdown matches, YAML hash approved | Revise proposals |
 | G2 (BOM & feasibility) | Human + stock + machine check | Parts RU-available, packages manufacturable, human-approved | Revise |
 | G-Lib (Library identity) | catalog + contract check | Every placed part is an approved catalog variant (symbol+footprint+pin_map) or declared `local`; the pair matches exactly and `pin_map` is a bijection | Fix placement, or declare local with a decision |
-| G3 (ERC & schematic approval) | `kicad-cli sch erc` + wire-connectivity check + netlist checks + human | 0 errors, 0 critical; every pin wired to another component or explicitly marked NC; G1-approved netlist invariants pass; schematic SVG and sidecar approved | Fix schematic |
+| G3 (ERC & schematic approval) | `kicad-cli sch erc` + symbol-convention + wire-connectivity check + netlist checks + human | 0 errors, 0 critical; symbols follow §6.8.1 (no rectangular capacitor; R/C pin numbers hidden); every pin wired to another component or explicitly marked NC; G1-approved netlist invariants pass; schematic SVG and sidecar approved | Fix schematic |
 | G4 (Simulation) | ngspice | Metrics in spec | Revise schematic (loop to G3) |
 | G-Parity (Schematic↔PCB) | netlist↔PCB comparison + pin_map | Pin-to-net partition and normalized net names equal; refs/pins complete; no undeclared pad connected | Fix layout or variant |
 | G5 (DRC & layout approval) | `kicad-cli pcb drc` + generated rules + effective-minima check + layout checks + human | 0 errors; effective minima >= derived; G1-approved layout invariants pass; constraints and design-source hashes match; layout SVG approved | Re-route |
