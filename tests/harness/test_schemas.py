@@ -11,6 +11,7 @@ from harness.schemas.manifest import (
     INVARIANTS_SCHEMA,
     INVENTORY_SCHEMA,
     LIMITS_SCHEMA,
+    MANUFACTURING_MANIFEST_SCHEMA,
     PARSED_SCHEMA,
     VARIANT_SCHEMA,
     WORKSPACE_SCHEMA,
@@ -38,6 +39,7 @@ def test_registry_maps_workspace_and_board() -> None:
         ("lib/components/*/*.yaml", VARIANT_SCHEMA),
         ("lib/machine/*/inventory.yaml", INVENTORY_SCHEMA),
         ("lib/machine/*/limits.yaml", LIMITS_SCHEMA),
+        ("*/*/fabrication/manufacturing_manifest.json", MANUFACTURING_MANIFEST_SCHEMA),
     }
 
 
@@ -50,6 +52,7 @@ def test_registered_schemas_are_valid() -> None:
         VARIANT_SCHEMA,
         INVENTORY_SCHEMA,
         LIMITS_SCHEMA,
+        MANUFACTURING_MANIFEST_SCHEMA,
     ):
         jsonschema.Draft202012Validator.check_schema(load_schema(name))
 

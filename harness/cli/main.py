@@ -16,6 +16,7 @@ from harness.gates.datasheet import (
     ProvenanceError,
     check_datasheet_provenance,
 )
+from harness.gates.fabrication import FabricationError
 from harness.gates.gitignore import GitignoreError, check_gitignore
 from harness.gates.invariants import InvariantsError
 from harness.gates.layout_gate import G5Error
@@ -28,6 +29,7 @@ from harness.resolve.context import ResolveError, format_context, resolve_contex
 from harness.resolve.repo import RepoError, find_repo_root
 from harness.schemas.classification import ClassificationError
 from harness.stages.bom import check_board as check_bom_board
+from harness.stages.fabrication import check_board as check_fabrication_board
 from harness.stages.invariants import check_board as check_invariants_board
 from harness.stages.invariants import render_board
 from harness.stages.layout import check_board as check_layout_board
@@ -97,6 +99,9 @@ def _build_parser() -> argparse.ArgumentParser:
 
     drc = commands.add_parser("drc", help="run G5 layout, DRC and approval")
     _add_board_option(drc)
+
+    gerbers = commands.add_parser("gerbers", help="export fabrication layers and run G6")
+    _add_board_option(gerbers)
 
     commands.add_parser("check-deps", help="verify the pinned dev-PC toolchain")
     commands.add_parser("check-gitignore", help="verify .gitignore against the classification")
@@ -416,6 +421,30 @@ def _drc(args: argparse.Namespace) -> int:
     return 0
 
 
+def _gerbers(args: argparse.Namespace) -> int:
+    try:
+        root = _root()
+    except RepoError as exc:
+        return _fail(str(exc))
+    try:
+        context = resolve_context(root, board=cast(str | None, args.board))
+        result = check_fabrication_board(root, context)
+    except (ResolveError, FabricationError) as exc:
+        return _fail(str(exc))
+    print(format_context(context, root))
+    print(
+        f"PASS: G6 process={result.process.id} layers={len(result.layers)} "
+        f"drill_tools={len(result.drill.tools)} "
+        f"outline_closed=true "
+        f"bbox_mm={result.outline.width_mm:g}x{result.outline.height_mm:g} "
+        f"stock_xy_mm={result.stock_xy_mm[0]:g}x{result.stock_xy_mm[1]:g} "
+        f"board_sha256={result.board_sha256} "
+        f"constraints_sha256={result.constraints_sha256} "
+        f"approved_by={result.approval.actor} approved_on={result.approval.date}"
+    )
+    return 0
+
+
 def _check_gitignore(_args: argparse.Namespace) -> int:
     try:
         root = _root()
@@ -445,6 +474,7 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "sim": _sim,
     "parity": _parity,
     "drc": _drc,
+    "gerbers": _gerbers,
     "check-deps": _check_deps,
     "check-gitignore": _check_gitignore,
 }

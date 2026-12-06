@@ -45,6 +45,7 @@ class Footprint:
     lib_id: str
     position: Point
     pads: tuple[Pad, ...]
+    value: str = ""
 
 
 @dataclass(frozen=True)
@@ -169,12 +170,16 @@ def _size(node: Node, label: str) -> tuple[float, float]:
     )
 
 
-def _reference(footprint: Node) -> str:
+def _property(footprint: Node, name: str) -> str:
     for prop in child_lists(footprint, "property"):
-        if scalar(prop, 1) == "Reference":
+        if scalar(prop, 1) == name:
             value = scalar(prop, 2)
             return value if value is not None else ""
     return ""
+
+
+def _reference(footprint: Node) -> str:
+    return _property(footprint, "Reference")
 
 
 def _pad(node: Node, origin: Point, angle: float, names: Mapping[str, str]) -> Pad:
@@ -207,6 +212,7 @@ def _footprints(root: Node, names: Mapping[str, str]) -> tuple[Footprint, ...]:
                 lib_id=lib_id,
                 position=origin,
                 pads=pads,
+                value=_property(node, "Value"),
             )
         )
     return tuple(footprints)

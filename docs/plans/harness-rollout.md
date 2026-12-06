@@ -343,6 +343,13 @@ Exit criteria:
 
 ### Phase 8 — Manufacturing export and Stage 6 (G6)
 
+Status: implemented 2026-12-06, covered by `tests/harness/test_fabrication.py`
+and the CLI contract tests. `pcb gerbers` binds the export to the G5-approved
+board and constraints, exports only the process copper/outline Gerbers and the
+Excellon drill, derives the assembly BOM, writes
+`fabrication/manufacturing_manifest.json`, and enforces the layer set, outline
+closure, drill-inside-outline and stock-fit checks.
+
 Goal: export exactly the process layer set.
 
 Gate-first work: layer-manifest fixtures for each process, outline-closure tests
@@ -446,8 +453,7 @@ A phase is done only when:
 
 ## 11. Immediate next step
 
-Start Phase 8: implement the manufacturing export for `milled_single_sided`
-(copper and outline only, no mask or silk), the closed-outline and
-drill-inside-outline checks, the assembly BOM and
-`fabrication/manufacturing_manifest.json`, then bind G6 to the G5-approved
-board.
+Start Phase 9: implement the CAM stage for `milled_single_sided` — render the
+millproject from the machine profile and `design/machine_constraints.json`,
+produce isolation, drill and outline G-code via pcb2gcode with `--nog81`, and
+run the G-code parser/linter before binding G7 to the G5 constraints hash.

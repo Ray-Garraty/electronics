@@ -19,6 +19,12 @@ from harness.gates.library import GLibResult, LibraryError, check_g_lib
 from harness.gates.machine import MachineConstraints, MachineError, derive_for_board
 from harness.gates.parity import ParityError, ParityResult, check_parity
 from harness.gates.pcb import BOARD_PATH
+from harness.gates.process import (
+    ProcessError,
+    bottom_layers,
+    get_process,
+    top_layers,
+)
 from harness.render.svg import canonical_svg_sha256
 from harness.resolve.context import BOARD_FILENAME, Context
 
@@ -27,8 +33,6 @@ SVG_TOP = "board_top.svg"
 SVG_BOTTOM = "board_bottom.svg"
 REPORT_PATH = Path("reports") / "drc_report.md"
 TIMEOUT_SECONDS = 120
-
-_PROCESS_BOTTOM = {"milled_single_sided": False}
 
 
 class G5Error(Exception):
@@ -68,16 +72,13 @@ def _sha256_file(path: Path) -> str:
 
 
 def _process_svgs(process: str) -> tuple[tuple[str, str], ...]:
-    if process not in _PROCESS_BOTTOM:
-        raise G5Error(
-            f"{GATE}: process '{process}' has no declared Stage 5 SVG layer set; add it before "
-            "approving the board"
-        )
-    layers = (
-        ("F.Cu,Edge.Cuts",)
-        if not _PROCESS_BOTTOM[process]
-        else ("F.Cu,Edge.Cuts", "B.Cu,Edge.Cuts")
-    )
+    try:
+        spec = get_process(process)
+    except ProcessError as exc:
+        raise G5Error(f"{GATE}: {exc}") from exc
+    layers = [top_layers(spec)]
+    if spec.bottom_side:
+        layers.append(bottom_layers(spec))
     names = (SVG_TOP,) if len(layers) == 1 else (SVG_TOP, SVG_BOTTOM)
     return tuple(zip(names, layers, strict=True))
 
