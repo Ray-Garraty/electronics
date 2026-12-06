@@ -1,0 +1,21 @@
+# CNC3020 process limits. Operator-owned; this file is the source of truth.
+# Agreed values and model changes: lib/machine/cnc3020/decisions.md.
+machine: CNC3020 / GRBL 1.1 / ATmega328P
+units: mm
+max_feed_xy: 350
+max_feed_z: 200
+safe_z: 3.0
+z_change: 25.0
+max_z_work: -0.15
+max_z_cut: -1.6
+max_cut_infeed_mm: 0.54
+max_spindle_rpm: 12000
+gcode_dialect: grbl_1_1
+# Legacy fields required by limits.schema.json. Their removal (stock_xy_mm,
+# require_height_map, default_z_work) and the spindle_s_max addition are recorded
+# as agreed but not yet implemented model changes in decisions.md.
+require_height_map: true
+default_z_work: -0.12
+stock_xy_mm: [100, 70]
+min_annular_ring_mm: 0.6
+min_copper_width_mm: 0.4

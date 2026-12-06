@@ -2,7 +2,14 @@ Workflow Specification: AI-Agent-Driven PCB Prototyping Workspace
 Document type: Agent-operable specification
 Target reader: LLM-based terminal agent (e.g., DeepSeek via MCP) + human operator
 Domain: Analog/mixed-signal PCB design → CNC-milled single-sided prototype
-Reference board: pH/ORP electrode signal conditioning module (bipolar ±1000 mV, 0.1 mV resolution)
+
+> **Board-agnostic by contract.** This document specifies the workflow for every
+> current and future board. It MUST NOT contain board- or circuit-specific data:
+> board ids, part numbers, refdes, net names, pin maps, component values, measured
+> targets, BOM entries, or per-board invariants. All such data belongs in
+> `boards/<board_id>/` (§4). If a change would have to be repeated for the next
+> board, it is in the wrong file. Schema/grammar examples below use placeholder
+> names and carry no board design data.
 
 ## 1. Purpose and Scope
 This specification defines an end-to-end, closed-loop workflow that converts a
@@ -334,8 +341,8 @@ it MUST produce an empty `git diff` under `harness/`.
 `boards/<board_id>/board.yaml` is the single source of truth for a board:
 
 ```yaml
-id: ph_orp
-machine: cnc3020
+id: <board_id>
+machine: <machine>
 process: milled_single_sided
 material:
   substrate: FR-4
@@ -344,9 +351,9 @@ material:
   sides: 2
   back_copper: floating         # floating | removed | absent | ground_plane
   surface_finish: chemical_tin  # chemical_tin | bare_copper
-cam_overrides: { z_work: -0.12 }
+cam_overrides: {}
 human_gates: [G1, G2, G3, G5, G8]   # gates that require a human signature on this board
-local_parts: [J1]               # refs with board-local symbol/footprint; rationale in decisions.md
+local_parts: []                 # refs with board-local symbol/footprint; rationale in decisions.md
 ```
 
 `material` is explicit, not defaulted in code. The default stock for this workspace is
@@ -539,24 +546,13 @@ default.
 Hard bounds and operator process limits. No value here has a silent default; a missing
 required field fails G0 and asks the operator.
 
-```yaml
-machine: CNC3020 / GRBL 1.1 / ATmega328P
-units: mm
-max_feed_xy: 400
-max_feed_z: 200
-safe_z: 2.0
-z_change: 50.0
-max_z_work: -0.15
-max_z_cut: -1.9
-max_cut_infeed_mm: 0.4        # operator step-down per outline pass
-max_spindle_rpm: 12000
-gcode_dialect: grbl_1_1
-require_height_map: true
-default_z_work: -0.12          # operator value
-stock_xy_mm: [100, 70]         # operator stock
-min_annular_ring_mm: 0.15      # operator process limit
-min_copper_width_mm: 0.25      # operator process limit
-```
+The field set, types and required keys are defined by
+`harness/schemas/limits.schema.json`. Each machine's values live in
+`lib/machine/<profile>/limits.yaml`; this specification does not own them. Field
+semantics: `max_cut_infeed_mm` is the per-pass outline step-down;
+`min_annular_ring_mm` and `min_copper_width_mm` are process minima; `stock_xy_mm`
+is the available stock envelope; `require_height_map` selects the runbook's probing
+procedure; `default_z_work` is the fallback isolation depth.
 
 `gcode_dialect` names the firmware contract consumed by G7 (`lib/gcode/<id>.yaml`).
 It is not a limit; it selects the command set and generator flags for this machine.
@@ -577,11 +573,10 @@ Derivations are the only definition of these numbers:
 - outline passes: `passes = ceil(|max_z_cut| / max_cut_infeed_mm)`;
 - annular ring: `(pad_diameter - drill_diameter)/2 >= min_annular_ring_mm`.
 
-Worked example (reference machine): 60° V-bit, tip 0.1 mm, `z_work = -0.12` gives
-`d_eff = 0.1 + 2·0.12·tan(30°) ≈ 0.239 mm`. A package whose pin gap is ~0.2 mm (for
-example an MSOP-10) cannot be isolated by this tool and MUST be rejected at G2, not
-discovered at CAM. A transcribed `effective_diameter_mm: 0.2` was a value no gate
-could catch; with derivation it cannot recur.
+Worked example: a V-bit with tip `t`, angle `θ` and depth `z_work` gives
+`d_eff = t + 2·|z_work|·tan(θ/2)`. A package whose pin gap is below `d_eff` MUST be
+rejected at G2, not discovered at CAM. A transcribed `effective_diameter_mm` was a
+value no gate could catch; with derivation it cannot recur.
 
 ### 6.3 Generated constraints and DRC rules
 Stage 0 generates, from the profile plus board overrides:
@@ -889,127 +884,23 @@ override.
 All decisions are recorded per board in `spec/decisions.md` with date, actor, and
 rationale.
 
-## 9. Invariant Enforcement (reference board)
-For `boards/ph_orp`, invariants are data, not prose. The file
-`boards/ph_orp/spec/invariants.yaml` encodes the requirements (values shown are
-illustrative; the TS and design provide the actual targets):
+## 9. Invariant Enforcement
+Architectural invariants are board-specific data, not prose. For the active board
+they live in `boards/<board_id>/spec/invariants.yaml`; `spec/invariants.md` is
+rendered from it for G1. The schema, reference grammar and checker registry are
+defined once in §6.7; a new board adds only its own YAML under `boards/<id>/` and
+does not add code to `harness/`.
 
-```yaml
-schema_version: 1
-invariants:
-  - id: INV-001
-    ts_clause: "TS §4.1"
-    statement: "AIN0 carries the ADC non-inverting input"
-    phase: netlist
-    check: net_membership
-    target:
-      net: AIN0
-    params:
-      includes:
-        - { ref: U1, pin: "3" }   # U1 = ADS1115; pin number from the datasheet
-      excludes: []
-      allow_extra: true
-
-  - id: INV-002
-    ts_clause: "TS §4.1"
-    statement: "AIN1 carries the ADC inverting input"
-    phase: netlist
-    check: net_membership
-    target:
-      net: AIN1
-    params:
-      includes:
-        - { ref: U1, pin: "4" }
-      excludes: []
-      allow_extra: true
-
-  - id: INV-003
-    ts_clause: "TS §4.2"
-    statement: "Virtual ground ties to the BNC shield"
-    phase: netlist
-    check: net_membership
-    target:
-      net: VG
-    params:
-      includes:
-        - { ref: J1, pin: "1" }   # J1 = BNC; shield pin number
-      excludes: []
-      allow_extra: true
-
-  - id: INV-004
-    ts_clause: "TS §4.2"
-    statement: "Virtual ground is isolated from GND"
-    phase: netlist
-    check: net_isolation
-    target:
-      nets: [VG, GND]
-    params:
-      min_gap_mm: 0
-
-  - id: INV-005
-    ts_clause: "TS §5.1"
-    statement: "REF3025 output is buffered by an op-amp"
-    phase: netlist
-    check: net_membership
-    target:
-      net: VREF
-    params:
-      includes:
-        - { ref: U2, pin: "3" }   # U2 = buffer input
-        - { ref: U3, pin: "1" }   # U3 = REF3025 output
-      excludes: []
-      allow_extra: true
-
-  - id: INV-006
-    ts_clause: "TS §5.2"
-    statement: "Only R4 is on the high-Z input node"
-    phase: netlist
-    check: component_on_net
-    target:
-      net: HIZ_IN
-    params:
-      allowed_refs: [R4]
-      required_refs: [R4]
-      exact: true
-
-  - id: INV-007
-    ts_clause: "TS §5.3"
-    statement: "Guard ring encloses the high-Z node"
-    phase: layout
-    check: geometry_ring
-    target:
-      around_net: HIZ_IN
-      ring_net: GND
-      closure: true
-    params:
-      gap_mm: 1.0   # gap from TS
-
-  - id: INV-008
-    ts_clause: "TS §6.1"
-    statement: "Star ground has a single tie point under the ADC"
-    phase: layout
-    check: single_tie_point
-    target:
-      groups: [AGND, DGND]
-      near: U1
-    params:
-      count: 1
-```
-
-Every target is a typed field (`NetRef`, `Ref`, `PinRef`), not an overloaded list;
-`params` are mandatory and carry no defaults. VG-to-shield and VG-to-GND are two
-separate invariants, the second using `net_isolation`.
-
-`invariants.md` is rendered from this file for G1. G3 evaluates `phase: netlist`
+`invariants.md` is rendered from the YAML for G1. G3 evaluates `phase: netlist`
 entries against the netlist; G5 evaluates `phase: layout` entries against the board
-using the same generic checkers. A new board adds only its own YAML; it does not add
-code to `harness/`. The firmware PGA-gain handoff is not a PCB invariant; it is a
-Stage 8 runbook item.
+using the same generic checkers. The firmware gain/calibration handoff is not a PCB
+invariant; it is a Stage 8 runbook item.
 
-Manufacturability is a reference-board invariant as well: with the 60°/0.1 mm V-bit
-at `z_work = -0.12`, the derived `d_eff ≈ 0.239 mm` exceeds the ~0.2 mm pin gap of an
-MSOP-10 land pattern. G2 MUST reject that package/process combination and escalate
-the tool/depth/package trade-off to the operator; it is not deferred to CAM.
+Manufacturability is enforced by the same derivation, not by per-board prose: G2
+compares every selected package against the derived tool geometry from
+`lib/machine/<profile>/` (§6.2, §6.8). A package whose pin gap is below the derived
+effective isolation diameter is rejected; the tool/depth/package trade-off is
+escalated to the operator, not deferred to CAM.
 
 ## 10. Initialization Checklist (Agent startup)
 The agent, upon receiving this document, MUST:

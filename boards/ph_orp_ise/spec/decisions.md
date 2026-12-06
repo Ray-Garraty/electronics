@@ -1,0 +1,133 @@
+# Decision log
+
+Each approval records the date, actor, rationale and the hash of the approved
+artifact. Human gates remain human decisions.
+
+## Requirement decisions (Stage 0, pre-G0)
+
+Requirement decisions from the TZ discussion. They are not gate approvals; G0 is
+deterministic and G1/G2/G3/G5/G8 remain human gates. The TS itself is a draft for
+operator approval.
+
+```yaml
+decisions:
+  - id: REQ-001
+    date: 2026-12-06
+    actor: operator+agent
+    topic: board_id
+    decision: "ph_orp_ise"
+    rationale: "Плата поддерживает pH, ОВП и ISE; id не должен ограничиваться pH/ORP."
+  - id: REQ-002
+    date: 2026-12-06
+    actor: operator+agent
+    topic: input_range
+    decision: "±1000 mV this iteration; ±2000 mV future upgrade"
+    rationale: "TLC4502 CMVR 0…2,7 В при 5 В и ADS1115 при 3,3 В не позволяют ±2 В; ОВП-электрод используется в подмножестве до ±1000 мВ."
+  - id: REQ-003
+    date: 2026-12-06
+    actor: operator+agent
+    topic: supply
+    decision: "5 V analog (TLC4502, REF3025) + 3.3 V digital (ADS1115, I2C) from host; no on-board boost"
+    rationale: "5 В нужно TLC4502; 3,3 В даёт совместимость I2C с ESP32 и укладывает входы ADS1115 в 0…3,3 В."
+  - id: REQ-004
+    date: 2026-12-06
+    actor: operator+agent
+    topic: process
+    decision: "single-sided milled FR-4 + driven guard ring; back copper left in stock and manually tied to AGND as a shield (not a verified plane)"
+    rationale: "Экран от помех; ручное соединение — операция runbook, не верифицированный полигон. Удаление/двухслойный процесс не требуются."
+  - id: REQ-005
+    date: 2026-12-06
+    actor: operator+agent
+    topic: noise
+    decision: "acceptance: with BNC shorted (center to shield = VG) the reading span is <= +/-0.1 mV (200 uVpp); 4-sample averaging allowed"
+    rationale: "Пользователь требует только этот тест. При коротком входе Ib TLC4502 не вносит вклада; шум определяется ADS1115. По TI SBAS444E Table 6-1 (VDD=3.3 V, FSR=+/-1.024 V, 8 SPS): 31.25 uV RMS (31.25 uVpp in the table); 187.5 uV belongs to FSR=+/-6.144 V. 4-sample averaging gives ~15.6 uV RMS."
+  - id: REQ-006
+    date: 2026-12-06
+    actor: operator+agent
+    topic: reference_topology
+    decision: "BNC shell and 4 mm banana tied to one VG = 1.25 V (REF3025 2.5 V divided by 2 and buffered); no switch"
+    rationale: "TLC4502 CMVR 0…2,7 В: VG=1,25 В центрирует ±1 В (0,25…2,25 В)."
+  - id: REQ-007
+    date: 2026-12-06
+    actor: operator+agent
+    topic: input_protection
+    decision: "high-Z side: series R4 = 1 MOhm only; no GDT/TVS; +/-15 V withstand not guaranteed. ADC-side protection is REQ-013."
+    rationale: "Минимум утечек и ёмкости на high-Z узле; защита high-Z ограничена ESD-структурами ОУ."
+  - id: REQ-008
+    date: 2026-12-06
+    actor: operator+agent
+    topic: form_factor
+    decision: "~60x45 mm; BNC and banana on board; 5-pin 2.54 mm header (5V,3V3,GND,SDA,SCL)"
+    rationale: "Стендовый вариант; точный порядок контактов — Stage 3."
+  - id: REQ-009
+    date: 2026-12-06
+    actor: operator+agent
+    topic: isolation
+    decision: "no galvanic isolation in the first iteration"
+    rationale: "Проще и тише; ограничение при заземлённых сосудах/растворах."
+  - id: REQ-010
+    date: 2026-12-06
+    actor: operator+agent
+    topic: components
+    decision: "stock parts: TLC4502CDR + REF3025 + ADS1115; TLC2652 rejected"
+    rationale: "TLC4502: Ib 1 pA typ / 60 pA max @25 C / 500 pA max full range. TLC2652: 4 pA typ / 60 pA max @25 C / 100 pA max full range. TLC4502 kept for lower typ Ib and the already accepted circuit; TLC2652 is not worse over temperature. OPA928 excluded by availability/price. Exact orderable codes (candidates REF3025AIDBZR, ADS1115IDGSR) are fixed at Stage 2."
+  - id: REQ-011
+    date: 2026-12-06
+    actor: operator+agent
+    topic: adc_config
+    decision: "ADS1115: PGA=4 (+/-1.024 V), 8-16 SPS, ADDR=GND (0x48), VDD=3.3 V"
+    rationale: "PGA=4 даёт LSB 31,25 мкВ; 3,3 В совместимо с ESP32 и укладывает 0,25…2,25 В в 0…3,3 В."
+  - id: REQ-012
+    date: 2026-12-06
+    actor: operator+agent
+    topic: future_upgrade
+    decision: "future: femtoampere input op-amp (LMP7721/ADA4530-1) for guaranteed 0.1 mV at 150 MOhm and +/-2 V"
+    rationale: "Только femtoampere Ib снимает ограничение TLC4502; TLC4502 может остаться буфером VG."
+```
+
+## Datasheet verification (pre-G2)
+
+Date: 2026-12-06. Actor: agent. Operator decision: download for verification,
+do not commit the PDFs.
+
+Sources (official TI, cached outside the repo at `/tmp/opencode/datasheets/`,
+not committed):
+- TLC4501/TLC4502, TI SLOS221B (Rev. B), 40 pages,
+  sha256 `4b4b5b81cf89ac762281dbd54e11ebac2303f23e5352107ef193922504728fec`.
+- REF30/REF30E, TI SBVS032 (Rev. K), 37 pages,
+  sha256 `71c2732f824439ab82a323975a167d637ff1f03c3eaf0b9b974c0d5829ac4d0a`.
+- ADS111x, TI SBAS444E (Rev. E), 57 pages,
+  sha256 `eefff4d412ce2dcd7e659f47238edc9b2fa02e5971f2625af730502033701834`.
+- TLC2652, TI SLOS019E (Rev. E), 45 pages,
+  sha256 `5ae9c4459b4f1528b12ca5cab034f50ff3eb27e6bb0e8328dd3ee5d058368b2a`.
+
+Verified values:
+- TLC4502: IIB 1 pA typ / 60 pA max @25 °C, 500 pA max full range (0–70 °C);
+  VIC = VDD− … VDD+−2.3 V (0…2.7 V at 5 V); IDD 2.5 mA typ / 3.5 mA max
+  @25 °C.
+- TLC2652: IIB 4 pA typ / 60 pA max @25 °C, 100 pA max full range.
+- REF3025 (DBZ): VOUT 2.495/2.5/2.505 V, initial 0.2 %; IQ 42 µA typ /
+  50 µA max @25 °C, 59 µA over temperature; pin 1 IN, pin 2 OUT, pin 3 GND.
+- ADS1115 (DGS): AIN0 = pin 4, AIN1 = pin 5; PGA=4 → FSR ±1.024 V,
+  LSB 31.25 µV; noise 31.25 µV RMS / 31.25 µVpp at 8 SPS; IVDD 150 µA typ /
+  200 µA max; analog input abs max GND−0.3 … VDD+0.3 V.
+
+Corrections applied: TS §2.7 noise figure; TS §2.12 and REQ-010 TLC2652
+rationale. Open for Stage 2: exact orderable codes and the committed datasheet
+artifact. This note records verification only; it is not G-Param provenance.
+
+## G1 approval
+
+Record the human approval as a fenced `yaml` block with `gate: G1`,
+`approved: true`, `date`, `actor`, `rationale`, `invariants_sha256` and
+`invariants_md_sha256`. `pcb invariants render` prints both hashes after writing
+`spec/invariants.md`; approve only after reviewing that rendering.
+
+## G8 approval
+
+After a successful mill and assembly, run `pcb handoff` and record a fenced `yaml`
+block with `gate: G8`, `approved: true`, `date`, `actor`, `rationale`,
+`board_sha256`, `constraints_sha256`, `isolation_sha256`, `drill_sha256`,
+`outline_sha256` and `runbook_sha256`. The command prints the expected hashes on
+the first run, before the approval exists.
+

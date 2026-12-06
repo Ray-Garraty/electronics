@@ -1,8 +1,8 @@
 # CNC3020 — machine profile decisions
 
-Status: draft. `limits.yaml` and `millproject.template` are written when the
-agreed model changes below land, together with the first board's Stage 0. The
-board technical specification is authored in a later session.
+Status: `limits.yaml` exists with the agreed values. The model changes marked below
+are not yet implemented, so the legacy fields required by `limits.schema.json` are
+retained. `millproject.template` is still pending.
 
 ## Tools
 

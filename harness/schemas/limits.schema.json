@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://pcb-harness.invalid/schemas/limits.schema.json",
   "title": "Machine limits",
-  "description": "Operator process limits; owned by README.md section 6.2.",
+  "description": "Operator process limits; owned by lib/machine/<profile>/limits.yaml. README.md section 6.2 defines the schema and derivations only.",
   "type": "object",
   "additionalProperties": false,
   "required": [

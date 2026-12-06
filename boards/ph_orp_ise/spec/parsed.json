@@ -1,0 +1,79 @@
+{
+  "schema_version": 1,
+  "board_envelope_mm": [60, 45],
+  "simulation": {
+    "testbench": "sim/testbench.sp",
+    "metrics": [
+      {
+        "id": "SIM-001",
+        "ts_clause": "TS §5.1",
+        "statement": "Quiescent AIN0 sits at VG within the reference/divider/offset budget",
+        "analysis": "dc",
+        "measure": "vain0_zero",
+        "min": 1.24,
+        "max": 1.26,
+        "unit": "V"
+      },
+      {
+        "id": "SIM-002",
+        "ts_clause": "TS §5.1",
+        "statement": "Differential output is zero at Vin=0 within the two-buffer offset budget",
+        "analysis": "dc",
+        "measure": "vdiff_zero",
+        "min": -0.001,
+        "max": 0.001,
+        "unit": "V"
+      },
+      {
+        "id": "SIM-003",
+        "ts_clause": "TS §5.2",
+        "statement": "Input-referred analog noise (0.1-10 Hz, ADC excluded) stays within budget",
+        "analysis": "noise",
+        "measure": "inoise_rms",
+        "min": null,
+        "max": 0.000005,
+        "unit": "V"
+      },
+      {
+        "id": "SIM-004",
+        "ts_clause": "TS §5.3",
+        "statement": "At +1 V input, AIN0 stays in the 0.25-2.25 V window",
+        "analysis": "dc",
+        "measure": "vain0_pos",
+        "min": 2.24,
+        "max": 2.26,
+        "unit": "V"
+      },
+      {
+        "id": "SIM-005",
+        "ts_clause": "TS §5.3",
+        "statement": "At -1 V input, AIN0 stays in the 0.25-2.25 V window",
+        "analysis": "dc",
+        "measure": "vain0_neg",
+        "min": 0.24,
+        "max": 0.26,
+        "unit": "V"
+      },
+      {
+        "id": "SIM-006",
+        "ts_clause": "TS §5.3",
+        "statement": "Differential gain is unity at +1 V input",
+        "analysis": "dc",
+        "measure": "vdiff_pos",
+        "min": 0.999,
+        "max": 1.001,
+        "unit": "V"
+      },
+      {
+        "id": "SIM-007",
+        "ts_clause": "TS §5.3",
+        "statement": "Differential gain is unity at -1 V input",
+        "analysis": "dc",
+        "measure": "vdiff_neg",
+        "min": -1.001,
+        "max": -0.999,
+        "unit": "V"
+      }
+    ]
+  }
+}
