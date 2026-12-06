@@ -246,6 +246,13 @@ Exit criteria:
 
 ### Phase 5 — Schematic and Stage 3 (G-Lib, G3)
 
+Status: implemented 2026-12-06, covered by `tests/harness/test_sexpr.py`,
+`tests/harness/test_netlist.py`, `tests/harness/test_schematic.py` and the CLI
+contract tests. `pcb erc` runs G-Lib, exports the netlist and SVG through
+`kicad-cli`, evaluates netlist-phase invariants, enforces ERC plus the curated
+warning justifications, and binds the G3 approval to the schematic, canonical
+netlist and canonical SVG hashes.
+
 Goal: produce a committed schematic that is the manufacturing snapshot and
 passes ERC, netlist invariants and human approval.
 
@@ -411,7 +418,6 @@ A phase is done only when:
 
 ## 11. Immediate next step
 
-Start Phase 5: implement the G-Lib identity check against the approved catalog
-variants and the G3 schematic path (ERC, netlist invariants, SVG approval), then
-add the negative fixtures for wrong variants and swapped pins before authoring
-the reference schematic.
+Start Phase 6: implement the ngspice simulation path behind G4, with metric
+fixtures, tolerance tests and the failing-simulation loop back to G3, then record
+the metrics and evidence in `sim/verdict.md`.

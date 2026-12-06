@@ -1,0 +1,14 @@
+id: synth_header_alt
+package: PIN-2.54
+symbol: local:SYNTH_HEADER_ALT
+footprint: local:PIN-2.54-ALT
+pin_map: { 1: 1, 2: 2, 3: 3, 4: 4, 5: 5 }
+mechanical_pads: []
+datasheet: "Synthetic alternative header datasheet"
+package_geometry:
+  mount: through_hole
+  pin_pitch_mm: 2.54
+  pad_width_mm: 2.0
+  pad_diameter_mm: 2.0
+  drill_diameter_mm: 1.0
+  envelope_mm: [12.7, 2.54]

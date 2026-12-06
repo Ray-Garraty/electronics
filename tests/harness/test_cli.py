@@ -352,3 +352,48 @@ def test_bom_check_rejects_missing_stock(
     )
     assert main(["bom", "check"]) == 1
     assert "has no stock" in capsys.readouterr().err
+
+
+def test_erc_requires_g3_approval_and_passes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = _workspace(tmp_path, monkeypatch)
+    bom = root / "boards" / "synth_board" / "bom"
+    bom.mkdir(parents=True, exist_ok=True)
+    (bom / "selected.csv").write_text(
+        "ref,variant,block,vendor,sku,price_rub,stock,rationale\n"
+        "U1,synth_opamp,amp,chipdip,SKU1,100,10,low offset\n"
+        "R4,synth_resistor,passive,chipdip,SKU4,10,20,precision\n"
+        "J1,synth_header,conn,chipdip,SKU3,50,20,standard header\n",
+        encoding="utf-8",
+    )
+    assert main(["invariants", "render"]) == 0
+    out = capsys.readouterr().out
+    _write_g1_approval(root, _hash(out, "invariants_sha256"), _hash(out, "invariants_md_sha256"))
+    assert main(["erc"]) == 1
+    err = capsys.readouterr().err
+    assert "no G3 approval" in err
+    hashes = dict(re.findall(r"([a-z]+_sha256)=([0-9a-f]{64})", err))
+    assert set(hashes) == {"schematic_sha256", "netlist_sha256", "svg_sha256"}
+    decisions = root / "boards" / "synth_board" / "spec" / "decisions.md"
+    decisions.write_text(
+        decisions.read_text(encoding="utf-8")
+        + "\n```yaml\n"
+        + "gate: G3\n"
+        + "approved: true\n"
+        + "date: 2026-12-06\n"
+        + "actor: operator\n"
+        + "rationale: Approved the schematic SVG after review.\n"
+        + f"schematic_sha256: {hashes['schematic_sha256']}\n"
+        + f"netlist_sha256: {hashes['netlist_sha256']}\n"
+        + f"svg_sha256: {hashes['svg_sha256']}\n"
+        + "```\n",
+        encoding="utf-8",
+    )
+    assert main(["erc"]) == 0
+    out = capsys.readouterr().out
+    assert "PASS: G-Lib placed=3 selected=3 local=0 variants=3" in out
+    assert "PASS: G3 erc_errors=0" in out
+    assert f"schematic_sha256={hashes['schematic_sha256']}" in out

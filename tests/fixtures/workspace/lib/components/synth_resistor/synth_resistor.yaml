@@ -1,0 +1,14 @@
+id: synth_resistor
+package: R-0402
+symbol: local:SYNTH_RESISTOR
+footprint: local:R-0402
+pin_map: { 1: 1, 2: 2 }
+mechanical_pads: []
+datasheet: "Synthetic resistor datasheet"
+package_geometry:
+  mount: smd
+  pin_pitch_mm: 1.0
+  pad_width_mm: 0.5
+  pad_diameter_mm: null
+  drill_diameter_mm: null
+  envelope_mm: [1.0, 0.5]

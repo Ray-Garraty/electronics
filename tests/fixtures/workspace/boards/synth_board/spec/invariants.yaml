@@ -25,13 +25,13 @@ invariants:
 
   - id: INV-003
     ts_clause: "TS §1.4"
-    statement: "Only R4 is on the high-impedance input node"
+    statement: "Only R4 and J1 are on the high-impedance input node"
     phase: netlist
     check: component_on_net
     target:
       net: HIZ_IN
     params:
-      allowed_refs: [R4]
+      allowed_refs: [R4, J1]
       required_refs: [R4]
       exact: true
 

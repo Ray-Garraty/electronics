@@ -39,6 +39,7 @@ class Context:
     source: str
     process: str = ""
     cam_overrides: Mapping[str, float] = EMPTY_OVERRIDES
+    local_parts: tuple[str, ...] = ()
 
 
 def _load_yaml_mapping(path: Path, label: str) -> dict[str, object]:
@@ -98,6 +99,28 @@ def select_board(
     )
 
 
+def _cam_overrides(value: object, label: str) -> dict[str, float]:
+    if not isinstance(value, dict):
+        raise ResolveError(f"board manifest {label} has invalid cam_overrides")
+    overrides: dict[str, float] = {}
+    for key, entry in cast(dict[str, object], value).items():
+        if not isinstance(entry, int | float) or isinstance(entry, bool):
+            raise ResolveError(f"board manifest {label} has a non-numeric cam override '{key}'")
+        overrides[key] = float(entry)
+    return overrides
+
+
+def _local_parts(value: object, label: str) -> tuple[str, ...]:
+    if not isinstance(value, list):
+        raise ResolveError(f"board manifest {label} has invalid local_parts")
+    parts: list[str] = []
+    for entry in cast(list[object], value):
+        if not isinstance(entry, str) or not entry:
+            raise ResolveError(f"board manifest {label} has an invalid local_parts entry")
+        parts.append(entry)
+    return tuple(parts)
+
+
 def _board_context(repo_root: Path, board_id: str, source: str) -> Context:
     board_id = _valid_id(board_id, "board id", source)
     root = repo_root / BOARDS_DIRNAME / board_id
@@ -107,41 +130,28 @@ def _board_context(repo_root: Path, board_id: str, source: str) -> Context:
             f"board '{board_id}' selected by {source} has no {BOARD_FILENAME}; "
             f"run pcb new-board {board_id} --machine <profile>"
         )
+    label = str(manifest_path.relative_to(repo_root))
     document = _load_yaml_mapping(manifest_path, "board manifest")
     try:
-        validate_document(document, BOARD_SCHEMA, str(manifest_path.relative_to(repo_root)))
+        validate_document(document, BOARD_SCHEMA, label)
     except ManifestError as exc:
         raise ResolveError(str(exc)) from exc
     declared = document.get("id")
     if declared != board_id:
         raise ResolveError(
-            f"board manifest {manifest_path.relative_to(repo_root)} declares id "
-            f"'{declared}' but was selected as '{board_id}'"
+            f"board manifest {label} declares id '{declared}' but was selected as '{board_id}'"
         )
     machine = document.get("machine")
     if not isinstance(machine, str):
-        raise ResolveError(f"board manifest {manifest_path.relative_to(repo_root)} has no machine")
+        raise ResolveError(f"board manifest {label} has no machine")
     process = document.get("process")
     if not isinstance(process, str):
-        raise ResolveError(f"board manifest {manifest_path.relative_to(repo_root)} has no process")
-    overrides = document.get("cam_overrides", {})
-    if not isinstance(overrides, dict):
-        raise ResolveError(
-            f"board manifest {manifest_path.relative_to(repo_root)} has invalid cam_overrides"
-        )
-    cam_overrides: dict[str, float] = {}
-    for key, value in cast(dict[str, object], overrides).items():
-        if not isinstance(value, int | float) or isinstance(value, bool):
-            raise ResolveError(
-                f"board manifest {manifest_path.relative_to(repo_root)} has a non-numeric "
-                f"cam override '{key}'"
-            )
-        cam_overrides[key] = float(value)
+        raise ResolveError(f"board manifest {label} has no process")
+    cam_overrides = _cam_overrides(document.get("cam_overrides", {}), label)
     stage_value = document.get("stage", 0)
     if not isinstance(stage_value, int) or isinstance(stage_value, bool):
-        raise ResolveError(
-            f"board manifest {manifest_path.relative_to(repo_root)} has invalid stage"
-        )
+        raise ResolveError(f"board manifest {label} has invalid stage")
+    local_parts = _local_parts(document.get("local_parts", []), label)
     return Context(
         board_id=board_id,
         root=root,
@@ -150,6 +160,7 @@ def _board_context(repo_root: Path, board_id: str, source: str) -> Context:
         source=source,
         process=process,
         cam_overrides=cam_overrides,
+        local_parts=local_parts,
     )
 
 

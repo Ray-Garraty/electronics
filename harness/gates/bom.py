@@ -179,6 +179,10 @@ def _selected_rows(board_root: Path) -> tuple[BomRow, ...]:
     return tuple(rows)
 
 
+def load_selected(board_root: Path) -> tuple[BomRow, ...]:
+    return _selected_rows(board_root)
+
+
 def _candidate_rows(board_root: Path) -> tuple[CandidateRow, ...]:
     relative = _relative(board_root / CANDIDATES_PATH, board_root)
     rows: list[CandidateRow] = []

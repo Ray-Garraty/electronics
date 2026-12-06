@@ -125,9 +125,13 @@ BOM-selected catalog variant (§6.8), or the part is declared in
 `board.yaml: local_parts`. A pin/pad number-set match alone is not sufficient. Then
 netlist-phase invariants from `spec/invariants.yaml` are evaluated by the generic
 checkers and PASS. Then `kicad-cli sch erc` must return zero errors and zero critical
-warnings. Non-critical warnings must be justified in `reports/erc_report.md`. Finally
+warnings. Every warning type that remains must be justified on its own
+`- <erc_type>: <reason>` line in `reports/erc_report.md`. Finally
 the human approves `design/schematic.svg`; the approval, schematic hash, netlist hash
-and SVG hash are recorded in `spec/decisions.md`.
+and SVG hash are recorded in `spec/decisions.md`. The netlist hash covers the
+canonical component/net content (export timestamps excluded); the SVG hash covers
+the rendered content with the renderer's generated timestamp title excluded, so a
+re-export cannot invalidate an otherwise unchanged approval.
 
 ### Stage 4 — Simulation Verification
 Input: `design/netlist.net`, SPICE models for selected parts (`lib/components/`,

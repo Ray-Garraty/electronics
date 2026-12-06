@@ -2,7 +2,7 @@ id: synth_header
 package: PIN-2.54
 symbol: local:SYNTH_HEADER
 footprint: local:PIN-2.54
-pin_map: { 1: 1, 2: 2 }
+pin_map: { 1: 1, 2: 2, 3: 3, 4: 4, 5: 5 }
 mechanical_pads: []
 datasheet: "Synthetic header datasheet"
 package_geometry:

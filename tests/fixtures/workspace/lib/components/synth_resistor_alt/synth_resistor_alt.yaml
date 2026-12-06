@@ -1,0 +1,14 @@
+id: synth_resistor_alt
+package: R-0603
+symbol: local:SYNTH_RESISTOR_ALT
+footprint: local:R-0603
+pin_map: { 1: 1, 2: 2 }
+mechanical_pads: []
+datasheet: "Synthetic alternative resistor datasheet"
+package_geometry:
+  mount: smd
+  pin_pitch_mm: 1.6
+  pad_width_mm: 0.8
+  pad_diameter_mm: null
+  drill_diameter_mm: null
+  envelope_mm: [1.6, 0.8]

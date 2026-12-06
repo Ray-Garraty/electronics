@@ -19,6 +19,7 @@ from harness.gates.datasheet import (
 from harness.gates.gitignore import GitignoreError, check_gitignore
 from harness.gates.invariants import InvariantsError
 from harness.gates.machine import MACHINE_DIR, MachineError, check_g0, derive_for_profile
+from harness.gates.schematic import SchematicError
 from harness.resolve.board_create import BoardCreateError, create_board
 from harness.resolve.context import ResolveError, format_context, resolve_context
 from harness.resolve.repo import RepoError, find_repo_root
@@ -27,6 +28,7 @@ from harness.stages.bom import check_board as check_bom_board
 from harness.stages.invariants import check_board as check_invariants_board
 from harness.stages.invariants import render_board
 from harness.stages.machine import derive_board
+from harness.stages.schematic import check_board as check_schematic_board
 
 
 def _add_board_option(parser: argparse.ArgumentParser) -> None:
@@ -77,6 +79,9 @@ def _build_parser() -> argparse.ArgumentParser:
     bom_commands = bom.add_subparsers(dest="bom_command", required=True)
     bom_check = bom_commands.add_parser("check", help="run the G2 BOM gate")
     _add_board_option(bom_check)
+
+    erc = commands.add_parser("erc", help="run G-Lib, export the netlist/SVG and run G3")
+    _add_board_option(erc)
 
     commands.add_parser("check-deps", help="verify the pinned dev-PC toolchain")
     commands.add_parser("check-gitignore", help="verify .gitignore against the classification")
@@ -308,6 +313,33 @@ def _bom(args: argparse.Namespace) -> int:
     return _bom_check(args)
 
 
+def _erc(args: argparse.Namespace) -> int:
+    try:
+        root = _root()
+    except RepoError as exc:
+        return _fail(str(exc))
+    try:
+        context = resolve_context(root, board=cast(str | None, args.board))
+        result = check_schematic_board(root, context)
+    except (ResolveError, SchematicError) as exc:
+        return _fail(str(exc))
+    print(format_context(context, root))
+    print(
+        f"PASS: G-Lib placed={result.glib.placed} selected={result.glib.selected} "
+        f"local={result.glib.local} variants={len(result.glib.variants)}"
+    )
+    print(
+        f"PASS: G3 erc_errors={len(result.erc.errors)} "
+        f"erc_warnings={len(result.erc.warnings)} "
+        f"invariants={result.invariants_evaluated} "
+        f"schematic_sha256={result.schematic_sha256} "
+        f"netlist_sha256={result.netlist_sha256} "
+        f"svg_sha256={result.svg_sha256} "
+        f"approved_by={result.approval.actor} approved_on={result.approval.date}"
+    )
+    return 0
+
+
 def _check_gitignore(_args: argparse.Namespace) -> int:
     try:
         root = _root()
@@ -333,6 +365,7 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "datasheet": _datasheet,
     "invariants": _invariants,
     "bom": _bom,
+    "erc": _erc,
     "check-deps": _check_deps,
     "check-gitignore": _check_gitignore,
 }

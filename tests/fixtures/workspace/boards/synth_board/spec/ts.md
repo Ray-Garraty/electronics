@@ -14,7 +14,7 @@ The virtual ground is isolated from GND.
 
 ## 1.4 High-impedance node
 
-Only R4 is on the high-impedance input node.
+Only R4 and the test header J1 are on the high-impedance input node.
 
 ## 1.5 Guard ring
 
