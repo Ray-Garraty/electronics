@@ -383,8 +383,13 @@ def test_erc_requires_g3_approval_and_passes(
     assert main(["erc"]) == 1
     err = capsys.readouterr().err
     assert "no G3 approval" in err
-    hashes = dict(re.findall(r"([a-z]+_sha256)=([0-9a-f]{64})", err))
-    assert set(hashes) == {"schematic_sha256", "netlist_sha256", "svg_sha256"}
+    hashes = dict(re.findall(r"([a-z_]+_sha256)=([0-9a-f]{64})", err))
+    assert set(hashes) == {
+        "schematic_sha256",
+        "netlist_sha256",
+        "svg_sha256",
+        "schematic_json_sha256",
+    }
     decisions = root / "boards" / "synth_board" / "spec" / "decisions.md"
     decisions.write_text(
         decisions.read_text(encoding="utf-8")
@@ -397,11 +402,12 @@ def test_erc_requires_g3_approval_and_passes(
         + f"schematic_sha256: {hashes['schematic_sha256']}\n"
         + f"netlist_sha256: {hashes['netlist_sha256']}\n"
         + f"svg_sha256: {hashes['svg_sha256']}\n"
+        + f"schematic_json_sha256: {hashes['schematic_json_sha256']}\n"
         + "```\n",
         encoding="utf-8",
     )
     assert main(["erc"]) == 0
     out = capsys.readouterr().out
     assert "PASS: G-Lib placed=3 selected=3 local=0 variants=3" in out
-    assert "PASS: G3 erc_errors=0" in out
+    assert "PASS: G3 wired_pins=12 erc_errors=0" in out
     assert f"schematic_sha256={hashes['schematic_sha256']}" in out

@@ -42,6 +42,7 @@ from harness.stages.layout import check_board as check_layout_board
 from harness.stages.machine import derive_board
 from harness.stages.parity import check_board as check_parity_board
 from harness.stages.schematic import check_board as check_schematic_board
+from harness.stages.schematic import render_board as render_schematic_board
 from harness.stages.simulation import check_board as check_simulation_board
 
 
@@ -108,6 +109,15 @@ def _build_parser() -> argparse.ArgumentParser:
     erc = commands.add_parser("erc", help="run G-Lib, export the netlist/SVG and run G3")
     _add_board_option(erc)
     _add_reason_option(erc)
+
+    schematic = commands.add_parser(
+        "schematic", help="render the readable schematic SVG and sidecar"
+    )
+    schematic_commands = schematic.add_subparsers(dest="schematic_command", required=True)
+    schematic_svg = schematic_commands.add_parser(
+        "svg", help="export the netlist and render design/schematic.svg + design/schematic.json"
+    )
+    _add_board_option(schematic_svg)
 
     sim = commands.add_parser("sim", help="run the Stage 4 ngspice G4 gate")
     _add_board_option(sim)
@@ -507,15 +517,43 @@ def _erc(args: argparse.Namespace) -> int:
         f"local={result.glib.local} variants={len(result.glib.variants)}"
     )
     print(
-        f"PASS: G3 erc_errors={len(result.erc.errors)} "
+        f"PASS: G3 wired_pins={result.connectivity.pins} "
+        f"erc_errors={len(result.erc.errors)} "
         f"erc_warnings={len(result.erc.warnings)} "
         f"invariants={result.invariants_evaluated} "
         f"schematic_sha256={result.schematic_sha256} "
         f"netlist_sha256={result.netlist_sha256} "
         f"svg_sha256={result.svg_sha256} "
+        f"schematic_json_sha256={result.schematic_json_sha256} "
         f"approved_by={result.approval.actor} approved_on={result.approval.date}"
     )
     return 0
+
+
+def _schematic_svg(args: argparse.Namespace) -> int:
+    try:
+        root = _root()
+    except RepoError as exc:
+        return _fail(str(exc))
+    try:
+        context = resolve_context(root, board=cast(str | None, args.board))
+    except ResolveError as exc:
+        return _fail(str(exc))
+    try:
+        result = render_schematic_board(context)
+    except SchematicError as exc:
+        return _fail(str(exc))
+    print(format_context(context, root))
+    print(
+        f"svg={result.svg_path.relative_to(root).as_posix()} "
+        f"sidecar={result.sidecar_path.relative_to(root).as_posix()} "
+        f"components={result.components} nets={result.nets}"
+    )
+    return 0
+
+
+def _schematic(args: argparse.Namespace) -> int:
+    return _schematic_svg(args)
 
 
 def _sim(args: argparse.Namespace) -> int:
@@ -721,6 +759,7 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "invariants": _invariants,
     "bom": _bom,
     "erc": _erc,
+    "schematic": _schematic,
     "sim": _sim,
     "parity": _parity,
     "drc": _drc,

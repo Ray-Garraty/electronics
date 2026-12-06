@@ -295,6 +295,20 @@ def check_netlist_invariants(invariants: Invariants, netlist: Netlist) -> int:
     return evaluated
 
 
+def check_no_floating_components(netlist: Netlist) -> None:
+    connected: set[str] = set()
+    for nodes in netlist.nets.values():
+        refs = {ref for ref, _pin in nodes}
+        if len(refs) > 1:
+            connected.update(refs)
+    floating = sorted(set(netlist.components) - connected)
+    if floating:
+        raise NetlistError(
+            f"{GATE}: floating component(s) {', '.join(floating)}: "
+            "no pin is connected to another component"
+        )
+
+
 def load_netlist(board_root: Path) -> Netlist:
     path = board_root / NETLIST_PATH
     if not path.is_file():
@@ -312,6 +326,7 @@ __all__ = [
     "Netlist",
     "NetlistError",
     "check_netlist_invariants",
+    "check_no_floating_components",
     "load_netlist",
     "normalize_net_name",
     "parse_netlist",

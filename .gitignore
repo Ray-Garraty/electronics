@@ -26,6 +26,7 @@ boards/*/spec/invariants.md
 boards/*/design/*.svg
 boards/*/design/*.pdf
 boards/*/design/netlist.net
+boards/*/design/schematic.json
 
 # Generated KiCad library tables and machine rules
 boards/*/design/sym-lib-table

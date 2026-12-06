@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import subprocess
@@ -27,7 +28,7 @@ DEFAULT_SELECTED = (
     "R4,synth_resistor,passive,chipdip,SKU4,10,20,precision\n"
     "J1,synth_header,conn,chipdip,SKU3,50,20,standard header\n"
 )
-_HASH = re.compile(r"([a-z]+_sha256)=([0-9a-f]{64})")
+_HASH = re.compile(r"([a-z_]+_sha256)=([0-9a-f]{64})")
 
 
 def _workspace(tmp_path: Path) -> Path:
@@ -82,6 +83,7 @@ def _write_g3_approval(root: Path, hashes: dict[str, str]) -> None:
         + f"schematic_sha256: {hashes['schematic_sha256']}\n"
         + f"netlist_sha256: {hashes['netlist_sha256']}\n"
         + f"svg_sha256: {hashes['svg_sha256']}\n"
+        + f"schematic_json_sha256: {hashes['schematic_json_sha256']}\n"
         + "```\n",
     )
 
@@ -96,7 +98,12 @@ def _approve_and_check(root: Path):
     with pytest.raises(SchematicError) as failure:
         _check(root)
     hashes = _hashes_from_error(str(failure.value))
-    assert set(hashes) == {"schematic_sha256", "netlist_sha256", "svg_sha256"}
+    assert set(hashes) == {
+        "schematic_sha256",
+        "netlist_sha256",
+        "svg_sha256",
+        "schematic_json_sha256",
+    }
     _write_g3_approval(root, hashes)
     return _check(root)
 
@@ -202,13 +209,30 @@ def test_g3_requires_g3_approval_and_records_hashes(tmp_path: Path) -> None:
         "lib_symbol_issues",
     }
     assert result.invariants_evaluated == 3
+    assert result.connectivity.pins == 12
     assert result.approval.actor == "operator"
     for digest in (
         result.schematic_sha256,
         result.netlist_sha256,
         result.svg_sha256,
+        result.schematic_json_sha256,
     ):
         assert re.fullmatch(r"[0-9a-f]{64}", digest)
+    svg = (root / BOARD / "design" / "schematic.svg").read_text(encoding="utf-8")
+    assert 'class="stroked-text"' not in svg
+    assert "<text" in svg
+    assert "U1" in svg
+    assert "SYNTH_OPAMP" in svg
+    sidecar = json.loads((root / BOARD / "design" / "schematic.json").read_text(encoding="utf-8"))
+    assert {component["ref"] for component in sidecar["components"]} == {"U1", "R4", "J1"}
+    assert {net["name"] for net in sidecar["nets"]} == {
+        "AIN0",
+        "HIZ_IN",
+        "INM",
+        "OUT",
+        "VG",
+        "GND",
+    }
 
 
 def test_erc_error_fails_g3(tmp_path: Path) -> None:

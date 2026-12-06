@@ -9,6 +9,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
+from harness.gates.connectivity import (
+    ConnectivitySummary,
+    WireConnectivityError,
+    check_wire_connectivity,
+)
 from harness.gates.decisions import Decision, DecisionError, require_approval
 from harness.gates.invariants import InvariantsError, require_g1_approval
 from harness.gates.library import GLibResult, LibraryError, check_g_lib
@@ -16,7 +21,23 @@ from harness.gates.netlist import (
     Netlist,
     NetlistError,
     check_netlist_invariants,
+    check_no_floating_components,
     parse_netlist,
+)
+from harness.gates.sexpr import (
+    Node,
+    SexprError,
+    child_lists,
+    child_value,
+    first_child,
+    parse,
+    scalar,
+)
+from harness.render.schematic import (
+    SchematicRenderError,
+    build_sidecar,
+    render_readable_svg,
+    sidecar_json,
 )
 from harness.render.svg import canonical_svg_sha256
 from harness.resolve.context import Context
@@ -25,6 +46,8 @@ GATE = "G3"
 SCHEMATIC_PATH = Path("design") / "schematic.kicad_sch"
 NETLIST_PATH = Path("design") / "netlist.net"
 SVG_FILENAME = "schematic.svg"
+SIDECAR_FILENAME = "schematic.json"
+SIDECAR_PATH = Path("design") / SIDECAR_FILENAME
 ERC_RAW_PATH = Path("design") / "reports" / "erc.rpt"
 ERC_REPORT_PATH = Path("reports") / "erc_report.md"
 
@@ -51,12 +74,14 @@ class ErcReport:
 @dataclass(frozen=True)
 class G3Result:
     glib: GLibResult
+    connectivity: ConnectivitySummary
     erc: ErcReport
     netlist: Netlist
     invariants_evaluated: int
     schematic_sha256: str
     netlist_sha256: str
     svg_sha256: str
+    schematic_json_sha256: str
     approval: Decision
 
 
@@ -114,7 +139,58 @@ def export_netlist(board_root: Path) -> Path:
     return path
 
 
-def export_svg(board_root: Path) -> Path:
+def _property(node: Node, name: str) -> str:
+    for prop in child_lists(node, "property"):
+        if scalar(prop, 1) == name:
+            return scalar(prop, 2) or ""
+    return ""
+
+
+def _reference(node: Node) -> str:
+    reference = _property(node, "Reference")
+    if reference:
+        return reference
+    for instances in child_lists(node, "instances"):
+        for project in child_lists(instances, "project"):
+            for path in child_lists(project, "path"):
+                value = child_value(path, "reference")
+                if value:
+                    return value
+    return ""
+
+
+def _schematic_root(schematic_text: str) -> Node:
+    try:
+        return parse(schematic_text)
+    except SexprError as exc:
+        raise SchematicError(
+            f"{GATE}: design/schematic.kicad_sch is not valid S-expression: {exc}"
+        ) from exc
+
+
+def schematic_components(schematic_text: str) -> dict[str, dict[str, str]]:
+    root = _schematic_root(schematic_text)
+    components: dict[str, dict[str, str]] = {}
+    for symbol in child_lists(root, "symbol"):
+        reference = _reference(symbol)
+        if not reference or reference.startswith("#"):
+            continue
+        components[reference] = {
+            "value": _property(symbol, "Value"),
+            "footprint": _property(symbol, "Footprint"),
+            "lib_id": child_value(symbol, "lib_id") or "",
+        }
+    return components
+
+
+def schematic_title(schematic_text: str) -> str:
+    title_block = first_child(_schematic_root(schematic_text), "title_block")
+    if title_block is None:
+        return ""
+    return child_value(title_block, "title") or ""
+
+
+def export_svg(board_root: Path, netlist: Netlist) -> Path:
     schematic = _schematic_path(board_root)
     design = board_root / "design"
     design.mkdir(parents=True, exist_ok=True)
@@ -134,6 +210,29 @@ def export_svg(board_root: Path) -> Path:
     path = design / SVG_FILENAME
     if not path.is_file():
         raise SchematicError(f"{GATE}: kicad-cli did not write design/{SVG_FILENAME}")
+    try:
+        raw = path.read_text(encoding="utf-8")
+        schematic_text = schematic.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise SchematicError(f"{GATE}: cannot read the schematic render inputs: {exc}") from exc
+    title = schematic_title(schematic_text)
+    sidecar = build_sidecar(
+        schematic_components(schematic_text),
+        netlist.components,
+        netlist.nets,
+        title,
+    )
+    try:
+        readable = render_readable_svg(raw, sidecar, title)
+    except SchematicRenderError as exc:
+        raise SchematicError(f"{GATE}: {exc}") from exc
+    try:
+        path.write_text(readable, encoding="utf-8")
+        (board_root / SIDECAR_PATH).write_text(sidecar_json(sidecar), encoding="utf-8")
+    except OSError as exc:
+        raise SchematicError(
+            f"{GATE}: cannot write design/{SVG_FILENAME} or design/{SIDECAR_FILENAME}: {exc}"
+        ) from exc
     return path
 
 
@@ -272,6 +371,7 @@ def _require_g3_approval(
     schematic_sha: str,
     netlist_sha: str,
     svg_sha: str,
+    sidecar_sha: str,
 ) -> Decision:
     try:
         return require_approval(
@@ -281,12 +381,14 @@ def _require_g3_approval(
                 "schematic_sha256": schematic_sha,
                 "netlist_sha256": netlist_sha,
                 "svg_sha256": svg_sha,
+                "schematic_json_sha256": sidecar_sha,
             },
             GATE,
             labels={
                 "schematic_sha256": "design/schematic.kicad_sch hash",
                 "netlist_sha256": "design/netlist.net hash",
                 "svg_sha256": "design/schematic.svg content hash",
+                "schematic_json_sha256": "design/schematic.json hash",
             },
         )
     except DecisionError as exc:
@@ -304,26 +406,38 @@ def check_g3(repo_root: Path, context: Context) -> G3Result:
     except LibraryError as exc:
         raise SchematicError(str(exc)) from exc
     try:
+        schematic_text = (board_root / SCHEMATIC_PATH).read_text(encoding="utf-8")
+    except OSError as exc:
+        raise SchematicError(f"{GATE}: design/schematic.kicad_sch cannot be read: {exc}") from exc
+    try:
+        connectivity = check_wire_connectivity(schematic_text)
+    except WireConnectivityError as exc:
+        raise SchematicError(str(exc)) from exc
+    try:
         netlist_path = export_netlist(board_root)
         netlist = parse_netlist(netlist_path.read_text(encoding="utf-8"))
+        check_no_floating_components(netlist)
         evaluated = check_netlist_invariants(invariants, netlist)
     except (OSError, NetlistError) as exc:
         raise SchematicError(str(exc)) from exc
     erc = run_erc(board_root)
     _check_erc(erc, board_root)
-    svg_path = export_svg(board_root)
+    svg_path = export_svg(board_root, netlist)
     schematic_sha = _sha256_file(board_root / SCHEMATIC_PATH)
     netlist_sha = _sha256_bytes(netlist.canonical().encode("utf-8"))
     svg_sha = _svg_sha256(svg_path)
-    approval = _require_g3_approval(board_root, schematic_sha, netlist_sha, svg_sha)
+    sidecar_sha = _sha256_file(board_root / SIDECAR_PATH)
+    approval = _require_g3_approval(board_root, schematic_sha, netlist_sha, svg_sha, sidecar_sha)
     return G3Result(
         glib=glib,
+        connectivity=connectivity,
         erc=erc,
         netlist=netlist,
         invariants_evaluated=evaluated,
         schematic_sha256=schematic_sha,
         netlist_sha256=netlist_sha,
         svg_sha256=svg_sha,
+        schematic_json_sha256=sidecar_sha,
         approval=approval,
     )
 
@@ -334,6 +448,8 @@ __all__ = [
     "GATE",
     "NETLIST_PATH",
     "SCHEMATIC_PATH",
+    "SIDECAR_FILENAME",
+    "SIDECAR_PATH",
     "SVG_FILENAME",
     "ErcReport",
     "ErcViolation",
@@ -343,4 +459,6 @@ __all__ = [
     "export_netlist",
     "export_svg",
     "run_erc",
+    "schematic_components",
+    "schematic_title",
 ]

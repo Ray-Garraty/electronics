@@ -10,5 +10,5 @@ material:
   surface_finish: chemical_tin
 cam_overrides: {}
 human_gates: [G1, G2, G3, G5, G8]
-local_parts: []
+local_parts: [NT1]
 stage: 0

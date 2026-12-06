@@ -33,6 +33,7 @@ ignored:
   - "{{BOARD_ROOT}}/design/board_top.svg"
   - "{{BOARD_ROOT}}/design/board.pdf"
   - "{{BOARD_ROOT}}/design/netlist.net"
+  - "{{BOARD_ROOT}}/design/schematic.json"
   - "{{BOARD_ROOT}}/design/sym-lib-table"
   - "{{BOARD_ROOT}}/design/fp-lib-table"
   - "{{BOARD_ROOT}}/design/machine_constraints.json"
