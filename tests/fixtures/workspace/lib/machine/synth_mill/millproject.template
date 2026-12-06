@@ -16,3 +16,5 @@ mill-speed = {{SPINDLE_RPM}}
 cut-speed = {{SPINDLE_RPM}}
 drill-speed = {{SPINDLE_RPM}}
 nog81 = 1
+
+zero-start = 1

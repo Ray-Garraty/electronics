@@ -19,6 +19,7 @@ from harness.gates.datasheet import (
 )
 from harness.gates.fabrication import FabricationError
 from harness.gates.gitignore import GitignoreError, check_gitignore
+from harness.gates.handoff import HandoffError
 from harness.gates.invariants import InvariantsError
 from harness.gates.layout_gate import G5Error
 from harness.gates.machine import MACHINE_DIR, MachineError, check_g0, derive_for_profile
@@ -32,6 +33,7 @@ from harness.schemas.classification import ClassificationError
 from harness.stages.bom import check_board as check_bom_board
 from harness.stages.cam import check_board as check_cam_board
 from harness.stages.fabrication import check_board as check_fabrication_board
+from harness.stages.handoff import check_board as check_handoff_board
 from harness.stages.invariants import check_board as check_invariants_board
 from harness.stages.invariants import render_board
 from harness.stages.layout import check_board as check_layout_board
@@ -114,6 +116,9 @@ def _build_parser() -> argparse.ArgumentParser:
         default="run",
         help="run generates and lints; lint is an alias for the same gate",
     )
+
+    handoff = commands.add_parser("handoff", help="generate the runbook and run G8")
+    _add_board_option(handoff)
 
     commands.add_parser("check-deps", help="verify the pinned dev-PC toolchain")
     commands.add_parser("check-gitignore", help="verify .gitignore against the classification")
@@ -482,6 +487,28 @@ def _gcode(args: argparse.Namespace) -> int:
     return 0
 
 
+def _handoff(args: argparse.Namespace) -> int:
+    try:
+        root = _root()
+    except RepoError as exc:
+        return _fail(str(exc))
+    try:
+        context = resolve_context(root, board=cast(str | None, args.board))
+        result = check_handoff_board(root, context)
+    except (ResolveError, HandoffError) as exc:
+        return _fail(str(exc))
+    print(format_context(context, root))
+    print(
+        f"PASS: G8 runbook={result.runbook_path.relative_to(root).as_posix()} "
+        f"runbook_sha256={result.runbook_sha256} "
+        f"postmortem={result.postmortem_path.relative_to(root).as_posix()} "
+        f"board_sha256={result.board_sha256} "
+        f"constraints_sha256={result.constraints_sha256} "
+        f"approved_by={result.approval.actor} approved_on={result.approval.date}"
+    )
+    return 0
+
+
 def _check_gitignore(_args: argparse.Namespace) -> int:
     try:
         root = _root()
@@ -513,6 +540,7 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "drc": _drc,
     "gerbers": _gerbers,
     "gcode": _gcode,
+    "handoff": _handoff,
     "check-deps": _check_deps,
     "check-gitignore": _check_gitignore,
 }

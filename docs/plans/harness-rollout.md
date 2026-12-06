@@ -386,6 +386,14 @@ physical limit is widened to pass.
 
 ### Phase 10 — Handoff and Stage 8 (G8)
 
+Status: implemented 2026-12-06, covered by `tests/harness/test_handoff.py` and the
+CLI contract tests. `pcb handoff` re-runs G7 so the runbook is generated from
+current CAM outputs, requires a non-empty committed `reports/postmortem.md`,
+writes `gcode/runbook.md` with file order, tool changes, height-map and zeroing
+steps and rollback, and binds the G8 approval to the board, constraints, NC and
+runbook hashes. Profiles must emit non-negative board-relative toolpaths
+(`zero-start = 1`).
+
 Goal: a runbook a human can follow without further explanation.
 
 Deliverables: `gcode/runbook.md` and `reports/postmortem.md`.
@@ -461,7 +469,7 @@ A phase is done only when:
 
 ## 11. Immediate next step
 
-Start Phase 10: generate `gcode/runbook.md` with file order, tool changes,
-height-map and zeroing steps and rollback, add the committed
-`reports/postmortem.md`, and bind G8 to the operator's confirmation of the mill
-and assembly run.
+Start Phase 11: complete `pcb regenerate` for every git-ignored artifact, add the
+append-only `reports/gates.jsonl` gate ledger, finish hash chaining across G3,
+G-Parity, G5, G6, G7 and G8, and turn the `README.md` §11 acceptance criteria into
+an automated suite for two boards.

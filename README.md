@@ -568,11 +568,13 @@ from `machine_constraints.json` plus the profile limits, never hand-edit the
 output and never re-derive values. Feeds and spindle speed default to the profile
 maximum allowed by `limits.yaml`; an optional `cam/overrides.yaml` may lower
 `mill_feed`, `cut_feed`, `drill_feed` or `spindle_rpm` within those limits.
+The template MUST also set `zero-start = 1` so the Stage 8 runbook can instruct a
+board-relative work origin; `pcb handoff` rejects negative or off-stock toolpaths.
 
 ### 6.5 Harness entry points and AGENTS.md
 The single command surface is `pcb <command> [--board ID]`, for example:
 `pcb status`, `pcb erc`, `pcb drc`, `pcb sim`, `pcb gerbers`, `pcb gcode`,
-`pcb new-board`, `pcb regenerate`, `pcb check-deps`, `pcb check-gitignore`,
+`pcb handoff`, `pcb new-board`, `pcb regenerate`, `pcb check-deps`, `pcb check-gitignore`,
 `pcb lib report`, `pcb parity`, `pcb machine check`, `pcb machine derive`,
 `pcb invariants render`, `pcb invariants check`, `pcb bom check`,
 `pcb datasheet check`.
