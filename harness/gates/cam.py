@@ -1,0 +1,526 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+from typing import cast
+
+import yaml
+
+from harness.gates.constraints import ConstraintsError, LoadedConstraints, load_constraints
+from harness.gates.decisions import Decision, DecisionError, require_approval
+from harness.gates.fabrication import MANIFEST_PATH
+from harness.gates.gcode import (
+    GcodeError,
+    GcodeExpectation,
+    GcodeLimits,
+    GcodeLint,
+    lint_gcode,
+)
+from harness.gates.machine import (
+    MACHINE_DIR,
+    Limits,
+    MachineError,
+    board_fits_stock,
+    load_limits,
+    profile_paths,
+)
+from harness.gates.pcb import BOARD_PATH
+from harness.render.cam import MillprojectError, format_number, render_millproject
+from harness.schemas.manifest import (
+    CAM_OVERRIDES_SCHEMA,
+    MANUFACTURING_MANIFEST_SCHEMA,
+    ManifestError,
+    validate_document,
+)
+
+GATE = "G7"
+TEMPLATE_FILENAME = "millproject.template"
+GCODE_DIR = Path("gcode")
+MILLPROJECT_PATH = GCODE_DIR / "millproject"
+ISOLATION_PATH = GCODE_DIR / "isolation.nc"
+DRILL_PATH = GCODE_DIR / "drill.nc"
+OUTLINE_PATH = GCODE_DIR / "outline.nc"
+REPORT_PATH = GCODE_DIR / "cam_report.md"
+OVERRIDES_PATH = Path("cam") / "overrides.yaml"
+TIMEOUT_SECONDS = 300
+
+_KNOWN_OVERRIDES = ("mill_feed", "cut_feed", "drill_feed", "spindle_rpm")
+
+
+class CamError(Exception):
+    """The Stage 7 CAM outputs cannot be produced or fail G7."""
+
+
+@dataclass(frozen=True)
+class CamSettings:
+    mill_feed_mm_min: float
+    cut_feed_mm_min: float
+    drill_feed_mm_min: float
+    spindle_rpm: int
+
+
+@dataclass(frozen=True)
+class G6Source:
+    copper_front: Path
+    outline: Path
+    drill: Path
+
+
+@dataclass(frozen=True)
+class G7Result:
+    board_sha256: str
+    constraints_sha256: str
+    millproject_path: Path
+    millproject_sha256: str
+    isolation_path: Path
+    drill_path: Path
+    outline_path: Path
+    isolation: GcodeLint
+    drill: GcodeLint
+    outline: GcodeLint
+    settings: CamSettings
+    board_xy_mm: tuple[float, float]
+    report_path: Path
+    approval: Decision
+
+
+def _sha256_file(path: Path) -> str:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError as exc:
+        raise CamError(f"{GATE}: cannot hash '{path}': {exc}") from exc
+
+
+def _tool() -> str:
+    binary = shutil.which("pcb2gcode")
+    if binary is None:
+        raise CamError(
+            f"{GATE}: pcb2gcode is missing; run scripts/provision/dev_pc/toolchain.sh pcb2gcode"
+        )
+    return binary
+
+
+def _board_path(board_root: Path) -> Path:
+    board = board_root / BOARD_PATH
+    if not board.is_file():
+        raise CamError(f"{GATE}: design/board.kicad_pcb is missing; author the layout")
+    return board
+
+
+def _limit(name: str, value: object) -> float:
+    if not isinstance(value, int | float) or isinstance(value, bool):
+        raise CamError(f"{GATE}: cam override '{name}' must be a number")
+    return float(value)
+
+
+def _override_values(path: Path) -> dict[str, float]:
+    if not path.is_file():
+        return {}
+    try:
+        raw = cast(object, yaml.safe_load(path.read_text(encoding="utf-8")))
+    except yaml.YAMLError as exc:
+        raise CamError(f"{GATE}: cam/overrides.yaml is not valid YAML: {exc}") from exc
+    except OSError as exc:
+        raise CamError(f"{GATE}: cam/overrides.yaml cannot be read: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise CamError(f"{GATE}: cam/overrides.yaml must be a mapping")
+    document = cast(dict[str, object], raw)
+    try:
+        validate_document(document, CAM_OVERRIDES_SCHEMA, "cam/overrides.yaml")
+    except ManifestError as exc:
+        raise CamError(f"{GATE}: {exc}") from exc
+    return {name: _limit(name, document[name]) for name in _KNOWN_OVERRIDES if name in document}
+
+
+def load_cam_settings(board_root: Path, limits: Limits) -> CamSettings:
+    overrides = _override_values(board_root / OVERRIDES_PATH)
+    mill_feed = overrides.get("mill_feed", limits.max_feed_xy)
+    cut_feed = overrides.get("cut_feed", limits.max_feed_xy)
+    drill_feed = overrides.get("drill_feed", limits.max_feed_z)
+    spindle = overrides.get("spindle_rpm", float(limits.max_spindle_rpm))
+    _within("mill_feed", mill_feed, limits.max_feed_xy)
+    _within("cut_feed", cut_feed, limits.max_feed_xy)
+    _within("drill_feed", drill_feed, limits.max_feed_z)
+    _within("spindle_rpm", spindle, float(limits.max_spindle_rpm))
+    return CamSettings(
+        mill_feed_mm_min=mill_feed,
+        cut_feed_mm_min=cut_feed,
+        drill_feed_mm_min=drill_feed,
+        spindle_rpm=int(spindle),
+    )
+
+
+def _within(name: str, value: float, maximum: float) -> None:
+    if value <= 0 or value > maximum:
+        raise CamError(f"{GATE}: cam override '{name}'={value:g} is outside (0, {maximum:g}]")
+
+
+def _load_g6(board_root: Path, board_sha: str, constraints_sha: str) -> G6Source:
+    path = board_root / MANIFEST_PATH
+    if not path.is_file():
+        raise CamError(
+            f"{GATE}: fabrication/manufacturing_manifest.json is missing; run pcb gerbers"
+        )
+    try:
+        raw = cast(object, json.loads(path.read_text(encoding="utf-8")))
+    except json.JSONDecodeError as exc:
+        raise CamError(f"{GATE}: manufacturing manifest is not valid JSON: {exc}") from exc
+    except OSError as exc:
+        raise CamError(f"{GATE}: manufacturing manifest cannot be read: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise CamError(f"{GATE}: manufacturing manifest must be an object")
+    document = cast(dict[str, object], raw)
+    try:
+        validate_document(document, MANUFACTURING_MANIFEST_SCHEMA, "manufacturing manifest")
+    except ManifestError as exc:
+        raise CamError(f"{GATE}: {exc}") from exc
+    if document.get("board_sha256") != board_sha:
+        raise CamError(
+            f"{GATE}: fabrication outputs belong to a different board than the G5-approved design"
+        )
+    if document.get("constraints_sha256") != constraints_sha:
+        raise CamError(
+            f"{GATE}: fabrication outputs use different machine constraints than G5; "
+            "re-run pcb gerbers"
+        )
+    layers = _layers(board_root, document)
+    drill = _file_entry(board_root, document, "drill")
+    return G6Source(
+        copper_front=layers["copper"],
+        outline=layers["outline"],
+        drill=drill,
+    )
+
+
+def _layers(board_root: Path, document: dict[str, object]) -> dict[str, Path]:
+    raw = document.get("layers")
+    if not isinstance(raw, list):
+        raise CamError(f"{GATE}: manufacturing manifest has no layer list")
+    layers: dict[str, Path] = {}
+    for item in cast(list[object], raw):
+        if not isinstance(item, dict):
+            raise CamError(f"{GATE}: manufacturing manifest layer entry is malformed")
+        entry = cast(dict[str, object], item)
+        function = entry.get("function")
+        file = entry.get("file")
+        digest = entry.get("sha256")
+        if not isinstance(function, str) or not isinstance(file, str):
+            raise CamError(f"{GATE}: manufacturing manifest layer lacks function or file")
+        path = Path(file)
+        if _sha256_file(board_root / path) != digest:
+            raise CamError(f"{GATE}: '{file}' was modified after G6; re-run pcb gerbers")
+        layers[function] = path
+    if "copper" not in layers or "outline" not in layers:
+        raise CamError(f"{GATE}: manufacturing manifest lacks copper or outline layer")
+    return layers
+
+
+def _file_entry(board_root: Path, document: dict[str, object], key: str) -> Path:
+    raw = document.get(key)
+    if not isinstance(raw, dict):
+        raise CamError(f"{GATE}: manufacturing manifest has no '{key}' entry")
+    entry = cast(dict[str, object], raw)
+    file = entry.get("file")
+    digest = entry.get("sha256")
+    if not isinstance(file, str):
+        raise CamError(f"{GATE}: manufacturing manifest '{key}' has no file")
+    path = Path(file)
+    if _sha256_file(board_root / path) != digest:
+        raise CamError(f"{GATE}: '{file}' was modified after G6; re-run pcb gerbers")
+    return path
+
+
+def _require_g5(board_root: Path, board_sha: str, constraints_sha: str) -> Decision:
+    try:
+        return require_approval(
+            board_root,
+            "G5",
+            {"board_sha256": board_sha, "constraints_sha256": constraints_sha},
+            GATE,
+            labels={
+                "board_sha256": "design/board.kicad_pcb hash",
+                "constraints_sha256": "derived machine constraints hash",
+            },
+        )
+    except DecisionError as exc:
+        raise CamError(str(exc)) from exc
+
+
+def _render_millproject(
+    repo_root: Path,
+    machine: str,
+    board_root: Path,
+    constraints: LoadedConstraints,
+    limits: Limits,
+    settings: CamSettings,
+) -> Path:
+    template = repo_root / MACHINE_DIR / machine / TEMPLATE_FILENAME
+    if not template.is_file():
+        raise CamError(f"{GATE}: machine profile template '{template}' is missing")
+    try:
+        text = template.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise CamError(f"{GATE}: cannot read '{template}': {exc}") from exc
+    values = {
+        "MILL_DIAMETER": format_number(constraints.isolation_effective_diameter_mm),
+        "DRILL_DIAMETER": ",".join(
+            format_number(value) for value in constraints.drill_diameters_mm
+        ),
+        "Z_WORK": format_number(constraints.z_work_mm),
+        "OUTLINE_DIAMETER": format_number(constraints.outline_effective_diameter_mm),
+        "Z_SAFE": format_number(limits.safe_z),
+        "Z_CHANGE": format_number(limits.z_change),
+        "Z_CUT": format_number(limits.max_z_cut),
+        "Z_DRILL": format_number(limits.max_z_cut),
+        "CUT_INFEED": format_number(abs(limits.max_z_cut)),
+        "MILL_FEED": format_number(settings.mill_feed_mm_min),
+        "CUT_FEED": format_number(settings.cut_feed_mm_min),
+        "DRILL_FEED": format_number(settings.drill_feed_mm_min),
+        "SPINDLE_RPM": str(settings.spindle_rpm),
+    }
+    try:
+        rendered = render_millproject(text, values)
+    except MillprojectError as exc:
+        raise CamError(f"{GATE}: {exc}") from exc
+    path = board_root / MILLPROJECT_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        path.write_text(rendered, encoding="utf-8")
+    except OSError as exc:
+        raise CamError(f"{GATE}: cannot write '{path}': {exc}") from exc
+    return path
+
+
+def _run_pcb2gcode(board_root: Path, millproject: Path, source: G6Source) -> None:
+    directory = board_root / GCODE_DIR
+    directory.mkdir(parents=True, exist_ok=True)
+    staging = directory / ".pcb2gcode"
+    if staging.exists():
+        shutil.rmtree(staging)
+    staging.mkdir()
+    command = [
+        _tool(),
+        "--config",
+        str(millproject),
+        "--nog81",
+        "--nog91-1",
+        "--front",
+        str(board_root / source.copper_front),
+        "--outline",
+        str(board_root / source.outline),
+        "--drill",
+        str(board_root / source.drill),
+        "--output-dir",
+        str(staging),
+        "--front-output",
+        "isolation.nc",
+        "--drill-output",
+        "drill.nc",
+        "--outline-output",
+        "outline.nc",
+    ]
+    try:
+        result = subprocess.run(  # noqa: S603  # G7: explicit argv, trusted pcb2gcode binary
+            command,
+            cwd=board_root,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired as exc:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise CamError(f"{GATE}: pcb2gcode exceeded the {TIMEOUT_SECONDS} s limit") from exc
+    try:
+        if result.returncode != 0:
+            detail = result.stderr.strip() or result.stdout.strip() or "unknown error"
+            raise CamError(f"{GATE}: pcb2gcode failed: {detail}")
+        for name, target in (
+            ("isolation.nc", ISOLATION_PATH),
+            ("drill.nc", DRILL_PATH),
+            ("outline.nc", OUTLINE_PATH),
+        ):
+            produced = staging / name
+            if not produced.is_file():
+                raise CamError(f"{GATE}: pcb2gcode did not produce {name}")
+            produced.replace(board_root / target)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+
+def _lint(
+    board_root: Path, limits: Limits, constraints: LoadedConstraints
+) -> tuple[GcodeLint, GcodeLint, GcodeLint]:
+    gcode_limits = GcodeLimits(
+        max_z_cut_mm=limits.max_z_cut,
+        z_safe_mm=limits.safe_z,
+        z_change_mm=limits.z_change,
+        max_feed_xy_mm_min=limits.max_feed_xy,
+        max_feed_z_mm_min=limits.max_feed_z,
+        max_spindle_rpm=limits.max_spindle_rpm,
+    )
+    expectations = (
+        (
+            ISOLATION_PATH,
+            GcodeExpectation(
+                kind="isolation",
+                depth_mm=constraints.z_work_mm,
+                diameter_mm=constraints.min_clearance_mm,
+            ),
+        ),
+        (
+            OUTLINE_PATH,
+            GcodeExpectation(
+                kind="outline",
+                depth_mm=limits.max_z_cut,
+                diameter_mm=constraints.outline_effective_diameter_mm,
+            ),
+        ),
+        (
+            DRILL_PATH,
+            GcodeExpectation(
+                kind="drill",
+                depth_mm=limits.max_z_cut,
+                drill_diameters_mm=constraints.drill_diameters_mm,
+            ),
+        ),
+    )
+    results: list[GcodeLint] = []
+    for path, expected in expectations:
+        try:
+            text = (board_root / path).read_text(encoding="utf-8")
+        except OSError as exc:
+            raise CamError(f"{GATE}: cannot read '{path}': {exc}") from exc
+        try:
+            results.append(lint_gcode(text, gcode_limits, expected))
+        except GcodeError as exc:
+            raise CamError(str(exc)) from exc
+    return results[0], results[1], results[2]
+
+
+def _board_xy(isolation: GcodeLint, drill: GcodeLint, outline: GcodeLint) -> tuple[float, float]:
+    min_x = min(item.min_x_mm for item in (isolation, drill, outline))
+    max_x = max(item.max_x_mm for item in (isolation, drill, outline))
+    min_y = min(item.min_y_mm for item in (isolation, drill, outline))
+    max_y = max(item.max_y_mm for item in (isolation, drill, outline))
+    return (max_x - min_x, max_y - min_y)
+
+
+def _check_corner_radius(constraints: LoadedConstraints) -> None:
+    radius = constraints.outline_effective_diameter_mm / 2.0
+    if abs(radius - constraints.outline_corner_radius_mm) > 1e-6:
+        raise CamError(
+            f"{GATE}: outline corner radius {constraints.outline_corner_radius_mm:g} does not "
+            f"match half the outline diameter ({radius:g})"
+        )
+
+
+def _check_stock(board_xy: tuple[float, float], constraints: LoadedConstraints) -> None:
+    if not board_fits_stock(board_xy, constraints.stock_xy_mm):
+        raise CamError(
+            f"{GATE}: toolpath {board_xy[0]:g}x{board_xy[1]:g} mm does not fit stock "
+            f"{constraints.stock_xy_mm[0]:g}x{constraints.stock_xy_mm[1]:g} mm"
+        )
+
+
+def _write_report(
+    board_root: Path,
+    board_id: str,
+    board_sha: str,
+    constraints: LoadedConstraints,
+    millproject: Path,
+    isolation: GcodeLint,
+    drill: GcodeLint,
+    outline: GcodeLint,
+) -> Path:
+    lines = [
+        "# CAM report",
+        "",
+        "- gate: G7",
+        f"- board: {board_id}",
+        f"- board_sha256: {board_sha}",
+        f"- constraints_sha256: {constraints.constraints_sha256}",
+        f"- millproject_sha256: {_sha256_file(millproject)}",
+        "- parser_errors: 0",
+        "",
+        "| file | sha256 | min_z_mm | max_feed_mm_min | moves |",
+        "|---|---|---|---|---|",
+    ]
+    for name, lint in (
+        ("gcode/isolation.nc", isolation),
+        ("gcode/drill.nc", drill),
+        ("gcode/outline.nc", outline),
+    ):
+        digest = _sha256_file(board_root / name)
+        lines.append(
+            f"| {name} | {digest} | {lint.min_z_mm:g} | {lint.max_feed_mm_min:g} | {lint.moves} |"
+        )
+    lines.append("")
+    path = board_root / REPORT_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        path.write_text("\n".join(lines), encoding="utf-8")
+    except OSError as exc:
+        raise CamError(f"{GATE}: cannot write gcode/cam_report.md: {exc}") from exc
+    return path
+
+
+def check_g7(repo_root: Path, board_root: Path, board_id: str, machine: str) -> G7Result:
+    try:
+        constraints = load_constraints(board_root, board_id)
+    except ConstraintsError as exc:
+        raise CamError(f"{GATE}: {exc}") from exc
+    board_sha = _sha256_file(_board_path(board_root))
+    approval = _require_g5(board_root, board_sha, constraints.constraints_sha256)
+    try:
+        _, limits_path = profile_paths(repo_root, machine)
+        limits = load_limits(limits_path)
+    except MachineError as exc:
+        raise CamError(f"{GATE}: {exc}") from exc
+    source = _load_g6(board_root, board_sha, constraints.constraints_sha256)
+    settings = load_cam_settings(board_root, limits)
+    millproject = _render_millproject(repo_root, machine, board_root, constraints, limits, settings)
+    _run_pcb2gcode(board_root, millproject, source)
+    _check_corner_radius(constraints)
+    isolation, outline, drill = _lint(board_root, limits, constraints)
+    board_xy = _board_xy(isolation, drill, outline)
+    _check_stock(board_xy, constraints)
+    report = _write_report(
+        board_root, board_id, board_sha, constraints, millproject, isolation, drill, outline
+    )
+    return G7Result(
+        board_sha256=board_sha,
+        constraints_sha256=constraints.constraints_sha256,
+        millproject_path=millproject,
+        millproject_sha256=_sha256_file(millproject),
+        isolation_path=board_root / ISOLATION_PATH,
+        drill_path=board_root / DRILL_PATH,
+        outline_path=board_root / OUTLINE_PATH,
+        isolation=isolation,
+        drill=drill,
+        outline=outline,
+        settings=settings,
+        board_xy_mm=board_xy,
+        report_path=report,
+        approval=approval,
+    )
+
+
+__all__ = [
+    "DRILL_PATH",
+    "GATE",
+    "GCODE_DIR",
+    "ISOLATION_PATH",
+    "MILLPROJECT_PATH",
+    "OUTLINE_PATH",
+    "REPORT_PATH",
+    "CamError",
+    "CamSettings",
+    "G7Result",
+    "check_g7",
+    "load_cam_settings",
+]

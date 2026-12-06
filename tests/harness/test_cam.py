@@ -1,0 +1,342 @@
+from __future__ import annotations
+
+import hashlib
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from harness.cli.main import main
+from harness.gates.cam import (
+    ISOLATION_PATH,
+    MILLPROJECT_PATH,
+    REPORT_PATH,
+    CamError,
+    check_g7,
+)
+from harness.gates.fabrication import check_g6
+from harness.gates.gcode import (
+    GcodeError,
+    GcodeExpectation,
+    GcodeLimits,
+    lint_gcode,
+)
+from harness.gates.invariants import render_board
+from harness.gates.layout_gate import G5Error, check_g5
+from harness.gates.netlist import load_netlist
+from harness.gates.schematic import export_netlist
+from harness.resolve.context import Context, resolve_context
+from harness.stages.machine import derive_board
+
+FIXTURE = Path(__file__).parents[1] / "fixtures" / "workspace"
+BOARD = Path("boards") / "synth_board"
+DECISIONS = BOARD / "spec" / "decisions.md"
+PCB = BOARD / "design" / "board.kicad_pcb"
+CONSTRAINTS = BOARD / "design" / "machine_constraints.json"
+OVERLAYS = BOARD / "cam" / "overrides.yaml"
+GERBER = BOARD / "fabrication" / "gerbers" / "copper_front.gbr"
+TEMPLATE = Path("lib") / "machine" / "synth_mill" / "millproject.template"
+_HASH = re.compile(r"([a-z_]+_sha256)=([0-9a-f]{64})")
+
+LIMITS = GcodeLimits(
+    max_z_cut_mm=-1.9,
+    z_safe_mm=2.0,
+    z_change_mm=50.0,
+    max_feed_xy_mm_min=400.0,
+    max_feed_z_mm_min=200.0,
+    max_spindle_rpm=12000,
+)
+ISOLATION = GcodeExpectation(
+    kind="isolation",
+    depth_mm=-0.12,
+    diameter_mm=0.238564,
+)
+VALID = (
+    "(MSG, Change tool bit to mill diameter 0.23856mm)\n"
+    "G21\n"
+    "G90\n"
+    "G00 S12000\n"
+    "G00 Z50.00000\n"
+    "G00 Z2.00000\n"
+    "G00 X0.00000 Y0.00000\n"
+    "G01 F200.00000\n"
+    "G01 Z-0.12000\n"
+    "G01 F400.00000\n"
+    "G01 X10.00000 Y10.00000\n"
+    "G00 Z2.00000\n"
+    "M2\n"
+)
+
+
+def _workspace(tmp_path: Path) -> Path:
+    root = tmp_path / "repo"
+    shutil.copytree(FIXTURE, root)
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    return root
+
+
+def _write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _context(root: Path) -> Context:
+    return resolve_context(root, "synth_board", {})
+
+
+def _append(root: Path, text: str) -> None:
+    path = root / DECISIONS
+    existing = path.read_text(encoding="utf-8") if path.is_file() else "# Decision log\n"
+    _write(path, existing + text)
+
+
+def _approve_g1(root: Path) -> None:
+    rendered = render_board(root / BOARD)
+    _append(
+        root,
+        "\n```yaml\n"
+        "gate: G1\n"
+        "approved: true\n"
+        "date: 2026-12-06\n"
+        "actor: operator\n"
+        "rationale: Approved the invariant checklist.\n"
+        f'invariants_sha256: "{rendered.invariants_sha256}"\n'
+        f'invariants_md_sha256: "{rendered.invariants_md_sha256}"\n'
+        "```\n",
+    )
+
+
+def _approve_g3(root: Path) -> None:
+    board = root / BOARD
+    export_netlist(board)
+    netlist_sha = hashlib.sha256(load_netlist(board).canonical().encode("utf-8")).hexdigest()
+    schematic_sha = _sha256(board / "design" / "schematic.kicad_sch")
+    _append(
+        root,
+        "\n```yaml\n"
+        "gate: G3\n"
+        "approved: true\n"
+        "date: 2026-12-06\n"
+        "actor: operator\n"
+        "rationale: Approved the schematic.\n"
+        f'schematic_sha256: "{schematic_sha}"\n'
+        f'netlist_sha256: "{netlist_sha}"\n'
+        f'svg_sha256: "{"0" * 64}"\n'
+        "```\n",
+    )
+
+
+def _write_bom(root: Path) -> None:
+    _write(
+        root / BOARD / "bom" / "selected.csv",
+        "ref,variant,block,vendor,sku,price_rub,stock,rationale\n"
+        "U1,synth_opamp,amp,chipdip,SKU1,100,10,low offset\n"
+        "R4,synth_resistor,passive,chipdip,SKU4,10,20,precision\n"
+        "J1,synth_header,conn,chipdip,SKU3,50,20,standard header\n",
+    )
+
+
+def _setup(root: Path) -> None:
+    _write_bom(root)
+    derive_board(root, _context(root))
+    _approve_g1(root)
+    _approve_g3(root)
+
+
+def _approve_g5(root: Path, hashes: dict[str, str]) -> None:
+    _append(
+        root,
+        "\n```yaml\n"
+        "gate: G5\n"
+        "approved: true\n"
+        "date: 2026-12-06\n"
+        "actor: operator\n"
+        "rationale: Approved the routed layout.\n"
+        f'board_sha256: "{hashes["board_sha256"]}"\n'
+        f'svg_sha256: "{hashes["svg_sha256"]}"\n'
+        f'constraints_sha256: "{hashes["constraints_sha256"]}"\n'
+        "```\n",
+    )
+
+
+def _g5_pass(root: Path) -> None:
+    with pytest.raises(G5Error) as failure:
+        check_g5(root, _context(root))
+    hashes = dict(_HASH.findall(str(failure.value)))
+    assert set(hashes) == {"board_sha256", "svg_sha256", "constraints_sha256"}
+    _approve_g5(root, hashes)
+
+
+def _ready(root: Path) -> None:
+    _setup(root)
+    _g5_pass(root)
+
+
+def _g6(root: Path) -> None:
+    check_g6(root / BOARD, "synth_board", "milled_single_sided")
+
+
+def _g7(root: Path):
+    return check_g7(root, root / BOARD, "synth_board", "synth_mill")
+
+
+def test_g7_passes_and_writes_artifacts(tmp_path: Path) -> None:
+    root = _workspace(tmp_path)
+    _ready(root)
+    _g6(root)
+    result = _g7(root)
+    assert result.isolation.min_z_mm == pytest.approx(-0.12)
+    assert result.outline.min_z_mm == pytest.approx(-1.9)
+    assert result.drill.min_z_mm == pytest.approx(-1.9)
+    assert "G81" not in result.drill.codes
+    assert "G91.1" not in result.drill.codes
+    assert (root / BOARD / ISOLATION_PATH).is_file()
+    assert (root / BOARD / MILLPROJECT_PATH).is_file()
+    assert (root / BOARD / REPORT_PATH).is_file()
+    assert result.constraints_sha256 in (root / BOARD / REPORT_PATH).read_text(encoding="utf-8")
+
+
+def test_g7_requires_g6_outputs(tmp_path: Path) -> None:
+    root = _workspace(tmp_path)
+    _ready(root)
+    with pytest.raises(CamError, match="run pcb gerbers"):
+        _g7(root)
+
+
+def test_g7_requires_g5_approval(tmp_path: Path) -> None:
+    root = _workspace(tmp_path)
+    _setup(root)
+    with pytest.raises(CamError, match="no G5 approval"):
+        _g7(root)
+
+
+def test_g7_refuses_stale_constraints(tmp_path: Path) -> None:
+    root = _workspace(tmp_path)
+    _ready(root)
+    _g6(root)
+    path = root / CONSTRAINTS
+    text = path.read_text(encoding="utf-8").replace('"z_work_mm": -0.12', '"z_work_mm": -0.13')
+    _write(path, text)
+    with pytest.raises(CamError, match="edited after derivation"):
+        _g7(root)
+
+
+def test_g7_refuses_constraints_hash_mismatch(tmp_path: Path) -> None:
+    root = _workspace(tmp_path)
+    _ready(root)
+    _g6(root)
+    path = root / DECISIONS
+    text = path.read_text(encoding="utf-8")
+    text = re.sub(r'constraints_sha256: "[0-9a-f]{64}"', f'constraints_sha256: "{"1" * 64}"', text)
+    _write(path, text)
+    with pytest.raises(CamError, match="differs from the G5-approved"):
+        _g7(root)
+
+
+def test_g7_refuses_tampered_gerber(tmp_path: Path) -> None:
+    root = _workspace(tmp_path)
+    _ready(root)
+    _g6(root)
+    path = root / GERBER
+    path.write_text(path.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    with pytest.raises(CamError, match="modified after G6"):
+        _g7(root)
+
+
+def test_g7_refuses_unknown_template_placeholder(tmp_path: Path) -> None:
+    root = _workspace(tmp_path)
+    _ready(root)
+    _g6(root)
+    path = root / TEMPLATE
+    path.write_text(path.read_text(encoding="utf-8") + "unknown = {{NOPE}}\n", encoding="utf-8")
+    with pytest.raises(CamError, match="unknown placeholder"):
+        _g7(root)
+
+
+def test_cam_override_lowers_feed(tmp_path: Path) -> None:
+    root = _workspace(tmp_path)
+    _ready(root)
+    _g6(root)
+    _write(root / OVERLAYS, "mill_feed: 300\n")
+    result = _g7(root)
+    assert result.settings.mill_feed_mm_min == 300
+
+
+def test_cam_override_above_limit_fails(tmp_path: Path) -> None:
+    root = _workspace(tmp_path)
+    _ready(root)
+    _g6(root)
+    _write(root / OVERLAYS, "mill_feed: 500\n")
+    with pytest.raises(CamError, match="outside"):
+        _g7(root)
+
+
+def test_linter_accepts_valid_isolation() -> None:
+    result = lint_gcode(VALID, LIMITS, ISOLATION)
+    assert result.min_z_mm == pytest.approx(-0.12)
+    assert result.max_feed_mm_min == pytest.approx(400)
+    assert result.max_plunge_feed_mm_min == pytest.approx(200)
+
+
+def test_linter_rejects_unsupported_code() -> None:
+    with pytest.raises(GcodeError, match="unsupported G-code"):
+        lint_gcode(VALID.replace("G21\n", "G81\n"), LIMITS, ISOLATION)
+
+
+def test_linter_rejects_z_excursion() -> None:
+    with pytest.raises(GcodeError, match="outside"):
+        lint_gcode(VALID.replace("Z-0.12000", "Z-2.00000"), LIMITS, ISOLATION)
+
+
+def test_linter_rejects_missing_retract() -> None:
+    text = VALID.replace("\nG00 Z2.00000\nM2", "\nG00 X5.00000 Y5.00000\nM2")
+    with pytest.raises(GcodeError, match="without a safe retract"):
+        lint_gcode(text, LIMITS, ISOLATION)
+
+
+def test_linter_rejects_depth_mismatch() -> None:
+    with pytest.raises(GcodeError, match="require"):
+        lint_gcode(VALID.replace("Z-0.12000", "Z-0.10000"), LIMITS, ISOLATION)
+
+
+def test_linter_rejects_clearance_mismatch() -> None:
+    with pytest.raises(GcodeError, match="uses diameter"):
+        lint_gcode(VALID.replace("0.23856", "0.20000"), LIMITS, ISOLATION)
+
+
+def test_linter_rejects_feed_over_max() -> None:
+    with pytest.raises(GcodeError, match="max_feed_xy"):
+        lint_gcode(VALID.replace("F400.00000", "F500.00000"), LIMITS, ISOLATION)
+
+
+def test_linter_rejects_plunge_over_max() -> None:
+    text = VALID.replace("G01 F200.00000", "G01 F400.00000")
+    with pytest.raises(GcodeError, match="plunge feed"):
+        lint_gcode(text, LIMITS, ISOLATION)
+
+
+def test_linter_rejects_spindle_over_max() -> None:
+    with pytest.raises(GcodeError, match="spindle"):
+        lint_gcode(VALID.replace("S12000", "S20000"), LIMITS, ISOLATION)
+
+
+def test_cli_gcode_contract(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = _workspace(tmp_path)
+    _ready(root)
+    _g6(root)
+    monkeypatch.chdir(root)
+    assert main(["gcode"]) == 0
+    out = capsys.readouterr().out
+    assert "PASS: G7 parser_errors=0" in out
+    assert "constraints_sha256=" in out
+    assert main(["gcode", "lint"]) == 0

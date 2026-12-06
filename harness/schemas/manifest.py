@@ -16,6 +16,7 @@ PARSED_SCHEMA = "parsed.schema.json"
 INVARIANTS_SCHEMA = "invariants.schema.json"
 VARIANT_SCHEMA = "variant.schema.json"
 MANUFACTURING_MANIFEST_SCHEMA = "manufacturing_manifest.schema.json"
+CAM_OVERRIDES_SCHEMA = "cam_overrides.schema.json"
 
 
 class ManifestError(Exception):

@@ -221,8 +221,9 @@ optional).
 Actions: Render the millproject from the machine profile, parameterized by the
 board. Use the same `design/machine_constraints.json` that produced the DRC rules; do
 not re-derive limits from a second source. Produce isolation, drill, and outline
-G-code via pcb2gcode (with `--nog81` for GRBL compatibility). Run a G-code
-linter/parser to verify no unsupported codes, no Z excursions, safe retracts present.
+G-code via pcb2gcode (with `--nog81` and `--nog91-1` for GRBL compatibility). Run a
+G-code linter/parser to verify no unsupported codes, no Z excursions, safe retracts
+present.
 
 Artifacts: `gcode/isolation.nc`, `gcode/drill.nc`, `gcode/outline.nc`,
 `gcode/cam_report.md` (all generated).
@@ -429,7 +430,8 @@ Generated and git-ignored (see `.gitignore`):
 - fabrication outputs: the process layer set (for `milled_single_sided`: copper and
   outline only), `fabrication/drill/`, `fabrication/bom_assembly.csv`,
   `fabrication/manufacturing_manifest.json`;
-- CAM outputs: `gcode/*.nc`, `gcode/runbook.md`, `gcode/cam_report.md`;
+- CAM outputs: `gcode/*.nc`, `gcode/millproject` (rendered pcb2gcode config),
+  `gcode/runbook.md`, `gcode/cam_report.md`;
 - `DEPENDENCY_MATRIX.md` and validated `lib/machine/*/inventory.json`.
 
 The gate ledger keeps auditability while bulky outputs stay out of the repository.
@@ -558,9 +560,14 @@ Settings not covered by the machine profile (for example hole-to-hole) remain de
 rules, not machine constraints; they are never given silent machine limits.
 
 ### 6.4 Millproject template — `lib/machine/<profile>/millproject.template`
-A template with `{{MILL_DIAMETER}}`, `{{DRILL_DIAMETER}}`, `{{Z_WORK}}`
-placeholders. The CAM agent MUST render it from `machine_constraints.json`, never
-hand-edit the output and never re-derive values.
+A pcb2gcode configuration with `{{MILL_DIAMETER}}`, `{{DRILL_DIAMETER}}`,
+`{{Z_WORK}}`, `{{OUTLINE_DIAMETER}}`, `{{Z_SAFE}}`, `{{Z_CHANGE}}`, `{{Z_CUT}}`,
+`{{Z_DRILL}}`, `{{CUT_INFEED}}`, `{{MILL_FEED}}`, `{{CUT_FEED}}`, `{{DRILL_FEED}}`
+and `{{SPINDLE_RPM}}` placeholders. The CAM agent MUST render every placeholder
+from `machine_constraints.json` plus the profile limits, never hand-edit the
+output and never re-derive values. Feeds and spindle speed default to the profile
+maximum allowed by `limits.yaml`; an optional `cam/overrides.yaml` may lower
+`mill_feed`, `cut_feed`, `drill_feed` or `spindle_rpm` within those limits.
 
 ### 6.5 Harness entry points and AGENTS.md
 The single command surface is `pcb <command> [--board ID]`, for example:

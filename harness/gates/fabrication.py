@@ -9,8 +9,8 @@ import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
 
+from harness.gates.constraints import ConstraintsError, load_constraints
 from harness.gates.decisions import Decision, DecisionError, require_approval
 from harness.gates.machine import board_fits_stock
 from harness.gates.pcb import BOARD_PATH, Pcb, PcbError, Point, Segment, load_pcb
@@ -27,7 +27,6 @@ from harness.schemas.manifest import (
 )
 
 GATE = "G6"
-CONSTRAINTS_PATH = Path("design") / "machine_constraints.json"
 FABRICATION_DIR = Path("fabrication")
 GERBER_DIR = FABRICATION_DIR / "gerbers"
 DRILL_DIR = FABRICATION_DIR / "drill"
@@ -107,11 +106,6 @@ def _sha256_file(path: Path) -> str:
         return hashlib.sha256(path.read_bytes()).hexdigest()
     except OSError as exc:
         raise FabricationError(f"{GATE}: cannot hash '{path}': {exc}") from exc
-
-
-def _canonical_sha(payload: object) -> str:
-    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()
 
 
 def _clean_dir(path: Path) -> None:
@@ -417,64 +411,11 @@ def _write_text(path: Path, text: str) -> None:
 
 
 def _load_constraints(board_root: Path, board_id: str) -> tuple[str, tuple[float, float]]:
-    path = board_root / CONSTRAINTS_PATH
-    if not path.is_file():
-        raise FabricationError(
-            f"{GATE}: design/machine_constraints.json is missing; run pcb machine derive"
-        )
     try:
-        raw = cast(object, json.loads(path.read_text(encoding="utf-8")))
-    except json.JSONDecodeError as exc:
-        raise FabricationError(
-            f"{GATE}: design/machine_constraints.json is not valid JSON: {exc}"
-        ) from exc
-    except OSError as exc:
-        raise FabricationError(
-            f"{GATE}: design/machine_constraints.json cannot be read: {exc}"
-        ) from exc
-    if not isinstance(raw, dict):
-        raise FabricationError(f"{GATE}: design/machine_constraints.json must be an object")
-    document = cast(dict[str, object], raw)
-    if document.get("board") != board_id:
-        raise FabricationError(
-            f"{GATE}: design/machine_constraints.json belongs to another board; "
-            "run pcb machine derive"
-        )
-    return _constraints_digest(document), _stock(document)
-
-
-def _constraints_digest(document: dict[str, object]) -> str:
-    machine = document.get("machine")
-    derived = document.get("derived")
-    stored = document.get("constraints_sha256")
-    if not isinstance(machine, str) or not isinstance(derived, dict):
-        raise FabricationError(f"{GATE}: design/machine_constraints.json is malformed")
-    derived_document = cast(dict[str, object], derived)
-    digest = _canonical_sha({"schema_version": 1, "machine": machine, "derived": derived_document})
-    if stored != digest:
-        raise FabricationError(
-            f"{GATE}: design/machine_constraints.json was edited after derivation; "
-            "run pcb machine derive"
-        )
-    return digest
-
-
-def _stock(document: dict[str, object]) -> tuple[float, float]:
-    derived = document.get("derived")
-    if not isinstance(derived, dict):
-        raise FabricationError(f"{GATE}: design/machine_constraints.json has no stock size")
-    raw = cast(dict[str, object], derived).get("stock_xy_mm")
-    if not isinstance(raw, list) or len(cast(list[object], raw)) != 2:
-        raise FabricationError(f"{GATE}: design/machine_constraints.json has no stock size")
-    items = cast(list[object], raw)
-    values: list[float] = []
-    for item in items:
-        if not isinstance(item, int | float) or isinstance(item, bool):
-            raise FabricationError(
-                f"{GATE}: design/machine_constraints.json has a non-numeric stock size"
-            )
-        values.append(float(item))
-    return (values[0], values[1])
+        constraints = load_constraints(board_root, board_id)
+    except ConstraintsError as exc:
+        raise FabricationError(f"{GATE}: {exc}") from exc
+    return constraints.constraints_sha256, constraints.stock_xy_mm
 
 
 def _require_g5(board_root: Path, board_sha: str, constraints_sha: str) -> Decision:

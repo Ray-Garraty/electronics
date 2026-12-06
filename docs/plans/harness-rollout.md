@@ -363,6 +363,14 @@ is closed; every drill is inside it; the bounding box fits the stock.
 
 ### Phase 9 — CAM and Stage 7 (G7)
 
+Status: implemented 2026-12-06, covered by `tests/harness/test_cam.py` and the
+CLI contract tests. `pcb gcode` binds the run to the G5-approved board and the
+G6 fabrication manifest, renders `gcode/millproject` from the profile template
+and constraints, produces isolation/drill/outline NC files via pcb2gcode with
+GRBL-safe headers (`--nog81 --nog91-1`), lints codes, Z bounds, retracts,
+depths, tool diameters, feeds and spindle speed, checks the stock fit, and
+records `gcode/cam_report.md`.
+
 Goal: produce GRBL-compatible G-code from the same constraints that produced the
 DRC rules.
 
@@ -453,7 +461,7 @@ A phase is done only when:
 
 ## 11. Immediate next step
 
-Start Phase 9: implement the CAM stage for `milled_single_sided` — render the
-millproject from the machine profile and `design/machine_constraints.json`,
-produce isolation, drill and outline G-code via pcb2gcode with `--nog81`, and
-run the G-code parser/linter before binding G7 to the G5 constraints hash.
+Start Phase 10: generate `gcode/runbook.md` with file order, tool changes,
+height-map and zeroing steps and rollback, add the committed
+`reports/postmortem.md`, and bind G8 to the operator's confirmation of the mill
+and assembly run.

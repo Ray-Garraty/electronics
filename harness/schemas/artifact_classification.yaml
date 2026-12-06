@@ -47,5 +47,6 @@ ignored:
   - "{{BOARD_ROOT}}/fabrication/bom_assembly.csv"
   - "{{BOARD_ROOT}}/fabrication/manufacturing_manifest.json"
   - "{{BOARD_ROOT}}/gcode/board.nc"
+  - "{{BOARD_ROOT}}/gcode/millproject"
   - "{{BOARD_ROOT}}/gcode/runbook.md"
   - "{{BOARD_ROOT}}/gcode/cam_report.md"

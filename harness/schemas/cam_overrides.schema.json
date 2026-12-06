@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pcb-harness.invalid/schemas/cam_overrides.schema.json",
+  "title": "Board CAM overrides",
+  "description": "Optional board-relative CAM tuning; owned by README.md section 3 Stage 7.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "mill_feed": { "type": "number", "exclusiveMinimum": 0 },
+    "cut_feed": { "type": "number", "exclusiveMinimum": 0 },
+    "drill_feed": { "type": "number", "exclusiveMinimum": 0 },
+    "spindle_rpm": { "type": "integer", "exclusiveMinimum": 0 }
+  }
+}
