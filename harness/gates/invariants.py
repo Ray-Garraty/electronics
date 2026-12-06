@@ -4,7 +4,6 @@ import hashlib
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date
 from pathlib import Path
 from typing import Any, cast
 
@@ -12,6 +11,7 @@ import jsonschema
 import yaml
 
 from harness.gates.checks.registry import CheckerRegistryError, CheckerSpec, load_checkers
+from harness.gates.decisions import Decision, DecisionError, require_approval
 from harness.render.invariants import render_markdown
 from harness.schemas.manifest import (
     INVARIANTS_SCHEMA,
@@ -22,25 +22,12 @@ from harness.schemas.manifest import (
 GATE = "G1"
 INVARIANTS_PATH = Path("spec") / "invariants.yaml"
 RENDERED_PATH = Path("spec") / "invariants.md"
-DECISIONS_PATH = Path("spec") / "decisions.md"
 TS_PATH = Path("spec") / "ts.md"
 
 SUPPORTED_SCHEMA_VERSIONS = frozenset({1})
 
-_FENCE = re.compile(r"```ya?ml[ \t]*\r?\n(.*?)```", re.DOTALL)
 _HEADING_CLAUSE = re.compile(r"^#{1,6}\s+(?:§\s*)?([0-9]+(?:\.[0-9]+)*)\b", re.MULTILINE)
 _CLAUSE_REFERENCE = re.compile(r"^\s*(?:TS\s*)?§?\s*([0-9]+(?:\.[0-9]+)*)\b")
-_SHA256 = re.compile(r"^[0-9a-f]{64}$")
-
-_APPROVAL_FIELDS = (
-    "gate",
-    "approved",
-    "date",
-    "actor",
-    "rationale",
-    "invariants_sha256",
-    "invariants_md_sha256",
-)
 
 
 class InvariantsError(Exception):
@@ -65,21 +52,11 @@ class Invariants:
 
 
 @dataclass(frozen=True)
-class Approval:
-    approved: bool
-    date: str
-    actor: str
-    rationale: str
-    invariants_sha256: str
-    invariants_md_sha256: str
-
-
-@dataclass(frozen=True)
 class G1Result:
     invariants: Invariants
     invariants_sha256: str
     invariants_md_sha256: str
-    approval: Approval
+    approval: Decision
 
 
 @dataclass(frozen=True)
@@ -285,100 +262,28 @@ def load_invariants(board_root: Path) -> Invariants:
     return validate_invariants(document, _load_ts(board_root))
 
 
-def _approval_date(value: object) -> str:
-    if isinstance(value, str) and value:
-        return value
-    if isinstance(value, date):
-        return value.isoformat()
-    raise InvariantsError(f"{GATE}: G1 approval date must be a date or string")
-
-
-def _approval(record: Mapping[str, object]) -> Approval:
-    missing = [field for field in _APPROVAL_FIELDS if field not in record]
-    if missing:
-        raise InvariantsError(
-            f"{GATE}: G1 approval is missing field(s) {', '.join(missing)} in spec/decisions.md"
-        )
-    approved = record.get("approved")
-    if not isinstance(approved, bool):
-        raise InvariantsError(f"{GATE}: G1 approval 'approved' must be a boolean")
-    actor = record.get("actor")
-    rationale = record.get("rationale")
-    invariants_sha = record.get("invariants_sha256")
-    markdown_sha = record.get("invariants_md_sha256")
-    if not isinstance(actor, str) or not actor:
-        raise InvariantsError(f"{GATE}: G1 approval 'actor' must be a non-empty string")
-    if not isinstance(rationale, str) or not rationale:
-        raise InvariantsError(f"{GATE}: G1 approval 'rationale' must be a non-empty string")
-    for label, value in (
-        ("invariants_sha256", invariants_sha),
-        ("invariants_md_sha256", markdown_sha),
-    ):
-        if not isinstance(value, str) or not _SHA256.fullmatch(value):
-            raise InvariantsError(
-                f"{GATE}: G1 approval '{label}' must be a lowercase sha256 hex digest"
-            )
-    return Approval(
-        approved=approved,
-        date=_approval_date(record.get("date")),
-        actor=actor,
-        rationale=rationale,
-        invariants_sha256=cast(str, invariants_sha),
-        invariants_md_sha256=cast(str, markdown_sha),
-    )
-
-
-def load_approval(board_root: Path) -> Approval | None:
-    path = board_root / DECISIONS_PATH
-    if not path.is_file():
-        return None
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError as exc:
-        raise InvariantsError(f"{GATE}: decision log '{path}' cannot be read: {exc}") from exc
-    selected: Approval | None = None
-    for match in _FENCE.finditer(text):
-        try:
-            raw = cast(object, yaml.safe_load(match.group(1)))
-        except yaml.YAMLError as exc:
-            raise InvariantsError(
-                f"{GATE}: decision log '{path}' has an invalid YAML block: {exc}"
-            ) from exc
-        if not isinstance(raw, dict):
-            continue
-        record = cast(dict[str, object], raw)
-        if record.get("gate") != GATE:
-            continue
-        selected = _approval(record)
-    return selected
-
-
 def _require_approval(
     board_root: Path,
     invariants_sha: str,
     markdown_sha: str,
     consumer: str,
-) -> Approval:
-    approval = load_approval(board_root)
-    if approval is None:
-        raise InvariantsError(
-            f"{consumer}: no G1 approval recorded in spec/decisions.md; approve the rendered "
-            f"checklist first (invariants_sha256={invariants_sha}, "
-            f"invariants_md_sha256={markdown_sha})"
+) -> Decision:
+    try:
+        return require_approval(
+            board_root,
+            GATE,
+            {
+                "invariants_sha256": invariants_sha,
+                "invariants_md_sha256": markdown_sha,
+            },
+            consumer,
+            labels={
+                "invariants_sha256": "spec/invariants.yaml hash",
+                "invariants_md_sha256": "rendered invariants.md hash",
+            },
         )
-    if not approval.approved:
-        raise InvariantsError(f"{consumer}: the recorded G1 approval is not marked approved")
-    if approval.invariants_sha256 != invariants_sha:
-        raise InvariantsError(
-            f"{consumer}: spec/invariants.yaml hash {invariants_sha} differs from the "
-            f"G1-approved {approval.invariants_sha256}; re-run G1 after any YAML change"
-        )
-    if approval.invariants_md_sha256 != markdown_sha:
-        raise InvariantsError(
-            f"{consumer}: rendered invariants.md hash {markdown_sha} differs from the "
-            f"G1-approved {approval.invariants_md_sha256}; re-run G1"
-        )
-    return approval
+    except DecisionError as exc:
+        raise InvariantsError(str(exc)) from exc
 
 
 def render_board(board_root: Path) -> RenderedInvariants:

@@ -14,6 +14,7 @@ INVENTORY_SCHEMA = "inventory.schema.json"
 LIMITS_SCHEMA = "limits.schema.json"
 PARSED_SCHEMA = "parsed.schema.json"
 INVARIANTS_SCHEMA = "invariants.schema.json"
+VARIANT_SCHEMA = "variant.schema.json"
 
 
 class ManifestError(Exception):

@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pcb-harness.invalid/schemas/variant.schema.json",
+  "title": "Component catalog variant",
+  "description": "Concrete part + package variant; owned by README.md section 6.8.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "package",
+    "symbol",
+    "footprint",
+    "pin_map",
+    "mechanical_pads",
+    "datasheet",
+    "package_geometry"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_.-]*$"
+    },
+    "package": {
+      "type": "string",
+      "minLength": 1
+    },
+    "symbol": {
+      "type": "string",
+      "minLength": 1
+    },
+    "footprint": {
+      "type": "string",
+      "minLength": 1
+    },
+    "pin_map": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": ["string", "integer"]
+      }
+    },
+    "mechanical_pads": {
+      "type": "array",
+      "items": {
+        "type": ["string", "integer"]
+      },
+      "uniqueItems": true
+    },
+    "datasheet": {
+      "type": "string",
+      "minLength": 1
+    },
+    "package_geometry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mount",
+        "pin_pitch_mm",
+        "pad_width_mm",
+        "pad_diameter_mm",
+        "drill_diameter_mm",
+        "envelope_mm"
+      ],
+      "properties": {
+        "mount": {
+          "enum": ["smd", "through_hole"]
+        },
+        "pin_pitch_mm": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "pad_width_mm": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "pad_diameter_mm": {
+          "type": ["number", "null"],
+          "exclusiveMinimum": 0
+        },
+        "drill_diameter_mm": {
+          "type": ["number", "null"],
+          "exclusiveMinimum": 0
+        },
+        "envelope_mm": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,14 @@
+id: synth_opamp
+package: SOT-23-5
+symbol: local:SYNTH_OPAMP
+footprint: local:SOT-23-5
+pin_map: { 1: 1, 2: 2, 3: 3, 4: 4, 5: 5 }
+mechanical_pads: []
+datasheet: "Synthetic op-amp datasheet"
+package_geometry:
+  mount: smd
+  pin_pitch_mm: 0.95
+  pad_width_mm: 0.5
+  pad_diameter_mm: null
+  drill_diameter_mm: null
+  envelope_mm: [2.9, 1.6]

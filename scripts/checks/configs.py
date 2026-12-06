@@ -21,6 +21,7 @@ RULE_SCHEMA = "CFG-002"
 class SchemaMapping:
     pattern: str
     schema_path: str
+    excludes: tuple[str, ...] = ()
 
 
 def parse_document(path: str, text: str) -> object:
@@ -58,8 +59,17 @@ def load_registry(path: Path) -> list[SchemaMapping]:
         record = cast(dict[str, object], entry)
         pattern = record.get("pattern")
         schema_path = record.get("schema")
-        if isinstance(pattern, str) and isinstance(schema_path, str):
-            mappings.append(SchemaMapping(pattern, schema_path))
+        if not isinstance(pattern, str) or not isinstance(schema_path, str):
+            continue
+        raw_exclude = record.get("exclude", [])
+        excludes: tuple[str, ...] = ()
+        if isinstance(raw_exclude, str):
+            excludes = (raw_exclude,)
+        elif isinstance(raw_exclude, list):
+            excludes = tuple(
+                item for item in cast(list[object], raw_exclude) if isinstance(item, str) and item
+            )
+        mappings.append(SchemaMapping(pattern, schema_path, excludes))
     return mappings
 
 
@@ -77,6 +87,8 @@ def check_files(files: list[str], registry_path: Path) -> list[Finding]:
             continue
         for mapping in mappings:
             if not fnmatch.fnmatch(name, mapping.pattern):
+                continue
+            if any(fnmatch.fnmatch(name, excluded) for excluded in mapping.excludes):
                 continue
             schema_file = registry_path.parent / mapping.schema_path
             if mapping.schema_path not in schemas:

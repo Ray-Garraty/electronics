@@ -548,7 +548,8 @@ The single command surface is `pcb <command> [--board ID]`, for example:
 `pcb status`, `pcb erc`, `pcb drc`, `pcb sim`, `pcb gerbers`, `pcb gcode`,
 `pcb new-board`, `pcb regenerate`, `pcb check-deps`, `pcb check-gitignore`,
 `pcb lib report`, `pcb parity`, `pcb machine check`, `pcb machine derive`,
-`pcb invariants render`, `pcb invariants check`, `pcb datasheet check`.
+`pcb invariants render`, `pcb invariants check`, `pcb bom check`,
+`pcb datasheet check`.
 `--machine` is accepted only by `pcb new-board` and `pcb machine check`; every board
 command takes the machine from `board.yaml`.
 
@@ -641,19 +642,63 @@ footprint: local:SOT-23-5
 pin_map: { 1: 1, 2: 2, 3: 3, 4: 4, 5: 5 }   # symbol pin -> footprint pad
 mechanical_pads: []                          # unmapped pads; must be unconnected
 datasheet: "TI SBOS351"
+package_geometry:
+  mount: smd                # smd | through_hole
+  pin_pitch_mm: 0.95
+  pad_width_mm: 0.5
+  pad_diameter_mm: null     # through_hole only
+  drill_diameter_mm: null   # through_hole only
+  envelope_mm: [2.9, 1.6]
 ```
 
 Rules:
 - `pin_map` is a bijection over all symbol pins. Every electrical pad is either mapped
-  or listed in `mechanical_pads` and left unconnected.
+  or listed in `mechanical_pads` and left unconnected. Pin and pad identifiers may be
+  written as strings or integers; the loader normalizes them to strings.
 - The placed symbol and footprint MUST equal the selected variant's pair. Equal
   pin/pad number sets are not enough: SOT-23-5 and SC70-5 can be set-equal while their
   physical pin functions differ.
 - The pin-function mapping is datasheet data. It is declared here once, cited to the
   datasheet, and approved with the BOM at G2; the harness never infers it.
+- `package_geometry` is the datasheet land-pattern data G2 checks. `pin_gap =
+  pin_pitch_mm - pad_width_mm`, where `pad_width_mm` is the pad dimension along the
+  pin row. An `smd` variant sets `pad_diameter_mm` and `drill_diameter_mm` to `null`;
+  a `through_hole` variant sets both and requires `pad_diameter_mm >
+  drill_diameter_mm`. There are no defaults.
+- G2 rejects a variant whose pin gap is below the derived isolation diameter, whose
+  drill is absent from the machine inventory, whose annular ring is below
+  `min_annular_ring_mm`, or whose package envelope does not fit the stock. The
+  package/process trade-off is escalated to the operator; it is not deferred to CAM.
 - G-Parity applies `pin_map` and compares schematic pin nets with PCB pad nets. A
   swapped IN+/IN− is a partition mismatch and fails, even though ERC, DRC and
   schematic simulation all pass.
+
+### 6.9 BOM and sourcing — `bom/candidates.csv` and `bom/selected.csv`
+Stage 2 records proposed alternatives and the selected BOM as committed CSV.
+`bom/sourcing_notes.md` records the sourcing rationale; it is not machine-parsed.
+
+Required columns:
+
+| File | Columns |
+|---|---|
+| `bom/candidates.csv` | `block`, `variant`, `vendor`, `sku`, `price_rub`, `stock`, `rationale` |
+| `bom/selected.csv` | `ref`, `variant`, `block`, `vendor`, `sku`, `price_rub`, `stock`, `rationale` |
+
+Rules:
+- Every selected row names a catalog variant in
+  `lib/components/<variant>/<variant>.yaml` and matches a candidate row for the same
+  `block`, `variant`, `vendor` and `sku`.
+- Every selected block has at least two distinct candidate variants. A single option
+  is not a selection.
+- `stock` is a non-negative integer. A selected row with `stock: 0` fails G2; the
+  agent must flag an available alternative, not silently proceed.
+- G2 checks every candidate and selected variant against the derived machine
+  constraints and runs the datasheet-presence contract (`G-Param`) for selected
+  parts.
+- Human approval is recorded in `spec/decisions.md` as a fenced `yaml` block with
+  `gate: G2`, `approved: true`, `date`, `actor`, `rationale`, `selected_sha256` and
+  `candidates_sha256`. Any change to either CSV invalidates the approval and
+  requires G2 again.
 
 ## 7. Verification Gates (Hard Rules)
 Gates run for one resolved board. Each outcome is appended to

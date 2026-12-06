@@ -62,3 +62,22 @@ def test_registry_applies_schema(tmp_path: Path) -> None:
     findings = check_files([str(target)], tmp_path / "registry.toml")
     assert findings
     assert findings[0].rule == "CFG-002"
+
+
+def test_registry_exclude_skips_matching_file(tmp_path: Path) -> None:
+    (tmp_path / "schema.json").write_text('{"type": "object", "required": ["a"]}', encoding="utf-8")
+    (tmp_path / "registry.toml").write_text(
+        '[[mapping]]\npattern = "*.yaml"\nexclude = ["*/params.yaml"]\nschema = "schema.json"\n',
+        encoding="utf-8",
+    )
+    excluded = tmp_path / "params.yaml"
+    excluded.write_text("b: 1\n", encoding="utf-8")
+    checked = tmp_path / "config.yaml"
+    checked.write_text("b: 1\n", encoding="utf-8")
+    findings = check_files(
+        [str(excluded), str(checked)],
+        tmp_path / "registry.toml",
+    )
+    assert len(findings) == 1
+    assert findings[0].path == str(checked)
+    assert findings[0].rule == "CFG-002"

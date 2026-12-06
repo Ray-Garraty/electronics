@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import re
 import shutil
 import subprocess
@@ -288,3 +289,66 @@ def test_new_board_invariants_are_yaml_only(
     )
     assert main(["invariants", "check", "--board", "fresh_board"]) == 0
     assert "PASS: G1 invariants=1" in capsys.readouterr().out
+
+
+def _write_bom(root: Path, selected: str, candidates: str) -> None:
+    bom = root / "boards" / "synth_board" / "bom"
+    bom.mkdir(parents=True, exist_ok=True)
+    (bom / "selected.csv").write_text(selected, encoding="utf-8")
+    (bom / "candidates.csv").write_text(candidates, encoding="utf-8")
+    (bom / "sourcing_notes.md").write_text("Synthetic sourcing notes.\n", encoding="utf-8")
+
+
+def test_bom_check_passes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = _workspace(tmp_path, monkeypatch)
+    selected = (
+        "ref,variant,block,vendor,sku,price_rub,stock,rationale\n"
+        "U1,synth_opamp,amp,chipdip,SKU1,100,10,low offset\n"
+    )
+    candidates = (
+        "block,variant,vendor,sku,price_rub,stock,rationale\n"
+        "amp,synth_opamp,chipdip,SKU1,100,10,low offset\n"
+        "amp,synth_opamp_alt,chipdip,SKU2,120,5,alternative\n"
+    )
+    _write_bom(root, selected, candidates)
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    selected_sha = hashlib.sha256(selected.encode("utf-8")).hexdigest()
+    candidates_sha = hashlib.sha256(candidates.encode("utf-8")).hexdigest()
+    (root / "boards" / "synth_board" / "spec" / "decisions.md").write_text(
+        "# Decision log\n\n"
+        "```yaml\n"
+        "gate: G2\n"
+        "approved: true\n"
+        "date: 2026-12-06\n"
+        "actor: operator\n"
+        "rationale: Approved the selected BOM.\n"
+        f"selected_sha256: {selected_sha}\n"
+        f"candidates_sha256: {candidates_sha}\n"
+        "```\n",
+        encoding="utf-8",
+    )
+    assert main(["bom", "check"]) == 0
+    out = capsys.readouterr().out
+    assert "PASS: G2 selected=1 candidates=2 variants=2" in out
+
+
+def test_bom_check_rejects_missing_stock(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = _workspace(tmp_path, monkeypatch)
+    _write_bom(
+        root,
+        "ref,variant,block,vendor,sku,price_rub,stock,rationale\n"
+        "U1,synth_opamp,amp,chipdip,SKU1,100,0,low offset\n",
+        "block,variant,vendor,sku,price_rub,stock,rationale\n"
+        "amp,synth_opamp,chipdip,SKU1,100,10,low offset\n"
+        "amp,synth_opamp_alt,chipdip,SKU2,120,5,alternative\n",
+    )
+    assert main(["bom", "check"]) == 1
+    assert "has no stock" in capsys.readouterr().err

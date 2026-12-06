@@ -1,6 +1,6 @@
 # ADR 0001 — Datasheet provenance and parameter control for AI-agent-selected components
 
-- Status: Accepted; Increment 0 implemented; full architecture deferred
+- Status: Accepted; Increment 0 implemented and wired into G2; full architecture deferred
 - Date: 2026-12-05
 - Updated: 2026-12-06
 - Scope: agent-driven component selection (README.md §3 Stage 2, §6.8, §7)
@@ -93,10 +93,11 @@ Resolved minimal contract (2026-12-06):
 This is presence only: it does not prove document identity, variant identity, or
 parameter correctness.
 
-Sequencing reality: the repository has the Phase 1 walking skeleton and Phase 2
-machine profile, but no catalog, BOM, or Stage 2 selection code. The Increment 0
-gate is implemented now as `harness/gates/datasheet.py` and can be run with
-`pcb datasheet check`; wiring it into the Phase 4 G2 flow remains Phase 4 work.
+Sequencing reality: the repository has the Phase 1 walking skeleton, the Phase 2
+machine profile and the Phase 4 catalog/BOM flow. The Increment 0 gate is
+implemented as `harness/gates/datasheet.py`, can be run with
+`pcb datasheet check`, and runs inside `pcb bom check` (G2) for every selected
+part.
 
 ## Proposed full architecture (target design, not yet implemented)
 

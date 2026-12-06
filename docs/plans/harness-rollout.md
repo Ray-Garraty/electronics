@@ -40,11 +40,15 @@ Already in place and green:
   `spec/invariants.md` rendering, the G1 approval hash binding in
   `spec/decisions.md`, the `require_g1_approval` guard for G3/G5, `pcb
   invariants render` / `pcb invariants check`, and `DRIFT-003`.
+- Phase 4 catalog, BOM and G2: `lib/components/` variant schema and catalog
+  loader, package geometry, `bom/candidates.csv` / `bom/selected.csv` /
+  `bom/sourcing_notes.md` validation, machine feasibility, G-Param wiring,
+  G2 approval hashes in `spec/decisions.md`, and `pcb bom check`.
 
 Not yet implemented, by design, because they depend on later harness code:
 `ARCH-003` (write confinement), `ARCH-005` (workflow hash chaining) and
 `DRIFT-002` (schema/validator drift). `CFG-002` is populated for every schema
-that exists; the component schema lands with its phase.
+that exists.
 
 ## 3. Principles
 
@@ -212,7 +216,11 @@ Exit criteria:
 - G3 and G5 refuse an invariants file whose hash differs from the G1 approval;
 - no implicit defaults exist in checker params.
 
-### Phase 4 — Catalog, BOM and Stage 2 (G2)
+### Phase 4 — Catalog, BOM and Stage 2 (G2) (done)
+
+Status: implemented 2026-12-06, covered by `tests/harness/test_catalog.py`,
+`tests/harness/test_bom.py` and the CLI contract tests. G-Param runs inside G2;
+the G-Lib identity check remains Phase 5 work.
 
 Goal: select parts that are RU-available, catalog-bound and machine-feasible.
 
@@ -403,7 +411,7 @@ A phase is done only when:
 
 ## 11. Immediate next step
 
-Start Phase 4: define the `lib/components/` variant schema and catalog loader,
-then write the variant, `pin_map` bijection, machine-feasibility and
-missing-stock tests before wiring `bom/candidates.csv`, `bom/selected.csv` and
-the G2 approval into `spec/decisions.md`.
+Start Phase 5: implement the G-Lib identity check against the approved catalog
+variants and the G3 schematic path (ERC, netlist invariants, SVG approval), then
+add the negative fixtures for wrong variants and swapped pins before authoring
+the reference schematic.

@@ -1,6 +1,7 @@
 # Config path -> JSON Schema mapping (CFG-002).
 # Add entries as [[mapping]] with `pattern` (glob) and `schema` (path relative
-# to this directory). No entry means syntax-only validation.
+# to this directory). Optional `exclude` globs suppress a matching path. No
+# entry means syntax-only validation.
 
 [[mapping]]
 pattern = "workspace.yaml"
@@ -17,6 +18,14 @@ schema = "parsed.schema.json"
 [[mapping]]
 pattern = "*/*/spec/invariants.yaml"
 schema = "invariants.schema.json"
+
+[[mapping]]
+pattern = "lib/components/*/*.yaml"
+exclude = [
+	"lib/components/*/params.yaml",
+	"lib/components/*/datasheets/*.yaml",
+]
+schema = "variant.schema.json"
 
 [[mapping]]
 pattern = "lib/machine/*/inventory.yaml"

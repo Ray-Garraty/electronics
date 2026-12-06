@@ -8,6 +8,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import cast
 
+from harness.gates.bom import BomError
 from harness.gates.datasheet import (
     RULE as DATASHEET_RULE,
 )
@@ -22,7 +23,9 @@ from harness.resolve.board_create import BoardCreateError, create_board
 from harness.resolve.context import ResolveError, format_context, resolve_context
 from harness.resolve.repo import RepoError, find_repo_root
 from harness.schemas.classification import ClassificationError
-from harness.stages.invariants import check_board, render_board
+from harness.stages.bom import check_board as check_bom_board
+from harness.stages.invariants import check_board as check_invariants_board
+from harness.stages.invariants import render_board
 from harness.stages.machine import derive_board
 
 
@@ -69,6 +72,11 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_board_option(invariants_render)
     invariants_check = invariants_commands.add_parser("check", help="run the G1 invariants gate")
     _add_board_option(invariants_check)
+
+    bom = commands.add_parser("bom", help="BOM and G2 commands")
+    bom_commands = bom.add_subparsers(dest="bom_command", required=True)
+    bom_check = bom_commands.add_parser("check", help="run the G2 BOM gate")
+    _add_board_option(bom_check)
 
     commands.add_parser("check-deps", help="verify the pinned dev-PC toolchain")
     commands.add_parser("check-gitignore", help="verify .gitignore against the classification")
@@ -257,7 +265,7 @@ def _invariants_check(args: argparse.Namespace) -> int:
         return _fail(str(exc))
     try:
         context = resolve_context(root, board=cast(str | None, args.board))
-        result = check_board(root, context)
+        result = check_invariants_board(root, context)
     except (ResolveError, InvariantsError) as exc:
         return _fail(str(exc))
     print(format_context(context, root))
@@ -274,6 +282,30 @@ def _invariants(args: argparse.Namespace) -> int:
     if cast(str, args.invariants_command) == "render":
         return _invariants_render(args)
     return _invariants_check(args)
+
+
+def _bom_check(args: argparse.Namespace) -> int:
+    try:
+        root = _root()
+    except RepoError as exc:
+        return _fail(str(exc))
+    try:
+        context = resolve_context(root, board=cast(str | None, args.board))
+        result = check_bom_board(root, context)
+    except (ResolveError, BomError) as exc:
+        return _fail(str(exc))
+    print(format_context(context, root))
+    print(
+        f"PASS: G2 selected={len(result.selected)} candidates={len(result.candidates)} "
+        f"variants={len(result.variants)} selected_sha256={result.selected_sha256} "
+        f"candidates_sha256={result.candidates_sha256} "
+        f"approved_by={result.approval.actor} approved_on={result.approval.date}"
+    )
+    return 0
+
+
+def _bom(args: argparse.Namespace) -> int:
+    return _bom_check(args)
 
 
 def _check_gitignore(_args: argparse.Namespace) -> int:
@@ -300,6 +332,7 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "machine": _machine,
     "datasheet": _datasheet,
     "invariants": _invariants,
+    "bom": _bom,
     "check-deps": _check_deps,
     "check-gitignore": _check_gitignore,
 }
