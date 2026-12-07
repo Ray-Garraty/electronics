@@ -1,0 +1,166 @@
+"""DG5: KiCad exporter for the resolved diagen drawing.
+
+The active board is the end-to-end fixture: the exported schematic must
+round-trip to the canonical netlist, pass ERC without errors and be
+byte-identical across runs.
+"""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+from functools import lru_cache
+from pathlib import Path
+
+import pytest
+import yaml
+from diagen import build_with_layout
+from diagen.geom import Drawing
+
+from harness.gates.connectivity import check_wire_connectivity
+from harness.gates.netlist import Netlist, parse_netlist
+from harness.gates.schematic import schematic_title
+from harness.gates.sexpr import child_lists, child_value, first_child, parse
+from harness.stages.diagen_adapter import SymbolTable, build_diagen_circuit
+from harness.stages.diagen_kicad import DiagenExportError, export_kicad
+
+REPO = Path(__file__).parents[2]
+DESIGN = REPO / "boards" / "ph_orp_ise" / "design"
+PROJECT = "ph_orp_ise"
+
+
+@lru_cache(maxsize=1)
+def _board() -> tuple[object, SymbolTable, Drawing, object, Netlist, str]:
+    source = (DESIGN / "schematic.kicad_sch").read_text(encoding="utf-8")
+    netlist = parse_netlist((DESIGN / "netlist.net").read_text(encoding="utf-8"))
+    config = yaml.safe_load((DESIGN / "schematic_layout.yaml").read_text(encoding="utf-8"))
+    circuit, table = build_diagen_circuit(netlist, source, config)
+    drawing, report, layout = build_with_layout(circuit)
+    assert report.ok, report.text()
+    return circuit, table, drawing, layout, netlist, source
+
+
+def _export() -> str:
+    circuit, table, drawing, layout, netlist, source = _board()
+    return export_kicad(
+        circuit,
+        table,
+        drawing,
+        layout,
+        netlist,
+        PROJECT,
+        source,
+        schematic_title(source),
+    ).text
+
+
+def _connected(netlist: Netlist) -> dict[str, frozenset[tuple[str, str]]]:
+    return {
+        name: nodes
+        for name, nodes in netlist.nets.items()
+        if not name.lower().startswith("unconnected-")
+    }
+
+
+def test_export_structure_and_counts() -> None:
+    circuit, table, drawing, layout, netlist, source = _board()
+    exported = export_kicad(
+        circuit, table, drawing, layout, netlist, PROJECT, source, schematic_title(source)
+    )
+    root = parse(exported.text)
+    assert isinstance(root, tuple) and root[0] == "kicad_sch"
+    assert child_value(root, "paper") == "A3"
+    lib_symbols = first_child(root, "lib_symbols")
+    assert lib_symbols is not None
+    symbols = [node for node in child_lists(root, "symbol") if child_value(node, "lib_id")]
+    rail_pins = sum(
+        1
+        for component in circuit.components
+        for net in component.pins.values()
+        if circuit.rail_kind(net) is not None
+    )
+    assert len(symbols) == len(circuit.components) + rail_pins + len(circuit.rails)
+    assert exported.symbols == len(symbols)
+    assert exported.no_connects == len(circuit.no_connects)
+    assert exported.junctions >= len(set(drawing.junctions))
+
+
+def test_round_trip_netlist_and_connectivity(tmp_path: Path) -> None:
+    exported = _export()
+    schematic = tmp_path / "schematic.kicad_sch"
+    schematic.write_text(exported, encoding="utf-8")
+    netlist_path = tmp_path / "netlist.net"
+    subprocess.run(
+        [
+            "kicad-cli",
+            "sch",
+            "export",
+            "netlist",
+            "-o",
+            str(netlist_path),
+            "--format",
+            "kicadsexpr",
+            str(schematic),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    circuit, _, _, _, canonical, _ = _board()
+    exported_netlist = parse_netlist(netlist_path.read_text(encoding="utf-8"))
+    assert exported_netlist.components == canonical.components
+    assert _connected(exported_netlist) == _connected(canonical)
+    assert check_wire_connectivity(exported).pins > 0
+    assert circuit is not None
+
+
+def test_erc_has_no_errors(tmp_path: Path) -> None:
+    if shutil.which("kicad-cli") is None:
+        pytest.skip("kicad-cli is not installed")
+    schematic = tmp_path / "schematic.kicad_sch"
+    schematic.write_text(_export(), encoding="utf-8")
+    report = tmp_path / "erc.rpt"
+    result = subprocess.run(
+        [
+            "kicad-cli",
+            "sch",
+            "erc",
+            "--severity-all",
+            "--output",
+            str(report),
+            str(schematic),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    text = report.read_text(encoding="utf-8")
+    assert "; error" not in text
+    assert "Errors 0" in text
+
+
+def test_two_runs_are_byte_identical() -> None:
+    assert _export() == _export()
+
+
+def test_a_signal_pin_without_a_wire_fails_closed() -> None:
+    circuit, table, drawing, layout, netlist, source = _board()
+    broken = Drawing(
+        prims=[],
+        bbox=drawing.bbox,
+        title=drawing.title,
+        wires={},
+        junctions=[],
+    )
+    with pytest.raises(DiagenExportError, match="not on a routed wire"):
+        export_kicad(
+            circuit,
+            table,
+            broken,
+            layout,
+            netlist,
+            PROJECT,
+            source,
+            schematic_title(source),
+        )

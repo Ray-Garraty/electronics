@@ -80,3 +80,22 @@ Changes:
 Effect: the same netlist and board layout file produce a deterministic
 candidate with region bands in signal order, decoupling at the IC, and no part
 or text overlap.
+
+## DG5-1: resolved drawing metadata and layout access
+
+Rationale: the KiCad exporter must consume the same resolved drawing as the
+renderer and needs the routed geometry and the final symbol placement, not just
+the flat primitive list (plan DG5 steps 1 and 5, §5.2).
+
+Changes:
+
+- `diagen/geom.py`: `Drawing` gains `wires` (net -> merged straight segments)
+  and `junctions` (degree >= 3 points) with empty defaults for existing
+  callers.
+- `diagen/engine.py`: `build` is a compatibility wrapper; `build_with_layout`
+  returns the drawing, report and resolved `Layout`. `_build_once` records the
+  per-net segments and junction points in the drawing.
+- `diagen/__init__.py`: exports `build_with_layout`.
+
+Effect: an exporter can read the routed nets and the placed instances from one
+layout run, so the KiCad output and the SVG cannot diverge.

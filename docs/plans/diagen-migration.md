@@ -1,7 +1,7 @@
 # Diagen Layout Engine Replacement Plan
 
 Document type: implementation plan
-Status: active (DG0-DG4 done; DG5 next)
+Status: active (DG0-DG5 done; DG6 next)
 Last updated: 2026-12-08
 Normative sources: `README.md` (Stage 3, G3, §6.8.1, §11);
 `docs/specs/schematic_generation.md` (§1-§11); `docs/code_style.md`;
@@ -654,7 +654,9 @@ search choose a page larger than A3.
 
 ### Phase DG5 - KiCad exporter (4 days)
 
-**Status.** Blocked by DG3; DG4 should be far enough to freeze the drawing.
+**Status.** Done 2026-12-08: `harness/stages/diagen_kicad.py` exports one
+resolved drawing, the KiCad netlist round-trips to the canonical netlist, ERC
+has zero errors, UUIDs are deterministic and two runs are byte-identical.
 
 **Mission.** Export the resolved diagen drawing as a valid `.kicad_sch` that
 round-trips to the canonical netlist.

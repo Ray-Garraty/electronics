@@ -4,6 +4,7 @@ All coordinates are in grid units with y pointing down. One grid unit is
 0.5 cm in TikZ output and 20 px in SVG output. Wires and pins always sit on
 integer grid points; symbol artwork may use fractional coordinates.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
@@ -39,6 +40,7 @@ class Circle:
 @dataclass
 class Path:
     """A cubic Bezier path: start point, then (c1, c2, end) segments."""
+
     start: Point
     segs: list[tuple[Point, Point, Point]]
     closed: bool = False
@@ -56,6 +58,7 @@ class Text:
 @dataclass
 class Transform:
     """Mirror (flip y), then rotate by `rot` quarter turns clockwise, then translate."""
+
     rot: int = 0
     mirror: bool = False
     dx: float = 0
@@ -105,8 +108,11 @@ def apply(t: Transform, prim):
     if isinstance(prim, Circle):
         return replace(prim, c=t.pt(prim.c))
     if isinstance(prim, Path):
-        return replace(prim, start=t.pt(prim.start),
-                       segs=[(t.pt(a), t.pt(b), t.pt(c)) for a, b, c in prim.segs])
+        return replace(
+            prim,
+            start=t.pt(prim.start),
+            segs=[(t.pt(a), t.pt(b), t.pt(c)) for a, b, c in prim.segs],
+        )
     if isinstance(prim, Text):
         return replace(prim, pos=t.pt(prim.pos), anchor=t.anchor(prim.anchor))
     raise TypeError(prim)
@@ -114,13 +120,14 @@ def apply(t: Transform, prim):
 
 # --- text metrics -----------------------------------------------------------
 
-CHAR_W = 0.34   # average glyph advance at size 1.0, in grid units
-LINE_H = 0.85   # line height at size 1.0
+CHAR_W = 0.34  # average glyph advance at size 1.0, in grid units
+LINE_H = 0.85  # line height at size 1.0
 
 
 def visible_text(s: str) -> str:
     """Approximate what a label looks like once markup is rendered."""
     from .markup import to_plain
+
     return to_plain(s)
 
 
@@ -157,14 +164,20 @@ def union(boxes: list[Box]) -> Box | None:
     boxes = [b for b in boxes if b]
     if not boxes:
         return None
-    return (min(b[0] for b in boxes), min(b[1] for b in boxes),
-            max(b[2] for b in boxes), max(b[3] for b in boxes))
+    return (
+        min(b[0] for b in boxes),
+        min(b[1] for b in boxes),
+        max(b[2] for b in boxes),
+        max(b[3] for b in boxes),
+    )
 
 
 def cubic_point(p0, c1, c2, p1, t):
     u = 1 - t
-    return (u**3 * p0[0] + 3 * u * u * t * c1[0] + 3 * u * t * t * c2[0] + t**3 * p1[0],
-            u**3 * p0[1] + 3 * u * u * t * c1[1] + 3 * u * t * t * c2[1] + t**3 * p1[1])
+    return (
+        u**3 * p0[0] + 3 * u * u * t * c1[0] + 3 * u * t * t * c2[0] + t**3 * p1[0],
+        u**3 * p0[1] + 3 * u * u * t * c1[1] + 3 * u * t * t * c2[1] + t**3 * p1[1],
+    )
 
 
 @dataclass
@@ -172,3 +185,8 @@ class Drawing:
     prims: list[object] = field(default_factory=list)
     bbox: Box = (0, 0, 1, 1)
     title: str | None = None
+    # Resolved geometry for exporters. Each net maps to merged straight
+    # segments; junctions are the degree >= 3 points. Defaults keep existing
+    # callers working.
+    wires: dict[str, list[list[Point]]] = field(default_factory=dict)
+    junctions: list[Point] = field(default_factory=list)

@@ -87,7 +87,7 @@ def score(report):
     )
 
 
-def build(ckt: Circuit, opts=None):
+def build_with_layout(ckt: Circuit, opts=None):
     """Lay out and route.
 
     Several starting layouts are built: with ports=auto (the default) ports
@@ -129,7 +129,13 @@ def build(ckt: Circuit, opts=None):
     if near and near is not win and score(near.best[1]) < NEAR_MARGIN * score(win.best[1]):
         win = near
     win.run()
-    return win.best[:2]
+    return win.best
+
+
+def build(ckt: Circuit, opts=None):
+    """Return the resolved drawing and quality report (layout is kept private)."""
+    drawing, report, _ = build_with_layout(ckt, opts)
+    return drawing, report
 
 
 def _signature(lay):
@@ -382,8 +388,12 @@ def _build_once(ckt: Circuit, opts):
     )
 
     report.nets = len(wired)
+    wires = {}
+    junctions = []
     for net, edges in paths.items():
-        prims += _wire_prims(edges, hollow)
+        segments = _wire_prims(edges, hollow)
+        prims += segments
+        wires[net] = [list(segment.pts) for segment in segments]
         deg = defaultdict(int)
         for a, b in edges:
             deg[a] += 1
@@ -391,6 +401,7 @@ def _build_once(ckt: Circuit, opts):
         for p, k in deg.items():
             if k >= 3:
                 prims.append(Circle(p, 0.14, "black"))
+                junctions.append(p)
                 report.junctions += 1
         report.wire_length += len(edges)
         report.bends += _bends(edges)
@@ -409,7 +420,7 @@ def _build_once(ckt: Circuit, opts):
     bbox = (bbox[0] - pad, bbox[1] - pad, bbox[2] + pad, bbox[3] + pad)
     report.width = bbox[2] - bbox[0]
     report.height = bbox[3] - bbox[1]
-    return Drawing(prims, bbox, ckt.title), report, lay
+    return Drawing(prims, bbox, ckt.title, wires, junctions), report, lay
 
 
 def _bus_trunks(lay, pins):
