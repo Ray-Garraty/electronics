@@ -16,5 +16,5 @@ value_format:
   resistance: "plain_prefix"   # 4k7 -> 4.7k, 10k, 1M
   capacitance: "unit_suffix"   # 100n -> 100 nF, 1u -> 1 uF
 canvas:
-  paper: A4
+  paper: A3
   orientation: landscape

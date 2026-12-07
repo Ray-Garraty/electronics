@@ -247,33 +247,39 @@ def _lib_pins(lib_symbols: Node) -> dict[str, list[tuple[str, float, float, int 
     return result
 
 
-def _multiply(
-    left: tuple[float, float, float, float],
-    right: tuple[float, float, float, float],
-) -> tuple[float, float, float, float]:
-    a, b, c, d = left
-    e, f, g, h = right
-    return (a * e + b * g, a * f + b * h, c * e + d * g, c * f + d * h)
-
-
 def _transform(lx: float, ly: float, angle: int, mirror: str | None) -> Point:
-    rotations: dict[int, tuple[float, float, float, float]] = {
-        0: (1.0, 0.0, 0.0, 1.0),
+    """Place a symbol-local point with KiCad's mirror-then-rotate transform.
+
+    The matrices are the ones KiCad stores for each orientation. The earlier
+    table applied the rotation before the mirror, so a mirrored symbol (the BNC
+    connector, the op-amp units) landed its pins beside the router's correctly
+    drawn wires and the geometry gate reported false dangling ends.
+    """
+    normal = {
+        0: (1.0, 0.0, 0.0, -1.0),
         90: (0.0, -1.0, -1.0, 0.0),
-        180: (-1.0, 0.0, 0.0, 1.0),
+        180: (1.0, 0.0, 0.0, 1.0),
         270: (0.0, 1.0, 1.0, 0.0),
     }
-    rotation = rotations.get(angle)
-    if rotation is None:
+    mirrored_x = {
+        0: (1.0, 0.0, 0.0, 1.0),
+        90: (0.0, -1.0, 1.0, 0.0),
+        180: (1.0, 0.0, 0.0, -1.0),
+        270: (0.0, 1.0, -1.0, 0.0),
+    }
+    mirrored_y = {
+        0: (1.0, 0.0, 0.0, -1.0),
+        90: (0.0, 1.0, -1.0, 0.0),
+        180: (1.0, 0.0, 0.0, 1.0),
+        270: (0.0, -1.0, 1.0, 0.0),
+    }
+    tables = {None: normal, "x": mirrored_x, "y": mirrored_y}
+    table = tables.get(mirror)
+    if table is None:
+        raise WireConnectivityError(f"{GATE}: unsupported symbol mirror '{mirror}'")
+    transform = table.get(angle % 360)
+    if transform is None:
         raise WireConnectivityError(f"{GATE}: unsupported symbol rotation {angle} degrees")
-    base = (1.0, 0.0, 0.0, -1.0)
-    if mirror is not None:
-        mirrors = {"x": (1.0, 0.0, 0.0, -1.0), "y": (-1.0, 0.0, 0.0, 1.0)}
-        mirror_matrix = mirrors.get(mirror)
-        if mirror_matrix is None:
-            raise WireConnectivityError(f"{GATE}: unsupported symbol mirror '{mirror}'")
-        rotation = _multiply(rotation, mirror_matrix)
-    transform = _multiply(rotation, base)
     a, b, c, d = transform
     return (a * lx + b * ly, c * lx + d * ly)
 

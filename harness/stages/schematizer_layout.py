@@ -11,21 +11,24 @@ exported netlist before replacing the file.
 from __future__ import annotations
 
 import importlib
+import itertools
 import json
 import re
 import shutil
 import tempfile
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, cast
 
 import yaml
 
+from harness.gates.connectivity import close_point, library_pins, placed_pins, wires
 from harness.gates.netlist import Netlist, parse_netlist
 from harness.gates.schematic import (
     SCHEMATIC_PATH,
+    body_boxes_for,
     export_netlist,
     schematic_components,
     schematic_title,
@@ -734,7 +737,7 @@ def render_best_candidate(
 ) -> tuple[Path, Path]:
     """Render successive seeds and keep the most readable candidate (D-V18)."""
     output_dir.mkdir(parents=True, exist_ok=True)
-    best_score: tuple[int, int, float, float, float] | None = None
+    best_score: tuple[int, int, float, float, float, float] | None = None
     best_dir: Path | None = None
     for offset in range(attempts):
         staging = Path(tempfile.mkdtemp(prefix="candidate-", dir=output_dir))
@@ -777,7 +780,7 @@ def _render_scored_seed(
     kinds_by_lib: Mapping[str, str] | None,
     board_root: Path | None,
     label: str,
-) -> tuple[int, int, float, float, float] | None:
+) -> tuple[int, int, float, float, float, float] | None:
     try:
         render_candidate(
             document,
@@ -810,7 +813,7 @@ def _adopt_candidate(output_dir: Path, chosen: Path) -> None:
 
 def _readability_score(
     staging: Path, text: str, board_root: Path | None, label: str
-) -> tuple[int, int, float, float, float]:
+) -> tuple[int, int, float, float, float, float]:
     geometry = len(geometry_findings(text))
     symbol = 0
     if board_root is not None:
@@ -822,10 +825,31 @@ def _readability_score(
     return (
         geometry,
         symbol,
+        _paper_area(text),
         float(cast(float, metrics.get("text_overlaps", 0))),
         float(cast(float, metrics.get("part_overlaps", 0))),
         float(cast(float, metrics.get("crossings", 0))),
     )
+
+
+_PAPER_AREAS = {
+    "A5": 210.0 * 148.0,
+    "A4": 297.0 * 210.0,
+    "A3": 420.0 * 297.0,
+    "A2": 594.0 * 420.0,
+    "A1": 841.0 * 594.0,
+    "A0": 1189.0 * 841.0,
+}
+
+
+def _paper_area(text: str) -> float:
+    try:
+        root = parse(text)
+    except SexprError:
+        return float("inf")
+    paper = first_child(root, "paper")
+    name = (scalar(paper, 1) or "").upper() if paper is not None else ""
+    return _PAPER_AREAS.get(name, float("inf"))
 
 
 _JUNCTION_UUID_NAMESPACE = uuid.UUID("4f3a1c2b-6d5e-4a7b-8c9d-0e1f2a3b4c5d")
@@ -844,9 +868,270 @@ def normalize_candidate_schematic(
     turns vertical labels horizontal. The anchor of every changed element is
     preserved, so connectivity and the exported netlist are unchanged.
     """
+    text = _set_paper(text)
+    text = _avoid_text_wire(text)
     text = _normalize_pin_numbers(text, kinds_by_lib or {})
     text = _normalize_label_rotation(text, paper_width)
     return _insert_junctions(text)
+
+
+def _hide_power_values(text: str) -> str:
+    """Hide the value text of virtual power/ground symbols (D-V14).
+
+    Each domain keeps its distinct glyph, so the name is read once from the
+    glyph rather than repeated on every symbol. Only the Value field's effects
+    change; the symbol stays for ERC and connectivity.
+    """
+    output: list[str] = []
+    last = 0
+    for match in re.finditer(r"(?m)^  \(symbol\n", text):
+        start = match.start()
+        if start < last:
+            continue
+        end = _balanced_end(text, start)
+        block = text[start:end]
+        if '"#' not in block:
+            output.append(text[last:start])
+            output.append(block)
+            last = end
+            continue
+        output.append(text[last:start])
+        output.append(_hide_value_property(block))
+        last = end
+    output.append(text[last:])
+    return "".join(output)
+
+
+_TEXT_CHAR_MM = 1.016
+_MIN_TEXT_WIDTH_MM = 1.27
+_TEXT_ABOVE_MM = 1.10
+_TEXT_BELOW_MM = 0.71
+
+
+def _avoid_text_wire(text: str) -> str:
+    """Flip a field's justification when its box would cross a wire (§6).
+
+    The engine places fields by symbol body only; a wire can still run through
+    the text. For Reference/Value fields this flips the horizontal direction,
+    which clears most collisions without moving the anchor or touching nets.
+    """
+    segments = _wire_segments(text)
+    if not segments:
+        return text
+    output: list[str] = []
+    last = 0
+    for match in re.finditer(r"(?m)^  \(symbol\n", text):
+        start = match.start()
+        if start < last:
+            continue
+        end = _balanced_end(text, start)
+        output.append(text[last:start])
+        output.append(_avoid_fields_in_block(text[start:end], segments))
+        last = end
+    output.append(text[last:])
+    return "".join(output)
+
+
+def _set_paper(text: str) -> str:
+    """Use the operator-selected sheet size from the visual-rules SSOT (D-V7)."""
+    from harness.render.schematic import PAGE_NAME
+
+    updated, count = re.subn(r'\(paper "[^"]*"\)', f'(paper "{PAGE_NAME}")', text, count=1)
+    return updated if count else text
+
+
+def _float_scalar(node: Node | None, index: int = 1) -> float | None:
+    value = scalar(node, index) if node is not None else None
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except ValueError:
+        return None
+
+
+def _wire_segments(text: str) -> list[tuple[tuple[float, float], tuple[float, float]]]:
+    try:
+        root = parse(text)
+    except SexprError:
+        return []
+    segments: list[tuple[tuple[float, float], tuple[float, float]]] = []
+    for wire in child_lists(root, "wire"):
+        pts = first_child(wire, "pts")
+        if pts is None:
+            continue
+        points = [(_float_scalar(xy, 1), _float_scalar(xy, 2)) for xy in child_lists(pts, "xy")]
+        for left, right in itertools.pairwise(points):
+            if (
+                left[0] is not None
+                and left[1] is not None
+                and right[0] is not None
+                and right[1] is not None
+            ):
+                segments.append(((left[0], left[1]), (right[0], right[1])))
+    return segments
+
+
+def _avoid_fields_in_block(
+    block: str, segments: Sequence[tuple[tuple[float, float], tuple[float, float]]]
+) -> str:
+    reference = re.search(r'\(property "Reference" "([^"]*)"', block)
+    if reference is None or reference.group(1).startswith("#"):
+        return block
+    for name in ("Reference", "Value"):
+        match = re.search(rf'\(property "{name}" "[^"]*"', block)
+        if match is None:
+            continue
+        start = match.start()
+        end = _balanced_end(block, start)
+        prop = block[start:end]
+        at = re.search(r"\(at (-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?)(?: (-?\d+(?:\.\d+)?))?\)", prop)
+        if at is None:
+            continue
+        x = float(at.group(1))
+        y = float(at.group(2))
+        angle = float(at.group(3) or 0)
+        justify_match = re.search(r"\(justify ([a-z_]+)\)", prop)
+        justify = justify_match.group(1) if justify_match else ""
+        text_value = re.search(rf'\(property "{name}" "([^"]*)"', prop)
+        value = text_value.group(1) if text_value else ""
+        if not value or not _box_hits_wire(_field_box(value, (x, y), angle, justify), segments):
+            continue
+        flipped = "right" if justify != "right" else "left"
+        if justify_match:
+            prop = re.sub(r"\(justify [a-z_]+\)", f"(justify {flipped})", prop, count=1)
+        else:
+            prop = prop.replace("(effects", f"(effects\n        (justify {flipped})", 1)
+        block = block[:start] + prop + block[end:]
+    return block
+
+
+def _field_box(
+    text: str, point: tuple[float, float], angle: float, justify: str
+) -> tuple[float, float, float, float]:
+    width = max(_MIN_TEXT_WIDTH_MM, len(text) * _TEXT_CHAR_MM)
+    x, y = point
+    if angle in (0.0, 180.0):
+        low = y - _TEXT_ABOVE_MM
+        high = y + _TEXT_BELOW_MM
+        if justify != "right":
+            return (x, low, x + width, high)
+        return (x - width, low, x, high)
+    low = x - _TEXT_ABOVE_MM
+    high = x + _TEXT_BELOW_MM
+    if justify != "right":
+        return (low, y - width, high, y)
+    return (low, y, high, y + width)
+
+
+def _box_hits_wire(
+    box: tuple[float, float, float, float],
+    segments: Sequence[tuple[tuple[float, float], tuple[float, float]]],
+) -> bool:
+    x1, y1, x2, y2 = box
+    for start, end in segments:
+        if _point_in_box(start, box) or _point_in_box(end, box):
+            return True
+        for a, b in (
+            ((x1, y1), (x2, y1)),
+            ((x2, y1), (x2, y2)),
+            ((x2, y2), (x1, y2)),
+            ((x1, y2), (x1, y1)),
+        ):
+            if _segments_cross(start, end, a, b):
+                return True
+    return False
+
+
+def _point_in_box(point: tuple[float, float], box: tuple[float, float, float, float]) -> bool:
+    return (
+        box[0] - 0.001 <= point[0] <= box[2] + 0.001
+        and box[1] - 0.001 <= point[1] <= box[3] + 0.001
+    )
+
+
+def _segments_cross(
+    a: tuple[float, float],
+    b: tuple[float, float],
+    c: tuple[float, float],
+    d: tuple[float, float],
+) -> bool:
+    def cross(o: tuple[float, float], p: tuple[float, float], q: tuple[float, float]) -> float:
+        return (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0])
+
+    d1 = cross(c, d, a)
+    d2 = cross(c, d, b)
+    d3 = cross(a, b, c)
+    d4 = cross(a, b, d)
+    return bool((d1 > 0) != (d2 > 0) and (d3 > 0) != (d4 > 0))
+
+
+def _normalize_power_angles(text: str) -> str:
+    """Draw every power glyph upright so two adjacent rails cannot overlap.
+
+    A rotated arrow glyph at one pin reaches across the glyph at the next pin
+    (the J1 +3V3/DGND pair). The pin is the symbol origin, so resetting the
+    drawing angle moves only the glyph, never the connection.
+    """
+    pattern = re.compile(r"(?m)^  \(symbol\n")
+    replacements: list[tuple[int, int, str]] = []
+    for match in pattern.finditer(text):
+        start, end = match.start(), _balanced_end(text, match.start())
+        block = text[start:end]
+        if '(lib_id "power:' not in block:
+            continue
+        at = re.search(r"\(at (-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?)\)", block)
+        if at is None:
+            continue
+        value = re.search(r'\(property "Value" "([^"]*)"', block)
+        name = value.group(1) if value else ""
+        angle = "270" if name in _GROUND_NET_NAMES else "90"
+        updated = (
+            block[: at.start()] + f"(at {at.group(1)} {at.group(2)} {angle})" + block[at.end() :]
+        )
+        if updated != block:
+            replacements.append((start, end, updated))
+    for start, end, replacement in reversed(replacements):
+        text = text[:start] + replacement + text[end:]
+    return text
+
+
+def _add_power_legend(text: str) -> str:
+    """Name every power/ground domain once, in a legend clear of the drawing.
+
+    Repeating a rail name on every symbol puts the value over neighbouring pin
+    numbers; hiding them all loses the domain names. D-V14 allows one name per
+    domain or a legend, so the names go in one line at the top-left margin.
+    """
+    try:
+        root = parse(text)
+    except SexprError:
+        return text
+    names = sorted(_power_net_names(root))
+    if not names:
+        return text
+    line = "Power: " + "   ".join(names)
+    stripped = text.rstrip()
+    if not stripped.endswith(")"):
+        return text
+    legend = f'  (text "{line}" (at 12 12 0)\n    (effects (font (size 1.27 1.27)) (justify left)))'
+    return stripped[:-1] + legend + "\n)\n"
+
+
+def _hide_value_property(block: str) -> str:
+    reference = re.search(r'\(property "Reference" "([^"]*)"', block)
+    if reference is None or not reference.group(1).startswith("#"):
+        return block
+    match = re.search(r'\(property "Value" "[^"]*"', block)
+    if match is None:
+        return block
+    start = match.start()
+    end = _balanced_end(block, start)
+    prop = block[start:end]
+    if "(hide yes)" in prop:
+        return block
+    prop = prop.replace("(effects", "(effects\n        (hide yes)", 1)
+    return block[:start] + prop + block[end:]
 
 
 def _normalize_pin_numbers(text: str, kinds_by_lib: Mapping[str, str]) -> str:
@@ -1164,6 +1449,366 @@ def promote_ground_symbols(text: str, *, project: str) -> str:
     return _global_to_local_labels(text)
 
 
+_LABEL_FONT_MM = 1.27
+_LABEL_TEXT_ABOVE_MM = 1.10
+_LABEL_TEXT_BELOW_MM = 0.71
+_LABEL_CHAR_MM = _LABEL_FONT_MM * 0.8
+
+
+def _place_net_labels(text: str, netlist: Netlist) -> str:
+    """Draw every named net at a wire endpoint, text outside the wire.
+
+    The engine keeps net names in hidden labels on wire interiors, which the SVG
+    renders as text struck through by the very wire it names. This pass removes
+    those labels and puts a visible pair (source and sink) at real wire
+    endpoints, justified away from the segment. When a net has no second free
+    endpoint, a short straight stub is added and the label sits at its tip. The
+    anchors stay on the grid, so the semantic ports do too.
+    """
+    try:
+        root = parse(text)
+    except SexprError:
+        return text
+    lib_symbols = first_child(root, "lib_symbols")
+    if lib_symbols is None:
+        return text
+    pins = placed_pins(root, library_pins(lib_symbols))
+    segments = wires(root)
+    clusters = _wire_clusters(segments, pins)
+    pin_points = {_point_key(point) for point in pins.values()}
+    bodies = [box for _reference, box in body_boxes_for(root, lib_symbols)]
+    power_names = _power_net_names(root)
+    chosen: list[tuple[float, float, float, float]] = []
+    labels: list[str] = []
+    stubs: list[tuple[tuple[float, float], tuple[float, float]]] = []
+    junctions: list[tuple[float, float]] = []
+    for name, members in sorted(netlist.nets.items()):
+        if name.startswith("unconnected-") or name in power_names:
+            continue
+        cluster = _net_cluster(members, pins, clusters, segments)
+        if not cluster:
+            continue
+        slots = _label_slots(name, cluster, pin_points, segments, chosen, bodies, stubs, junctions)
+        for point, justify, stub in slots:
+            chosen.append(_label_box(name, point, justify))
+            labels.append(
+                f'  (label "{name}" (at {point[0]:g} {point[1]:g} 0)\n'
+                f"    (effects (font (size {_LABEL_FONT_MM:g} {_LABEL_FONT_MM:g})) "
+                f"(justify {justify})))"
+            )
+            _ = stub
+    text = _drop_local_labels(text)
+    additions = _stub_blocks(stubs, junctions) + labels
+    if not additions:
+        return text
+    stripped = text.rstrip()
+    if not stripped.endswith(")"):
+        return text
+    return stripped[:-1] + "\n".join(additions) + "\n)\n"
+
+
+def _stub_blocks(
+    stubs: Sequence[tuple[tuple[float, float], tuple[float, float]]],
+    junctions: Sequence[tuple[float, float]],
+) -> list[str]:
+    namespace = uuid.UUID("5d1e2f3a-4b6c-4d7e-8f90-1a2b3c4d5e6f")
+    blocks: list[str] = []
+    for start, end in stubs:
+        key = f"stub:{start[0]:g}:{start[1]:g}:{end[0]:g}:{end[1]:g}"
+        blocks.append(
+            "  (wire\n"
+            f"    (pts (xy {start[0]:g} {start[1]:g}) (xy {end[0]:g} {end[1]:g}))\n"
+            "    (stroke (width 0) (type default))\n"
+            f"    (uuid {uuid.uuid5(namespace, key)}))"
+        )
+    for point in junctions:
+        key = f"junction:{point[0]:g}:{point[1]:g}"
+        blocks.append(
+            "  (junction\n"
+            f"    (at {point[0]:g} {point[1]:g})\n"
+            "    (diameter 0)\n"
+            "    (color 0 0 0 0)\n"
+            f"    (uuid {uuid.uuid5(namespace, key)}))"
+        )
+    return blocks
+
+
+def _point_key(point: tuple[float, float]) -> tuple[float, float]:
+    return (round(point[0], 3), round(point[1], 3))
+
+
+def _wire_clusters(
+    segments: Sequence[tuple[tuple[float, float], tuple[float, float]]],
+    pins: Mapping[tuple[str, str], tuple[float, float]],
+) -> dict[tuple[float, float], tuple[float, float]]:
+    parent: dict[tuple[float, float], tuple[float, float]] = {}
+
+    def find(node: tuple[float, float]) -> tuple[float, float]:
+        parent.setdefault(node, node)
+        while parent[node] != node:
+            parent[node] = parent[parent[node]]
+            node = parent[node]
+        return node
+
+    def union(left: tuple[float, float], right: tuple[float, float]) -> None:
+        left_root, right_root = find(left), find(right)
+        if left_root != right_root:
+            parent[left_root] = right_root
+
+    for start, end in segments:
+        union(_point_key(start), _point_key(end))
+    for point in pins.values():
+        find(_point_key(point))
+    for point in pins.values():
+        key = _point_key(point)
+        for start, end in segments:
+            if close_point(point, start) or close_point(point, end):
+                union(key, _point_key(start))
+    return {node: find(node) for node in list(parent)}
+
+
+def _net_cluster(
+    members: Iterable[tuple[str, str]],
+    pins: Mapping[tuple[str, str], tuple[float, float]],
+    clusters: Mapping[tuple[float, float], tuple[float, float]],
+    segments: Sequence[tuple[tuple[float, float], tuple[float, float]]],
+) -> list[tuple[tuple[float, float], tuple[float, float]]]:
+    roots = {
+        clusters.get(_point_key(point))
+        for ref, pin in members
+        if (point := pins.get((ref, pin))) is not None
+    }
+    roots.discard(None)
+    return [(start, end) for start, end in segments if clusters.get(_point_key(start)) in roots]
+
+
+def _label_box(
+    name: str, point: tuple[float, float], justify: str
+) -> tuple[float, float, float, float]:
+    width = max(1.27, len(name) * _LABEL_CHAR_MM)
+    x, y = point
+    if justify == "right":
+        return (x - width, y - _LABEL_TEXT_ABOVE_MM, x, y + _LABEL_TEXT_BELOW_MM)
+    return (x, y - _LABEL_TEXT_ABOVE_MM, x + width, y + _LABEL_TEXT_BELOW_MM)
+
+
+def _label_slots(
+    name: str,
+    cluster: Sequence[tuple[tuple[float, float], tuple[float, float]]],
+    pin_points: set[tuple[float, float]],
+    segments: Sequence[tuple[tuple[float, float], tuple[float, float]]],
+    chosen: Sequence[tuple[float, float, float, float]],
+    bodies: Sequence[tuple[float, float, float, float]],
+    stubs: list[tuple[tuple[float, float], tuple[float, float]]],
+    junctions: list[tuple[float, float]],
+) -> list[tuple[tuple[float, float], str, tuple[tuple[float, float], tuple[float, float]] | None]]:
+    """Return the source and sink label slots for a net.
+
+    A single label is a §4 error, so the second slot is taken from another
+    endpoint or, when only one endpoint is free, from a short perpendicular stub
+    whose tip is still on the grid.
+    """
+    endpoints = sorted({_point_key(point) for segment in cluster for point in segment})
+    endpoints.sort(key=lambda point: (point in pin_points, point[1], point[0]))
+    slots: list[
+        tuple[tuple[float, float], str, tuple[tuple[float, float], tuple[float, float]] | None]
+    ] = []
+    used = list(chosen)
+    taken: set[tuple[float, float]] = set()
+    for point in endpoints:
+        if point in taken:
+            continue
+        justify = _outward_justify(point, cluster)
+        box = _label_box(name, point, justify)
+        if any(_segment_enters_box(start, end, box) for start, end in segments):
+            continue
+        if any(_boxes_intersect(box, body) for body in bodies):
+            continue
+        if any(_boxes_intersect(box, other) for other in used):
+            continue
+        used.append(box)
+        taken.add(point)
+        slots.append((point, justify, None))
+        if len(slots) == 2:
+            return slots
+    while len(slots) < 2:
+        stub_slot = _stub_slot(name, cluster, segments, bodies, used, stubs, junctions, pin_points)
+        if stub_slot is None:
+            break
+        tip, justify, stub = stub_slot
+        used.append(_label_box(name, tip, justify))
+        stubs.append(stub)  # type: ignore[arg-type]
+        slots.append(stub_slot)
+    return slots
+
+
+def _stub_slot(
+    name: str,
+    cluster: Sequence[tuple[tuple[float, float], tuple[float, float]]],
+    segments: Sequence[tuple[tuple[float, float], tuple[float, float]]],
+    bodies: Sequence[tuple[float, float, float, float]],
+    used: Sequence[tuple[float, float, float, float]],
+    stubs: list[tuple[tuple[float, float], tuple[float, float]]],
+    junctions: list[tuple[float, float]],
+    pin_points: set[tuple[float, float]],
+) -> tuple[tuple[float, float], str, tuple[tuple[float, float], tuple[float, float]]] | None:
+    endpoints = sorted({_point_key(point) for segment in cluster for point in segment})
+    for point in endpoints:
+        incident = [
+            (start, end)
+            for start, end in cluster
+            if _point_key(start) == point or _point_key(end) == point
+        ]
+        horizontal = any(abs(start[1] - end[1]) <= 0.001 for start, end in incident)
+        for length in (2.54, 3.81, 5.08, 6.35, 7.62, 10.16):
+            offsets: list[tuple[float, float]] = []
+            if horizontal:
+                offsets.extend([(0.0, -length), (0.0, length)])
+                for start, end in incident:
+                    if abs(start[1] - end[1]) > 0.001:
+                        continue
+                    other = end if _point_key(start) == point else start
+                    offsets.append(((length if other[0] < point[0] else -length), 0.0))
+            else:
+                offsets.extend([(-length, 0.0), (length, 0.0)])
+                for start, end in incident:
+                    if abs(start[0] - end[0]) > 0.001:
+                        continue
+                    other = end if _point_key(start) == point else start
+                    offsets.append((0.0, (length if other[1] < point[1] else -length)))
+            for dx, dy in dict.fromkeys(offsets):
+                tip = (point[0] + dx, point[1] + dy)
+                stub = (point, tip)
+                result = _stub_slot_try(
+                    name,
+                    tip,
+                    stub,
+                    point,
+                    incident,
+                    segments,
+                    bodies,
+                    used,
+                    stubs,
+                    junctions,
+                    pin_points,
+                    dx,
+                )
+                if result is not None:
+                    return result
+    return None
+
+
+def _stub_slot_try(
+    name: str,
+    tip: tuple[float, float],
+    stub: tuple[tuple[float, float], tuple[float, float]],
+    point: tuple[float, float],
+    incident: Sequence[tuple[tuple[float, float], tuple[float, float]]],
+    segments: Sequence[tuple[tuple[float, float], tuple[float, float]]],
+    bodies: Sequence[tuple[float, float, float, float]],
+    used: Sequence[tuple[float, float, float, float]],
+    stubs: Sequence[tuple[tuple[float, float], tuple[float, float]]],
+    junctions: list[tuple[float, float]],
+    pin_points: set[tuple[float, float]],
+    dx: float,
+):
+    if any(_point_in_box(tip, body) for body in bodies):
+        return None
+    if any(_stub_hits_other(stub, other) for other in stubs):
+        return None
+    justify = "left" if dx > 0 else "right" if dx < 0 else ("left" if tip[0] < 210.0 else "right")
+    box = _label_box(name, tip, justify)
+    if any(_segment_enters_box(start, end, box) for start, end in segments):
+        return None
+    if any(_boxes_intersect(box, body) for body in bodies):
+        return None
+    if any(_boxes_intersect(box, other) for other in used):
+        return None
+    _need_junction(point, incident, junctions, pin_points)
+    return tip, justify, stub
+
+
+def _stub_hits_other(
+    stub: tuple[tuple[float, float], tuple[float, float]],
+    other: tuple[tuple[float, float], tuple[float, float]],
+) -> bool:
+    return bool({stub[0], stub[1]} & {other[0], other[1]})
+
+
+def _need_junction(
+    point: tuple[float, float],
+    incident: Sequence[tuple[tuple[float, float], tuple[float, float]]],
+    junctions: list[tuple[float, float]],
+    pin_points: set[tuple[float, float]],
+) -> None:
+    if (point in pin_points or len(incident) >= 2) and point not in junctions:
+        junctions.append(point)
+
+
+def _outward_justify(
+    point: tuple[float, float],
+    cluster: Sequence[tuple[tuple[float, float], tuple[float, float]]],
+) -> str:
+    for start, end in cluster:
+        start_key, end_key = _point_key(start), _point_key(end)
+        if start_key != point and end_key != point:
+            continue
+        other = end if start_key == point else start
+        if abs(other[1] - point[1]) <= 0.001:
+            return "right" if other[0] > point[0] else "left"
+        return "left" if point[0] < 210.0 else "right"
+    return "left"
+
+
+def _segment_enters_box(
+    start: tuple[float, float],
+    end: tuple[float, float],
+    box: tuple[float, float, float, float],
+) -> bool:
+    x1, y1, x2, y2 = box
+    for step in range(21):
+        t = step / 20.0
+        x = start[0] + (end[0] - start[0]) * t
+        y = start[1] + (end[1] - start[1]) * t
+        if x1 < x < x2 and y1 < y < y2:
+            return True
+    return False
+
+
+def _boxes_intersect(
+    left: tuple[float, float, float, float],
+    right: tuple[float, float, float, float],
+) -> bool:
+    return not (
+        left[2] <= right[0] or right[2] <= left[0] or left[3] <= right[1] or right[3] <= left[1]
+    )
+
+
+def _drop_local_labels(text: str) -> str:
+    pattern = re.compile(r'(?m)^  \(label "')
+    replacements = [
+        (match.start(), _balanced_end(text, match.start()), "") for match in pattern.finditer(text)
+    ]
+    for start, end, replacement in reversed(replacements):
+        text = text[:start] + replacement + text[end:]
+    return text
+
+
+def _power_net_names(root: Node) -> set[str]:
+    names: set[str] = set()
+    for symbol in child_lists(root, "symbol"):
+        lib_id = child_value(symbol, "lib_id") or ""
+        reference = _property(symbol, "Reference")
+        if not lib_id.startswith("power:") and not reference.startswith("#PWR"):
+            continue
+        if lib_id.startswith("power:"):
+            names.add(lib_id.split(":", 1)[1])
+        value = _property(symbol, "Value")
+        if value:
+            names.add(value)
+    return names
+
+
 def _global_to_local_labels(text: str) -> str:
     """Rewrite remaining global labels as local labels, dropping their shape tag."""
     pattern = re.compile(r'^  \(global_label "(?P<name>[^"]+)"$', re.MULTILINE)
@@ -1207,7 +1852,9 @@ def promote_board(
         merged["seed"] = seed
     if tries is not None:
         merged["tries"] = tries
-    options = resolve_layout_options(config.layout, preset=preset, overrides=merged)
+    options = resolve_layout_options(config.layout, preset=preset or "readable", overrides=merged)
+    if "label_local_nets" not in merged:
+        options = replace(options, label_local_nets=False)
     document = build_generic_netlist(
         original,
         netlist,
@@ -1228,6 +1875,11 @@ def promote_board(
     promoted = promote_ground_symbols(
         generated.read_text(encoding="utf-8"), project=context.board_id
     )
+    promoted = _normalize_power_angles(promoted)
+    promoted = _hide_power_values(promoted)
+    promoted = _add_power_legend(promoted)
+    promoted = _avoid_text_wire(promoted)
+    promoted = _place_net_labels(promoted, netlist)
     with tempfile.TemporaryDirectory() as temporary:
         staging = Path(temporary)
         (staging / "design").mkdir()

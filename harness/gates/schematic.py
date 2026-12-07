@@ -268,7 +268,7 @@ def export_svg(board_root: Path, netlist: Netlist) -> Path:
             for key, point in placed_pins(root, library_pins(lib_symbols)).items()
             if not key[0].startswith("#")
         }
-        body_boxes = _body_boxes(root, lib_symbols)
+        body_boxes = body_boxes_for(root, lib_symbols)
     try:
         readable = render_readable_svg(
             raw,
@@ -320,7 +320,31 @@ def _hidden_texts(root: Node) -> set[str]:
         value = _property(symbol, "Value")
         if value:
             hidden.add(value)
+    visible: set[str] = set()
+    hidden_labels: set[str] = set()
+    for kind in ("label", "global_label", "hierarchical_label"):
+        for node in child_lists(root, kind):
+            name = scalar(node, 1) or ""
+            if not name:
+                continue
+            if _effects_hidden(node):
+                hidden_labels.add(name)
+            else:
+                visible.add(name)
+    hidden.update(hidden_labels - visible)
     return hidden
+
+
+def _effects_hidden(node: Node) -> bool:
+    effects = first_child(node, "effects")
+    if effects is None:
+        return False
+    hide = first_child(effects, "hide")
+    if hide is None:
+        return False
+    return (scalar(hide) or "").lower() in {"yes", "true"} or any(
+        entry == "hide" for entry in hide[1:] if isinstance(entry, str)
+    )
 
 
 def _ports(root: Node) -> list[tuple[str, str, tuple[float, float]]]:
@@ -350,7 +374,7 @@ def _ports(root: Node) -> list[tuple[str, str, tuple[float, float]]]:
     return ports
 
 
-def _body_boxes(
+def body_boxes_for(
     root: Node, lib_symbols: Node
 ) -> list[tuple[str, tuple[float, float, float, float]]]:
     library = _lib_body_boxes(lib_symbols)

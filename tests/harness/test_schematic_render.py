@@ -8,6 +8,7 @@ from xml.sax.saxutils import unescape
 import pytest
 
 from harness.render.schematic import (
+    BODY_FONT_MM,
     SchematicRenderError,
     build_sidecar,
     render_readable_svg,
@@ -76,11 +77,11 @@ def test_render_embeds_sidecar_metadata() -> None:
     assert embedded == SIDECAR
 
 
-def test_render_uses_a_fixed_a4_landscape_canvas() -> None:
+def test_render_uses_a_fixed_a3_landscape_canvas() -> None:
     rendered = render_readable_svg(RAW_SVG, SIDECAR, "demo")
-    assert 'width="297mm"' in rendered
-    assert 'height="210mm"' in rendered
-    assert 'viewBox="0 0 297 210"' in rendered
+    assert 'width="420mm"' in rendered
+    assert 'height="297mm"' in rendered
+    assert 'viewBox="0 0 420 297"' in rendered
     assert 'class="frame"' in rendered
     assert 'class="title"' in rendered
 
@@ -130,7 +131,9 @@ def test_validation_rejects_stroked_text_and_small_text() -> None:
         validate_readable_svg(_rendered() + '<g class="stroked-text"></g>', SIDECAR, "demo")
     with pytest.raises(SchematicRenderError, match="below the"):
         validate_readable_svg(
-            _rendered().replace('font-size="1.7"', 'font-size="0.5"'), SIDECAR, "demo"
+            _rendered().replace(f'font-size="{BODY_FONT_MM:g}"', 'font-size="0.5"'),
+            SIDECAR,
+            "demo",
         )
 
 
@@ -159,9 +162,9 @@ def test_validation_rejects_missing_real_text() -> None:
 
 
 def test_validation_rejects_content_outside_the_viewbox() -> None:
-    with pytest.raises(SchematicRenderError, match="A4"):
+    with pytest.raises(SchematicRenderError, match="A3"):
         validate_readable_svg(
-            _rendered().replace('viewBox="0 0 297 210"', 'viewBox="0 0 1 1"'),
+            _rendered().replace('viewBox="0 0 420 297"', 'viewBox="0 0 1 1"'),
             SIDECAR,
             "demo",
         )
@@ -200,6 +203,37 @@ def test_render_emits_a_junction_dot_for_a_source_junction() -> None:
     assert 'class="dot"' in rendered
 
 
+def test_render_keeps_text_on_the_kicad_baseline() -> None:
+    rendered = _rendered()
+    body = re.search(r'<text x="12"[^>]*>R1</text>', rendered)
+    assert body is not None
+    assert 'dominant-baseline="alphabetic"' in body.group(0)
+    assert 'dominant-baseline="central"' in rendered
+    assert 'dominant-baseline="central"' not in body.group(0)
+
+
+def test_unrotated_pin_number_stays_beside_its_vertical_stub() -> None:
+    rotated = (
+        '<g transform="rotate(-90.000000 50.0000 50.0000)">'
+        '<text x="50.0000" y="50.0000" textLength="1.4" font-size="1.7" '
+        'lengthAdjust="spacingAndGlyphs" text-anchor="middle" opacity="0" '
+        'stroke-opacity="0">8</text>'
+        "</g>"
+        '<g class="stroked-text"><desc>8</desc><path d="M49 49 L49 51" /></g>'
+    )
+    rendered = render_readable_svg(RAW_SVG.replace("</svg>", rotated + "</svg>"), SIDECAR, "demo")
+    match = re.search(r'<text x="([-0-9.]+)" y="([-0-9.]+)"[^>]*>8</text>', rendered)
+    assert match is not None
+    x = float(match.group(1))
+    assert x < 50.0 - BODY_FONT_MM / 2.0
+    assert 'transform="rotate' not in rendered
+
+
+def test_render_drops_labels_the_schematic_marks_hidden() -> None:
+    rendered = render_readable_svg(RAW_SVG, SIDECAR, "demo", hidden_texts={"N1"})
+    assert ">N1</text>" not in rendered
+
+
 def test_validation_rejects_rotated_text() -> None:
     rendered = _rendered().replace("<text ", '<text transform="rotate(90 10 10)" ', 1)
     with pytest.raises(SchematicRenderError, match="rotated"):
@@ -226,7 +260,7 @@ def test_validation_rejects_a_missing_semantic_layer() -> None:
 
 
 def test_validation_rejects_a_portrait_canvas() -> None:
-    with pytest.raises(SchematicRenderError, match="A4"):
+    with pytest.raises(SchematicRenderError, match="A3"):
         validate_readable_svg(_fixture("portrait_canvas.svg"), SIDECAR, "demo")
 
 

@@ -1,7 +1,7 @@
 """Frozen visual-fidelity baseline (plan V0).
 
 This is test-only evidence. It measures the committed render and the candidate
-against the defect inventory in ``docs/plans/schematic-visual-fidelity.md``
+against the defect inventory in ``docs/plans/archive/schematic-visual-fidelity.md``
 Section 4. Any divergence is reported as ``baseline drift``; it is not a gate.
 """
 
@@ -37,30 +37,27 @@ def test_committed_baseline_snapshot() -> None:
     svg = audit_svg(_read(DESIGN / "schematic.svg"))
     schematic = audit_schematic(_read(DESIGN / "schematic.kicad_sch"))
 
-    # Phase V3 removed the doubled ink and zero-length paths and emits one dot
-    # at every connected node; the pre-V3 numbers live in the plan's §4 snapshot.
+    # V7 promoted the fully-wired single-sheet readable layout. These are the
+    # post-promotion numbers; the pre-V3 numbers live in the plan's §4 snapshot.
     _no_drift("duplicate text", svg.duplicate_text, 0)
     _no_drift("duplicate paths", svg.duplicate_paths, 0)
     _no_drift("zero-length paths", svg.zero_length_paths, 0)
-    _no_drift("junction dots (SVG)", svg.junction_dots, 21)
+    _no_drift("junction dots (SVG)", svg.junction_dots, 17)
     _no_drift("semantic pins", svg.semantic_pins, 65)
-    _no_drift("semantic ports", svg.semantic_ports, 47)
+    _no_drift("semantic ports", svg.semantic_ports, 57)
     _no_drift("semantic bodies", svg.semantic_bodies, 25)
-    _no_drift("font sizes", svg.font_sizes, (1.6933, 3.5))
+    _no_drift("font sizes", svg.font_sizes, (1.2, 3.5))
 
-    # The plan prose says 18; the D-V3 definition (wire ends + component pins)
-    # over the frozen artifact is the plan's own operator cross-check of 21. A
-    # count of 18 is not reproducible from the committed schematic.
-    _no_drift("degree >= 3 nodes", schematic.degree3_nodes, 21)
-    _no_drift("junction dots (.kicad_sch)", schematic.junction_dots, 0)
-    _no_drift("missing junction dots", schematic.missing_junction_dots, 21)
-    _no_drift("single-occurrence labels", schematic.single_occurrence_labels, 10)
-    _no_drift("visible IC pin numbers", schematic.visible_pin_numbers, 0)
-    _no_drift("capacitor lead gap mm", schematic.lead_gap_mm, pytest.approx(1.778))
-    _no_drift("text overlaps", schematic.text_overlaps, 10)
-    _no_drift("part overlaps", schematic.part_overlaps, 9)
-    _no_drift("crossings", schematic.crossings, 5)
-    _no_drift("wirelength mm", schematic.wirelength_mm, pytest.approx(585.47))
+    _no_drift("degree >= 3 nodes", schematic.degree3_nodes, 17)
+    _no_drift("junction dots (.kicad_sch)", schematic.junction_dots, 17)
+    _no_drift("missing junction dots", schematic.missing_junction_dots, 0)
+    _no_drift("single-occurrence labels", schematic.single_occurrence_labels, 0)
+    _no_drift("visible IC pin numbers", schematic.visible_pin_numbers, 8)
+    _no_drift("capacitor lead gap mm", schematic.lead_gap_mm, pytest.approx(0.254))
+    _no_drift("text overlaps", schematic.text_overlaps, 0)
+    _no_drift("part overlaps", schematic.part_overlaps, 28)
+    _no_drift("crossings", schematic.crossings, 1)
+    _no_drift("wirelength mm", schematic.wirelength_mm, pytest.approx(553.72))
 
 
 def test_committed_power_unit_snapshot() -> None:
@@ -97,6 +94,6 @@ def test_candidate_baseline_snapshot() -> None:
     _no_drift("candidate junction dots", svg.junction_dots, 0)
     _no_drift("candidate visible IC pin numbers", schematic.visible_pin_numbers, 8)
     _no_drift("candidate part overlaps", scores["part_overlaps"], 0)
-    _no_drift("candidate text overlaps", scores["text_overlaps"], 20)
-    _no_drift("candidate crossings", scores["crossings"], 0)
-    _no_drift("candidate wirelength mm", scores["wirelength"], pytest.approx(218.44))
+    _no_drift("candidate text overlaps", scores["text_overlaps"], 12)
+    _no_drift("candidate crossings", scores["crossings"], 4)
+    _no_drift("candidate wirelength mm", scores["wirelength"], pytest.approx(435.61))

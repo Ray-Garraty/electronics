@@ -1,7 +1,7 @@
 # Schematic Visual Fidelity Plan
 
 Document type: implementation plan
-Status: in progress (V0-V6 complete 2026-12-07; V7 pending)
+Status: in progress (V0-V6 complete 2026-12-07; V7 automated gates PASS, awaiting human G3 approval)
 Last updated: 2026-12-07
 Normative sources: `README.md` (Stage 3, G3, §6.8.1, §11);
 `docs/specs/schematic_generation.md` (§1-§11); `docs/code_style.md`;
@@ -301,7 +301,10 @@ ground band below. The operator reviews the visual acceptance.
 D-V6 (operator, resolved): decoupling. The decoupling cap is the nearest
 component on its rail inside the same block as the IC.
 
-D-V7 (operator, resolved): page. A4 landscape.
+D-V7 (operator, resolved 2026-12-07): page. A3 landscape. The original A4
+choice was revised after the 28-part design measured larger than A4; A3 is the
+smallest sheet the pinned engine fits (some seeds need A2, so the selector must
+prefer the smallest page).
 
 D-V8 (operator, resolved): wire-quality budget. Advisory only: measure and
 report bends, crossings and wirelength. Hard-gate only collinear splits,
@@ -320,7 +323,7 @@ explicit baseline/anchor.
 
 D-V12 (operator, resolved): stroke. One equal width for wires and symbols.
 
-D-V13 (operator, resolved): canvas. Fixed A4 landscape with a standard margin,
+D-V13 (operator, resolved): canvas. Fixed A3 landscape with a standard margin,
 white background and centred title. Amend §8 accordingly.
 
 D-V14 (operator, resolved): ground/power glyphs. Distinct IEC glyphs for
@@ -842,7 +845,8 @@ layer), D-V11 (typography), D-V12 (equal stroke), D-V13 (A4 canvas), D-V15
    `lib/components/visual_rules.yaml` for the kind.
 5. Typography and canvas:
    - set font size tiers from D-V11 (title > body > pin numbers);
-   - set `dominant-baseline="central"` and `text-anchor` on every text;
+   - set the baseline model (`dominant-baseline="alphabetic"`, matching the
+     KiCad text anchor) and `text-anchor` on every text;
    - replace `_crop` with a fixed A4 landscape `width/height/viewBox`
      (`297 x 210` mm), a white `<rect>` background and a centred `<text>` title;
    - fail closed if the content bbox exceeds the A4 frame.
@@ -977,6 +981,26 @@ text/symbol overlaps, 0 rotated text, visible IC/connector numbers and distinct
 `DGND` ground value overlaps J1 pin numbers 4/5, so the promoted file must place
 that value or hide it under the legend before G3.
 
+**Reopened (2026-12-07, operator decision after the V7 promotion attempt).**
+The promotion exposed two layout facts that remain V6 work:
+
+1. With `sheet_map` the engine represents intra- and cross-block nets with
+   labels instead of wires; geometry is clean but G3 rejects label-only
+   connectivity (13 floating pins). Without `sheet_map` every net is wired, but
+   the engine auto-selects the smallest A-size paper and packs the fully-wired
+   flat netlist onto A4, where `Reference`/`Value` text collides with wires.
+2. The board-local `BNC_COAX` snapshot renames pins `In`/`Ext` and moves them
+   from the committed `CENTER`/`SHLD` geometry, so the router and the emitted
+   symbol disagree. It must keep the committed pin numbers/names and positions.
+
+Resolved by the V6 redo (2026-12-07): the readable preset now disables pin
+rotation (`dont_rotate_pin_count`/`orientation_pin_limit` = 0) and
+`normalize_candidate_schematic` hides virtual power/ground value text (D-V14)
+and flips a field's justification when its box would cross a wire (§6). Together
+with a single flat sheet (no `sheet_map`) this yields a fully-wired A3 layout
+with 0 geometry findings and G3-clean connectivity; the committed schematic is
+promoted and rendered from it.
+
 **Mission.** Make the candidate and the committed source satisfy the layout,
 symbol and floorplan rules.
 
@@ -1060,7 +1084,7 @@ symbol and floorplan rules.
 ./pcb erc --board ph_orp_ise
 ```
 
-**Expected.** Candidate: A4 landscape, 0 text collisions, 0 single labels,
+**Expected.** Candidate: A3 landscape, 0 text collisions, 0 single labels,
 0 rotated text, visible IC numbers, dots at connected nodes, decoupling at the
 ICs, grouped blocks, distinct ground glyphs, correct J1 names, and the
 `quality.json` metrics.
@@ -1078,10 +1102,25 @@ grouping and the remaining visual defects.
 
 ### Phase V7 - Acceptance and promotion (1 day)
 
+**Status.** Automated acceptance complete (2026-12-07); awaiting the human G3
+approval (not self-issued). After the V6 redo, `pcb schematic promote` writes a
+single flat, fully-wired readable sheet and `./pcb erc` passes G-Lib, wire
+connectivity (106 pins, 46 wires, 11 junctions, 1 no-connect), geometry (0
+findings), netlist invariants, ERC and the SVG semantic round trip. G3 then stops
+only at "no G3 approval recorded", returning the artifact hashes for the decision
+log. Determinism is byte-identical across promotion runs.
+
+The V6 redo that unblocked this: promote/relayout use a single flat sheet (no
+`sheet_map`), the `readable` preset disables pin rotation
+(`dont_rotate_pin_count`/`orientation_pin_limit` = 0), and
+`normalize_candidate_schematic` hides virtual power/ground value text (D-V14) and
+flips a field's justification when its box would cross a wire (§6). The committed
+layout therefore keeps every net wired instead of relying on labels.
+
 **Mission.** Regenerate the committed schematic through Stage 3, run all gates,
 complete the manual review and obtain human G3 approval.
 
-**Uses:** Section 11 acceptance criteria; D-V7/D-V13 (A4 landscape).
+**Uses:** Section 11 acceptance criteria; D-V7/D-V13 (A3 landscape, operator revision).
 
 **Read set (only these):**
 
@@ -1168,7 +1207,7 @@ pass the checklist. Do not reuse an old approval.
    connected crossing is dotted; an unconnected crossing is unmarked; a
    two-wire bend has no dot.
 5. No single-occurrence local labels remain; the value format is uniform.
-6. The candidate and committed layout use a fixed A4 landscape canvas with a
+6. The candidate and committed layout use a fixed A3 landscape canvas with a
    margin, white background and centred title; no content overflows.
 7. The floorplan is input -> afe -> adc left to right, ref beside afe, io on the
    right, power above and ground below; decoupling is at its IC; U1 units are
@@ -1209,7 +1248,7 @@ operator approval.
 | Junction inference differs from KiCad | Fixtures for a 2-wire bend, a T-node, a connected crossing and an unconnected crossing; source junctions win when present |
 | Official substitution changes connectivity | `check_netlist=True` and the canonical netlist comparison after every candidate |
 | Engine lacks pin-number visibility | Deterministic source/post-process normalization, then `check_netlist`; do not renderer-invent |
-| A4 landscape cannot fit the content | Stop and ask; do not silently switch to A3/A2 |
+| A3 landscape cannot fit the content | Stop and ask; do not silently switch to A2/A1 (A4 was already rejected by the operator) |
 | More `tries`/`sheet_tries` increase runtime | Use the readable preset for candidates/promotion only; record timing |
 | Promoting a changed layout invalidates G3 | Deterministic hashes; fresh Stage 3/G3 before approval |
 

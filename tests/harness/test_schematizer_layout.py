@@ -12,6 +12,7 @@ from harness.stages.schematizer_layout import (
     LayoutConfig,
     LayoutOptions,
     SchematizerLayoutError,
+    _check_candidate_geometry,
     build_generic_netlist,
     load_layout_config,
     promote_ground_symbols,
@@ -291,10 +292,25 @@ def test_render_candidate_geometry_check_accepts_clean_candidate(tmp_path: Path)
     render_candidate(document, tmp_path / "out", check_netlist=False)
 
 
-def test_render_candidate_geometry_check_rejects_off_grid_candidate(tmp_path: Path) -> None:
-    document = build_generic_netlist(SCHEMATIC, NETLIST, top_name="demo")
-    with pytest.raises(SchematizerLayoutError, match="§"):
-        render_candidate(document, tmp_path / "out", check_netlist=False)
+OFF_GRID_SCHEMATIC = """(kicad_sch
+  (version 20250114)
+  (paper "A4")
+  (lib_symbols)
+  (wire (pts (xy 12.7 12.7) (xy 13.0 12.7)) (stroke (width 0) (type default)))
+  (global_label "A" (at 12.7 12.7 180))
+  (global_label "B" (at 13.0 12.7 0)))
+"""
+
+
+def test_candidate_geometry_check_rejects_off_grid_schematic(tmp_path: Path) -> None:
+    kicad_dir = tmp_path / "kicad"
+    svg_dir = tmp_path / "svg"
+    kicad_dir.mkdir()
+    svg_dir.mkdir()
+    (kicad_dir / "demo.kicad_sch").write_text(OFF_GRID_SCHEMATIC, encoding="utf-8")
+    (svg_dir / "demo.svg").write_text("<svg/>", encoding="utf-8")
+    with pytest.raises(SchematizerLayoutError, match="§2: wire endpoint"):
+        _check_candidate_geometry(kicad_dir, svg_dir, "demo")
 
 
 def test_default_candidate_is_a_single_flat_sheet(tmp_path: Path) -> None:

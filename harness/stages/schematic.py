@@ -68,7 +68,6 @@ def relayout_board(
             schematic_text,
             netlist,
             top_name=context.board_id,
-            sheet_map=config.sheets,
             substitutions=config.symbol_substitutions,
             symbol_dirs=(context.root / "design",),
         )

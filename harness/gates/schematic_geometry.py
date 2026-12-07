@@ -190,7 +190,7 @@ def _labels(root: Node) -> list[_Label]:
     for kind in ("label", "global_label", "hierarchical_label"):
         for node in child_lists(root, kind):
             point = _at(node)
-            if point is None:
+            if point is None or _hidden(node):
                 continue
             angle = _angle(node)
             justify = _justify(node)

@@ -36,7 +36,7 @@ wire endpoint and junction lies on the grid.
 
 | Parameter | Value |
 | --- | --- |
-| Sheet | fixed A4 landscape (`297 x 210` mm) with a uniform margin, white background and a centred title |
+| Sheet | fixed A3 landscape (`420 x 297` mm) with a uniform margin, white background and a centred title (D-V7, operator: A4 cannot hold the 28-part design) |
 | Grid | 1.27 mm for pins, wire endpoints and junctions |
 | Stroke | one equal width for wires and symbols; `round` caps and joins; `fill` `none` for wires |
 | Junction | filled dot at every connected node of degree >= 3 and at every wire endpoint on another wire's interior |
@@ -212,7 +212,7 @@ tolerance and no prose override.
 5. Run the rendered SVG through the layout and readability checks: duplicate text
    and paths, zero-length paths, text collisions across all classes, the junction
    and crossing policy, pin-number visibility and lead contact, single-occurrence
-   labels, value format, the semantic layer and the fixed A4 frame.
+   labels, value format, the semantic layer and the fixed A3 frame.
 6. Record the result as stage evidence. Any divergence is a hard error: fix the
    netlist, the layout or the renderer and regenerate. A check that cannot run is
    `SKIPPED_WITH_RISK` only with an explicit human override in the decision log.
@@ -229,9 +229,10 @@ this comparison passes.
   byte-identical output, with no generated timestamp.
 - The `<metadata>` element embeds the structured component and net data; the same
   data is written to the sidecar JSON.
-- The rendered SVG uses a fixed A4 landscape canvas (`297 x 210` mm) with a
+- The rendered SVG uses a fixed A3 landscape canvas (`420 x 297` mm) with a
   uniform 10 mm margin, a white background and a centred title. It is not cropped
-  to its content, and content that exceeds the A4 frame is an error.
+  to its content, and content that exceeds the A3 frame is an error. The operator
+  selected A3 after the A4 measurement showed the design does not fit (D-V7).
 - Generated SVG, sidecar and netlist are never hand-edited; regenerate them from
   their inputs.
 - One generator run emits each element once; re-running produces the same file, not
@@ -254,7 +255,7 @@ the same items against the coordinates.
 - [ ] No text overlaps another text, a wire or a symbol body, across every class.
 - [ ] No wire crosses a symbol body, text or a foreign pin.
 - [ ] No empty regions large enough to suggest a misplaced block.
-- [ ] All text and graphics are inside the A4 landscape frame and its margin.
+- [ ] All text and graphics are inside the A3 landscape frame and its margin.
 - [ ] Signal flows left to right; power is at the top, ground at the bottom.
 - [ ] Every ground and power symbol touches a pin or a wire.
 - [ ] Every connected node of degree >= 3 has exactly one junction dot; a connected
@@ -288,7 +289,7 @@ This section maps the rules above to the code and data that enforce them.
 | Value formatting | `harness/render/values.py` | `tests/harness/test_schematic_render.py` |
 | Semantic SVG layer | `harness/render/schematic.py` | semantic round-trip check |
 | Junction and crossing policy | `harness/gates/schematic_geometry.py`, `harness/render/schematic.py` | V3/V5 fixtures and G3 |
-| Fixed A4 canvas | `harness/render/schematic.py` | canvas and frame tests |
+| Fixed A3 canvas | `harness/render/schematic.py` | canvas and frame tests |
 | Geometry and readability | `harness/gates/schematic_geometry.py`, `harness/gates/schematic.py`, `harness/stages/schematizer_layout.py` | G3, candidate gate, `tests/harness/test_schematic_geometry.py` |
 | Candidate layout | `pcb schematic relayout` | `boards/<id>/output/schematizer/` |
 

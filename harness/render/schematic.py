@@ -3,16 +3,51 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterable, Mapping
+from functools import lru_cache
+from pathlib import Path
 from typing import cast
 from xml.etree import ElementTree
 from xml.sax.saxutils import escape, unescape
 
+import yaml
+
 SCHEMA_VERSION = 1
 CROP_MARGIN_MM = 5.0
-PAGE_WIDTH_MM = 297.0
-PAGE_HEIGHT_MM = 210.0
+VISUAL_RULES_PATH = Path(__file__).resolve().parents[2] / "lib" / "components" / "visual_rules.yaml"
+_A_SIZES = {
+    "A0": (1189.0, 841.0),
+    "A1": (841.0, 594.0),
+    "A2": (594.0, 420.0),
+    "A3": (420.0, 297.0),
+    "A4": (297.0, 210.0),
+}
+_DEFAULT_PAPER = "A3"
+
+
+@lru_cache(maxsize=1)
+def _canvas_rule() -> tuple[str, float, float]:
+    try:
+        with VISUAL_RULES_PATH.open(encoding="utf-8") as stream:
+            loaded = cast(object, yaml.safe_load(stream))
+    except (OSError, yaml.YAMLError):
+        loaded = {}
+    data = cast(dict[str, object], loaded) if isinstance(loaded, dict) else {}
+    canvas = data.get("canvas")
+    table = cast(dict[str, object], canvas) if isinstance(canvas, dict) else {}
+    name = str(table.get("paper", _DEFAULT_PAPER)).upper()
+    size = _A_SIZES.get(name, _A_SIZES[_DEFAULT_PAPER])
+    orientation = str(table.get("orientation", "landscape")).lower()
+    if (orientation == "portrait" and size[0] > size[1]) or (
+        orientation != "portrait" and size[0] < size[1]
+    ):
+        size = (size[1], size[0])
+    return name, size[0], size[1]
+
+
+PAGE_NAME, PAGE_WIDTH_MM, PAGE_HEIGHT_MM = _canvas_rule()
 PAGE_MARGIN_MM = 10.0
 TITLE_FONT_MM = 3.5
+BODY_FONT_MM = 1.2
 MIN_TEXT_MM = 1.0
 VIEWBOX_TOLERANCE_MM = 0.01
 
@@ -143,6 +178,7 @@ def render_readable_svg(
         title,
         junctions=junctions,
         value_map=value_map,
+        hidden_texts=hidden_texts,
         require_semantics=bool(pin_points or body_boxes or ports),
     )
     return visible
@@ -155,6 +191,7 @@ def validate_readable_svg(
     *,
     junctions: Iterable[Point] | None = None,
     value_map: Mapping[str, str] | None = None,
+    hidden_texts: Iterable[str] | None = None,
     require_semantics: bool = False,
 ) -> None:
     """Fail closed when the readable SVG violates schematic_generation.md §2/§4/§8."""
@@ -181,7 +218,7 @@ def validate_readable_svg(
         raise SchematicRenderError("§2: readable SVG text must use sans-serif")
     _check_colours(svg)
     _check_metadata(svg, sidecar, title)
-    _check_required_texts(text_elements, sidecar, value_map)
+    _check_required_texts(text_elements, sidecar, value_map, hidden_texts)
 
 
 def _check_duplicates(svg: str) -> None:
@@ -312,27 +349,75 @@ def _points_close(left: Point, right: Point) -> bool:
     )
 
 
+_GLYPH_HEIGHT_RATIO = 0.83
+_ROTATION_RE = re.compile(
+    r"rotate\(\s*(-?\d+(?:\.\d*)?)\s+(-?\d+(?:\.\d*)?)\s+(-?\d+(?:\.\d*)?)\s*\)"
+)
+
+
 def _unrotate_text(svg: str) -> str:
-    """Normalise rotated text groups to horizontal text (D-V11)."""
+    """Normalise rotated text groups to horizontal text (D-V11).
+
+    KiCad rotates the pin number of a vertical pin about a point beside the
+    stub. Unwrapping the group keeps that anchor, which would centre the newly
+    horizontal text on the stub. The glyph box of the rotated text sits on the
+    anchor's left (or right) and is centred on it vertically, so the horizontal
+    replacement is offset to occupy the same box instead of crossing the pin.
+    """
 
     def unwrap(match: re.Match[str]) -> str:
         inner = match.group(1)
-        if "<text" in inner and not re.search(
+        if "<text" not in inner or re.search(
             r"<(?:path|rect|circle|line|polyline|polygon)\b", inner
         ):
+            return match.group(0)
+        rotation = _ROTATION_RE.search(match.group(0))
+        if rotation is None:
             return inner
-        return match.group(0)
+        angle = float(rotation.group(1)) % 360.0
+        if not (_near(angle, 90.0) or _near(angle, 270.0)):
+            return inner
+        centre_x = float(rotation.group(2))
+        centre_y = float(rotation.group(3))
+        source_size = _first_font_size(inner) or BODY_FONT_MM
+        sign = 1.0 if _near(angle, 90.0) else -1.0
+        x = centre_x + sign * source_size * _GLYPH_HEIGHT_RATIO / 2.0
+        y = centre_y + BODY_FONT_MM * _GLYPH_HEIGHT_RATIO / 2.0
+        return _reposition_text(inner, x, y)
 
     return _ROTATE_GROUP_RE.sub(unwrap, svg)
+
+
+def _first_font_size(svg: str) -> float | None:
+    for match in _TEXT_TAG_RE.finditer(svg):
+        attrs = dict(_ATTR_RE.findall(match.group(0)))
+        size = _number(attrs.get("font-size"))
+        if size is not None:
+            return size
+    return None
+
+
+def _reposition_text(svg: str, x: float, y: float) -> str:
+    def move(match: re.Match[str]) -> str:
+        tag = match.group(0)
+        tag = re.sub(r'\bx="[^"]*"', f'x="{x:.4f}"', tag, count=1)
+        return re.sub(r'\by="[^"]*"', f'y="{y:.4f}"', tag, count=1)
+
+    return _TEXT_TAG_RE.sub(move, svg)
 
 
 def _apply_typography(svg: str) -> str:
     def add_attributes(match: re.Match[str]) -> str:
         tag = match.group(0)
         if "dominant-baseline=" not in tag:
-            tag = tag[:-1] + ' dominant-baseline="central">'
+            tag = tag[:-1] + ' dominant-baseline="alphabetic">'
         if "text-anchor=" not in tag:
             tag = tag[:-1] + ' text-anchor="start">'
+        tag = re.sub(
+            r'font-size="[^"]*"',
+            f'font-size="{BODY_FONT_MM:g}"',
+            tag,
+        )
         return tag
 
     return _TEXT_TAG_RE.sub(add_attributes, svg)
@@ -412,7 +497,9 @@ def _canvas(svg: str, title: str) -> str:
             or max_x > PAGE_WIDTH_MM + VIEWBOX_TOLERANCE_MM
             or max_y > PAGE_HEIGHT_MM + VIEWBOX_TOLERANCE_MM
         ):
-            raise SchematicRenderError("§8: schematic content exceeds the fixed A4 landscape frame")
+            raise SchematicRenderError(
+                f"§8: schematic content exceeds the fixed {PAGE_NAME} landscape frame"
+            )
     tag = _set_attr(root.group(0), "width", f"{PAGE_WIDTH_MM:g}mm")
     tag = _set_attr(tag, "height", f"{PAGE_HEIGHT_MM:g}mm")
     tag = _set_attr(tag, "viewBox", f"0 0 {PAGE_WIDTH_MM:g} {PAGE_HEIGHT_MM:g}")
@@ -458,7 +545,9 @@ def _check_canvas(svg: str) -> None:
         and _near(width, PAGE_WIDTH_MM)
         and _near(height, PAGE_HEIGHT_MM)
     ):
-        raise SchematicRenderError("§8: readable SVG must use a fixed A4 landscape canvas")
+        raise SchematicRenderError(
+            f"§8: readable SVG must use a fixed {PAGE_NAME} landscape canvas"
+        )
     body = svg[root.end() :]
     body = _FRAME_RE.sub("", body)
     body = _TITLE_TEXT_RE.sub("", body)
@@ -471,7 +560,9 @@ def _check_canvas(svg: str) -> None:
         or bbox[2] > PAGE_WIDTH_MM + VIEWBOX_TOLERANCE_MM
         or bbox[3] > PAGE_HEIGHT_MM + VIEWBOX_TOLERANCE_MM
     ):
-        raise SchematicRenderError("§8: schematic content exceeds the fixed A4 landscape frame")
+        raise SchematicRenderError(
+            f"§8: schematic content exceeds the fixed {PAGE_NAME} landscape frame"
+        )
 
 
 def _check_semantics(svg: str) -> None:
@@ -548,10 +639,11 @@ def _check_required_texts(
     text_elements: list[str],
     sidecar: Mapping[str, object],
     value_map: Mapping[str, str] | None = None,
+    hidden_texts: Iterable[str] | None = None,
 ) -> None:
     texts = {unescape(element).strip() for element in text_elements}
     _check_component_texts(texts, sidecar, value_map)
-    _check_net_texts(texts, sidecar)
+    _check_net_texts(texts, sidecar, hidden_texts)
 
 
 def _check_component_texts(
@@ -576,7 +668,11 @@ def _check_component_texts(
                 raise SchematicRenderError(f"§2: no real text value {expected!r} for {ref}")
 
 
-def _check_net_texts(texts: set[str], sidecar: Mapping[str, object]) -> None:
+def _check_net_texts(
+    texts: set[str],
+    sidecar: Mapping[str, object],
+    hidden_texts: Iterable[str] | None = None,
+) -> None:
     net_records = sidecar.get("nets")
     if not isinstance(net_records, list):
         return
@@ -587,7 +683,8 @@ def _check_net_texts(texts: set[str], sidecar: Mapping[str, object]) -> None:
         name = cast(dict[str, object], record).get("name")
         if isinstance(name, str) and not name.startswith("unconnected-"):
             names.add(name)
-    if names and not names.intersection(texts):
+    hidden = {text.strip() for text in hidden_texts or ()}
+    if names and not names.intersection(texts) and not names.intersection(hidden):
         raise SchematicRenderError("§2: readable SVG has no real net-label text")
 
 
