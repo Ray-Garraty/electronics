@@ -64,6 +64,7 @@ selected catalog variant (§6.8) and are never inferred by the renderer.
 | Diode D | triangle with a cathode bar; a rectangle is forbidden |
 | Operational amplifier | standard triangle with `+`/`−` inputs; a multi-unit package is split into signal and power units |
 | IC / connector | official body or connector symbol; pin names inside, numbers outside |
+| Coaxial connector (BNC) | two concentric circles: the outer unfilled circle is the screen/shield, the smaller filled circle at the same centre is the central contact; a lead runs from the outer circle to the shield pin and from the inner circle to the centre pin |
 | Ground | IEC 60417 ground symbol; `AGND` and `DGND` are functional signal grounds |
 | Power | power symbol with a bar and the net name (`+5V`, `+3V3`, `VEE`) |
 | Net label | name on the wire; same-named labels form one net |
@@ -73,6 +74,10 @@ Symbol rules:
 
 - A capacitor is never a rectangle; a resistor is never a zig-zag on a European-style
   sheet; a diode is never a rectangle.
+- A coaxial connector (BNC) is two concentric circles, not a rectangle: the outer
+  unfilled circle is the screen/shield and the inner filled circle is the central
+  contact. The shield lead starts on the outer circle, the centre lead on the inner
+  circle; the shield pin connects to ground, the centre pin to the signal.
 - Draw an op-amp as a triangle, not a box. Show power pins once, on the power unit.
 - Do not mix conventions: one resistor style and one ground style per schematic.
 - The placed symbol must equal the catalog variant's symbol. Equal pin-number sets

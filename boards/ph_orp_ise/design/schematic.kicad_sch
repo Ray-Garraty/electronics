@@ -414,14 +414,38 @@
             (size 1.27 1.27))
           (hide yes)))
       (symbol "BNC_0_1"
-        (rectangle
-          (start -7.62 5.08)
-          (end 7.62 -5.08)
+        (circle
+          (center 0 0)
+          (radius 2.54)
           (stroke
             (width 0.254)
             (type default))
           (fill
-            (type background))))
+            (type none)))
+        (circle
+          (center 0 0)
+          (radius 0.508)
+          (stroke
+            (width 0.254)
+            (type default))
+          (fill
+            (type outline)))
+        (polyline
+          (pts
+            (xy 0.508 0) (xy 7.62 0))
+          (stroke
+            (width 0.254)
+            (type default))
+          (fill
+            (type none)))
+        (polyline
+          (pts
+            (xy 0 2.54) (xy 0 3.81) (xy -7.62 3.81))
+          (stroke
+            (width 0.254)
+            (type default))
+          (fill
+            (type none))))
       (symbol "BNC_1_1"
         (pin passive line
           (at -10.16 3.81 0)

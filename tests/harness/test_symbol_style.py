@@ -7,6 +7,7 @@ import pytest
 from harness.gates.sexpr import parse
 from harness.gates.symbol_style import (
     CAPACITOR,
+    COAX_CONNECTOR,
     DIODE,
     RESISTOR,
     SymbolStyleError,
@@ -98,6 +99,61 @@ def test_rectangular_diode_fails() -> None:
 
 def test_triangle_diode_passes() -> None:
     check_symbol(parse(_diode()), DIODE, "D1")
+
+
+def _coax(
+    *,
+    screen: bool = True,
+    centre_pin: bool = True,
+    concentric: bool = True,
+    centre_lead: bool = True,
+    shield_lead: bool = True,
+) -> str:
+    stroke = "(stroke (width 0.254) (type default))"
+    parts: list[str] = []
+    if screen:
+        parts.append(f"(circle (center 0 0) (radius 2.54) {stroke} (fill (type none)))")
+    cx = 0 if concentric else 1.5
+    if centre_pin:
+        parts.append(f"(circle (center {cx} 0) (radius 0.508) {stroke} (fill (type outline)))")
+    if centre_lead:
+        parts.append(
+            f"(polyline (pts (xy {cx + 0.508} 0) (xy 7.62 0)) {stroke} (fill (type none)))"
+        )
+    if shield_lead:
+        parts.append(
+            f"(polyline (pts (xy 0 2.54) (xy 0 3.81) (xy -7.62 3.81)) {stroke} (fill (type none)))"
+        )
+    return f'(symbol "local:BNC" (symbol "BNC_0_1" {" ".join(parts)}))'
+
+
+def test_coaxial_connector_with_screen_and_centre_dot_passes() -> None:
+    check_symbol(parse(_coax()), COAX_CONNECTOR, "J2")
+
+
+def test_coaxial_connector_requires_screen_circle() -> None:
+    with pytest.raises(SymbolStyleError, match="circular screen"):
+        check_symbol(parse(_coax(screen=False)), COAX_CONNECTOR, "J2")
+
+
+def test_coaxial_connector_requires_filled_centre_dot() -> None:
+    with pytest.raises(SymbolStyleError, match="filled centre-pin dot"):
+        check_symbol(parse(_coax(centre_pin=False)), COAX_CONNECTOR, "J2")
+
+
+def test_coaxial_connector_requires_concentric_dot() -> None:
+    with pytest.raises(SymbolStyleError, match="concentric"):
+        check_symbol(parse(_coax(concentric=False)), COAX_CONNECTOR, "J2")
+
+
+def test_coaxial_connector_centre_lead_must_start_on_inner_circle() -> None:
+    with pytest.raises(SymbolStyleError, match="centre lead"):
+        check_symbol(parse(_coax(centre_lead=False)), COAX_CONNECTOR, "J2")
+
+
+def test_coaxial_connector_shield_lead_must_start_on_outer_circle() -> None:
+    with pytest.raises(SymbolStyleError, match="shield lead"):
+        check_symbol(parse(_coax(shield_lead=False)), COAX_CONNECTOR, "J2")
 
 
 def _with_pins(body: str, names: tuple[str, str]) -> str:

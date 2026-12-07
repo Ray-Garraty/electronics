@@ -227,11 +227,12 @@ rule, but keep their logic declarative: pins and package lists at the top.
 
 | ID | Rule | Level | Enforced by |
 |---|---|---|---|
-| `DSG-001` | A committed board schematic uses the accepted symbol geometry: resistor is the IEC rectangle, capacitor is two parallel plates (never a rectangle), diode is the triangle-and-bar, resistor/capacitor pin numbering is hidden, and `AGND`/`DGND` use ground power symbols rather than plain labels | ERROR | `scripts.checks.symbols` in the commit gate and G3 |
+| `DSG-001` | A committed board schematic uses the accepted symbol geometry: resistor is the IEC rectangle, capacitor is two parallel plates (never a rectangle), diode is the triangle-and-bar, a coaxial (BNC) connector is two concentric circles with the shield lead on the outer circle and the centre lead on the filled inner circle, resistor/capacitor pin numbering is hidden, and `AGND`/`DGND` use ground power symbols rather than plain labels | ERROR | `scripts.checks.symbols` in the commit gate and G3 |
 
-A rectangular capacitor, a non-rectangular resistor or visible resistor/capacitor pin
-numbers fail the commit gate. The rule is evaluated on every committed
-`boards/*/design/schematic.kicad_sch`; it is not a matter of visual review.
+A rectangular capacitor, a non-rectangular resistor, a rectangular or lead-less BNC, or
+visible resistor/capacitor pin numbers fail the commit gate. The rule is evaluated on
+every committed `boards/*/design/schematic.kicad_sch`; it is not a matter of visual
+review.
 
 ### 6.3 Configuration and repository hygiene
 

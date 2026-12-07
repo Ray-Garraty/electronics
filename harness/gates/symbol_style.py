@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import itertools
 import math
+from dataclasses import dataclass
 from pathlib import Path
 
 from harness.gates.bom import BomError, load_selected
@@ -28,10 +29,12 @@ DIODE = "diode"
 OPAMP = "opamp"
 IC = "ic"
 CONNECTOR = "connector"
+COAX_CONNECTOR = "coax_connector"
 NET_TIE = "net_tie"
 UNKNOWN = "unknown"
 
 _PARALLEL_EPSILON = 1e-6
+_CONCENTRIC_EPSILON = 1e-6
 _MIN_SEGMENT_MM = 0.5
 _MIN_PLATE_GAP_MM = 0.2
 
@@ -52,7 +55,9 @@ def _kind_from_block(block: str) -> str:
         return OPAMP
     if value.startswith(("adc", "voltage_reference", "regulator", "reference")):
         return IC
-    if value.startswith(("header", "connector", "bnc", "banana", "jack")):
+    if value.startswith(("bnc", "coax")):
+        return COAX_CONNECTOR
+    if value.startswith(("header", "connector", "banana", "jack")):
         return CONNECTOR
     if value in {"net_tie", "nettie"}:
         return NET_TIE
@@ -63,6 +68,8 @@ def _kind_from_lib_id(lib_id: str) -> str:
     name = lib_id.rsplit(":", 1)[-1].upper()
     if name in {"NET_TIE", "NETTIE_2"} or name.startswith("NET_TIE"):
         return NET_TIE
+    if name == "BNC" or name.startswith(("BNC_", "COAX")):
+        return COAX_CONNECTOR
     if name in {"C", "CP"} or name.startswith(("C_", "CP_")):
         return CAPACITOR
     if name in {"R", "RN"} or name.startswith(("R_", "RN_")):
@@ -158,6 +165,73 @@ def _has_rectangle(symbol: Node) -> bool:
     return any(True for _ in iter_lists(symbol, "rectangle"))
 
 
+@dataclass(frozen=True)
+class _Circle:
+    center: Point
+    radius: float
+    filled: bool
+
+
+def _circles(symbol: Node) -> list[_Circle]:
+    circles: list[_Circle] = []
+    for circle in iter_lists(symbol, "circle"):
+        center = _xy(first_child(circle, "center") or ())
+        radius = _number(first_child(circle, "radius") or (), 1)
+        if center is None or radius is None or radius <= 0:
+            continue
+        fill = first_child(circle, "fill")
+        fill_type = (child_value(fill, "type") if fill is not None else None) or "none"
+        circles.append(_Circle(center=center, radius=radius, filled=fill_type.lower() != "none"))
+    return circles
+
+
+def _on_circle(point: Point, circle: _Circle) -> bool:
+    return (
+        abs(math.hypot(point[0] - circle.center[0], point[1] - circle.center[1]) - circle.radius)
+        <= _CONCENTRIC_EPSILON
+    )
+
+
+def _lead_endpoints(symbol: Node) -> list[Point]:
+    return [point for segment in _segments(symbol) for point in segment]
+
+
+def _check_coax_connector(symbol: Node, label: str) -> None:
+    circles = _circles(symbol)
+    screens = [circle for circle in circles if not circle.filled]
+    pins = [circle for circle in circles if circle.filled]
+    if not screens:
+        raise SymbolStyleError(
+            f"{label}: coaxial connector must show the circular screen (end view)"
+        )
+    if not pins:
+        raise SymbolStyleError(f"{label}: coaxial connector must show the filled centre-pin dot")
+    pair = next(
+        (
+            (screen, pin)
+            for screen in screens
+            for pin in pins
+            if pin.radius < screen.radius
+            and math.hypot(pin.center[0] - screen.center[0], pin.center[1] - screen.center[1])
+            <= _CONCENTRIC_EPSILON
+        ),
+        None,
+    )
+    if pair is None:
+        raise SymbolStyleError(
+            f"{label}: coaxial connector needs a filled centre-pin dot concentric "
+            "with the screen circle"
+        )
+    screen, pin = pair
+    endpoints = _lead_endpoints(symbol)
+    if not any(_on_circle(point, screen) for point in endpoints):
+        raise SymbolStyleError(f"{label}: the shield lead must start on the outer screen circle")
+    if not any(_on_circle(point, pin) for point in endpoints):
+        raise SymbolStyleError(
+            f"{label}: the centre lead must start on the filled centre-pin circle"
+        )
+
+
 def _pin_numbers_hidden(symbol: Node) -> bool:
     node = first_child(symbol, "pin_numbers")
     if node is None:
@@ -219,6 +293,8 @@ def check_symbol(symbol: Node, kind: str, label: str) -> None:
         _check_resistor(symbol, label)
     elif kind == DIODE:
         _check_diode(symbol, label)
+    elif kind == COAX_CONNECTOR:
+        _check_coax_connector(symbol, label)
 
 
 def _lib_symbols(root: Node) -> dict[str, Node]:
@@ -289,6 +365,7 @@ def check_board_symbols(board_root: Path) -> None:
 
 __all__ = [
     "CAPACITOR",
+    "COAX_CONNECTOR",
     "CONNECTOR",
     "DIODE",
     "IC",
