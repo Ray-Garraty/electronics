@@ -19,4 +19,4 @@ diagen-mcp = "diagen.mcp_server:main"
 packages = ["diagen"]
 
 [tool.setuptools.package-data]
-diagen = ["NETLIST.md"]
+diagen = ["NETLIST.md", "py.typed"]

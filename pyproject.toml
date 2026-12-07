@@ -57,6 +57,7 @@ max-complexity = 10
 
 [tool.pyright]
 include = ["harness", "scripts"]
+extraPaths = ["vendor/diagen"]
 exclude = [".venv", "**/__pycache__"]
 typeCheckingMode = "strict"
 pythonVersion = "3.11"

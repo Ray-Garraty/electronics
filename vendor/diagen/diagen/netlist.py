@@ -43,8 +43,8 @@ class Component:
     id: str
     type: str
     spec: object
-    pins: dict                  # canonical pin name -> net
-    attrs: dict = field(default_factory=dict)
+    pins: dict[str, str]        # canonical pin name -> net
+    attrs: dict[str, str] = field(default_factory=dict)
     line: int = 0
     net_name: str = ""          # ports only
 
@@ -55,11 +55,12 @@ class Component:
 
 @dataclass
 class Circuit:
-    components: list = field(default_factory=list)
+    components: list[Component] = field(default_factory=list)
     title: str = ""
-    rails: dict = field(default_factory=dict)      # net -> "gnd" | "pos" | "neg"
-    options: dict = field(default_factory=dict)
-    warnings: list = field(default_factory=list)
+    rails: dict[str, str | None] = field(default_factory=dict)  # net -> "gnd" | "pos" | "neg"
+    options: dict[str, str] = field(default_factory=dict)
+    warnings: list[str] = field(default_factory=list)
+    no_connects: set[tuple[str, str]] = field(default_factory=set)
 
     def rail_kind(self, net):
         if net in self.rails:
@@ -226,7 +227,8 @@ def _validate(ckt, errors):
             errors.append(f"line {c.line}: {c.id} has no connections")
         if c.spec.order and c.type not in ("opamp", "op", "oa", "comparator"):
             missing = [p for p in c.spec.order
-                       if p not in c.pins and p not in getattr(c.spec, "optional", ())]
+                       if p not in c.pins and p not in getattr(c.spec, "optional", ())
+                       and (c.id, p) not in ckt.no_connects]
             if missing and c.spec.order != ["a"]:
                 ckt.warnings.append(f"{c.id}: pins left unconnected: {', '.join(missing)}")
     for net, conns in ckt.nets().items():

@@ -29,3 +29,27 @@ Not a source patch, recorded for completeness:
 - upstream `.git/`, `.claude/` and `.mcp.json` are not vendored;
 - `LICENSE`, `README.md`, `pyproject.toml`, `diagen/`, `examples/` and `tests/`
   are kept verbatim except for DG1-1.
+
+## DG3-1: KiCad symbol metadata and no-connect support
+
+Rationale: the Stage 3 adapter imports the board's embedded KiCad `lib_symbols`.
+Diagen must carry the source pin number, visibility, unit and library id, and
+must not warn about intentionally unused pins (plan DG3 steps 2-6; ADR 0002
+items 5-7).
+
+Changes:
+
+- `diagen/symbols.py`: `Pin` gains `number`, `hidden`, `unit` and `lib_id`;
+  `SymbolDef` gains `lib_id` and `unit`. Defaults keep existing builders valid.
+- `diagen/netlist.py`: `Circuit` gains `no_connects`, a set of
+  `(component id, pin name)` pairs. `_validate` skips the "pins left unconnected"
+  warning for those pins.
+- `diagen/netlist.py`: `Component.pins`/`attrs` and `Circuit` fields gain concrete
+  container annotations for strict type checking.
+- `diagen/symbols.py`, `diagen/geom.py`: container/primitive annotations added so
+  the strict harness type gate can consume the vendored types.
+- `diagen/py.typed`: typing marker for the vendored package; listed in
+  `pyproject.toml` package data so a built wheel carries it too.
+
+The project `pyproject.toml` `[tool.pyright] extraPaths` points at the vendor
+tree so the editable path dependency resolves under the strict gate.

@@ -8,13 +8,16 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 
+Point = tuple[float, float]
+Box = tuple[float, float, float, float]
+
 DIRS = {"L": (-1, 0), "R": (1, 0), "U": (0, -1), "D": (0, 1)}
 OPPOSITE = {"L": "R", "R": "L", "U": "D", "D": "U"}
 
 
 @dataclass
 class Line:
-    pts: list
+    pts: list[Point]
     dashed: bool = False
     color: str | None = None
     width: float = 1.0
@@ -22,13 +25,13 @@ class Line:
 
 @dataclass
 class Poly:
-    pts: list
+    pts: list[Point]
     fill: str = "none"  # "none" | "black" | "white"
 
 
 @dataclass
 class Circle:
-    c: tuple
+    c: Point
     r: float
     fill: str = "none"
 
@@ -36,15 +39,15 @@ class Circle:
 @dataclass
 class Path:
     """A cubic Bezier path: start point, then (c1, c2, end) segments."""
-    start: tuple
-    segs: list
+    start: Point
+    segs: list[tuple[Point, Point, Point]]
     closed: bool = False
     fill: str = "none"
 
 
 @dataclass
 class Text:
-    pos: tuple
+    pos: Point
     s: str
     anchor: str = "c"  # c n s e w ne nw se sw: the side of the text box at pos
     size: float = 1.0
@@ -121,7 +124,7 @@ def visible_text(s: str) -> str:
     return to_plain(s)
 
 
-def text_box(t: Text):
+def text_box(t: Text) -> Box:
     """Bounding box (x0, y0, x1, y1) of a text primitive."""
     w = max(len(visible_text(t.s)), 1) * CHAR_W * t.size + 0.2
     h = LINE_H * t.size
@@ -132,7 +135,7 @@ def text_box(t: Text):
     return (x0, y0, x0 + w, y0 + h)
 
 
-def prim_box(prim):
+def prim_box(prim: object) -> Box:
     if isinstance(prim, (Line, Poly)):
         xs = [p[0] for p in prim.pts]
         ys = [p[1] for p in prim.pts]
@@ -150,7 +153,7 @@ def prim_box(prim):
     raise TypeError(prim)
 
 
-def union(boxes):
+def union(boxes: list[Box]) -> Box | None:
     boxes = [b for b in boxes if b]
     if not boxes:
         return None
@@ -166,6 +169,6 @@ def cubic_point(p0, c1, c2, p1, t):
 
 @dataclass
 class Drawing:
-    prims: list = field(default_factory=list)
-    bbox: tuple = (0, 0, 1, 1)
+    prims: list[object] = field(default_factory=list)
+    bbox: Box = (0, 0, 1, 1)
     title: str | None = None

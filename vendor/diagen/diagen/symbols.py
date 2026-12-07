@@ -24,19 +24,25 @@ class Pin:
     y: int
     dir: str               # direction a wire leaves the pin: L R U D
     kind: str | None = None  # "in" | "out" | None (bidirectional / passive)
+    number: str = ""       # source pin number (KiCad import)
+    hidden: bool = False   # pin is hidden in the source symbol
+    unit: int = 0          # source unit the pin belongs to (0 = common)
+    lib_id: str = ""       # source library identifier
 
 
 @dataclass
 class SymbolDef:
     type: str
-    pins: dict
-    prims: list
-    body: tuple             # obstacle rectangle for the router
+    pins: dict[str, Pin]
+    prims: list[object]
+    body: tuple[float, float, float, float]  # obstacle rectangle for the router
     two_terminal: bool = False
     source: bool = False    # a signal source: layout starts from it
     label_spot: tuple | None = None  # (x, y, anchor) for multi-pin symbols
     label_default: str = "both"      # "both" | "name" | "none"
     polar: bool = False     # pin a is the "+"/anode side
+    lib_id: str = ""        # source library identifier
+    unit: int = 0           # source unit (0 = common / single unit)
 
 
 K = 0.5523  # cubic Bezier constant for quarter ellipses
