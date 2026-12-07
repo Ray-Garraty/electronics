@@ -109,6 +109,10 @@ decide, the outcome is FAIL.
 - Every tool invocation has a timeout. The hook must not hang a commit.
 - Warm-cache budget: **≤ 5 s** for a typical commit, hard ceiling **10 s**.
   Anything slower does not belong in the commit path.
+- When run on the staged set, the gate also runs the pytest modules implied by
+  that set — staged test files and tests whose text imports a staged module — in
+  addition to the gate self-tests under `tests/checks/`. The full suite is a
+  manual or release step (`pytest`), not part of the commit path.
 
 ### 4.4 Toolchain and version ownership
 

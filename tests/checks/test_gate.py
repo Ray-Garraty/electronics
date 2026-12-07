@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from scripts.checks.gate import classify, in_scope, is_shell
+from pathlib import Path
+
+from scripts.checks.gate import classify, in_scope, is_shell, targeted_tests
 
 
 def test_scope() -> None:
@@ -23,3 +25,49 @@ def test_classify() -> None:
     assert layout.harness == ("harness/a.py", "lib/m.yaml")
     assert layout.harness_python == ("harness/a.py",)
     assert layout.data == ("lib/m.yaml", "opencode.json")
+
+
+def _tree(root: Path, files: dict[str, str]) -> None:
+    for name, text in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+
+def test_targeted_tests_runs_staged_test(tmp_path: Path) -> None:
+    _tree(
+        tmp_path,
+        {
+            "tests/harness/test_one.py": "",
+            "tests/harness/test_two.py": "",
+        },
+    )
+    assert targeted_tests(["tests/harness/test_one.py"], tmp_path) == ["tests/harness/test_one.py"]
+
+
+def test_targeted_tests_pulls_importers(tmp_path: Path) -> None:
+    _tree(
+        tmp_path,
+        {
+            "tests/harness/test_one.py": "from harness.gates.alpha import run\n",
+            "tests/harness/test_two.py": "from harness.gates.beta import run\n",
+            "tests/harness/test_unrelated.py": "from harness.gates.alpha2 import run\n",
+        },
+    )
+    assert targeted_tests(["harness/gates/alpha.py"], tmp_path) == ["tests/harness/test_one.py"]
+
+
+def test_targeted_tests_includes_support_importers(tmp_path: Path) -> None:
+    _tree(
+        tmp_path,
+        {
+            "tests/support/helper.py": "",
+            "tests/harness/test_one.py": "from tests.support.helper import thing\n",
+        },
+    )
+    assert targeted_tests(["tests/support/helper.py"], tmp_path) == ["tests/harness/test_one.py"]
+
+
+def test_targeted_tests_ignores_non_python(tmp_path: Path) -> None:
+    _tree(tmp_path, {"tests/harness/test_one.py": ""})
+    assert targeted_tests(["lib/machine/m.yaml", "pyproject.toml"], tmp_path) == []

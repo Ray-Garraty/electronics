@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 import shutil
 import subprocess
 import sys
@@ -14,6 +15,8 @@ IN_SCOPE_FILES = frozenset({"pyproject.toml", "uv.lock", "opencode.json"})
 PYTHON_SUFFIXES = (".py", ".pyi")
 SHELL_SUFFIXES = (".sh", ".bash")
 DATA_SUFFIXES = (".yaml", ".yml", ".json")
+TEST_ROOT = "tests/"
+TEST_PREFIX = "test_"
 
 
 @dataclass(frozen=True)
@@ -113,6 +116,43 @@ def classify(files: list[str]) -> Layout:
         harness_python=tuple(harness_python),
         data=tuple(data),
     )
+
+
+def _module_path(path: str) -> str | None:
+    """Return the importable module name for a staged Python file."""
+    if not is_python(path):
+        return None
+    parts = path[: -len(".py")].split("/")
+    if parts[-1] == "__init__":
+        parts = parts[:-1]
+    return ".".join(parts) or None
+
+
+def _is_test_file(path: str) -> bool:
+    return path.startswith(TEST_ROOT) and Path(path).name.startswith(TEST_PREFIX)
+
+
+def targeted_tests(files: list[str], root: Path) -> list[str]:
+    """Tests implied by the staged set: changed tests plus their importers.
+
+    A staged test file is run directly. A staged module pulls in every test file
+    that names its import path. Unrelated tests are left out so the commit gate
+    stays within the latency budget; the full suite remains a manual step.
+    """
+    selected = {name for name in files if _is_test_file(name)}
+    modules = [name for name in (_module_path(path) for path in files) if name]
+    if not modules:
+        return sorted(selected)
+    pattern = re.compile("|".join(re.escape(module) + r"(?![A-Za-z0-9_.])" for module in modules))
+    for test in sorted(
+        path.relative_to(root).as_posix() for path in (root / TEST_ROOT).rglob(f"{TEST_PREFIX}*.py")
+    ):
+        if test in selected:
+            continue
+        text = (root / test).read_text(encoding="utf-8")
+        if pattern.search(text):
+            selected.add(test)
+    return sorted(selected)
 
 
 def _fail_if_partially_staged(files: list[str], dirty: list[str]) -> None:
@@ -297,7 +337,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     ]
     _run_symbol_checks(board_schematics, root)
     _run_external_config_checks(files, root)
-    _run_check("DRIFT-004", [_venv_tool("pytest"), "-q", "tests/checks"], root)
+    tests = ["tests/checks"]
+    if not check_all:
+        tests += [
+            name for name in targeted_tests(files, root) if not name.startswith("tests/checks/")
+        ]
+    _run_check("DRIFT-004", [_venv_tool("pytest"), "-q", *tests], root)
     sys.stdout.write("PASS: commit gate\n")
     return 0
 
