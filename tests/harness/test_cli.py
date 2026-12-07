@@ -8,9 +8,7 @@ from pathlib import Path
 
 import pytest
 
-import harness.cli.main as cli_module
 from harness.cli.main import main
-from harness.stages.schematizer_layout import LayoutOptions, RelayoutResult
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "workspace"
 REPO_ROOT = Path(__file__).parents[2]
@@ -415,64 +413,35 @@ def test_erc_requires_g3_approval_and_passes(
     assert f"schematic_sha256={hashes['schematic_sha256']}" in out
 
 
-def test_schematic_relayout_forwards_layout_options(
+def test_schematic_relayout_reports_diagen_backend_incomplete(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     _workspace(tmp_path, monkeypatch)
-    captured: dict[str, object] = {}
-
-    def fake_relayout(
-        context: object,
-        output: Path | None,
-        *,
-        preset: str | None = None,
-        overrides: dict[str, object] | None = None,
-        seed: int | None = None,
-    ) -> RelayoutResult:
-        captured.update(preset=preset, overrides=overrides, seed=seed, output=output)
-        return RelayoutResult(
-            kicad_dir=Path("kicad"),
-            svg_dir=Path("svg"),
-            components=0,
-            nets=0,
-            sheets=(),
-            options=LayoutOptions(seed=7, tries=5, sheet_tries=8),
-        )
-
-    monkeypatch.setattr(cli_module, "relayout_schematic_board", fake_relayout)
-    assert (
-        main(
-            [
-                "schematic",
-                "relayout",
-                "--preset",
-                "compact",
-                "--tries",
-                "5",
-                "--no-nudge",
-                "--seed",
-                "7",
-            ]
-        )
-        == 0
-    )
-    assert captured["preset"] == "compact"
-    assert captured["overrides"] == {"seed": 7, "tries": 5, "nudge": False}
-    assert "seed=7 tries=5 sheet_tries=8" in capsys.readouterr().out
+    assert main(["schematic", "relayout"]) == 1
+    assert "diagen backend is not complete" in capsys.readouterr().err
 
 
-def test_schematic_relayout_rejects_invalid_layout_values(
+def test_schematic_promote_reports_diagen_backend_incomplete(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _workspace(tmp_path, monkeypatch)
+    assert main(["schematic", "promote"]) == 1
+    assert "diagen backend is not complete" in capsys.readouterr().err
+
+
+def test_schematic_rejects_removed_schematizer_options(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _workspace(tmp_path, monkeypatch)
     for arguments in (
-        ["schematic", "relayout", "--tries", "0"],
-        ["schematic", "relayout", "--auto-stub", "0"],
-        ["schematic", "relayout", "--flatness", "1.5"],
-        ["schematic", "relayout", "--preset", "missing"],
+        ["schematic", "relayout", "--tries", "5"],
+        ["schematic", "relayout", "--preset", "compact"],
+        ["schematic", "promote", "--seed", "7"],
     ):
         with pytest.raises(SystemExit) as error:
             main(arguments)

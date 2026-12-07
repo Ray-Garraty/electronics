@@ -10,7 +10,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from schematizer.quality import score_files
 
 from harness.gates.sexpr import child_lists, first_child, parse, scalar
 from tests.support.schematic_quality import audit_schematic, audit_svg
@@ -89,11 +88,10 @@ def test_candidate_baseline_snapshot() -> None:
     # produced from the promoted schematic in Stage 3.
     svg = audit_svg(_read(CANDIDATE / "svg" / "ph_orp_ise.svg"))
     schematic = audit_schematic(_read(CANDIDATE / "kicad" / "ph_orp_ise.kicad_sch"))
-    scores = score_files(str(CANDIDATE / "kicad"))
 
     _no_drift("candidate junction dots", svg.junction_dots, 0)
     _no_drift("candidate visible IC pin numbers", schematic.visible_pin_numbers, 8)
-    _no_drift("candidate part overlaps", scores["part_overlaps"], 0)
-    _no_drift("candidate text overlaps", scores["text_overlaps"], 12)
-    _no_drift("candidate crossings", scores["crossings"], 4)
-    _no_drift("candidate wirelength mm", scores["wirelength"], pytest.approx(435.61))
+    _no_drift("candidate part overlaps", schematic.part_overlaps, 0)
+    _no_drift("candidate text overlaps", schematic.text_overlaps, 12)
+    _no_drift("candidate crossings", schematic.crossings, 4)
+    _no_drift("candidate wirelength mm", schematic.wirelength_mm, pytest.approx(435.61))

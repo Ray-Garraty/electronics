@@ -10,6 +10,7 @@ from __future__ import annotations
 import itertools
 import math
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TypeAlias
 
@@ -893,11 +894,289 @@ def _point_segment_distance(point: Point, start: Point, end: Point) -> float:
     return math.hypot(point[0] - closest[0], point[1] - closest[1])
 
 
-def _schematic_overlaps(text: str) -> dict[str, float]:
-    from schematizer.quality import score_overlaps, score_schematic
+# The overlap and wire scores below are adapted from ``schematizer.quality``
+# (MIT License, Copyright (c) Dave Vandenbout). They stay test-only because
+# schematizer is no longer a project dependency, and keep the frozen visual
+# baseline measurable without it.
 
-    scores = score_schematic(text)
-    overlaps = score_overlaps(text)
+_QUALITY_CHAR_W = 0.95
+_QUALITY_CHAR_H = 1.25
+_QUALITY_FONT_SIZE = 1.27
+_QUALITY_LABEL_H = 2.0
+_QUALITY_LABEL_END = 2.0
+_QUALITY_TOUCH = 0.1
+_QUALITY_WIRE_RE = re.compile(
+    r"\(wire\s*\(pts\s*\(xy\s+([-\d.]+)\s+([-\d.]+)\)\s*\(xy\s+([-\d.]+)\s+([-\d.]+)\)"
+)
+_QUALITY_JUNCTION_RE = re.compile(r"\(junction\s*\(at\s+([-\d.]+)\s+([-\d.]+)")
+
+
+def _quality_wires(text: str) -> list[tuple[Point, Point]]:
+    return [
+        ((round(float(x1), 2), round(float(y1), 2)), (round(float(x2), 2), round(float(y2), 2)))
+        for x1, y1, x2, y2 in _QUALITY_WIRE_RE.findall(text)
+    ]
+
+
+def _quality_crossings(segments: list[tuple[Point, Point]], junctions: set[Point]) -> int:
+    horizontal = [(min(a[0], b[0]), max(a[0], b[0]), a[1]) for a, b in segments if a[1] == b[1]]
+    vertical = [(min(a[1], b[1]), max(a[1], b[1]), a[0]) for a, b in segments if a[0] == b[0]]
+    return sum(
+        1
+        for x1, x2, y in horizontal
+        for y1, y2, x in vertical
+        if x1 < x < x2 and y1 < y < y2 and (x, y) not in junctions
+    )
+
+
+def _quality_wire_score(text: str) -> dict[str, float]:
+    segments = [segment for segment in _quality_wires(text) if segment[0] != segment[1]]
+    junctions = {
+        (round(float(x), 2), round(float(y), 2)) for x, y in _QUALITY_JUNCTION_RE.findall(text)
+    }
+    return {
+        "crossings": _quality_crossings(segments, junctions),
+        "wirelength": round(sum(abs(a[0] - b[0]) + abs(a[1] - b[1]) for a, b in segments), 2),
+    }
+
+
+def _quality_number(node: Node, index: int) -> float | None:
+    value = scalar(node, index)
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except ValueError:
+        return None
+
+
+def _quality_graphic_points(item: Node) -> list[Point]:
+    kind = head(item)
+    if kind in ("polyline", "bezier"):
+        coords = first_child(item, "pts")
+        if coords is None:
+            return []
+        return [
+            (x, y)
+            for xy in child_lists(coords, "xy")
+            if (x := _quality_number(xy, 1)) is not None
+            and (y := _quality_number(xy, 2)) is not None
+        ]
+    if kind in ("rectangle", "arc"):
+        points: list[Point] = []
+        for name in ("start", "mid", "end"):
+            at = first_child(item, name)
+            if at is None:
+                continue
+            x = _quality_number(at, 1)
+            y = _quality_number(at, 2)
+            if x is not None and y is not None:
+                points.append((x, y))
+        return points
+    if kind == "circle":
+        center = first_child(item, "center")
+        radius_node = first_child(item, "radius")
+        radius = _quality_number(radius_node, 1) if radius_node is not None else None
+        if center is None or radius is None:
+            return []
+        x = _quality_number(center, 1)
+        y = _quality_number(center, 2)
+        if x is None or y is None:
+            return []
+        return [(x - radius, y - radius), (x + radius, y + radius)]
+    return []
+
+
+def _quality_pin_points(item: Node, show_names: bool) -> list[Point]:
+    at = first_child(item, "at")
+    length_node = first_child(item, "length")
+    length = _quality_number(length_node, 1) if length_node is not None else None
+    if at is None or length is None:
+        return []
+    x = _quality_number(at, 1)
+    y = _quality_number(at, 2)
+    angle = _quality_number(at, 3)
+    if x is None or y is None or angle is None:
+        return []
+    dx, dy = {0: (1, 0), 90: (0, 1), 180: (-1, 0), 270: (0, -1)}[int(angle) % 360]
+    points = [(x, y), (x + dx * length, y + dy * length)]
+    name = first_child(item, "name")
+    if show_names and name is not None and scalar(name, 1) not in (None, "~"):
+        pad_x, pad_y = dy * _QUALITY_FONT_SIZE, dx * _QUALITY_FONT_SIZE
+        points.extend([(x + pad_x, y + pad_y), (x - pad_x, y - pad_y)])
+    return points
+
+
+def _quality_symbol_points(lib_symbol: Node, unit: int) -> list[Point]:
+    pin_names = first_child(lib_symbol, "pin_names")
+    show_names = not (
+        pin_names is not None and ("hide" in pin_names or first_child(pin_names, "hide"))
+    )
+    points: list[Point] = []
+    for sub in child_lists(lib_symbol, "symbol"):
+        name = scalar(sub, 1) or ""
+        parts = name.rsplit("_", 2)
+        if len(parts) < 3 or parts[-2] not in ("0", str(unit)):
+            continue
+        for item in sub[1:]:
+            kind = head(item)
+            if kind == "pin":
+                points.extend(_quality_pin_points(item, show_names))
+            else:
+                points.extend(_quality_graphic_points(item))
+    return points
+
+
+def _quality_instance_map(symbol: Node) -> Callable[[float, float], Point]:
+    at = first_child(symbol, "at")
+    if at is None:
+        raise ValueError("symbol has no at")
+    ox = _quality_number(at, 1) or 0.0
+    oy = _quality_number(at, 2) or 0.0
+    angle = int(_quality_number(at, 3) or 0.0)
+    mirror_node = first_child(symbol, "mirror")
+    mirror = scalar(mirror_node, 1) if mirror_node is not None else None
+    cos, sin = {0: (1, 0), 90: (0, 1), 180: (-1, 0), 270: (0, -1)}[angle % 360]
+
+    def to_sheet(x: float, y: float) -> Point:
+        y = -y
+        x, y = x * cos + y * sin, -x * sin + y * cos
+        if mirror == "x":
+            y = -y
+        elif mirror == "y":
+            x = -x
+        return ox + x, oy + y
+
+    return to_sheet
+
+
+def _quality_field_box(symbol: Node, field: Node, to_sheet: Callable[[float, float], Point]) -> Box:
+    at = first_child(field, "at")
+    if at is None:
+        return (0.0, 0.0, 0.0, 0.0)
+    x = _quality_number(at, 1) or 0.0
+    y = _quality_number(at, 2) or 0.0
+    angle = _quality_number(at, 3) or 0.0
+    symbol_at = first_child(symbol, "at")
+    symbol_angle = _quality_number(symbol_at, 3) or 0.0 if symbol_at is not None else 0.0
+    text = scalar(field, 2) or ""
+    width = len(text) * _QUALITY_FONT_SIZE * _QUALITY_CHAR_W
+    height = _QUALITY_FONT_SIZE * _QUALITY_CHAR_H
+    effects = first_child(field, "effects")
+    justify_node = first_child(effects, "justify") if effects is not None else None
+    justify = None
+    if justify_node is not None:
+        justify = next((value for value in justify_node[1:] if value in ("left", "right")), None)
+    if (angle + symbol_angle) % 180:
+        return x - height / 2, y - width / 2, x + height / 2, y + width / 2
+    origin = to_sheet(0.0, 0.0)
+    tip = to_sheet(1.0, 0.0) if angle % 180 == 0 else to_sheet(0.0, 1.0)
+    reversed_ = tip[0] < origin[0]
+    if justify is not None and reversed_:
+        justify = "left" if justify == "right" else "right"
+    if justify == "left":
+        return x, y - height / 2, x + width, y + height / 2
+    if justify == "right":
+        return x - width, y - height / 2, x, y + height / 2
+    return x - width / 2, y - height / 2, x + width / 2, y + height / 2
+
+
+def _quality_label_box(label: Node) -> Box:
+    at = first_child(label, "at")
+    if at is None:
+        return (0.0, 0.0, 0.0, 0.0)
+    x = _quality_number(at, 1) or 0.0
+    y = _quality_number(at, 2) or 0.0
+    angle = int(_quality_number(at, 3) or 0.0)
+    length = len(scalar(label, 1) or "") * _QUALITY_FONT_SIZE * _QUALITY_CHAR_W + _QUALITY_LABEL_END
+    half = _QUALITY_LABEL_H / 2
+    return {
+        0: (x, y - half, x + length, y + half),
+        180: (x - length, y - half, x, y + half),
+        90: (x - half, y - length, x + half, y),
+        270: (x - half, y, x + half, y + length),
+    }[angle % 360]
+
+
+def _quality_overlap(left: Box, right: Box) -> bool:
+    return (
+        left[0] + _QUALITY_TOUCH < right[2]
+        and right[0] + _QUALITY_TOUCH < left[2]
+        and left[1] + _QUALITY_TOUCH < right[3]
+        and right[1] + _QUALITY_TOUCH < left[3]
+    )
+
+
+def _quality_crosses(box: Box, wire: Box) -> bool:
+    return (
+        wire[0] < box[2] - _QUALITY_TOUCH
+        and box[0] + _QUALITY_TOUCH < wire[2] + _QUALITY_TOUCH * 2
+        and wire[1] < box[3] - _QUALITY_TOUCH
+        and box[1] + _QUALITY_TOUCH < wire[3] + _QUALITY_TOUCH * 2
+    )
+
+
+def _quality_score_overlaps(text: str) -> dict[str, int]:
+    if not text.lstrip().startswith("(kicad_sch"):
+        return {"part_overlaps": 0, "text_overlaps": 0}
+    root = parse(text)
+    lib_node = first_child(root, "lib_symbols")
+    lib_symbols = {
+        name: symbol
+        for symbol in child_lists(lib_node, "symbol")
+        if (name := scalar(symbol, 1)) is not None
+    }
+    bodies: list[Box] = []
+    texts: list[tuple[Box, int | None]] = []
+    for kind in ("global_label", "hierarchical_label"):
+        texts.extend((_quality_label_box(label), None) for label in child_lists(root, kind))
+    for symbol in child_lists(root, "symbol"):
+        lib_id = child_value(symbol, "lib_id")
+        if lib_id is None or lib_id not in lib_symbols:
+            continue
+        unit_node = first_child(symbol, "unit")
+        unit = int(scalar(unit_node, 1) or "1") if unit_node is not None else 1
+        to_sheet = _quality_instance_map(symbol)
+        points = [to_sheet(x, y) for x, y in _quality_symbol_points(lib_symbols[lib_id], unit)]
+        if not points:
+            continue
+        xs, ys = zip(*points, strict=False)
+        index = len(bodies)
+        bodies.append((min(xs), min(ys), max(xs), max(ys)))
+        for field in child_lists(symbol, "property"):
+            effects = first_child(field, "effects")
+            hidden = effects is not None and first_child(effects, "hide") is not None
+            if scalar(field, 1) in ("Reference", "Value") and scalar(field, 2) and not hidden:
+                texts.append((_quality_field_box(symbol, field, to_sheet), index))
+    part_overlaps = sum(
+        _quality_overlap(left, right)
+        for index, left in enumerate(bodies)
+        for right in bodies[index + 1 :]
+    )
+    text_overlaps = sum(
+        _quality_overlap(box, body)
+        for box, owner in texts
+        for index, body in enumerate(bodies)
+        if index != owner
+    )
+    text_overlaps += sum(
+        _quality_overlap(left, right)
+        for index, (left, _) in enumerate(texts)
+        for right, _ in texts[index + 1 :]
+    )
+    wires = [
+        (min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1]))
+        for a, b in _quality_wires(text)
+    ]
+    text_overlaps += sum(
+        _quality_crosses(box, wire) for box, owner in texts if owner is not None for wire in wires
+    )
+    return {"part_overlaps": part_overlaps, "text_overlaps": text_overlaps}
+
+
+def _schematic_overlaps(text: str) -> dict[str, float]:
+    scores = _quality_wire_score(text)
+    overlaps = _quality_score_overlaps(text)
     return {
         "part_overlaps": overlaps["part_overlaps"],
         "text_overlaps": overlaps["text_overlaps"],

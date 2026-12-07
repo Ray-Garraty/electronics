@@ -1,5 +1,5 @@
 # Functional sheets and symbol geometry substitutions for the candidate
-# schematizer layout. The committed schematic remains the source of truth.
+# diagen layout. The committed schematic remains the source of truth.
 sheets:
   input: [J2, J3, R4, D1, D2, D3, D4, R5, R6]
   afe: [U1, R1, R2, C1, C2]

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://pcb-harness.invalid/schemas/schematic_layout.schema.json",
   "title": "Schematic layout configuration",
-  "description": "Per-board design/schematic_layout.yaml: grouping, symbol geometry substitutions and schematizer layout options consumed by the candidate/promotion driver.",
+  "description": "Per-board design/schematic_layout.yaml: functional grouping, symbol geometry substitutions and candidate layout hints consumed by the Stage 3 layout driver.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -21,93 +21,6 @@
       "additionalProperties": {
         "type": "string",
         "minLength": 1
-      }
-    },
-    "layout": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "seed": {
-          "type": "integer"
-        },
-        "tries": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "sheet_tries": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "retries": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "auto_stub": {
-          "type": [
-            "boolean",
-            "integer"
-          ],
-          "minimum": 1
-        },
-        "label_local_nets": {
-          "type": "boolean"
-        },
-        "power_symbols": {
-          "type": "boolean"
-        },
-        "nudge": {
-          "type": "boolean"
-        },
-        "preplace": {
-          "type": "boolean"
-        },
-        "flatness": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 1
-        },
-        "reuse_layouts": {
-          "type": "boolean"
-        },
-        "mode": {
-          "enum": [
-            "normal",
-            "labels"
-          ]
-        },
-        "label_clearance": {
-          "type": "boolean"
-        },
-        "place_fields": {
-          "type": "boolean"
-        },
-        "svg_fit": {
-          "type": "boolean"
-        },
-        "orientation_pin_limit": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "dont_rotate_pin_count": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "auto_stub_fanout": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "auto_stub_max_wire_pins": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "auto_stub_max_wire_dist": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "erc_max_iterations": {
-          "type": "integer",
-          "minimum": 0
-        }
       }
     }
   }

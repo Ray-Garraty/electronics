@@ -1,7 +1,7 @@
 # Diagen Layout Engine Replacement Plan
 
 Document type: implementation plan
-Status: active (DG0 accepted and DG1 done; DG2 next)
+Status: active (DG0-DG2 done; DG3/DG4 next)
 Last updated: 2026-12-07
 Normative sources: `README.md` (Stage 3, G3, §6.8.1, §11);
 `docs/specs/schematic_generation.md` (§1-§11); `docs/code_style.md`;
@@ -479,7 +479,9 @@ third-party code as ours. Do not update upstream automatically.
 
 ### Phase DG2 - Specification and README amendment (1 day)
 
-**Status.** Blocked by DG0/DG1.
+**Status.** Done 2026-12-07: README and `docs/specs/schematic_generation.md`
+name diagen as the one-drawing engine; schematizer removed from deps, adapter, CLI
+options and tests. Stage 3 `relayout`/`promote` fail closed until DG7.
 
 **Mission.** Make the workflow spec name diagen as the layout engine, define the
 one-drawing/two-output contract, and remove schematizer early. DG2 is the first

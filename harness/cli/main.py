@@ -45,7 +45,6 @@ from harness.stages.schematic import check_board as check_schematic_board
 from harness.stages.schematic import promote_board as promote_schematic_board
 from harness.stages.schematic import relayout_board as relayout_schematic_board
 from harness.stages.schematic import render_board as render_schematic_board
-from harness.stages.schematizer_layout import LAYOUT_PRESETS
 from harness.stages.simulation import check_board as check_simulation_board
 
 
@@ -59,161 +58,6 @@ def _add_reason_option(parser: argparse.ArgumentParser) -> None:
         metavar="TEXT",
         help="agent reasoning recorded in the append-only gate ledger",
     )
-
-
-def _positive_int(value: str) -> int:
-    try:
-        number = int(value)
-    except ValueError as exc:
-        raise argparse.ArgumentTypeError(f"expected a positive integer, got {value!r}") from exc
-    if number < 1:
-        raise argparse.ArgumentTypeError(f"expected a positive integer, got {number}")
-    return number
-
-
-def _auto_stub_value(value: str) -> bool | int:
-    lowered = value.lower()
-    if lowered in {"true", "yes", "on"}:
-        return True
-    if lowered in {"false", "no", "off"}:
-        return False
-    try:
-        count = int(value)
-    except ValueError as exc:
-        raise argparse.ArgumentTypeError(
-            f"expected true/false or a pin count, got {value!r}"
-        ) from exc
-    if count < 1:
-        raise argparse.ArgumentTypeError(f"auto-stub pin count must be at least 1, got {count}")
-    return count
-
-
-def _fraction(value: str) -> float:
-    try:
-        number = float(value)
-    except ValueError as exc:
-        raise argparse.ArgumentTypeError(f"expected a number in [0, 1], got {value!r}") from exc
-    if not 0.0 <= number <= 1.0:
-        raise argparse.ArgumentTypeError(f"expected a number in [0, 1], got {number}")
-    return number
-
-
-def _add_layout_options(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument(
-        "--preset",
-        choices=tuple(sorted(LAYOUT_PRESETS)),
-        help="named layout option set applied before explicit overrides",
-    )
-    parser.add_argument("--seed", type=int, help="schematizer layout seed")
-    parser.add_argument("--tries", type=_positive_int, help="layout candidates to score")
-    parser.add_argument("--sheet-tries", type=_positive_int, help="layouts per sheet")
-    parser.add_argument("--retries", type=_positive_int, help="router retry count")
-    parser.add_argument(
-        "--auto-stub",
-        type=_auto_stub_value,
-        metavar="BOOL|N",
-        help="stub hard-to-route nets; N is the pin count threshold",
-    )
-    parser.add_argument("--flatness", type=_fraction, help="hierarchy flatness in [0, 1]")
-    parser.add_argument("--mode", choices=("normal", "labels"), help="schematizer layout mode")
-    parser.add_argument(
-        "--label-local-nets",
-        action=argparse.BooleanOptionalAction,
-        default=None,
-        help="also label named nets that stay on one sheet",
-    )
-    parser.add_argument(
-        "--power-symbols",
-        action=argparse.BooleanOptionalAction,
-        default=None,
-        help="draw power symbols instead of wiring power nets",
-    )
-    parser.add_argument(
-        "--nudge",
-        action=argparse.BooleanOptionalAction,
-        default=None,
-        help="move placed parts to straighten routed wires",
-    )
-    parser.add_argument(
-        "--preplace",
-        action=argparse.BooleanOptionalAction,
-        default=None,
-        help="use the knowledge-based pre-placement pass",
-    )
-    parser.add_argument(
-        "--reuse-layouts",
-        action=argparse.BooleanOptionalAction,
-        default=None,
-        help="draw identical subcircuits with the same layout",
-    )
-    parser.add_argument(
-        "--label-clearance",
-        action=argparse.BooleanOptionalAction,
-        default=None,
-        help="reserve room for stub labels in the placement pass",
-    )
-    parser.add_argument(
-        "--place-fields",
-        action=argparse.BooleanOptionalAction,
-        default=None,
-        help="move Reference/Value text off colliding graphics",
-    )
-    parser.add_argument(
-        "--svg-fit",
-        action=argparse.BooleanOptionalAction,
-        default=None,
-        help="fit the SVG canvas to the drawing",
-    )
-    parser.add_argument(
-        "--orientation-pin-limit",
-        type=_positive_int,
-        help="largest pin count the placer may rotate",
-    )
-    parser.add_argument(
-        "--dont-rotate-pin-count",
-        type=_positive_int,
-        help="parts with more pins keep their library orientation",
-    )
-    parser.add_argument("--auto-stub-fanout", type=_positive_int, help="auto-stub fanout threshold")
-    parser.add_argument(
-        "--auto-stub-max-wire-pins", type=_positive_int, help="max pins routed as a wire"
-    )
-    parser.add_argument(
-        "--auto-stub-max-wire-dist", type=_positive_int, help="max wire manhattan distance (mils)"
-    )
-    parser.add_argument("--erc-max-iterations", type=_positive_int, help="ERC correction passes")
-
-
-def _layout_overrides(args: argparse.Namespace) -> dict[str, object]:
-    names = (
-        "seed",
-        "tries",
-        "sheet_tries",
-        "retries",
-        "auto_stub",
-        "flatness",
-        "mode",
-        "label_local_nets",
-        "power_symbols",
-        "nudge",
-        "preplace",
-        "reuse_layouts",
-        "label_clearance",
-        "place_fields",
-        "svg_fit",
-        "orientation_pin_limit",
-        "dont_rotate_pin_count",
-        "auto_stub_fanout",
-        "auto_stub_max_wire_pins",
-        "auto_stub_max_wire_dist",
-        "erc_max_iterations",
-    )
-    overrides: dict[str, object] = {}
-    for name in names:
-        value = getattr(args, name, None)
-        if value is not None:
-            overrides[name] = value
-    return overrides
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -277,19 +121,17 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     _add_board_option(schematic_svg)
     schematic_relayout = schematic_commands.add_parser(
-        "relayout", help="generate a candidate schematizer layout under output/"
+        "relayout", help="generate a candidate diagen layout under output/"
     )
     _add_board_option(schematic_relayout)
     schematic_relayout.add_argument(
-        "--out", metavar="DIR", help="output directory (default: <board>/output/schematizer)"
+        "--out", metavar="DIR", help="output directory (default: <board>/output/diagen)"
     )
-    _add_layout_options(schematic_relayout)
     schematic_promote = schematic_commands.add_parser(
         "promote",
         help="regenerate the flat layout and replace design/schematic.kicad_sch",
     )
     _add_board_option(schematic_promote)
-    _add_layout_options(schematic_promote)
 
     sim = commands.add_parser("sim", help="run the Stage 4 ngspice G4 gate")
     _add_board_option(sim)
@@ -733,31 +575,12 @@ def _schematic_relayout(args: argparse.Namespace) -> int:
         context = resolve_context(root, board=cast(str | None, args.board))
     except ResolveError as exc:
         return _fail(str(exc))
-    output = Path(cast(str, args.out)) if args.out else None
+    output = Path(cast(str, args.out)) if args.out else context.root / "output" / "diagen"
     try:
-        result = relayout_schematic_board(
-            context,
-            output,
-            preset=cast(str | None, args.preset),
-            overrides=_layout_overrides(args),
-        )
+        relayout_schematic_board(context, output)
     except SchematicError as exc:
         return _fail(str(exc))
-
-    def _display(path: Path) -> str:
-        try:
-            return path.relative_to(root).as_posix()
-        except ValueError:
-            return str(path)
-
     print(format_context(context, root))
-    print(
-        f"kicad={_display(result.kicad_dir)} svg={_display(result.svg_dir)} "
-        f"components={result.components} nets={result.nets} "
-        f"sheets={','.join(result.sheets) or 'single'} "
-        f"seed={result.options.seed} tries={result.options.tries} "
-        f"sheet_tries={result.options.sheet_tries}"
-    )
     return 0
 
 
@@ -771,21 +594,15 @@ def _schematic_promote(args: argparse.Namespace) -> int:
     except ResolveError as exc:
         return _fail(str(exc))
     try:
-        promoted = promote_schematic_board(
-            context,
-            preset=cast(str | None, args.preset),
-            overrides=_layout_overrides(args),
-        )
+        promote_schematic_board(context)
         rendered = render_schematic_board(context)
     except SchematicError as exc:
         return _fail(str(exc))
     print(format_context(context, root))
     print(
-        f"promoted={promoted.schematic_path.relative_to(root).as_posix()} "
         f"svg={rendered.svg_path.relative_to(root).as_posix()} "
         f"sidecar={rendered.sidecar_path.relative_to(root).as_posix()} "
-        f"components={promoted.components} nets={promoted.nets} "
-        f"seed={promoted.options.seed} tries={promoted.options.tries}"
+        f"components={rendered.components} nets={rendered.nets}"
     )
     return 0
 

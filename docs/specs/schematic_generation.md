@@ -19,8 +19,11 @@ by code from those inputs, never typed coordinate by coordinate.
 2. **Floorplan.** The design is organized into functional blocks (for example input,
    AFE, ADC, reference, I/O) on one flat sheet. Signal flow is left to right, power
    at the top, ground at the bottom.
-3. **Generation.** The layout engine places symbols and routes wires from the
-   netlist and embedded symbol definitions. Pin coordinates are computed by code.
+3. **Generation.** The vendored diagen engine places symbols and routes wires from the
+   netlist and the embedded KiCad symbol definitions. It resolves one `Drawing` per
+   netlist; the KiCad exporter and the SVG renderer both consume that same `Drawing` in
+   the same run, so the approved image cannot diverge from the manufactured schematic.
+   Pin coordinates are computed by code.
 4. **Automatic verification.** The generated schematic is compared with the netlist;
    ERC and the G3 gate run. Any divergence is an error and is fixed before review.
 5. **Inspection.** Render the SVG and review the visual checklist in Section 10.
@@ -31,13 +34,14 @@ power symbol without a pin; presenting a schematic whose verification has not pa
 ## 2. Canvas, Grid and Style
 
 The authored schematic uses KiCad millimetres and the 1.27 mm (50 mil) schematic
-grid; the generated SVG uses the same coordinate system in its `viewBox`. Every pin,
-wire endpoint and junction lies on the grid.
+grid; the generated SVG uses the same coordinate system in its `viewBox`. One diagen
+grid unit maps to 1.27 mm, so the resolved `Drawing`, the KiCad export and the SVG share
+one scale. Every pin, wire endpoint and junction lies on the grid.
 
 | Parameter | Value |
 | --- | --- |
 | Sheet | fixed A3 landscape (`420 x 297` mm) with a uniform margin, white background and a centred title (D-V7, operator: A4 cannot hold the 28-part design) |
-| Grid | 1.27 mm for pins, wire endpoints and junctions |
+| Grid | 1.27 mm for pins, wire endpoints and junctions; one diagen grid unit maps to 1.27 mm (50 mil) |
 | Stroke | one equal width for wires and symbols; `round` caps and joins; `fill` `none` for wires |
 | Junction | filled dot at every connected node of degree >= 3 and at every wire endpoint on another wire's interior |
 | Text | `sans-serif`, real `<text>` elements; tiered sizes (title > body > pin numbers), never below 1.0 mm equivalent; explicit baseline and anchor |
@@ -112,6 +116,10 @@ Symbol rules:
 - `design/schematic_layout.yaml: symbol_substitutions` may point a local symbol at an
   official KiCad symbol with the same pin map. The substitution changes geometry
   only; it never changes connectivity.
+- The diagen adapter imports the embedded `lib_symbols` snapshots as its symbol source;
+  it does not maintain a second hand-written symbol library for the same parts. A
+  hand-written diagen symbol is allowed only for a graphic that has no KiCad source and
+  must be recorded as a vendored patch with a reason.
 
 ## 4. Wires and Connections
 
@@ -202,18 +210,21 @@ The generated schematic is verified before review. Verification is PASS/FAIL wit
 tolerance and no prose override.
 
 1. Build the candidate from the committed schematic and canonical netlist with the
-   adapter in `harness/stages/schematizer_layout.py`.
-2. Run the engine's netlist check (`schematizer --check-netlist`) so KiCad reads the
-   generated schematic back and compares its connections with the input netlist.
-3. Run `kicad-cli sch erc --severity-all`. Zero errors are required. Every remaining
+   diagen adapter in `harness/stages/diagen_adapter.py`.
+2. Require the diagen report to be `OK`: no unrouted net and no warning that is not
+   justified in the stage evidence.
+3. Export the resolved `Drawing` to KiCad with `harness/stages/diagen_kicad.py`, let
+   `kicad-cli sch export netlist` read it back, and require the exported netlist to
+   equal the canonical netlist exactly.
+4. Run `kicad-cli sch erc --severity-all`. Zero errors are required. Every remaining
    warning type is either eliminated or justified on its own
    `- <erc_type>: <reason>` line in `reports/erc_report.md`.
-4. Run the netlist-phase invariants and the G3 gate on the committed schematic.
-5. Run the rendered SVG through the layout and readability checks: duplicate text
+5. Run the netlist-phase invariants and the G3 gate on the committed schematic.
+6. Run the rendered SVG through the layout and readability checks: duplicate text
    and paths, zero-length paths, text collisions across all classes, the junction
    and crossing policy, pin-number visibility and lead contact, single-occurrence
    labels, value format, the semantic layer and the fixed A3 frame.
-6. Record the result as stage evidence. Any divergence is a hard error: fix the
+7. Record the result as stage evidence. Any divergence is a hard error: fix the
    netlist, the layout or the renderer and regenerate. A check that cannot run is
    `SKIPPED_WITH_RISK` only with an explicit human override in the decision log.
 
@@ -225,10 +236,14 @@ this comparison passes.
 - The committed schematic is one flat sheet; `design/schematic.svg` is the only
   approved schematic image. Per-sheet SVGs, if a candidate produces them, are
   candidate evidence and not approved artifacts.
-- Generation is deterministic: the same schematic, netlist, seed and options produce
-  byte-identical output, with no generated timestamp.
+- Generation is deterministic: the same canonical netlist, the same board layout file
+  (`design/schematic_layout.yaml`) and the same tool version produce byte-identical
+  `.kicad_sch` and SVG, with the generated timestamp title excluded.
 - The `<metadata>` element embeds the structured component and net data; the same
   data is written to the sidecar JSON.
+- Candidate layouts and the diagen report are written under `output/diagen/` as
+  git-ignored review evidence. They are never a substitute for the committed
+  schematic and never an approved artifact.
 - The rendered SVG uses a fixed A3 landscape canvas (`420 x 297` mm) with a
   uniform 10 mm margin, a white background and a centred title. It is not cropped
   to its content, and content that exceeds the A3 frame is an error. The operator
@@ -237,6 +252,9 @@ this comparison passes.
   their inputs.
 - One generator run emits each element once; re-running produces the same file, not
   a doubled drawing.
+- The vendored fork is a tool dependency, not an artifact owner. Board ids, net names
+  and refdes never enter `vendor/` or `harness/`; board-specific layout intent stays in
+  `boards/<id>/design/`, and shared symbol rules stay in `lib/components/`.
 
 ## 9. Failure Handling
 
@@ -277,8 +295,9 @@ This section maps the rules above to the code and data that enforce them.
 | Clause | Enforced by | Evidence |
 | --- | --- | --- |
 | Netlist source of truth | `harness/gates/schematic.py`, `harness/gates/netlist.py` | G3 netlist and invariant results |
-| Generic-netlist translation | `harness/stages/schematizer_layout.py` | unit tests, generated JSON |
-| Placement and routing | `schematizer` engine via `render_candidate()` | generated `.kicad_sch` and SVG |
+| Netlist and symbol import | `harness/stages/diagen_adapter.py` | unit tests, diagen report |
+| Placement and routing | vendored diagen fork under `vendor/diagen/` | one resolved `Drawing` |
+| KiCad export | `harness/stages/diagen_kicad.py` | generated `.kicad_sch`, netlist equality |
 | Functional block grouping | `design/schematic_layout.yaml: sheets` (candidate only) | candidate layout evidence |
 | Official symbol geometry | `design/schematic_layout.yaml: symbol_substitutions` | embedded `lib_symbols` |
 | Symbol conventions | `harness/gates/symbol_style.py` | `DSG-001`, `tests/harness/test_symbol_style.py` |
@@ -290,8 +309,8 @@ This section maps the rules above to the code and data that enforce them.
 | Semantic SVG layer | `harness/render/schematic.py` | semantic round-trip check |
 | Junction and crossing policy | `harness/gates/schematic_geometry.py`, `harness/render/schematic.py` | V3/V5 fixtures and G3 |
 | Fixed A3 canvas | `harness/render/schematic.py` | canvas and frame tests |
-| Geometry and readability | `harness/gates/schematic_geometry.py`, `harness/gates/schematic.py`, `harness/stages/schematizer_layout.py` | G3, candidate gate, `tests/harness/test_schematic_geometry.py` |
-| Candidate layout | `pcb schematic relayout` | `boards/<id>/output/schematizer/` |
+| Geometry and readability | `harness/gates/schematic_geometry.py`, `harness/gates/schematic.py`, `harness/stages/diagen_kicad.py` | G3, candidate gate, `tests/harness/test_schematic_geometry.py` |
+| Candidate layout | `pcb schematic relayout` | `boards/<id>/output/diagen/` |
 
 The candidate layout is review evidence, not a committed schematic. Replacing the
 committed `design/schematic.kicad_sch` requires the normal Stage 3 gates and the G3
