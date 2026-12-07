@@ -11,11 +11,12 @@ exported netlist before replacing the file.
 from __future__ import annotations
 
 import importlib
+import json
 import re
 import tempfile
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -39,6 +40,7 @@ from harness.gates.sexpr import (
     scalar,
 )
 from harness.resolve.context import Context
+from harness.schemas.manifest import SCHEMATIC_LAYOUT_SCHEMA, validation_errors
 
 SCHEMA_NAME = "skidl-generic-netlist"
 SCHEMA_VERSION = 1
@@ -76,9 +78,66 @@ class SchematizerLayoutError(Exception):
 
 
 @dataclass(frozen=True)
+class LayoutOptions:
+    seed: int = 42
+    tries: int = 3
+    sheet_tries: int = 1
+    retries: int = 10
+    auto_stub: bool | int = False
+    label_local_nets: bool = True
+    power_symbols: bool = True
+    nudge: bool = True
+    preplace: bool = True
+    flatness: float = 0.0
+    reuse_layouts: bool = True
+    mode: str = "normal"
+
+
+# Named option sets for experiments. Values are data, not prose: the engine
+# defaults live in LayoutOptions and a preset only overrides the fields it names.
+LAYOUT_PRESETS: Mapping[str, Mapping[str, object]] = {
+    "compact": {
+        "seed": 42,
+        "tries": 8,
+        "sheet_tries": 8,
+        "auto_stub": 4,
+        "label_local_nets": True,
+        "power_symbols": True,
+        "nudge": True,
+        "preplace": True,
+    },
+}
+
+
+def resolve_layout_options(
+    base: LayoutOptions,
+    *,
+    preset: str | None = None,
+    overrides: Mapping[str, object] | None = None,
+) -> LayoutOptions:
+    options = base
+    if preset is not None:
+        values = LAYOUT_PRESETS.get(preset)
+        if values is None:
+            known = ", ".join(sorted(LAYOUT_PRESETS)) or "<none>"
+            raise SchematizerLayoutError(
+                f"unknown layout preset '{preset}'; known presets: {known}"
+            )
+        options = replace(options, **values)
+    if overrides:
+        unknown = set(overrides) - set(LayoutOptions.__dataclass_fields__)
+        if unknown:
+            names = ", ".join(sorted(unknown))
+            raise SchematizerLayoutError(f"unknown layout option(s): {names}")
+        options = replace(options, **overrides)
+    return options
+
+
+@dataclass(frozen=True)
 class LayoutConfig:
     sheets: Mapping[str, Sequence[str]]
     symbol_substitutions: Mapping[str, str]
+    layout: LayoutOptions = field(default_factory=LayoutOptions)
 
 
 @dataclass(frozen=True)
@@ -88,6 +147,7 @@ class RelayoutResult:
     components: int
     nets: int
     sheets: tuple[str, ...]
+    options: LayoutOptions
 
 
 def load_layout_config(board_root: Path) -> LayoutConfig:
@@ -101,9 +161,28 @@ def load_layout_config(board_root: Path) -> LayoutConfig:
     if not isinstance(raw, dict):
         raise SchematizerLayoutError(f"{path}: layout config must be a mapping")
     document = cast(dict[str, object], raw)
+    errors = validation_errors(document, SCHEMATIC_LAYOUT_SCHEMA)
+    if errors:
+        raise SchematizerLayoutError(f"{path}: {'; '.join(errors)}")
     sheets = _sheet_map(document.get("sheets"), path)
     substitutions = _string_map(document.get("symbol_substitutions"), path)
-    return LayoutConfig(sheets=sheets, symbol_substitutions=substitutions)
+    return LayoutConfig(
+        sheets=sheets,
+        symbol_substitutions=substitutions,
+        layout=_layout_options(document.get("layout"), path),
+    )
+
+
+def _layout_options(value: object, path: Path) -> LayoutOptions:
+    if value is None:
+        return LayoutOptions()
+    if not isinstance(value, dict):
+        raise SchematizerLayoutError(f"{path}: layout must be a mapping")
+    raw = cast(dict[str, object], value)
+    fields: dict[str, Any] = {
+        name: raw[name] for name in raw if name in LayoutOptions.__dataclass_fields__
+    }
+    return LayoutOptions(**fields)
 
 
 def _sheet_map(value: object, path: Path) -> dict[str, list[str]]:
@@ -501,9 +580,10 @@ def render_candidate(
     document: Mapping[str, object],
     output_dir: Path,
     *,
-    seed: int = 42,
-    tries: int = 3,
-    mode: str = "schematizer",
+    options: LayoutOptions | None = None,
+    seed: int | None = None,
+    check_netlist: bool = True,
+    label: str = "schematizer",
 ) -> tuple[Path, Path]:
     try:
         module = importlib.import_module("schematizer")
@@ -512,6 +592,9 @@ def render_candidate(
             "schematizer is not installed; run scripts/provision/dev_pc/toolchain.sh dev"
         ) from exc
     render = cast(Any, module).render
+    effective = options or LayoutOptions()
+    if seed is not None:
+        effective = replace(effective, seed=seed)
     kicad_dir = output_dir / "kicad"
     svg_dir = output_dir / "svg"
     kicad_dir.mkdir(parents=True, exist_ok=True)
@@ -520,23 +603,34 @@ def render_candidate(
         "tool": "kicad9",
         "top_name": str(document["top_name"]),
         "title": str(document["title"]),
-        "seed": seed,
-        "auto_stub": False,
-        "label_local_nets": True,
-        "tries": tries,
-        "retries": 10,
+        "seed": effective.seed,
+        "auto_stub": effective.auto_stub,
+        "label_local_nets": effective.label_local_nets,
+        "power_symbols": effective.power_symbols,
+        "nudge": effective.nudge,
+        "preplace": effective.preplace,
+        "flatness": effective.flatness,
+        "reuse_layouts": effective.reuse_layouts,
+        "mode": effective.mode,
+        "tries": effective.tries,
+        "sheet_tries": effective.sheet_tries,
+        "retries": effective.retries,
     }
     try:
         render(
             document,
             filepath=str(kicad_dir),
             format="kicad",
-            check_netlist=True,
+            check_netlist=check_netlist,
             **common,
         )
         render(document, filepath=str(svg_dir), format="svg", **common)
     except Exception as exc:  # schematizer raises Placement/RoutingFailure
-        raise SchematizerLayoutError(f"{mode}: schematizer failed: {exc}") from exc
+        raise SchematizerLayoutError(f"{label}: schematizer failed: {exc}") from exc
+    recorded = asdict(effective)
+    (output_dir / "layout_options.json").write_text(
+        json.dumps(recorded, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
     return kicad_dir, svg_dir
 
 
@@ -708,9 +802,17 @@ class PromoteResult:
     schematic_path: Path
     components: int
     nets: int
+    options: LayoutOptions
 
 
-def promote_board(context: Context, *, seed: int = 42, tries: int = 8) -> PromoteResult:
+def promote_board(
+    context: Context,
+    *,
+    seed: int | None = None,
+    tries: int | None = None,
+    preset: str | None = None,
+    overrides: Mapping[str, object] | None = None,
+) -> PromoteResult:
     """Generate a flat schematic and replace the committed one after verification."""
     board_root: Path = context.root
     schematic_path = board_root / SCHEMATIC_PATH
@@ -718,6 +820,12 @@ def promote_board(context: Context, *, seed: int = 42, tries: int = 8) -> Promot
     netlist = parse_netlist(export_netlist(board_root).read_text(encoding="utf-8"))
     canonical = netlist.canonical()
     config = load_layout_config(board_root)
+    merged = dict(overrides or {})
+    if seed is not None:
+        merged["seed"] = seed
+    if tries is not None:
+        merged["tries"] = tries
+    options = resolve_layout_options(config.layout, preset=preset, overrides=merged)
     document = build_generic_netlist(
         original,
         netlist,
@@ -725,7 +833,7 @@ def promote_board(context: Context, *, seed: int = 42, tries: int = 8) -> Promot
         substitutions=config.symbol_substitutions,
     )
     work = board_root / "output" / "schematizer-flat"
-    kicad_dir, _ = render_candidate(document, work, seed=seed, tries=tries, mode="promote")
+    kicad_dir, _ = render_candidate(document, work, options=options, label="promote")
     generated = kicad_dir / f"{context.board_id}.kicad_sch"
     promoted = promote_ground_symbols(
         generated.read_text(encoding="utf-8"), project=context.board_id
@@ -745,12 +853,15 @@ def promote_board(context: Context, *, seed: int = 42, tries: int = 8) -> Promot
         schematic_path=schematic_path,
         components=len(netlist.components),
         nets=len(netlist.nets),
+        options=options,
     )
 
 
 __all__ = [
     "LAYOUT_CONFIG",
+    "LAYOUT_PRESETS",
     "LayoutConfig",
+    "LayoutOptions",
     "PromoteResult",
     "RelayoutResult",
     "SchematizerLayoutError",
@@ -759,4 +870,5 @@ __all__ = [
     "promote_board",
     "promote_ground_symbols",
     "render_candidate",
+    "resolve_layout_options",
 ]

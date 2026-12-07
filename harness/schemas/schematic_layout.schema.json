@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pcb-harness.invalid/schemas/schematic_layout.schema.json",
+  "title": "Schematic layout configuration",
+  "description": "Per-board design/schematic_layout.yaml: grouping, symbol geometry substitutions and schematizer layout options consumed by the candidate/promotion driver.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "sheets": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "symbol_substitutions": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "layout": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "seed": {
+          "type": "integer"
+        },
+        "tries": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sheet_tries": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "retries": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "auto_stub": {
+          "type": [
+            "boolean",
+            "integer"
+          ],
+          "minimum": 1
+        },
+        "label_local_nets": {
+          "type": "boolean"
+        },
+        "power_symbols": {
+          "type": "boolean"
+        },
+        "nudge": {
+          "type": "boolean"
+        },
+        "preplace": {
+          "type": "boolean"
+        },
+        "flatness": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "reuse_layouts": {
+          "type": "boolean"
+        },
+        "mode": {
+          "enum": [
+            "normal",
+            "labels"
+          ]
+        }
+      }
+    }
+  }
+}

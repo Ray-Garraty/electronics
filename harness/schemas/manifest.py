@@ -18,6 +18,7 @@ VARIANT_SCHEMA = "variant.schema.json"
 MANUFACTURING_MANIFEST_SCHEMA = "manufacturing_manifest.schema.json"
 CAM_OVERRIDES_SCHEMA = "cam_overrides.schema.json"
 GCODE_DIALECT_SCHEMA = "gcode_dialect.schema.json"
+SCHEMATIC_LAYOUT_SCHEMA = "schematic_layout.schema.json"
 
 
 class ManifestError(Exception):

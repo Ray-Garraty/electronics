@@ -159,6 +159,10 @@ land; the current board is recorded as the baseline.
 
 ### Phase 1 — Layout options and compact preset (1–2 days)
 
+Status: complete. Board layout options are validated through
+`harness/schemas/schematic_layout.schema.json`; the effective options and seed are
+recorded in the candidate's `layout_options.json`.
+
 Goal: make layout quality tunable without changing the engine.
 
 - Add a typed `LayoutOptions` record and validate `schematic_layout.yaml: layout`.

@@ -1,14 +1,22 @@
 from __future__ import annotations
 
+import json
+from dataclasses import asdict
 from pathlib import Path
+
+import pytest
 
 from harness.gates.netlist import Netlist
 from harness.stages.schematizer_layout import (
+    LAYOUT_PRESETS,
     LayoutConfig,
+    LayoutOptions,
+    SchematizerLayoutError,
     build_generic_netlist,
     load_layout_config,
     promote_ground_symbols,
     render_candidate,
+    resolve_layout_options,
 )
 
 SCHEMATIC = """(kicad_sch
@@ -163,3 +171,105 @@ def test_promote_ground_symbols_replaces_ground_labels_and_localizes_signal_labe
     assert '(lib_id "power:AGND")' in promoted
     assert '(symbol "power:AGND"' in promoted
     assert promoted == promote_ground_symbols(LABEL_SCHEMATIC, project="demo")
+
+
+def test_layout_options_defaults() -> None:
+    options = LayoutOptions()
+    assert options.seed == 42
+    assert options.tries == 3
+    assert options.sheet_tries == 1
+    assert options.auto_stub is False
+    assert options.label_local_nets is True
+    assert options.power_symbols is True
+    assert options.nudge is True
+    assert options.preplace is True
+    assert options.flatness == 0.0
+    assert options.reuse_layouts is True
+    assert options.mode == "normal"
+
+
+def test_load_layout_config_reads_layout_options(tmp_path: Path) -> None:
+    board = tmp_path / "board"
+    (board / "design").mkdir(parents=True)
+    (board / "design" / "schematic_layout.yaml").write_text(
+        "layout:\n"
+        "  seed: 7\n"
+        "  tries: 5\n"
+        "  sheet_tries: 2\n"
+        "  auto_stub: 3\n"
+        "  nudge: false\n"
+        "  flatness: 0.5\n",
+        encoding="utf-8",
+    )
+    config = load_layout_config(board)
+    assert config.layout == LayoutOptions(
+        seed=7, tries=5, sheet_tries=2, auto_stub=3, nudge=False, flatness=0.5
+    )
+
+
+def test_load_layout_config_rejects_invalid_layout(tmp_path: Path) -> None:
+    board = tmp_path / "board"
+    (board / "design").mkdir(parents=True)
+    path = board / "design" / "schematic_layout.yaml"
+    path.write_text("layout:\n  tries: 0\n", encoding="utf-8")
+    with pytest.raises(SchematizerLayoutError, match="tries"):
+        load_layout_config(board)
+    path.write_text("layout:\n  mystery: true\n", encoding="utf-8")
+    with pytest.raises(SchematizerLayoutError, match="mystery"):
+        load_layout_config(board)
+
+
+def test_resolve_layout_options_applies_preset_then_overrides() -> None:
+    compact = resolve_layout_options(LayoutOptions(tries=1), preset="compact")
+    for name, value in LAYOUT_PRESETS["compact"].items():
+        assert getattr(compact, name) == value
+    overridden = resolve_layout_options(compact, overrides={"tries": 2, "power_symbols": False})
+    assert overridden.tries == 2
+    assert overridden.power_symbols is False
+    assert overridden.sheet_tries == LAYOUT_PRESETS["compact"]["sheet_tries"]
+
+
+def test_resolve_layout_options_rejects_unknown_names() -> None:
+    with pytest.raises(SchematizerLayoutError, match="unknown layout preset"):
+        resolve_layout_options(LayoutOptions(), preset="missing")
+    with pytest.raises(SchematizerLayoutError, match="unknown layout option"):
+        resolve_layout_options(LayoutOptions(), overrides={"missing": 1})
+
+
+def test_render_candidate_records_effective_options(tmp_path: Path) -> None:
+    document = build_generic_netlist(SCHEMATIC, NETLIST, top_name="demo")
+    options = LayoutOptions(seed=7, tries=1, auto_stub=2)
+    render_candidate(document, tmp_path / "out", options=options, check_netlist=False)
+    recorded = json.loads((tmp_path / "out" / "layout_options.json").read_text(encoding="utf-8"))
+    assert recorded == asdict(options)
+
+
+def test_render_candidate_is_deterministic(tmp_path: Path) -> None:
+    document = build_generic_netlist(SCHEMATIC, NETLIST, top_name="demo")
+    options = LayoutOptions(seed=11, tries=1)
+    first = tmp_path / "first"
+    second = tmp_path / "second"
+    render_candidate(document, first, options=options, check_netlist=False)
+    render_candidate(document, second, options=options, check_netlist=False)
+
+    def snapshot(directory: Path) -> dict[str, bytes]:
+        suffixes = {".kicad_sch", ".svg", ".json"}
+        return {
+            path.relative_to(directory).as_posix(): path.read_bytes()
+            for path in sorted(directory.rglob("*"))
+            if path.is_file() and path.suffix in suffixes
+        }
+
+    assert snapshot(first) == snapshot(second)
+
+
+def test_compact_candidate_writes_files_and_preserves_document(tmp_path: Path) -> None:
+    document = build_generic_netlist(SCHEMATIC, NETLIST, top_name="demo")
+    before = json.loads(json.dumps(document))
+    options = resolve_layout_options(LayoutOptions(), preset="compact")
+    kicad_dir, svg_dir = render_candidate(document, tmp_path / "out", options=options)
+    assert list(kicad_dir.glob("*.kicad_sch"))
+    assert list(svg_dir.glob("*.svg"))
+    assert document == before
+    recorded = json.loads((tmp_path / "out" / "layout_options.json").read_text(encoding="utf-8"))
+    assert recorded == asdict(options)

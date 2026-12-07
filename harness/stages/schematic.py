@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
@@ -21,6 +22,7 @@ from harness.stages.schematizer_layout import (
     build_generic_netlist,
     load_layout_config,
     render_candidate,
+    resolve_layout_options,
 )
 from harness.stages.schematizer_layout import (
     promote_board as promote_layout,
@@ -43,7 +45,9 @@ def relayout_board(
     context: Context,
     output_dir: Path | None = None,
     *,
-    seed: int = 42,
+    preset: str | None = None,
+    overrides: Mapping[str, object] | None = None,
+    seed: int | None = None,
 ) -> RelayoutResult:
     netlist_path = export_netlist(context.root)
     try:
@@ -54,7 +58,11 @@ def relayout_board(
     except (OSError, NetlistError) as exc:
         raise SchematicError(str(exc)) from exc
     config = load_layout_config(context.root)
+    merged = dict(overrides or {})
+    if seed is not None:
+        merged["seed"] = seed
     try:
+        options = resolve_layout_options(config.layout, preset=preset, overrides=merged)
         document = build_generic_netlist(
             schematic_text,
             netlist,
@@ -66,7 +74,7 @@ def relayout_board(
         raise SchematicError(str(exc)) from exc
     target = output_dir if output_dir is not None else context.root / "output" / "schematizer"
     try:
-        kicad_dir, svg_dir = render_candidate(document, target, seed=seed)
+        kicad_dir, svg_dir = render_candidate(document, target, options=options)
     except SchematizerLayoutError as exc:
         raise SchematicError(str(exc)) from exc
     return RelayoutResult(
@@ -75,6 +83,7 @@ def relayout_board(
         components=len(cast(list[object], document["components"])),
         nets=len(cast(list[object], document["nets"])),
         sheets=tuple(config.sheets),
+        options=options,
     )
 
 
@@ -93,9 +102,16 @@ def render_board(context: Context) -> SchematicRender:
     )
 
 
-def promote_board(context: Context, *, seed: int = 42, tries: int = 8) -> PromoteResult:
+def promote_board(
+    context: Context,
+    *,
+    seed: int | None = None,
+    tries: int | None = None,
+    preset: str | None = None,
+    overrides: Mapping[str, object] | None = None,
+) -> PromoteResult:
     try:
-        return promote_layout(context, seed=seed, tries=tries)
+        return promote_layout(context, seed=seed, tries=tries, preset=preset, overrides=overrides)
     except SchematizerLayoutError as exc:
         raise SchematicError(str(exc)) from exc
 
