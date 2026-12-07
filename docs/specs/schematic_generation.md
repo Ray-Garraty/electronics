@@ -36,19 +36,29 @@ wire endpoint and junction lies on the grid.
 
 | Parameter | Value |
 | --- | --- |
-| Sheet | KiCad A4/A3 frame from the target tool, or an SVG sized to its content |
+| Sheet | fixed A4 landscape (`297 x 210` mm) with a uniform margin, white background and a centred title |
 | Grid | 1.27 mm for pins, wire endpoints and junctions |
-| Stroke | one consistent width per element class; `round` caps and joins; `fill` `none` for wires |
-| Junction | filled dot at every T-node and intentional crossing |
-| Text | `sans-serif`, real `<text>` elements; designators and values at the library default, never below 1.0 mm equivalent |
+| Stroke | one equal width for wires and symbols; `round` caps and joins; `fill` `none` for wires |
+| Junction | filled dot at every connected node of degree >= 3 and at every wire endpoint on another wire's interior |
+| Text | `sans-serif`, real `<text>` elements; tiered sizes (title > body > pin numbers), never below 1.0 mm equivalent; explicit baseline and anchor |
 | Colour | black lines and text on white; a colour accent only with a legend |
 | Symbol fill | none or the KiCad background fill; wires never show through a body |
 | Metadata | `<title>` and `<desc>`; structured component/net data in `<metadata>` and the sidecar JSON |
 
+Text classes. Every text belongs to one class: reference, value, pin name, pin
+number, net label, power/ground name, or title. A class has one size and one
+anchor model; text is never rotated.
+
 `textLength` and `lengthAdjust` are not used: they stretch text and destroy
 readability. Real `<text>` elements are emitted for every designator, value, pin
-number and net label — never stroked glyph paths. Every element appears once; a
-second pass that redraws everything is an error.
+number and net label — never stroked glyph paths. Every element appears once and
+at one coordinate; a second pass that redraws the same text or path is an error,
+and a zero-length path is an error.
+
+Semantic layer. The SVG tags its objects so the drawing can be checked against
+the netlist: `class="body|pin|port|dot|sym|wire"` with `data-ref`, `data-pin`,
+`data-net` and `data-kind` where they apply. The renderer never invents a pin,
+net or coordinate that the source does not contain.
 
 ## 3. Symbol Library
 
@@ -70,6 +80,18 @@ selected catalog variant (§6.8) and are never inferred by the renderer.
 | Net label | name on the wire; same-named labels form one net |
 | NC | no-connect cross on the pin |
 
+Pin-number visibility. Numbers are shown only where they carry information:
+
+| Symbol kind | Pin numbers |
+| --- | --- |
+| IC, op-amp, ADC, voltage reference, regulator | visible |
+| Connector, coaxial connector | visible |
+| Resistor, capacitor, diode | hidden |
+| Net tie | hidden |
+
+The per-kind values are the single source of truth in
+`lib/components/visual_rules.yaml`; code and gates consume that file.
+
 Symbol rules:
 
 - A capacitor is never a rectangle; a resistor is never a zig-zag on a European-style
@@ -78,7 +100,12 @@ Symbol rules:
   unfilled circle is the screen/shield and the inner filled circle is the central
   contact. The shield lead starts on the outer circle, the centre lead on the inner
   circle; the shield pin connects to ground, the centre pin to the signal.
-- Draw an op-amp as a triangle, not a box. Show power pins once, on the power unit.
+- Draw an op-amp as a triangle, not a box. Draw the supply pins inside the signal
+  triangle (V+ at the top, V- at the bottom); do not draw a separate power-unit body.
+  A note may state that the second unit shares the package supply.
+- Every pin lead visibly touches its symbol body: the pin's inner end coincides with a
+  plate, bar, triangle edge or body outline. A gap between a lead and its body is an
+  error.
 - Do not mix conventions: one resistor style and one ground style per schematic.
 - The placed symbol must equal the catalog variant's symbol. Equal pin-number sets
   are insufficient.
@@ -102,9 +129,19 @@ Two crossing wires without a dot are not connected.
   block.
 - Nets that cross the sheet (power, ground, buses) use power symbols and labels, not
   one long wire. A label with a single occurrence is an error.
+- A fully wired net carries no label. A label appears only at a block boundary, at a
+  source or at a sink; it is an annotation, not a substitute for a wire.
+- A label stub is one straight segment from the anchor to its wire, never a
+  Pi-shaped detour.
 - A pin intentionally left open is marked NC. A pin with no wire and no mark is not
   allowed.
 - Two symbols may be placed pin-to-pin only when their pin coordinates match exactly.
+
+Junction and crossing policy. A junction dot is required at every connected node of
+degree >= 3 (wire ends plus pins) and at every wire endpoint that lies on another
+wire's interior. A two-wire 90° bend has no dot. Any crossing is allowed: a crossing
+that is a connection carries a bold junction dot, a crossing without a connection
+carries no mark. A connected four-way node is allowed and dotted.
 
 ## 5. Ground, Power and Net Labels
 
@@ -114,11 +151,16 @@ coordinates. There are no floating symbols.
 - Place ground at every pin that needs it: a divider's lower end, a decoupling
   capacitor's second pin, an IC ground pin.
 - `AGND` and `DGND` are different nets. Show their join explicitly with a link or a
-  0 Ω resistor.
+  0 Ω resistor, and give them distinct IEC glyphs (they are not one shared symbol).
+  Each ground or power name appears once per domain, or in a legend; it is not
+  repeated on every instance.
 - A power symbol's name matches the netlist net name exactly.
 - Every IC shows and connects its power and ground pins. A 100 nF capacitor to
-  ground sits next to every power pin; a second bulk capacitor is allowed.
+  ground sits next to every power pin; a second bulk capacitor is allowed. The
+  decoupling capacitor is the nearest component on its rail inside the IC's block.
 - Reference and bias voltages (`VREF`, `VBIAS`) are separate named nets.
+- A `PWR_FLAG` is kept for ERC, but its reference and value text are hidden; the
+  symbol sits on the same net symbol so it does not add a second visible glyph.
 - Name a signal net at its source and its sink; intermediate nodes need no name.
 - The `GND` net contains every ground pin. A net with one pin, other than NC, is an
   error.
@@ -129,19 +171,30 @@ Signal flows left to right, power comes from the top, ground sits at the bottom,
 labels touch neither lines nor each other. The schematic reads at 100 % zoom.
 
 - Place the designator above a horizontal symbol or to the right of a vertical one.
-  Place the value below it, or below the designator on the right.
-- Use one value format across the schematic: `10k`, `4.7k`, `1M`, `100 nF`, `1 µF`.
-- Give every label an explicit anchor. Its box must not cross wires, symbols or other
-  labels.
+  Place the value below it, or below the designator on the right. Both sit
+  1.0-1.2 x the font size from the body, on one side of a vertical part.
+- Use one value format across the schematic: `10k`, `4.7k`, `1M`, `100 nF`, `1 uF`.
+  A resistance is written with its decimal prefix (`4k7` becomes `4.7k`); a
+  capacitance with a unit suffix (`100n` becomes `100 nF`).
+- Typography uses 2-3 size tiers (title > body > pin numbers), an explicit baseline
+  and anchor for every text, and no rotated text. The baseline is not a magic offset.
+- Give every label an explicit anchor. Its box must not cross wires, symbols, pin
+  names, pin numbers, power text or other labels.
 - IC pin names go inside the body, pin numbers outside above the stub. Do not write
-  the same text twice.
+  the same text twice. The renderer shows pin numbers only as the source declares
+  them (§3).
 - Separate functional blocks and title the large ones. The approved schematic is a
   single flat sheet.
+- Use the functional floorplan: input, then AFE, then ADC left to right; the
+  reference block beside the AFE; I/O at the right edge; power in a band above and
+  ground below. Keep units of one package together.
 - Input on the left, output on the right. Feedback loops run below or above the
   amplifier.
 - Draw paired nets (differential inputs, symmetric dividers) symmetrically.
 - Keep related parts together: decoupling at its power pin, a divider next to its
   reference, a clamp next to its input.
+- Name a connector's pins by their signal function (`+5V`, `+3V3`, `DGND`, `SDA`,
+  `SCL`), not by a placeholder such as `Pin_1`.
 
 ## 7. Automatic Verification
 
@@ -156,8 +209,10 @@ tolerance and no prose override.
    warning type is either eliminated or justified on its own
    `- <erc_type>: <reason>` line in `reports/erc_report.md`.
 4. Run the netlist-phase invariants and the G3 gate on the committed schematic.
-5. Run the rendered SVG through the layout and readability checks (overlaps,
-   off-sheet items, stacked labels, wires through bodies).
+5. Run the rendered SVG through the layout and readability checks: duplicate text
+   and paths, zero-length paths, text collisions across all classes, the junction
+   and crossing policy, pin-number visibility and lead contact, single-occurrence
+   labels, value format, the semantic layer and the fixed A4 frame.
 6. Record the result as stage evidence. Any divergence is a hard error: fix the
    netlist, the layout or the renderer and regenerate. A check that cannot run is
    `SKIPPED_WITH_RISK` only with an explicit human override in the decision log.
@@ -174,7 +229,9 @@ this comparison passes.
   byte-identical output, with no generated timestamp.
 - The `<metadata>` element embeds the structured component and net data; the same
   data is written to the sidecar JSON.
-- The rendered SVG is cropped to its content and carries the standard margin.
+- The rendered SVG uses a fixed A4 landscape canvas (`297 x 210` mm) with a
+  uniform 10 mm margin, a white background and a centred title. It is not cropped
+  to its content, and content that exceeds the A4 frame is an error.
 - Generated SVG, sidecar and netlist are never hand-edited; regenerate them from
   their inputs.
 - One generator run emits each element once; re-running produces the same file, not
@@ -194,16 +251,19 @@ this comparison passes.
 Render the SVG to PNG and review it at 100 % zoom. If rendering is impossible, walk
 the same items against the coordinates.
 
-- [ ] No label overlaps another label, a wire or a symbol body.
+- [ ] No text overlaps another text, a wire or a symbol body, across every class.
 - [ ] No wire crosses a symbol body, text or a foreign pin.
 - [ ] No empty regions large enough to suggest a misplaced block.
-- [ ] All labels are inside the `viewBox`.
+- [ ] All text and graphics are inside the A4 landscape frame and its margin.
 - [ ] Signal flows left to right; power is at the top, ground at the bottom.
 - [ ] Every ground and power symbol touches a pin or a wire.
-- [ ] Every junction dot marks a real T-node or intentional crossing.
+- [ ] Every connected node of degree >= 3 has exactly one junction dot; a connected
+  crossing is dotted; an unconnected crossing is unmarked; a two-wire bend has no dot.
+- [ ] IC/op-amp/ADC/connector pin numbers are visible; R/C/D pin numbers are hidden.
+- [ ] Every pin lead visibly touches its symbol body; no capacitor lead gap remains.
 - [ ] Paired and symmetric nets are drawn symmetrically.
 - [ ] Decoupling capacitors sit at their power pins, not in a corner.
-- [ ] The smallest text reads without enlargement.
+- [ ] The smallest text reads without enlargement; no text is rotated.
 - [ ] The `<title>`, `<desc>` and sidecar content match the sheet that was drawn.
 
 A failed visual item is a defect: fix it through the generator, regenerate, and rerun
@@ -224,6 +284,11 @@ This section maps the rules above to the code and data that enforce them.
 | Wire connectivity | `harness/gates/connectivity.py` | G3, `tests/harness/test_connectivity.py` |
 | ERC | `kicad-cli sch erc` via `harness/gates/schematic.py` | `reports/erc_report.md` |
 | Readable SVG | `harness/render/schematic.py`, `harness/render/svg.py` | `tests/harness/test_schematic_render.py` |
+| Visual rules SSOT | `lib/components/visual_rules.yaml` | consumed by the renderer and gates |
+| Value formatting | `harness/render/values.py` | `tests/harness/test_schematic_render.py` |
+| Semantic SVG layer | `harness/render/schematic.py` | semantic round-trip check |
+| Junction and crossing policy | `harness/gates/schematic_geometry.py`, `harness/render/schematic.py` | V3/V5 fixtures and G3 |
+| Fixed A4 canvas | `harness/render/schematic.py` | canvas and frame tests |
 | Geometry and readability | `harness/gates/schematic_geometry.py`, `harness/gates/schematic.py`, `harness/stages/schematizer_layout.py` | G3, candidate gate, `tests/harness/test_schematic_geometry.py` |
 | Candidate layout | `pcb schematic relayout` | `boards/<id>/output/schematizer/` |
 

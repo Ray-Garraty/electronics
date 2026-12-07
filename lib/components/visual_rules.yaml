@@ -1,0 +1,20 @@
+# Visual rules consumed by the generator/renderer.
+# One source; do not duplicate these values in code or tests.
+pin_numbers:
+  capacitor: hidden
+  resistor: hidden
+  diode: hidden
+  opamp: visible
+  ic: visible
+  connector: visible
+  coax_connector: visible
+  net_tie: hidden
+ground_glyphs:
+  AGND: agnd
+  DGND: dgnd
+value_format:
+  resistance: "plain_prefix"   # 4k7 -> 4.7k, 10k, 1M
+  capacitance: "unit_suffix"   # 100n -> 100 nF, 1u -> 1 uF
+canvas:
+  paper: A4
+  orientation: landscape

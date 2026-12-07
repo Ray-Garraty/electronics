@@ -1,7 +1,7 @@
 # Schematic Visual Fidelity Plan
 
 Document type: implementation plan
-Status: in progress (V0 complete 2026-12-07; V1-V7 pending)
+Status: in progress (V0-V1 complete 2026-12-07; V2-V7 pending)
 Last updated: 2026-12-07
 Normative sources: `README.md` (Stage 3, G3, §6.8.1, §11);
 `docs/specs/schematic_generation.md` (§1-§11); `docs/code_style.md`;
@@ -540,6 +540,9 @@ is not a junction. Do not count `stroked-text` glyph paths as geometry.
 Section 4; stop if it differs.
 
 ### Phase V1 - Specification and single source of truth (1 day)
+
+**Status.** Complete (2026-12-07). Spec: `docs/specs/schematic_generation.md`
+§2-§8, §10-§11. SSOT: `lib/components/visual_rules.yaml`. No code changed.
 
 **Mission.** Record the resolved rules in the spec and create the single
 machine SSOT for symbol visibility. No renderer or gate code.
