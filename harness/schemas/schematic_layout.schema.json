@@ -16,6 +16,46 @@
         }
       }
     },
+    "diagen": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "regions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "rails": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "enum": ["pos", "neg", "gnd"]
+          }
+        },
+        "decoupling": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "nc": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 2,
+            "maxItems": 2
+          }
+        }
+      }
+    },
     "symbol_substitutions": {
       "type": "object",
       "additionalProperties": {

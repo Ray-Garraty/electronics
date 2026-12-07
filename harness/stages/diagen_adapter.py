@@ -68,6 +68,17 @@ class _KiCadSpec:
 
 
 @dataclass(frozen=True)
+class LayoutHints:
+    """Board layout intent translated from ``design/schematic_layout.yaml``."""
+
+    regions: tuple[str, ...]
+    region_of: Mapping[str, str]
+    rails: Mapping[str, str]
+    decoupling: Mapping[str, str]
+    no_connects: frozenset[tuple[str, str]]
+
+
+@dataclass(frozen=True)
 class ImportedPin:
     canonical: str
     number: str
@@ -547,6 +558,7 @@ def _circuit_component(
     nets: Mapping[tuple[str, str], str],
     nc_pins: set[tuple[str, str]],
     component_id: str,
+    label: bool,
 ) -> tuple[Component, dict[str, ImportedPin], set[tuple[str, str]]]:
     properties = _properties(node)
     symbol = _symbol_def(logical, canonical, raw, lib_id, unit)
@@ -575,10 +587,13 @@ def _circuit_component(
         )
     attrs = {
         "value": properties.get("Value", ""),
-        "label": reference,
         "footprint": properties.get("Footprint", ""),
         "datasheet": properties.get("Datasheet", ""),
     }
+    if label:
+        attrs["label"] = reference
+    else:
+        attrs["labels"] = "none"
     component = Component(
         id=component_id,
         type=logical,
@@ -589,13 +604,75 @@ def _circuit_component(
     return component, imported, no_connects
 
 
+def _mapping(value: object) -> Mapping[str, object]:
+    return cast(Mapping[str, object], value) if isinstance(value, Mapping) else {}
+
+
+def _items(value: object) -> tuple[object, ...]:
+    if isinstance(value, list):
+        return tuple(cast(list[object], value))
+    if isinstance(value, tuple):
+        return cast(tuple[object, ...], value)
+    return ()
+
+
+def _names(value: object) -> tuple[str, ...]:
+    if isinstance(value, str):
+        return tuple(name.strip() for name in value.split(",") if name.strip())
+    return tuple(str(item) for item in _items(value) if str(item))
+
+
+def _decoupling_host(
+    cap: Component,
+    host_ref: str,
+    entries: Mapping[str, ImportedSymbol],
+    components_by_id: Mapping[str, Component],
+    circuit: Circuit,
+) -> str | None:
+    """Pick the host unit whose rail pins match the capacitor's rails."""
+    if host_ref in entries:
+        return host_ref
+    candidates = [entry.component_id for entry in entries.values() if entry.reference == host_ref]
+    if not candidates:
+        return None
+    cap_nets = set(cap.pins.values())
+
+    def score(component_id: str) -> int:
+        return sum(
+            1
+            for net in components_by_id[component_id].pins.values()
+            if net in cap_nets and net in circuit.rails
+        )
+
+    return max(candidates, key=score)
+
+
+def _layout_hints(layout_config: Mapping[str, object] | None) -> LayoutHints:
+    config = _mapping(layout_config)
+    diagen = _mapping(config.get("diagen"))
+    sheets = _mapping(config.get("sheets"))
+    region_of: dict[str, str] = {}
+    for region, refs in sheets.items():
+        for ref in _items(refs):
+            region_of.setdefault(str(ref), str(region))
+    regions = _names(diagen.get("regions")) or tuple(str(key) for key in sheets)
+    rails = {str(key): str(value) for key, value in _mapping(diagen.get("rails")).items()}
+    decoupling = {str(key): str(value) for key, value in _mapping(diagen.get("decoupling")).items()}
+    no_connects: set[tuple[str, str]] = set()
+    for item in _items(diagen.get("nc")):
+        pair = _items(item)
+        if len(pair) == 2:
+            no_connects.add((str(pair[0]), str(pair[1])))
+    return LayoutHints(regions, region_of, rails, decoupling, frozenset(no_connects))
+
+
 def build_diagen_circuit(
     netlist: Netlist,
     schematic_text: str,
     layout_config: Mapping[str, object] | None = None,
 ) -> tuple[Circuit, SymbolTable]:
     """Translate the canonical netlist and embedded symbols into a diagen circuit."""
-    _ = layout_config
+    hints = _layout_hints(layout_config)
     root = parse(schematic_text)
     lib_symbols = first_child(root, "lib_symbols")
     if lib_symbols is None:
@@ -607,8 +684,12 @@ def build_diagen_circuit(
             libraries[name] = symbol
     placed = _placed_symbols(root)
     nets, nc_pins = _net_index(netlist)
+    nc_pins |= hints.no_connects
     circuit = Circuit(title=schematic_title(schematic_text))
     circuit.rails.update(_power_rails(root, netlist))
+    circuit.rails.update(hints.rails)
+    if hints.regions:
+        circuit.options["regions"] = ",".join(hints.regions)
     entries: dict[str, ImportedSymbol] = {}
     all_no_connects: set[tuple[str, str]] = set()
     for reference, instances in placed.items():
@@ -625,6 +706,9 @@ def build_diagen_circuit(
             logical = _logical_type(lib_id, raw.pins)
             canonical = _canonical_map(logical, raw.pins, lib_id)
             component_id = f"{reference}.{unit}" if multi else reference
+            power_only = bool(raw.pins) and all(
+                pin.electrical in ("power_in", "power_out") for pin in raw.pins
+            )
             component, imported, nc = _circuit_component(
                 reference,
                 unit,
@@ -636,6 +720,7 @@ def build_diagen_circuit(
                 nets,
                 nc_pins,
                 component_id,
+                label=not (multi and power_only),
             )
             circuit.components.append(component)
             circuit.no_connects.update(
@@ -654,6 +739,7 @@ def build_diagen_circuit(
                 symbol=cast(_KiCadSpec, component.spec).symbol,
                 pins=imported,
             )
+    _apply_layout_hints(circuit, entries, hints)
     circuit.no_connects.update(
         (entry.component_id, name)
         for entry in entries.values()
@@ -667,6 +753,26 @@ def build_diagen_circuit(
     )
     _verify_mapping(netlist, circuit, table)
     return circuit, table
+
+
+def _apply_layout_hints(
+    circuit: Circuit, entries: Mapping[str, ImportedSymbol], hints: LayoutHints
+) -> None:
+    components_by_id = {component.id: component for component in circuit.components}
+    for component in circuit.components:
+        entry = entries[component.id]
+        region = hints.region_of.get(entry.reference)
+        if region is not None:
+            component.attrs["region"] = region
+        host = hints.decoupling.get(entry.reference)
+        if host is None:
+            continue
+        host_id = _decoupling_host(component, host, entries, components_by_id, circuit)
+        if host_id is None:
+            raise DiagenAdapterError(
+                f"{entry.reference}: decoupling host '{host}' is not in the netlist"
+            )
+        component.attrs["decouple"] = host_id
 
 
 def _verify_mapping(netlist: Netlist, circuit: Circuit, table: SymbolTable) -> None:
@@ -711,13 +817,16 @@ def to_diagen_text(circuit: Circuit) -> str:
     ``SymbolTable`` and is not reconstructed from this text.
     """
     lines = ["title " + (circuit.title or "schematic")]
+    for key, value in sorted(circuit.options.items()):
+        lines.append(f"option {key}={value}")
     for net, kind in sorted(circuit.rails.items()):
         lines.append(f"{'ground' if kind == 'gnd' else 'rail'} {net}={kind}")
     for component in circuit.components:
         pins = [f"{canonical}={net}" for canonical, net in component.pins.items()]
-        value = component.attrs.get("value", "")
-        if value:
-            pins.append(f"value={value}")
+        for key in ("value", "region", "decouple", "near", "rank", "label"):
+            value = component.attrs.get(key, "")
+            if value:
+                pins.append(f"{key}={value}")
         emitted_type = component.type if component.type in _TEXT_TYPES else "block"
         lines.append(" ".join([component.id, emitted_type, *pins]))
     return "\n".join(lines) + "\n"

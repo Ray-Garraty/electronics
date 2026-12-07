@@ -1,0 +1,173 @@
+"""DG4: functional regions, decoupling placement and a clean candidate.
+
+The active board is the end-to-end fixture; a small synthetic circuit covers a
+region band and a decoupling mount without the board's KiCad symbols.
+"""
+
+from __future__ import annotations
+
+import itertools
+from functools import lru_cache
+from pathlib import Path
+
+import yaml
+from diagen import parse as parse_diagen
+from diagen import to_svg
+from diagen.engine import build
+from diagen.geom import Text, apply, prim_box, text_box, union
+from diagen.layout import Layout
+from diagen.netlist import Circuit
+
+from harness.gates.netlist import parse_netlist
+from harness.stages.diagen_adapter import SymbolTable, build_diagen_circuit
+
+REPO = Path(__file__).parents[2]
+DESIGN = REPO / "boards" / "ph_orp_ise" / "design"
+
+
+def _config() -> dict[str, object]:
+    raw = yaml.safe_load((DESIGN / "schematic_layout.yaml").read_text(encoding="utf-8"))
+    assert isinstance(raw, dict)
+    return raw
+
+
+@lru_cache(maxsize=1)
+def _board() -> tuple[Circuit, SymbolTable]:
+    netlist = parse_netlist((DESIGN / "netlist.net").read_text(encoding="utf-8"))
+    schematic = (DESIGN / "schematic.kicad_sch").read_text(encoding="utf-8")
+    return build_diagen_circuit(netlist, schematic, _config())
+
+
+def _layout(circuit: Circuit) -> Layout:
+    return Layout(circuit).run()
+
+
+def _body_boxes(layout: Layout) -> dict[str, tuple[float, float, float, float]]:
+    boxes: dict[str, tuple[float, float, float, float]] = {}
+    for node in layout.nodes:
+        for member in node.members:
+            placed = member.moved(node.x, node.y)
+            box = union([prim_box(apply(placed, prim)) for prim in member.sym.prims])
+            assert box is not None
+            boxes[member.comp.id] = box
+    return boxes
+
+
+def _overlap(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> bool:
+    return a[0] < b[2] - 1e-9 and b[0] < a[2] - 1e-9 and a[1] < b[3] - 1e-9 and b[1] < a[3] - 1e-9
+
+
+def test_regions_are_contiguous_bands_in_declared_order() -> None:
+    circuit, _ = _board()
+    layout = _layout(circuit)
+    regions = ["input", "afe", "ref", "adc", "io"]
+
+    bands: dict[str, set[int]] = {}
+    for node in layout.nodes:
+        region = node.anchor.comp.attrs.get("region")
+        if region is not None:
+            bands.setdefault(str(region), set()).add(node.layer)
+
+    assert [region for region in regions if region in bands] == [
+        region for region in regions if region in bands
+    ]
+    for previous, following in itertools.pairwise(regions):
+        if previous in bands and following in bands:
+            assert max(bands[previous]) < min(bands[following])
+
+
+def test_decoupling_caps_sit_on_their_ic_power_node() -> None:
+    circuit, table = _board()
+    layout = _layout(circuit)
+    decoupling = {
+        "C1": "U1",
+        "C2": "U1",
+        "C3": "U2",
+        "C4": "U2",
+        "C5": "U3",
+        "C6": "U3",
+    }
+    components = {component.id: component for component in circuit.components}
+
+    for cap, host in decoupling.items():
+        node = layout.node_of[cap]
+        references = {table.symbols[member.comp.id].reference for member in node.members}
+        assert host in references, f"{cap} is not mounted on {host}"
+        assert components[cap].attrs["decouple"] in {member.comp.id for member in node.members}
+        cap_nets = set(components[cap].pins.values())
+        host_rails = {
+            net
+            for member in node.members
+            for net in components[member.comp.id].pins.values()
+            if circuit.rail_kind(net) is not None
+        }
+        assert cap_nets & host_rails
+
+
+def test_candidate_has_no_part_or_text_overlap() -> None:
+    circuit, _ = _board()
+    layout = _layout(circuit)
+    boxes = _body_boxes(layout)
+    names = list(boxes)
+    overlaps = [
+        (a, b)
+        for index, a in enumerate(names)
+        for b in names[index + 1 :]
+        if _overlap(boxes[a], boxes[b])
+    ]
+    assert overlaps == []
+
+    drawing, report = build(circuit)
+    assert report.ok, report.text()
+    texts = [prim for prim in drawing.prims if isinstance(prim, Text)]
+    text_overlaps = [
+        (first.s, second.s)
+        for index, first in enumerate(texts)
+        for second in texts[index + 1 :]
+        if _overlap(text_box(first), text_box(second))
+    ]
+    assert text_overlaps == []
+
+
+def test_candidate_pins_stay_on_grid_and_runs_are_byte_identical() -> None:
+    circuit, table = _board()
+    for entry in table.symbols.values():
+        for pin in entry.symbol.pins.values():
+            assert isinstance(pin.x, int)
+            assert isinstance(pin.y, int)
+
+    first, first_report = build(circuit)
+    second, second_report = build(circuit)
+    assert first_report.ok and second_report.ok
+    assert first_report.as_dict() == second_report.as_dict()
+    assert to_svg(first) == to_svg(second)
+
+
+def test_synthetic_region_and_decoupling_mount() -> None:
+    circuit = parse_diagen(
+        "\n".join(
+            [
+                "title synthetic",
+                "option regions=in,mid,out",
+                "rail VCC",
+                "ground GND",
+                "R1 res a=IN b=N1 1k region=in",
+                "R2 res a=N1 b=OUT 1k region=mid",
+                "U1 opamp +=N1 -=OUT out=O2 v+=VCC v-=GND region=mid",
+                "C1 capacitor a=VCC b=GND decouple=U1 region=mid",
+                "R3 res a=OUT b=GND 10k region=out",
+            ]
+        )
+    )
+    layout = _layout(circuit)
+
+    assert circuit.options["regions"] == "in,mid,out"
+    node = layout.node_of["C1"]
+    assert "U1" in {member.comp.id for member in node.members}
+    bands: dict[str, set[int]] = {}
+    for entry in layout.nodes:
+        region = entry.anchor.comp.attrs.get("region")
+        if region is not None:
+            bands.setdefault(str(region), set()).add(entry.layer)
+    assert max(bands["in"]) < min(bands["mid"]) < min(bands["out"])
+    assert build(circuit)[1].ok

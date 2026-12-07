@@ -1,8 +1,8 @@
 # Diagen Layout Engine Replacement Plan
 
 Document type: implementation plan
-Status: active (DG0-DG3 done; DG4 next)
-Last updated: 2026-12-07
+Status: active (DG0-DG4 done; DG5 next)
+Last updated: 2026-12-08
 Normative sources: `README.md` (Stage 3, G3, §6.8.1, §11);
 `docs/specs/schematic_generation.md` (§1-§11); `docs/code_style.md`;
 `AGENTS.md`. On conflict, `README.md` wins.
@@ -594,8 +594,9 @@ the diagen report.
 
 ### Phase DG4 - Layout constraints, floorplan and decoupling (3 days)
 
-**Status.** Blocked by DG2; may run parallel with DG3 if the files do not
-overlap.
+**Status.** Done 2026-12-08: regions form contiguous bands in declared order,
+decoupling caps mount on the matching IC power node, the candidate has no
+part/text overlap, pins stay on grid and two runs are byte-identical.
 
 **Mission.** Make diagen produce the project floorplan and part affinity, not
 only a generic readable graph.

@@ -272,6 +272,7 @@ class Layout:
         self._orient_shunts()
         self._group()
         self._layers()
+        self._apply_regions()
         self._orient_series()
         self._build_nodes()
         self._stage_keys()
@@ -362,6 +363,45 @@ class Layout:
     def _attach(self, child, parent, kind):
         self.parent[child] = parent
         self.sat_kind[child] = kind
+
+    def _decouple(self):
+        """Mount a decoupling part on the matching power pin of its IC.
+
+        ``decouple=U1`` (or ``near=U1``) names the host. The part is attached
+        as a satellite of the host pin that shares its rail, so it sits next to
+        that pin instead of becoming an isolated anchor in a cap-only column.
+        """
+        mounted: dict[tuple[str, str], str] = {}
+        for c in self.ckt.components:
+            if c.id in self.parent:
+                continue
+            host_id = c.attrs.get("decouple") or c.attrs.get("near")
+            if not host_id:
+                continue
+            host = self.insts.get(host_id)
+            child = self.insts[c.id]
+            if host is None:
+                continue
+            best = None
+            for cp, cnet in c.pins.items():
+                if self.is_signal(cnet) or cp not in child.sym.pins:
+                    continue
+                for hp, hnet in host.comp.pins.items():
+                    if hnet != cnet or hp not in host.sym.pins:
+                        continue
+                    d = host.pin_dir(hp)
+                    score = 0 if d == "U" else 1 if d == "D" else 2
+                    if best is None or score < best[0]:
+                        best = (score, hp, cp)
+            if best is None:
+                continue
+            key = (host_id, best[1])
+            previous = mounted.get(key)
+            if previous is None:
+                self._attach(c.id, host_id, ("stack", best[1], best[2]))
+            else:
+                self._attach(c.id, host_id, ("decouple", best[1], best[2], previous))
+            mounted[key] = c.id
 
     def _cells(self):
         """Transistors drawn as one block, the way textbooks draw them.
@@ -696,6 +736,7 @@ class Layout:
         comps = self.ckt.components
         taken = lambda cid: cid in self.parent
         self._cells()
+        self._decouple()
 
         # a) shunts in parallel (same signal net, same rail): side by side
         shunt_groups = defaultdict(list)
@@ -1051,6 +1092,48 @@ class Layout:
         self.dag = dag
         self.dist = dist
 
+    def _apply_regions(self):
+        """Place functional regions in the declared column order.
+
+        ``option regions=input,afe,adc`` and a ``region=afe`` tag on the parts
+        group each region into a contiguous band of columns, left to right in
+        the declared order. Within a region the signal-flow layering is kept.
+        Parts without a region follow the declared bands in their natural
+        order, so a circuit with no region tags is unchanged.
+        """
+        raw = self.opts.get("regions")
+        if not raw:
+            return
+        if isinstance(raw, str):
+            order = [name.strip() for name in raw.split(",") if name.strip()]
+        else:
+            order = [str(name) for name in raw if str(name)]
+        comps = {c.id: c for c in self.ckt.components}
+
+        def region(cid):
+            return comps[cid].attrs.get("region")
+
+        extra = []
+        for a in self.anchors:
+            r = region(a)
+            if r and r not in order and r not in extra:
+                extra.append(r)
+        if not extra and not any(region(a) in order for a in self.anchors):
+            return
+        bands = order + extra + [None]
+        cursor = 0
+        for name in bands:
+            members = [a for a in self.anchors if region(a) == name]
+            if not members:
+                continue
+            levels = sorted({self.layer[a] for a in members})
+            rank = {level: i for i, level in enumerate(levels)}
+            for a in members:
+                self.layer[a] = cursor + rank[self.layer[a]]
+            cursor += len(levels)
+        base = min(self.layer.values())
+        self.layer = {a: value - base for a, value in self.layer.items()}
+
     def _find_stages(self, parts, net_nodes, rep, members_of, comps, dag):
         """Repeated stages: groups of parts that follow one another in a
         chain, each linked to the next by a single net (the carry of a
@@ -1333,9 +1416,26 @@ class Layout:
                 [prim_box(p) for m in node.members for p in m.decor]
 
     def _place_child(self, inst, parent, kind):
-        if kind == ("cell",):                  # placed by _cells
+        if kind == ("cell",):  # placed by _cells
             return
-        if isinstance(kind, tuple):            # stacked on a vertical pin
+        if isinstance(kind, tuple) and kind[0] == "decouple":
+            _, hp, sp, previous = kind
+            self._place_child(inst, parent, ("stack", hp, sp))
+            pb = self._inst_box(self.insts[previous])
+            cb = self._inst_box(inst)
+            import math
+
+            d = parent.pin_dir(hp)
+            if d == "U":
+                inst.t = inst.moved(0, math.floor(pb[1] - 0.6 - cb[3]))
+            elif d == "D":
+                inst.t = inst.moved(0, math.ceil(pb[3] + 0.6 - cb[1]))
+            elif d == "L":
+                inst.t = inst.moved(math.floor(pb[0] - 0.6 - cb[2]), 0)
+            else:
+                inst.t = inst.moved(math.ceil(pb[2] + 0.6 - cb[0]), 0)
+            return
+        if isinstance(kind, tuple):  # stacked on a vertical pin
             _, hp, sp = kind
             hx, hy = parent.pin_pos(hp)
             d = parent.pin_dir(hp)
@@ -1354,9 +1454,17 @@ class Layout:
         psig = self._shunt_info(parent.comp.id)[0]
         csig = self._shunt_info(inst.comp.id)[0]
         px, py = parent.pin_pos(psig)
-        if kind == "under":                    # divider: signal pins face each other
+        if kind == "under":  # divider: signal pins face each other
             sx, sy = inst.pin_pos(csig)
-            inst.t = inst.moved(px - sx, py + 2 - sy)
+            d = parent.pin_dir(psig)
+            if d == "U":
+                inst.t = inst.moved(px - sx, py - 2 - sy)
+            elif d == "L":
+                inst.t = inst.moved(px - 2 - sx, py - sy)
+            elif d == "R":
+                inst.t = inst.moved(px + 2 - sx, py - sy)
+            else:
+                inst.t = inst.moved(px - sx, py + 2 - sy)
             return
         if kind == "beside":                   # parallel shunt to the right
             sx, sy = inst.pin_pos(csig)
@@ -1434,6 +1542,16 @@ class Layout:
                 jogs = len(spanning - straight)
                 prev = placed_layers[-1]
                 left = math.floor(min(m.x + m.core[0] for m in prev))
+                # A node may be wider than its neighbour's offset suggests
+                # (an imported KiCad body, a stacked decoupling part). Keep
+                # the new column clear of every column already placed, not
+                # only the immediately previous one.
+                placed_right = max(
+                    (m.x + m.box[2] for column in placed_layers for m in column),
+                    default=None,
+                )
+                if placed_right is not None:
+                    left = max(left, math.ceil(placed_right) + 1)
                 for _ in range(200):          # always terminates; 200 columns is far enough
                     if self._columns_clear(placed_layers[-1], col, left, width, exits, jogs,
                                            straight):

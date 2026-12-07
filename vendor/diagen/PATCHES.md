@@ -53,3 +53,30 @@ Changes:
 
 The project `pyproject.toml` `[tool.pyright] extraPaths` points at the vendor
 tree so the editable path dependency resolves under the strict gate.
+
+## DG4-1: functional regions, decoupling and placement robustness
+
+Rationale: the board layout file declares a functional floorplan and decoupling
+associations; the engine must honour them without hand-placed coordinates and
+without part or text overlap (plan DG4 steps 2-4, §6.2 D-G4).
+
+Changes:
+
+- `diagen/netlist.py`: `ATTR_KEYS` accepts `region`, `near` and `decouple`.
+- `diagen/layout.py`: `_apply_regions` turns `option regions=...` plus the
+  `region=` tag into contiguous column bands in the declared order while
+  keeping the signal-flow layering inside each region.
+- `diagen/layout.py`: `_decouple` mounts a part tagged `decouple=`/`near=` on
+  the host pin that shares its rail, so a decoupling capacitor sits at its IC
+  power pin instead of in an isolated cap-only column. Several parts on one
+  pin stack deterministically.
+- `diagen/layout.py`: the divider `under` placement follows the parent pin
+  direction instead of always shifting downward, so clamps and dividers keep
+  their signal pins facing each other.
+- `diagen/layout.py`: a new column is kept clear of every column already
+  placed, not only the immediate neighbour, so a wide imported KiCad body or a
+  stacked decoupling part cannot overlap an earlier column.
+
+Effect: the same netlist and board layout file produce a deterministic
+candidate with region bands in signal order, decoupling at the IC, and no part
+or text overlap.
