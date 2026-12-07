@@ -1,23 +1,84 @@
 from __future__ import annotations
 
+import hashlib
+import json
+import tempfile
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol, cast
 
-from harness.gates.netlist import NetlistError, parse_netlist
+import yaml
+from diagen import build_with_layout  # pyright: ignore[reportUnknownVariableType]  # DG7: vendored diagen is untyped
+from diagen.geom import Drawing
+from diagen.layout import Layout
+from diagen.netlist import Circuit
+
+from harness.gates.netlist import Netlist, NetlistError, parse_netlist
 from harness.gates.schematic import (
+    SCHEMATIC_PATH,
     SIDECAR_PATH,
+    DiagenEvidence,
     G3Result,
     SchematicError,
     check_g3,
     export_netlist,
-    export_svg,
+    export_netlist_file,
+    schematic_title,
 )
+from harness.render.schematic import (
+    SemanticPin,
+    SemanticPort,
+    build_sidecar,
+    render_diagen_svg,
+    sidecar_json,
+)
+from harness.render.values import format_value
 from harness.resolve.context import Context
+from harness.stages.diagen_adapter import SymbolTable, build_diagen_circuit
+from harness.stages.diagen_kicad import DiagenExportError, export_kicad
 
-DIAGEN_INCOMPLETE = (
-    "diagen backend is not complete: Stage 3 relayout/promote is unavailable until "
-    "DG7 of docs/plans/diagen-migration.md; there is no schematizer fallback"
-)
+CANDIDATE_DIR = Path("output") / "diagen"
+LAYOUT_CONFIG_PATH = Path("design") / "schematic_layout.yaml"
+
+
+class _Report(Protocol):
+    ok: bool
+    warnings: list[str]
+
+    def text(self) -> str: ...
+
+
+class _Transform(Protocol):
+    def pt(self, point: tuple[float, float]) -> tuple[float, float]: ...
+
+
+class _Inst(Protocol):
+    def moved(self, dx: int, dy: int) -> _Transform: ...
+
+
+class _Node(Protocol):
+    x: int
+    y: int
+
+
+class _Layout(Protocol):
+    insts: Mapping[str, _Inst]
+    node_of: Mapping[str, _Node]
+
+
+class _Pin(Protocol):
+    x: float
+    y: float
+
+
+class _Symbol(Protocol):
+    body: tuple[float, float, float, float]
+    pins: Mapping[str, _Pin]
+
+
+class _Railable(Protocol):
+    def rail_kind(self, net: str) -> str | None: ...
 
 
 @dataclass(frozen=True)
@@ -28,40 +89,286 @@ class SchematicRender:
     nets: int
 
 
+@dataclass(frozen=True)
+class DiagenBuild:
+    circuit: Circuit
+    table: SymbolTable
+    drawing: Drawing
+    layout: Layout
+    netlist: Netlist
+    sidecar: dict[str, object]
+    kicad_text: str
+    svg: str
+    report_text: str
+
+
+def _sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _layout_config(board_root: Path) -> dict[str, object]:
+    path = board_root / LAYOUT_CONFIG_PATH
+    if not path.is_file():
+        return {}
+    try:
+        loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        raise SchematicError(f"design/schematic_layout.yaml cannot be read: {exc}") from exc
+    return cast(dict[str, object], loaded) if isinstance(loaded, dict) else {}
+
+
+def _placed(layout: _Layout, component_id: str) -> _Transform:
+    node = layout.node_of[component_id]
+    return layout.insts[component_id].moved(node.x, node.y)
+
+
+def _semantics(
+    circuit: Circuit, table: SymbolTable, layout: _Layout
+) -> tuple[
+    list[SemanticPin], list[tuple[str, tuple[float, float, float, float]]], list[SemanticPort]
+]:
+    pins: list[SemanticPin] = []
+    bodies: list[tuple[str, tuple[float, float, float, float]]] = []
+    ports: dict[str, tuple[float, float]] = {}
+    rails = cast(_Railable, circuit)
+    kinds: dict[str, str] = {}
+    for component in circuit.components:
+        entry = table.symbols[component.id]
+        symbol = cast(_Symbol, entry.symbol)
+        placed = _placed(layout, component.id)
+        body = symbol.body
+        corners = [
+            placed.pt((body[0], body[1])),
+            placed.pt((body[0], body[3])),
+            placed.pt((body[2], body[1])),
+            placed.pt((body[2], body[3])),
+        ]
+        bodies.append(
+            (
+                entry.reference,
+                (
+                    min(point[0] for point in corners),
+                    min(point[1] for point in corners),
+                    max(point[0] for point in corners),
+                    max(point[1] for point in corners),
+                ),
+            )
+        )
+        for canonical, imported in entry.pins.items():
+            pin = symbol.pins[canonical]
+            point = placed.pt((pin.x, pin.y))
+            pins.append(
+                SemanticPin(
+                    entry.reference, imported.number, imported.number, entry.logical_type, point
+                )
+            )
+            net = component.pins.get(canonical)
+            if net is not None:
+                ports.setdefault(net, point)
+                kinds.setdefault(net, rails.rail_kind(net) or "net")
+    return pins, bodies, [SemanticPort(net, kinds[net], point) for net, point in ports.items()]
+
+
+def _sidecar(
+    circuit: Circuit, table: SymbolTable, netlist: Netlist, title: str
+) -> dict[str, object]:
+    components: dict[str, dict[str, str]] = {}
+    component_pins: dict[str, list[str]] = {}
+    for component in circuit.components:
+        entry = table.symbols[component.id]
+        components[entry.reference] = {
+            "value": entry.value,
+            "footprint": entry.footprint,
+            "lib_id": entry.lib_id,
+        }
+        component_pins[entry.reference] = sorted(pin.number for pin in entry.pins.values())
+    nets = {
+        name: nodes
+        for name, nodes in netlist.nets.items()
+        if not name.lower().startswith("unconnected-")
+    }
+    return build_sidecar(components, component_pins, nets, title)
+
+
+def _value_map(table: SymbolTable) -> dict[str, str]:
+    result: dict[str, str] = {}
+    for entry in table.symbols.values():
+        if entry.logical_type == "resistor":
+            result[entry.reference] = format_value(entry.value, "resistance")
+        elif entry.logical_type == "capacitor":
+            result[entry.reference] = format_value(entry.value, "capacitance")
+    return result
+
+
+def _build_artifacts(
+    circuit: Circuit,
+    table: SymbolTable,
+    drawing: Drawing,
+    layout: Layout,
+    netlist: Netlist,
+    schematic_text: str,
+    project: str,
+) -> tuple[str, str, dict[str, object]]:
+    title = schematic_title(schematic_text)
+    pins, bodies, ports = _semantics(circuit, table, cast(_Layout, layout))
+    sidecar = _sidecar(circuit, table, netlist, title)
+    kicad_text = export_kicad(
+        circuit,
+        table,
+        drawing,
+        layout,
+        netlist,
+        project,
+        schematic_text,
+        title,
+    ).text
+    svg = render_diagen_svg(
+        drawing,
+        sidecar,
+        title,
+        pins=pins,
+        bodies=bodies,
+        ports=ports,
+        value_map=_value_map(table),
+    )
+    return kicad_text, svg, sidecar
+
+
+def build_diagen(context: Context) -> DiagenBuild:
+    """Run the adapter, layout, KiCad exporter and SVG renderer once."""
+    board_root = context.root
+    try:
+        netlist = parse_netlist(export_netlist(board_root).read_text(encoding="utf-8"))
+        schematic_text = (board_root / SCHEMATIC_PATH).read_text(encoding="utf-8")
+    except (OSError, NetlistError) as exc:
+        raise SchematicError(str(exc)) from exc
+    try:
+        circuit, table = build_diagen_circuit(netlist, schematic_text, _layout_config(board_root))
+        drawing, report, layout = cast(tuple[Drawing, _Report, Layout], build_with_layout(circuit))
+    except Exception as exc:
+        raise SchematicError(f"diagen: {exc}") from exc
+    if not report.ok:
+        raise SchematicError("diagen report is not OK: " + report.text())
+    if report.warnings:
+        raise SchematicError(
+            "diagen reported unjustified warning(s): " + "; ".join(report.warnings)
+        )
+    try:
+        kicad_text, svg, sidecar = _build_artifacts(
+            circuit, table, drawing, layout, netlist, schematic_text, board_root.name
+        )
+    except (DiagenExportError, Exception) as exc:
+        raise SchematicError(f"diagen export: {exc}") from exc
+    return DiagenBuild(
+        circuit=circuit,
+        table=table,
+        drawing=drawing,
+        layout=layout,
+        netlist=netlist,
+        sidecar=sidecar,
+        kicad_text=kicad_text,
+        svg=svg,
+        report_text=report.text(),
+    )
+
+
+def _connected(netlist: Netlist) -> dict[str, frozenset[tuple[str, str]]]:
+    return {
+        name: nodes
+        for name, nodes in netlist.nets.items()
+        if not name.lower().startswith("unconnected-")
+    }
+
+
+def _verify_round_trip(build: DiagenBuild, board_root: Path) -> None:
+    with tempfile.TemporaryDirectory(prefix="diagen-") as tmp:
+        schematic = Path(tmp) / "candidate.kicad_sch"
+        schematic.write_text(build.kicad_text, encoding="utf-8")
+        netlist_path = export_netlist_file(schematic, Path(tmp) / "candidate.net", board_root)
+        exported = parse_netlist(netlist_path.read_text(encoding="utf-8"))
+    if exported.components != build.netlist.components:
+        raise SchematicError("diagen candidate netlist has a different component set")
+    if _connected(exported) != _connected(build.netlist):
+        raise SchematicError(
+            "diagen candidate netlist does not round-trip to the canonical netlist"
+        )
+
+
+def _write_candidate(build: DiagenBuild, output: Path) -> None:
+    kicad_dir = output / "kicad"
+    svg_dir = output / "svg"
+    kicad_dir.mkdir(parents=True, exist_ok=True)
+    svg_dir.mkdir(parents=True, exist_ok=True)
+    project = output.name
+    (kicad_dir / f"{project}.kicad_sch").write_text(build.kicad_text, encoding="utf-8")
+    (svg_dir / f"{project}.svg").write_text(build.svg, encoding="utf-8")
+    (output / "schematic.json").write_text(sidecar_json(build.sidecar), encoding="utf-8")
+    (output / "diagen_report.md").write_text(build.report_text + "\n", encoding="utf-8")
+    hashes = {
+        "kicad_sha256": _sha256(build.kicad_text),
+        "svg_sha256": _sha256(build.svg),
+        "sidecar_sha256": _sha256(sidecar_json(build.sidecar)),
+    }
+    (output / "hashes.json").write_text(json.dumps(hashes, indent=2, sort_keys=True) + "\n")
+
+
 def check_board(repo_root: Path, context: Context) -> G3Result:
-    return check_g3(repo_root, context)
+    """Verify the diagen export, then run the unchanged G3 gate."""
+    build = build_diagen(context)
+    _verify_round_trip(build, context.root)
+    (context.root / "design" / "schematic.svg").write_text(build.svg, encoding="utf-8")
+    (context.root / SIDECAR_PATH).write_text(sidecar_json(build.sidecar), encoding="utf-8")
+    evidence = DiagenEvidence(
+        report_ok=True,
+        unrouted=(),
+        warnings=(),
+        netlist_round_trip=True,
+    )
+    return check_g3(repo_root, context, evidence)
 
 
 def relayout_board(context: Context, output_dir: Path | None = None) -> None:
-    """Placeholder for the diagen candidate layout until DG7 integrates it."""
-    _ = context, output_dir
-    raise SchematicError(DIAGEN_INCOMPLETE)
+    """Write verified diagen candidate evidence under ``output/diagen/``."""
+    output = output_dir if output_dir is not None else context.root / CANDIDATE_DIR
+    build = build_diagen(context)
+    _verify_round_trip(build, context.root)
+    _write_candidate(build, output)
 
 
 def render_board(context: Context) -> SchematicRender:
-    netlist_path = export_netlist(context.root)
-    try:
-        netlist = parse_netlist(netlist_path.read_text(encoding="utf-8"))
-    except (OSError, NetlistError) as exc:
-        raise SchematicError(str(exc)) from exc
-    svg_path = export_svg(context.root, netlist)
+    """Render the approved SVG and sidecar from the resolved diagen drawing."""
+    build = build_diagen(context)
+    svg_path = context.root / "design" / "schematic.svg"
+    sidecar_path = context.root / SIDECAR_PATH
+    svg_path.parent.mkdir(parents=True, exist_ok=True)
+    svg_path.write_text(build.svg, encoding="utf-8")
+    sidecar_path.write_text(sidecar_json(build.sidecar), encoding="utf-8")
     return SchematicRender(
         svg_path=svg_path,
-        sidecar_path=context.root / SIDECAR_PATH,
-        components=len(netlist.components),
-        nets=len(netlist.nets),
+        sidecar_path=sidecar_path,
+        components=len(build.netlist.components),
+        nets=len(build.netlist.nets),
     )
 
 
 def promote_board(context: Context) -> None:
-    """Placeholder for diagen promotion until DG7 integrates it."""
-    _ = context
-    raise SchematicError(DIAGEN_INCOMPLETE)
+    """Replace the committed schematic with the verified diagen export."""
+    build = build_diagen(context)
+    _verify_round_trip(build, context.root)
+    schematic_path = context.root / SCHEMATIC_PATH
+    schematic_path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = schematic_path.with_suffix(".kicad_sch.tmp")
+    temporary.write_text(build.kicad_text, encoding="utf-8")
+    temporary.replace(schematic_path)
+    export_netlist(context.root)
+    render_board(context)
 
 
 __all__ = [
-    "DIAGEN_INCOMPLETE",
+    "CANDIDATE_DIR",
+    "DiagenBuild",
     "SchematicRender",
+    "build_diagen",
     "check_board",
     "promote_board",
     "relayout_board",

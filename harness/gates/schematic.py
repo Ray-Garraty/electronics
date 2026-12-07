@@ -88,6 +88,16 @@ class ErcReport:
 
 
 @dataclass(frozen=True)
+class DiagenEvidence:
+    """Stage-3 diagen verification handed to G3 by the stage layer."""
+
+    report_ok: bool
+    unrouted: tuple[str, ...]
+    warnings: tuple[str, ...]
+    netlist_round_trip: bool
+
+
+@dataclass(frozen=True)
 class G3Result:
     glib: GLibResult
     connectivity: ConnectivitySummary
@@ -100,6 +110,7 @@ class G3Result:
     svg_sha256: str
     schematic_json_sha256: str
     approval: Decision
+    diagen: DiagenEvidence | None = None
 
 
 def _tool() -> str:
@@ -134,9 +145,8 @@ def _schematic_path(board_root: Path) -> Path:
     return path
 
 
-def export_netlist(board_root: Path) -> Path:
-    schematic = _schematic_path(board_root)
-    path = board_root / NETLIST_PATH
+def export_netlist_file(schematic: Path, path: Path, cwd: Path) -> Path:
+    """Export ``schematic`` to a KiCad netlist at ``path`` (verification helper)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     _run(
         [
@@ -149,11 +159,15 @@ def export_netlist(board_root: Path) -> Path:
             "kicadsexpr",
             str(schematic),
         ],
-        board_root,
+        cwd,
     )
     if not path.is_file():
-        raise SchematicError(f"{GATE}: kicad-cli did not write design/netlist.net")
+        raise SchematicError(f"{GATE}: kicad-cli did not write {path.name}")
     return path
+
+
+def export_netlist(board_root: Path) -> Path:
+    return export_netlist_file(_schematic_path(board_root), board_root / NETLIST_PATH, board_root)
 
 
 def _number(value: str | None) -> float | None:
@@ -787,7 +801,24 @@ def _require_g3_approval(
         raise SchematicError(str(exc)) from exc
 
 
-def check_g3(repo_root: Path, context: Context) -> G3Result:
+def _require_diagen_svg(board_root: Path, diagen: DiagenEvidence) -> Path:
+    if not diagen.report_ok:
+        raise SchematicError(f"{GATE}: diagen report is not OK")
+    if diagen.unrouted:
+        raise SchematicError(f"{GATE}: diagen left unrouted net(s): " + ", ".join(diagen.unrouted))
+    if diagen.warnings:
+        raise SchematicError(
+            f"{GATE}: diagen warnings are not justified: " + "; ".join(diagen.warnings)
+        )
+    if not diagen.netlist_round_trip:
+        raise SchematicError(f"{GATE}: diagen export does not round-trip to the canonical netlist")
+    path = board_root / "design" / SVG_FILENAME
+    if not path.is_file():
+        raise SchematicError(f"{GATE}: diagen did not write design/{SVG_FILENAME}")
+    return path
+
+
+def check_g3(repo_root: Path, context: Context, diagen: DiagenEvidence | None = None) -> G3Result:
     board_root = context.root
     try:
         invariants = require_g1_approval(board_root, GATE)
@@ -823,7 +854,10 @@ def check_g3(repo_root: Path, context: Context) -> G3Result:
         raise SchematicError(str(exc)) from exc
     erc = run_erc(board_root)
     _check_erc(erc, board_root)
-    svg_path = export_svg(board_root, netlist)
+    if diagen is None:
+        svg_path = export_svg(board_root, netlist)
+    else:
+        svg_path = _require_diagen_svg(board_root, diagen)
     semantic_findings = _semantic_findings(svg_path.read_text(encoding="utf-8"), netlist)
     if semantic_findings:
         raise SchematicError(
@@ -847,6 +881,7 @@ def check_g3(repo_root: Path, context: Context) -> G3Result:
         svg_sha256=svg_sha,
         schematic_json_sha256=sidecar_sha,
         approval=approval,
+        diagen=diagen,
     )
 
 
@@ -859,12 +894,14 @@ __all__ = [
     "SIDECAR_FILENAME",
     "SIDECAR_PATH",
     "SVG_FILENAME",
+    "DiagenEvidence",
     "ErcReport",
     "ErcViolation",
     "G3Result",
     "SchematicError",
     "check_g3",
     "export_netlist",
+    "export_netlist_file",
     "export_svg",
     "require_flat_schematic",
     "run_erc",

@@ -1361,12 +1361,15 @@ def render_diagen_svg(
     svg = _dedupe(_drop_zero_length("\n".join(lines)))
     if value_map is not None:
         svg = _apply_values(svg, sidecar, value_map)
+    drawn_texts = {prim.s for prim in drawing.prims if isinstance(prim, dgeom.Text)}
+    unlabelled = rails - drawn_texts
     validate_readable_svg(
         svg,
         sidecar,
         title,
         junctions=[scale(point) for point in drawing.junctions],
         value_map=value_map,
+        hidden_texts=unlabelled,
         require_semantics=True,
     )
     return svg

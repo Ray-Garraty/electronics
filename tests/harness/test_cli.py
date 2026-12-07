@@ -413,24 +413,33 @@ def test_erc_requires_g3_approval_and_passes(
     assert f"schematic_sha256={hashes['schematic_sha256']}" in out
 
 
-def test_schematic_relayout_reports_diagen_backend_incomplete(
+def test_schematic_relayout_writes_diagen_candidate_evidence(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    _workspace(tmp_path, monkeypatch)
-    assert main(["schematic", "relayout"]) == 1
-    assert "diagen backend is not complete" in capsys.readouterr().err
+    root = _workspace(tmp_path, monkeypatch)
+    assert main(["schematic", "relayout"]) == 0
+    assert "board=synth_board" in capsys.readouterr().out
+    candidate = root / "boards" / "synth_board" / "output" / "diagen"
+    assert (candidate / "kicad" / "diagen.kicad_sch").is_file()
+    assert (candidate / "svg" / "diagen.svg").is_file()
+    assert (candidate / "diagen_report.md").read_text(encoding="utf-8").startswith("OK")
+    assert (candidate / "hashes.json").is_file()
 
 
-def test_schematic_promote_reports_diagen_backend_incomplete(
+def test_schematic_promote_replaces_schematic_with_a_diagen_export(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    _workspace(tmp_path, monkeypatch)
-    assert main(["schematic", "promote"]) == 1
-    assert "diagen backend is not complete" in capsys.readouterr().err
+    root = _workspace(tmp_path, monkeypatch)
+    assert main(["schematic", "promote"]) == 0
+    assert "svg=boards/synth_board/design/schematic.svg" in capsys.readouterr().out
+    schematic = (root / "boards" / "synth_board" / "design" / "schematic.kicad_sch").read_text(
+        encoding="utf-8"
+    )
+    assert '(generator "diagen")' in schematic
 
 
 def test_schematic_rejects_removed_schematizer_options(

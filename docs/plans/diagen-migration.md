@@ -1,7 +1,7 @@
 # Diagen Layout Engine Replacement Plan
 
 Document type: implementation plan
-Status: active (DG0-DG6 done; DG7 next)
+Status: active (DG0-DG7 done; DG8 next)
 Last updated: 2026-12-08
 Normative sources: `README.md` (Stage 3, G3, §6.8.1, §11);
 `docs/specs/schematic_generation.md` (§1-§11); `docs/code_style.md`;
@@ -776,7 +776,10 @@ introduce text as paths. Do not accept a serif/A4 default from diagen.
 
 ### Phase DG7 - Gate and CLI integration (3 days)
 
-**Status.** Blocked by DG5 and DG6.
+**Status.** Done 2026-12-08: the stage API builds one drawing, exports the
+KiCad schematic and SVG, verifies the netlist round-trip, writes candidate
+evidence under `output/diagen/` and feeds diagen results into G3; there is no
+schematizer fallback.
 
 **Mission.** Make diagen the default Stage 3 path while keeping every gate and
 the old path available until acceptance.
@@ -788,6 +791,8 @@ the old path available until acceptance.
 - `harness/gates/schematic.py`, `schematic_geometry.py`, `symbol_style.py`.
 - `harness/schemas/artifact_classification.yaml`.
 - `harness/gates/ledger.py`.
+- `harness/stages/diagen_adapter.py`, `diagen_kicad.py` and
+  `harness/render/schematic.py` (`build_diagen`, exporter and renderer).
 - `README.md` Stage 3 and G3.
 - this plan §5, §7.
 

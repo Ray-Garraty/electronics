@@ -348,6 +348,74 @@ def _power_text(
     )
 
 
+def _power_symbol_def(lib_id: str) -> str:
+    """A minimal standard power symbol for a board snapshot that lacks one.
+
+    The placed instances already reference KiCad's ``power:<net>`` convention;
+    this only supplies geometry when the committed ``lib_symbols`` predates
+    that symbol. Pin type carries the ERC semantics (power_in, or power_out for
+    ``PWR_FLAG``).
+    """
+    net = lib_id.split(":", 1)[-1]
+    flag = net == "PWR_FLAG"
+    reference = "#FLG" if flag else "#PWR"
+    pin_type = "power_out" if flag else "power_in"
+    value_y = -3.81
+    return "\n".join(
+        [
+            f'  (symbol "{lib_id}"',
+            "    (power)",
+            "    (pin_numbers hide)",
+            "    (pin_names (offset 0))",
+            "    (exclude_from_sim no)",
+            "    (in_bom no)",
+            "    (on_board yes)",
+            f'    (property "Reference" "{reference}"',
+            "      (at 0 -6.35 0)",
+            "      (effects (font (size 1.27 1.27)) (hide yes)))",
+            f'    (property "Value" "{net}"',
+            f"      (at 0 {value_y:g} 0)",
+            "      (effects (font (size 1.27 1.27))))",
+            '    (property "Footprint" ""',
+            "      (at 0 0 0)",
+            "      (effects (font (size 1.27 1.27)) (hide yes)))",
+            '    (property "Datasheet" ""',
+            "      (at 0 0 0)",
+            "      (effects (font (size 1.27 1.27)) (hide yes)))",
+            f'    (symbol "{net}_0_1"',
+            "      (polyline",
+            "        (pts (xy 0 0) (xy 0 -1.27))",
+            "        (stroke (width 0) (type default))",
+            "        (fill (type none)))",
+            "      (polyline",
+            "        (pts (xy -1.27 -1.27) (xy 1.27 -1.27))",
+            "        (stroke (width 0) (type default))",
+            "        (fill (type none))))",
+            f'    (symbol "{net}_1_1"',
+            f"      (pin {pin_type} line",
+            "        (at 0 0 0)",
+            "        (length 0)",
+            f'        (name "{net}" (effects (font (size 1.27 1.27))))',
+            '        (number "1" (effects (font (size 1.27 1.27)))))))',
+        ]
+    )
+
+
+def _augment_lib_symbols(
+    lib_symbols: str, names: set[str], rail_nets: set[str]
+) -> tuple[str, set[str]]:
+    additions: list[str] = []
+    wanted = {"power:PWR_FLAG", *(f"power:{net}" for net in sorted(rail_nets))}
+    for lib_id in sorted(wanted):
+        if lib_id not in names:
+            additions.append(_power_symbol_def(lib_id))
+            names.add(lib_id)
+    if not additions:
+        return lib_symbols, names
+    body = lib_symbols[:-1].rstrip()
+    return body + "\n" + "\n".join(additions) + ")", names
+
+
 def _label_texts(circuit: Circuit, layout: Layout, table: SymbolTable) -> list[str]:
     lines: list[str] = []
     seen: set[str] = set()
@@ -430,9 +498,16 @@ def export_kicad(
     path = f"/{root_uuid}"
     lib_symbols = _lib_symbols_block(source_schematic)
     names = _lib_symbol_names(lib_symbols)
+    rail_nets = {
+        net
+        for component in circuit.components
+        for net in component.pins.values()
+        if _rail_kind(circuit, net) is not None
+    }
+    lib_symbols, names = _augment_lib_symbols(lib_symbols, names, rail_nets)
     flag = next((name for name in sorted(names) if name.endswith("PWR_FLAG")), None)
     if flag is None:
-        raise DiagenExportError("source schematic has no PWR_FLAG symbol")
+        raise DiagenExportError("PWR_FLAG symbol is unavailable")
 
     symbols: list[str] = []
     for component in circuit.components:
