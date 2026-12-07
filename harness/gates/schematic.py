@@ -13,6 +13,12 @@ from harness.gates.connectivity import (
     ConnectivitySummary,
     WireConnectivityError,
     check_wire_connectivity,
+    close_point,
+    library_pins,
+    on_segment,
+    placed_pins,
+    positions,
+    wires,
 )
 from harness.gates.decisions import Decision, DecisionError, require_approval
 from harness.gates.invariants import InvariantsError, require_g1_approval
@@ -238,8 +244,9 @@ def export_svg(board_root: Path, netlist: Netlist) -> Path:
         netlist.nets,
         title,
     )
+    junctions = _junction_points(schematic_text)
     try:
-        readable = render_readable_svg(raw, sidecar, title)
+        readable = render_readable_svg(raw, sidecar, title, junctions=junctions)
     except SchematicRenderError as exc:
         raise SchematicError(f"{GATE}: {exc}") from exc
     try:
@@ -250,6 +257,73 @@ def export_svg(board_root: Path, netlist: Netlist) -> Path:
             f"{GATE}: cannot write design/{SVG_FILENAME} or design/{SIDECAR_FILENAME}: {exc}"
         ) from exc
     return path
+
+
+def _junction_points(schematic_text: str) -> list[tuple[float, float]]:
+    """Return every node that needs a junction dot under the §4 policy."""
+    root = _schematic_root(schematic_text)
+    lib_symbols = first_child(root, "lib_symbols")
+    pins: dict[tuple[str, str], tuple[float, float]] = {}
+    if lib_symbols is not None:
+        pins = placed_pins(root, library_pins(lib_symbols))
+    segments = wires(root)
+    candidates = _candidate_points(segments, pins)
+    nodes = [point for point in candidates.values() if _junction_degree(point, segments, pins) >= 3]
+    nodes.extend(_endpoints_on_interior(segments))
+    nodes.extend(positions(root, "junction"))
+    return _unique_points(nodes)
+
+
+def _candidate_points(
+    segments: list[tuple[tuple[float, float], tuple[float, float]]],
+    pins: dict[tuple[str, str], tuple[float, float]],
+) -> dict[tuple[float, float], tuple[float, float]]:
+    candidates: dict[tuple[float, float], tuple[float, float]] = {}
+    for start, end in segments:
+        for point in (start, end):
+            candidates[(round(point[0], 3), round(point[1], 3))] = point
+    for point in pins.values():
+        candidates[(round(point[0], 3), round(point[1], 3))] = point
+    return candidates
+
+
+def _junction_degree(
+    point: tuple[float, float],
+    segments: list[tuple[tuple[float, float], tuple[float, float]]],
+    pins: dict[tuple[str, str], tuple[float, float]],
+) -> int:
+    ends = sum(1 for start, end in segments if close_point(point, start) or close_point(point, end))
+    interior = sum(
+        1
+        for start, end in segments
+        if on_segment(point, start, end)
+        and not (close_point(point, start) or close_point(point, end))
+    )
+    pin_count = sum(1 for position in pins.values() if close_point(point, position))
+    return ends + 2 * interior + pin_count
+
+
+def _endpoints_on_interior(
+    segments: list[tuple[tuple[float, float], tuple[float, float]]],
+) -> list[tuple[float, float]]:
+    return [
+        point
+        for index, (start, end) in enumerate(segments)
+        for point in (start, end)
+        if any(
+            other_index != index
+            and on_segment(point, other_start, other_end)
+            and not (close_point(point, other_start) or close_point(point, other_end))
+            for other_index, (other_start, other_end) in enumerate(segments)
+        )
+    ]
+
+
+def _unique_points(points: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    unique: dict[tuple[float, float], tuple[float, float]] = {}
+    for point in points:
+        unique[(round(point[0], 3), round(point[1], 3))] = point
+    return list(unique.values())
 
 
 def _violation(value: object) -> ErcViolation:

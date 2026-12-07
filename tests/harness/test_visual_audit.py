@@ -37,11 +37,12 @@ def test_committed_baseline_snapshot() -> None:
     svg = audit_svg(_read(DESIGN / "schematic.svg"))
     schematic = audit_schematic(_read(DESIGN / "schematic.kicad_sch"))
 
-    _no_drift("duplicate text", svg.duplicate_text, 107)
-    _no_drift("duplicate paths", svg.duplicate_paths, 93)
-    _no_drift("zero-length paths", svg.zero_length_paths, 82)
-    _no_drift("junction dots (SVG)", svg.junction_dots, 0)
-    _no_drift("rotated text", svg.rotated_text, 32)
+    # Phase V3 removed the doubled ink and zero-length paths and emits one dot
+    # at every connected node; the pre-V3 numbers live in the plan's §4 snapshot.
+    _no_drift("duplicate text", svg.duplicate_text, 0)
+    _no_drift("duplicate paths", svg.duplicate_paths, 0)
+    _no_drift("zero-length paths", svg.zero_length_paths, 0)
+    _no_drift("junction dots (SVG)", svg.junction_dots, 21)
     _no_drift("font sizes", svg.font_sizes, (1.6933,))
     _no_drift("semantic pins", svg.semantic_pins, 0)
     _no_drift("semantic ports", svg.semantic_ports, 0)

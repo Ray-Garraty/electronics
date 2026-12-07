@@ -1,7 +1,7 @@
 # Schematic Visual Fidelity Plan
 
 Document type: implementation plan
-Status: in progress (V0-V2 complete 2026-12-07; V3-V7 pending)
+Status: in progress (V0-V3 complete 2026-12-07; V4-V7 pending)
 Last updated: 2026-12-07
 Normative sources: `README.md` (Stage 3, G3, §6.8.1, §11);
 `docs/specs/schematic_generation.md` (§1-§11); `docs/code_style.md`;
@@ -703,6 +703,10 @@ pixel text widths; use conservative boxes as the existing helper does.
 **Handoff.** Report the list of fixtures and which phase will make each pass.
 
 ### Phase V3 - Renderer graph and emission correctness (1.5 days)
+
+**Status.** Complete (2026-12-07). Committed render: text 247 -> 140, paths
+378 -> 248 (duplicates and zero-length removed), 21 junction dots. Remaining
+red renderer cases (rotated, semantic, A4) are V4.
 
 **Mission.** Remove doubled ink and zero-length paths, and emit junction dots
 from the source wire topology. This is the P0 release blocker.

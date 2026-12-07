@@ -188,7 +188,7 @@ def test_validation_rejects_duplicate_paths() -> None:
 
 
 def test_validation_rejects_zero_length_paths() -> None:
-    rendered = _rendered().replace("</svg>", '<path d="M1.0000 1.0000 L1.0000 1.0000"/></svg>')
+    rendered = _rendered().replace("</svg>", '<path d="M10.0000 10.0000 L10.0000 10.0000"/></svg>')
     with pytest.raises(SchematicRenderError, match="zero-length"):
         validate_readable_svg(rendered, SIDECAR, "demo")
 

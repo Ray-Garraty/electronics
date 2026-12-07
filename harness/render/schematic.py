@@ -28,6 +28,10 @@ _COLOR_RE = re.compile(r'\b(fill|stroke)\s*[:=]\s*["\']?([^;"\'\s}]+)', re.IGNOR
 _BLACK = frozenset({"none", "#000", "#000000", "black", "rgb(0,0,0)"})
 _WHITE = frozenset({"#fff", "#ffffff", "white", "rgb(255,255,255)"})
 _FILL = _BLACK | _WHITE
+_PATH_TAG_RE = re.compile(r"<path\b[^>]*?/>", re.DOTALL)
+_DOT_TAG_RE = re.compile(r"<circle\b[^>]*\bclass=\"dot\"[^>]*/>")
+
+Point = tuple[float, float]
 
 
 class SchematicRenderError(Exception):
@@ -77,7 +81,13 @@ def sidecar_json(sidecar: Mapping[str, object]) -> str:
     return json.dumps(sidecar, indent=2, sort_keys=True) + "\n"
 
 
-def render_readable_svg(raw: str, sidecar: Mapping[str, object], title: str) -> str:
+def render_readable_svg(
+    raw: str,
+    sidecar: Mapping[str, object],
+    title: str,
+    *,
+    junctions: Iterable[Point] | None = None,
+) -> str:
     stripped, removed = _STROKED_RE.subn("", raw)
     if removed == 0:
         raise SchematicRenderError(
@@ -90,6 +100,10 @@ def render_readable_svg(raw: str, sidecar: Mapping[str, object], title: str) -> 
     if "<text" not in visible:
         raise SchematicRenderError("kicad-cli SVG export contains no text to render")
 
+    visible = _dedupe(visible)
+    visible = _drop_zero_length(visible)
+    if junctions is not None:
+        visible = _add_junctions(visible, junctions)
     visible = _replace_element(visible, "title", title)
     visible = _replace_element(visible, "desc", _description(sidecar, title))
     visible = _insert_style(visible)
@@ -102,12 +116,18 @@ def render_readable_svg(raw: str, sidecar: Mapping[str, object], title: str) -> 
         ElementTree.fromstring(visible)  # noqa: S314  # SEC: kicad-cli output from committed input
     except ElementTree.ParseError as exc:
         raise SchematicRenderError(f"generated schematic SVG is not well-formed: {exc}") from exc
-    validate_readable_svg(visible, sidecar, title)
+    validate_readable_svg(visible, sidecar, title, junctions=junctions)
     return visible
 
 
-def validate_readable_svg(svg: str, sidecar: Mapping[str, object], title: str) -> None:
-    """Fail closed when the readable SVG violates schematic_generation.md §2/§8."""
+def validate_readable_svg(
+    svg: str,
+    sidecar: Mapping[str, object],
+    title: str,
+    *,
+    junctions: Iterable[Point] | None = None,
+) -> None:
+    """Fail closed when the readable SVG violates schematic_generation.md §2/§4/§8."""
     if "textLength=" in svg or "lengthAdjust=" in svg:
         raise SchematicRenderError("§2: readable SVG must not use textLength or lengthAdjust")
     if _STROKED_CLASS in svg:
@@ -123,8 +143,140 @@ def validate_readable_svg(svg: str, sidecar: Mapping[str, object], title: str) -
         raise SchematicRenderError("§2: readable SVG text must use sans-serif")
     _check_colours(svg)
     _check_viewbox(svg)
+    _check_duplicates(svg)
+    _check_zero_length_paths(svg)
+    if junctions is not None:
+        _check_junctions(svg, junctions)
     _check_metadata(svg, sidecar, title)
     _check_required_texts(text_elements, sidecar)
+
+
+def _check_duplicates(svg: str) -> None:
+    seen: set[str] = set()
+    for match in _TEXT_ELEMENT_RE.finditer(svg):
+        key = "text:" + _normalise_markup(match.group(0))
+        if key in seen:
+            raise SchematicRenderError("§2: readable SVG contains duplicate text elements")
+        seen.add(key)
+    for match in _PATH_TAG_RE.finditer(svg):
+        key = "path:" + _normalise_markup(match.group(0))
+        if key in seen:
+            raise SchematicRenderError("§2: readable SVG contains duplicate path elements")
+        seen.add(key)
+
+
+def _check_zero_length_paths(svg: str) -> None:
+    for match in _PATH_TAG_RE.finditer(svg):
+        attrs = dict(_ATTR_RE.findall(match.group(0)))
+        if _path_is_zero_length(attrs.get("d") or ""):
+            raise SchematicRenderError("§4: readable SVG contains a zero-length path")
+
+
+def _check_junctions(svg: str, junctions: Iterable[Point]) -> None:
+    expected = [_point_unique(point) for point in junctions]
+    dots: list[Point] = []
+    for match in _DOT_TAG_RE.finditer(svg):
+        attrs = dict(_ATTR_RE.findall(match.group(0)))
+        x = _number(attrs.get("cx"))
+        y = _number(attrs.get("cy"))
+        if x is None or y is None:
+            raise SchematicRenderError("§4: junction dot has no centre")
+        dots.append((x, y))
+    for point in expected:
+        if not any(_points_close(point, dot) for dot in dots):
+            raise SchematicRenderError(
+                f"§4: connected node at {point[0]:g},{point[1]:g} has no junction dot"
+            )
+    for dot in dots:
+        if not any(_points_close(point, dot) for point in expected):
+            raise SchematicRenderError(
+                f"§4: junction dot at {dot[0]:g},{dot[1]:g} is not a connected node"
+            )
+
+
+def _dedupe(svg: str) -> str:
+    seen: set[str] = set()
+
+    def keep_text(match: re.Match[str]) -> str:
+        key = "text:" + _normalise_markup(match.group(0))
+        if key in seen:
+            return ""
+        seen.add(key)
+        return match.group(0)
+
+    def keep_path(match: re.Match[str]) -> str:
+        key = "path:" + _normalise_markup(match.group(0))
+        if key in seen:
+            return ""
+        seen.add(key)
+        return match.group(0)
+
+    deduped = _TEXT_ELEMENT_RE.sub(keep_text, svg)
+    return _PATH_TAG_RE.sub(keep_path, deduped)
+
+
+def _drop_zero_length(svg: str) -> str:
+    def drop(match: re.Match[str]) -> str:
+        attrs = dict(_ATTR_RE.findall(match.group(0)))
+        return "" if _path_is_zero_length(attrs.get("d") or "") else match.group(0)
+
+    return _PATH_TAG_RE.sub(drop, svg)
+
+
+def _add_junctions(svg: str, junctions: Iterable[Point]) -> str:
+    existing: list[Point] = []
+    for match in _DOT_TAG_RE.finditer(svg):
+        attrs = dict(_ATTR_RE.findall(match.group(0)))
+        x = _number(attrs.get("cx"))
+        y = _number(attrs.get("cy"))
+        if x is not None and y is not None:
+            existing.append((x, y))
+    circles: list[str] = []
+    for point in junctions:
+        if any(_points_close(point, dot) for dot in existing):
+            continue
+        if any(_points_close(point, dot) for dot in _points_from(circles)):
+            continue
+        circles.append(
+            f'<circle class="dot" cx="{point[0]:.4f}" cy="{point[1]:.4f}" '
+            'r="0.508" fill="#000000"/>'
+        )
+    if not circles:
+        return svg
+    return svg.replace("</svg>", "\n".join(circles) + "\n</svg>")
+
+
+def _points_from(markup: Iterable[str]) -> list[Point]:
+    points: list[Point] = []
+    for element in markup:
+        attrs = dict(_ATTR_RE.findall(element))
+        x = _number(attrs.get("cx"))
+        y = _number(attrs.get("cy"))
+        if x is not None and y is not None:
+            points.append((x, y))
+    return points
+
+
+def _normalise_markup(element: str) -> str:
+    return re.sub(r"\s+", " ", element).strip()
+
+
+def _path_is_zero_length(path: str) -> bool:
+    points = _path_points(path)
+    if not points or len(points) < 2:
+        return False
+    first = points[0]
+    return all(_points_close(first, point) for point in points[1:])
+
+
+def _point_unique(point: Point) -> Point:
+    return (round(point[0], 6), round(point[1], 6))
+
+
+def _points_close(left: Point, right: Point) -> bool:
+    return abs(left[0] - right[0]) <= VIEWBOX_TOLERANCE_MM and abs(left[1] - right[1]) <= (
+        VIEWBOX_TOLERANCE_MM
+    )
 
 
 def _check_text_sizes(svg: str) -> None:
