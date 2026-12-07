@@ -1,0 +1,8 @@
+(kicad_sch
+  (version 20250114)
+  (generator "fixture")
+  (uuid 00000000-0000-0000-0000-000000000007)
+  (paper "A4")
+  (lib_symbols)
+  (label "NET" (at 50.8 50.8 0))
+  (label "NET" (at 50.8 50.8 0)))

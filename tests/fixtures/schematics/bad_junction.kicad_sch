@@ -1,0 +1,7 @@
+(kicad_sch
+  (version 20250114)
+  (generator "fixture")
+  (uuid 00000000-0000-0000-0000-000000000008)
+  (paper "A4")
+  (lib_symbols)
+  (junction (at 50.8 50.8) (diameter 0) (color 0 0 0 0)))

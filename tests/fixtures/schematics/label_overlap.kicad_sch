@@ -1,0 +1,8 @@
+(kicad_sch
+  (version 20250114)
+  (generator "fixture")
+  (uuid 00000000-0000-0000-0000-000000000002)
+  (paper "A4")
+  (lib_symbols)
+  (label "SIGNAL_A" (at 50.8 50.8 0))
+  (label "SIGNAL_B" (at 53.34 50.8 0)))
