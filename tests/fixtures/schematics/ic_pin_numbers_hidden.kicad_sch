@@ -1,0 +1,26 @@
+(kicad_sch
+  (version 20250114)
+  (generator "fixture")
+  (paper "A4")
+  (lib_symbols
+    (symbol "test:ADC"
+      (pin_numbers (hide yes))
+      (property "Reference" "U")
+      (property "Value" "ADC")
+      (symbol "ADC_0_1"
+        (rectangle (start -5.08 -5.08) (end 5.08 5.08)
+          (stroke (width 0.254) (type default)) (fill (type none))))
+      (symbol "ADC_1_1"
+        (pin input line (at -7.62 2.54 0) (length 2.54)
+          (name "IN" (effects (font (size 1.27 1.27))))
+          (number "1" (effects (font (size 1.27 1.27)))))
+        (pin input line (at -7.62 -2.54 0) (length 2.54)
+          (name "CLK" (effects (font (size 1.27 1.27))))
+          (number "2" (effects (font (size 1.27 1.27))))))))
+
+  (symbol
+    (lib_id "test:ADC")
+    (at 50.8 50.8 0)
+    (unit 1)
+    (property "Reference" "U1")
+    (property "Value" "BOX")))

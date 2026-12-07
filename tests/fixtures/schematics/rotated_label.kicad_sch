@@ -1,0 +1,7 @@
+(kicad_sch
+  (version 20250114)
+  (generator "fixture")
+  (paper "A4")
+  (lib_symbols)
+  (global_label "ROT" (at 50.8 50.8 90))
+)

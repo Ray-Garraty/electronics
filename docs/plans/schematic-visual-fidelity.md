@@ -1,7 +1,7 @@
 # Schematic Visual Fidelity Plan
 
 Document type: implementation plan
-Status: in progress (V0-V1 complete 2026-12-07; V2-V7 pending)
+Status: in progress (V0-V2 complete 2026-12-07; V3-V7 pending)
 Last updated: 2026-12-07
 Normative sources: `README.md` (Stage 3, G3, §6.8.1, §11);
 `docs/specs/schematic_generation.md` (§1-§11); `docs/code_style.md`;
@@ -626,6 +626,10 @@ SSOT file exists and is referenced from §11; no code changed.
 V2 code.
 
 ### Phase V2 - Fixtures and tests (1.5 days)
+
+**Status.** Complete (2026-12-07). 20 fixtures under
+`tests/fixtures/schematics/`; parametrized cases in the four test files. The
+new negative cases are red until V3-V6 land, as sequenced.
 
 **Mission.** Encode every new rule as a failing fixture before code. Test-only.
 

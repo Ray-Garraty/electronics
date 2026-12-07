@@ -1,0 +1,26 @@
+(kicad_sch
+  (version 20250114)
+  (generator "fixture")
+  (paper "A4")
+  (lib_symbols
+    (symbol "test:BOX"
+      (property "Reference" "U")
+      (property "Value" "BOX")
+      (symbol "BOX_0_1"
+        (rectangle (start -5.08 -5.08) (end 5.08 5.08)
+          (stroke (width 0.254) (type default)) (fill (type none))))
+      (symbol "BOX_1_1"
+        (pin passive line (at -7.62 0 0) (length 2.54)
+          (name "A" (effects (font (size 1.27 1.27))))
+          (number "1" (effects (font (size 1.27 1.27)))))
+        (pin passive line (at 7.62 0 180) (length 2.54)
+          (name "B" (effects (font (size 1.27 1.27))))
+          (number "2" (effects (font (size 1.27 1.27))))))))
+
+  (symbol
+    (lib_id "test:BOX")
+    (at 50.8 50.8 0)
+    (unit 1)
+    (property "Reference" "U1")
+    (property "Value" "BOX"))  (global_label "INSIDE" (at 50.8 50.8 0))
+)

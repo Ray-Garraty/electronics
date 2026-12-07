@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import re
+from pathlib import Path
 from xml.sax.saxutils import unescape
 
 import pytest
@@ -161,3 +163,64 @@ def test_validation_rejects_content_outside_the_viewbox() -> None:
             SIDECAR,
             "demo",
         )
+
+
+def _fixture(name: str) -> str:
+    return (Path(__file__).parents[1] / "fixtures" / "schematics" / name).read_text(
+        encoding="utf-8"
+    )
+
+
+def test_validation_rejects_duplicate_text() -> None:
+    rendered = _rendered()
+    rendered = re.sub(r"(<text\b[^>]*>R1</text>)", r"\1\1", rendered, count=1)
+    with pytest.raises(SchematicRenderError, match="duplicate"):
+        validate_readable_svg(rendered, SIDECAR, "demo")
+
+
+def test_validation_rejects_duplicate_paths() -> None:
+    rendered = _rendered()
+    match = re.search(r"<path\b[^>]*/>", rendered)
+    assert match is not None
+    rendered = rendered.replace(match.group(0), match.group(0) * 2, 1)
+    with pytest.raises(SchematicRenderError, match="duplicate"):
+        validate_readable_svg(rendered, SIDECAR, "demo")
+
+
+def test_validation_rejects_zero_length_paths() -> None:
+    rendered = _rendered().replace("</svg>", '<path d="M1.0000 1.0000 L1.0000 1.0000"/></svg>')
+    with pytest.raises(SchematicRenderError, match="zero-length"):
+        validate_readable_svg(rendered, SIDECAR, "demo")
+
+
+def test_render_emits_a_junction_dot_for_a_source_junction() -> None:
+    rendered = render_readable_svg(RAW_SVG, SIDECAR, "demo", junctions=[(10.0, 10.0)])
+    assert 'class="dot"' in rendered
+
+
+def test_validation_rejects_rotated_text() -> None:
+    rendered = _rendered().replace("<text ", '<text transform="rotate(90 10 10)" ', 1)
+    with pytest.raises(SchematicRenderError, match="rotated"):
+        validate_readable_svg(rendered, SIDECAR, "demo")
+
+
+def test_duplicate_text_fixture_is_identified() -> None:
+    from tests.support.schematic_quality import audit_svg
+
+    assert audit_svg(_fixture("duplicate_text.svg")).duplicate_text == 1
+
+
+def test_duplicate_path_fixture_is_identified() -> None:
+    from tests.support.schematic_quality import audit_svg
+
+    assert audit_svg(_fixture("duplicate_path.svg")).duplicate_paths == 1
+
+
+def test_validation_rejects_a_missing_semantic_layer() -> None:
+    with pytest.raises(SchematicRenderError, match="semantic"):
+        validate_readable_svg(_fixture("semantic_missing.svg"), SIDECAR, "demo")
+
+
+def test_validation_rejects_a_portrait_canvas() -> None:
+    with pytest.raises(SchematicRenderError, match="A4"):
+        validate_readable_svg(_fixture("portrait_canvas.svg"), SIDECAR, "demo")

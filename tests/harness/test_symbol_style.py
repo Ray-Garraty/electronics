@@ -4,16 +4,20 @@ from pathlib import Path
 
 import pytest
 
-from harness.gates.sexpr import parse
+from harness.gates.sexpr import child_lists, first_child, parse
 from harness.gates.symbol_style import (
     CAPACITOR,
     COAX_CONNECTOR,
     DIODE,
+    IC,
+    OPAMP,
     RESISTOR,
     SymbolStyleError,
     check_board_symbols,
     check_symbol,
 )
+
+FIXTURES = Path(__file__).parents[1] / "fixtures" / "schematics"
 
 _PLATE_STROKE = "(stroke (width 0.508) (type default)) (fill (type none))"
 
@@ -221,3 +225,41 @@ def test_ground_net_requires_power_symbol(tmp_path: Path) -> None:
     )
     with pytest.raises(SymbolStyleError, match="plain label"):
         check_board_symbols(board)
+
+
+def _lib_symbol(name: str):
+    root = parse((FIXTURES / name).read_text(encoding="utf-8"))
+    lib = first_child(root, "lib_symbols")
+    assert lib is not None
+    symbols = child_lists(lib, "symbol")
+    assert symbols
+    return symbols[0]
+
+
+def test_ic_pin_numbers_hidden_fixture_fails() -> None:
+    with pytest.raises(SymbolStyleError, match="visible"):
+        check_symbol(_lib_symbol("ic_pin_numbers_hidden.kicad_sch"), IC, "U1")
+
+
+def test_ic_pin_numbers_visible_fixture_passes() -> None:
+    check_symbol(_lib_symbol("ic_pin_numbers_visible.kicad_sch"), IC, "U1")
+
+
+def test_passive_pin_numbers_visible_fixture_fails() -> None:
+    with pytest.raises(SymbolStyleError, match="hidden"):
+        check_symbol(_lib_symbol("passive_pin_numbers_visible.kicad_sch"), RESISTOR, "R1")
+
+
+def test_capacitor_lead_gap_fixture_fails() -> None:
+    with pytest.raises(SymbolStyleError, match=r"gap|lead"):
+        check_symbol(_lib_symbol("cap_lead_gap.kicad_sch"), CAPACITOR, "C1")
+
+
+def test_pin_name_outside_body_fixture_fails() -> None:
+    with pytest.raises(SymbolStyleError, match="pin name"):
+        check_symbol(_lib_symbol("pin_name_outside_body.kicad_sch"), IC, "U1")
+
+
+def test_polarity_outside_triangle_fixture_fails() -> None:
+    with pytest.raises(SymbolStyleError, match=r"polarity|triangle"):
+        check_symbol(_lib_symbol("polarity_outside_triangle.kicad_sch"), OPAMP, "U1")

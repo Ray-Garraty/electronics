@@ -1,0 +1,12 @@
+(kicad_sch
+  (version 20250114)
+  (generator "fixture")
+  (paper "A4")
+  (lib_symbols)
+  (wire (pts (xy 12.7 12.7) (xy 38.1 12.7)) (stroke (width 0) (type default)))
+  (wire (pts (xy 25.4 5.08) (xy 25.4 20.32)) (stroke (width 0) (type default)))
+  (global_label "A" (at 12.7 12.7 180))
+  (global_label "B" (at 38.1 12.7 0))
+  (global_label "C" (at 25.4 5.08 90))
+  (global_label "D" (at 25.4 20.32 270))
+)

@@ -30,7 +30,27 @@ NEGATIVE_CASES = [
     ("dangling_wire", "§4: dangling wire"),
     ("stacked_labels", "§6: stacked labels"),
     ("bad_junction", "§4: junction"),
+    ("zero_length_wire", "§4:"),
+    ("text_text_overlap", "§6:"),
+    ("text_wire_overlap", "§4:"),
+    ("text_body_overlap", "§6:"),
+    ("degree3_no_dot", "§4:"),
+    ("connected_crossing_no_dot", "§4:"),
+    ("single_label", "§4:"),
+    ("symbol_overlap", "§6:"),
+    ("rotated_label", "§6:"),
 ]
+
+
+POSITIVE_CASES = [
+    "clean",
+    "unconnected_crossing",
+]
+
+
+@pytest.mark.parametrize("name", POSITIVE_CASES)
+def test_positive_fixture_passes(name: str) -> None:
+    _check(_schematic(name))
 
 
 @pytest.mark.parametrize(("name", "clause"), NEGATIVE_CASES)
@@ -218,5 +238,6 @@ WIRED_SINGLE_LABEL = """(kicad_sch
 """
 
 
-def test_single_label_on_a_wired_net_is_not_a_violation() -> None:
-    _check(WIRED_SINGLE_LABEL)
+def test_single_label_on_a_wired_net_is_rejected() -> None:
+    with pytest.raises(SchematicGeometryError, match="§4:"):
+        _check(WIRED_SINGLE_LABEL)

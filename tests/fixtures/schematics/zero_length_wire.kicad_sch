@@ -1,0 +1,7 @@
+(kicad_sch
+  (version 20250114)
+  (generator "fixture")
+  (paper "A4")
+  (lib_symbols)
+  (wire (pts (xy 12.7 12.7) (xy 12.7 12.7)) (stroke (width 0) (type default)))
+)

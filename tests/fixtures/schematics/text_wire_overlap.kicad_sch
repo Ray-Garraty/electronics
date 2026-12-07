@@ -1,0 +1,8 @@
+(kicad_sch
+  (version 20250114)
+  (generator "fixture")
+  (paper "A4")
+  (lib_symbols)
+  (wire (pts (xy 40.64 43.18) (xy 60.96 43.18)) (stroke (width 0) (type default)))
+  (global_label "CROSSING_TEXT" (at 50.8 43.18 0))
+)

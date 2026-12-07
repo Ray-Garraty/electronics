@@ -308,3 +308,12 @@ def test_default_candidate_is_a_single_flat_sheet(tmp_path: Path) -> None:
     assert [path.name for path in svg_dir.glob("*.svg")] == ["demo.svg"]
     recorded = json.loads((tmp_path / "out" / "layout_options.json").read_text(encoding="utf-8"))
     assert recorded["flatness"] == 1.0
+
+
+def test_readable_preset_exists_for_the_fidelity_plan() -> None:
+    assert "readable" in LAYOUT_PRESETS
+    options = resolve_layout_options(LayoutOptions(), preset="readable")
+    assert options.label_local_nets is False
+    assert options.place_fields is True
+    assert options.tries >= 8
+    assert options.sheet_tries >= 8

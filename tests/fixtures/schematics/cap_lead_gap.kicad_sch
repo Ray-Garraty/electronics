@@ -1,0 +1,28 @@
+(kicad_sch
+  (version 20250114)
+  (generator "fixture")
+  (paper "A4")
+  (lib_symbols
+    (symbol "test:C"
+      (pin_numbers (hide yes))
+      (property "Reference" "C")
+      (property "Value" "C")
+      (symbol "C_0_1"
+        (polyline (pts (xy -0.762 -2.032) (xy -0.762 2.032))
+          (stroke (width 0.508) (type default)) (fill (type none)))
+        (polyline (pts (xy 0.762 -2.032) (xy 0.762 2.032))
+          (stroke (width 0.508) (type default)) (fill (type none))))
+      (symbol "C_1_1"
+        (pin passive line (at -5.08 0 0) (length 2.54)
+          (name "~" (effects (font (size 1.27 1.27))))
+          (number "1" (effects (font (size 1.27 1.27)))))
+        (pin passive line (at 5.08 0 180) (length 2.54)
+          (name "~" (effects (font (size 1.27 1.27))))
+          (number "2" (effects (font (size 1.27 1.27))))))))
+
+  (symbol
+    (lib_id "test:C")
+    (at 50.8 50.8 0)
+    (unit 1)
+    (property "Reference" "C1")
+    (property "Value" "BOX")))
