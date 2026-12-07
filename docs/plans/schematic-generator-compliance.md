@@ -1,7 +1,7 @@
 # Schematic Generator Compliance Plan
 
 Document type: implementation plan
-Status: proposed
+Status: implemented (D1=A; human G3 approval pending for `ph_orp_ise`)
 Last updated: 2026-12-07
 Normative sources: `README.md` (Stage 3, G3, §6.8.1, §11),
 `docs/specs/schematic_generation.md` (drawing, layout, generation and self-check
@@ -118,7 +118,7 @@ Proposed preset for candidate/promotion runs:
 - `seed: 42`
 - `tries: 8`
 - `sheet_tries: 8`
-- `auto_stub: 4`
+- `auto_stub: false`
 - `label_local_nets: true`
 - `power_symbols: true`
 - `nudge: true`
@@ -272,12 +272,24 @@ deterministic rerun.
 
 ### Phase 5 — Hardening and acceptance (1–2 days)
 
+Status: automated acceptance complete. The Stage 3 path runs on the synthetic
+fixture and on `ph_orp_ise`; the committed schematic passes connectivity, geometry,
+ERC, netlist and presentation checks. `pcb erc` now stops only at the missing human
+G3 approval, which is not self-issued. The compact candidate is deterministic, passes
+`check_netlist`, and records its metrics under `output/schematizer/quality.json`.
+`make check-all` and the acceptance suite pass.
+
+Work items:
+
 - Run the full Stage 3 path on the synthetic fixture and on `ph_orp_ise`.
 - Run `make check` and the acceptance suite.
 - Record gate evidence and candidate quality metrics.
 - Update the implementation-binding table in
   `docs/specs/schematic_generation.md` §11 if code ownership changes.
 - Update this plan's status only after the acceptance criteria pass.
+
+The manual §10 review remains the human approval complement; it is not replaced by
+the automated checks.
 
 ## 6. Quality Metrics
 

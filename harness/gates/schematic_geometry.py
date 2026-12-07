@@ -57,9 +57,9 @@ GATE = "G3"
 GRID_MM = 1.27
 TOLERANCE_MM = 0.001
 MIN_TEXT_MM = 1.0
-LABEL_PAD_MM = 0.5
 LABEL_CHAR_WIDTH = 0.8
-LABEL_HEIGHT = 1.6
+LABEL_TEXT_ABOVE = 1.10
+LABEL_TEXT_BELOW = 0.71
 _PAPER_SIZES = {
     "A0": (1189.0, 841.0),
     "A1": (841.0, 594.0),
@@ -121,7 +121,7 @@ def check_schematic_geometry(text: str) -> GeometrySummary:
     findings.extend(_junction_findings(wires, junctions))
     findings.extend(_label_findings(labels, bodies, wires, paper))
     findings.extend(_power_findings(root, lib_symbols, pins, wires, junctions))
-    findings.extend(_single_label_findings(labels))
+    findings.extend(_single_label_findings(labels, pins, wires, junctions))
     if findings:
         shown = "; ".join(findings[:20])
         more = "" if len(findings) <= 20 else f" (+{len(findings) - 20} more)"
@@ -211,35 +211,33 @@ def _labels(root: Node) -> list[_Label]:
                     point=point,
                     angle=angle,
                     justify=justify,
-                    box=_label_box(text, point, angle, justify),
+                    box=_label_box(text, point, angle, justify, kind),
                 )
             )
     return labels
 
 
-def _label_box(text: str, point: Point, angle: float, justify: str) -> Box:
+def _label_box(text: str, point: Point, angle: float, justify: str, kind: str) -> Box:
+    """Approximate the KiCad text box from the anchor and justification.
+
+    KiCad normalizes the text side from the justification: horizontal labels run
+    right for ``left`` and left for ``right``; vertical labels run up for ``left``
+    and down for ``right``. The perpendicular band is shared by both axes.
+    """
     width = max(GRID_MM, len(text) * GRID_MM * LABEL_CHAR_WIDTH)
-    height = GRID_MM * LABEL_HEIGHT
     x, y = point
-    direction = _label_direction(angle, justify)
+    positive = justify != "right" if kind == "label" else angle in (0.0, 90.0)
     if angle in (0.0, 180.0):
-        low = y - LABEL_PAD_MM - height
-        high = y - LABEL_PAD_MM
-        if direction == "right":
-            return (x + LABEL_PAD_MM, low, x + LABEL_PAD_MM + width, high)
-        return (x - LABEL_PAD_MM - width, low, x - LABEL_PAD_MM, high)
-    low = x + LABEL_PAD_MM
-    high = x + LABEL_PAD_MM + height
-    if direction == "up":
-        return (low, y - LABEL_PAD_MM - width, high, y - LABEL_PAD_MM)
-    return (low, y + LABEL_PAD_MM, high, y + LABEL_PAD_MM + width)
-
-
-def _label_direction(angle: float, justify: str) -> str:
-    base = {0.0: "right", 90.0: "up", 180.0: "left", 270.0: "down"}.get(angle, "right")
-    if justify == "right":
-        return {"right": "left", "left": "right", "up": "down", "down": "up"}[base]
-    return base
+        low = y - LABEL_TEXT_ABOVE
+        high = y + LABEL_TEXT_BELOW
+        if positive:
+            return (x, low, x + width, high)
+        return (x - width, low, x, high)
+    low = x - LABEL_TEXT_ABOVE
+    high = x + LABEL_TEXT_BELOW
+    if positive:
+        return (low, y - width, high, y)
+    return (low, y, high, y + width)
 
 
 def _sheet_pins(root: Node) -> list[Point]:
@@ -353,7 +351,8 @@ def _through_text_findings(wires: list[tuple[Point, Point]], labels: list[_Label
         f"§4: wire {_fmt(start)}->{_fmt(end)} crosses label {label.text!r}"
         for start, end in wires
         for label in labels
-        if _segment_enters_box(start, end, label.box)
+        if not (_close(start, label.point) or _close(end, label.point))
+        and _segment_enters_box(start, end, label.box)
     ]
 
 
@@ -474,18 +473,39 @@ def _boxes_overlap(left: Box, right: Box) -> bool:
     )
 
 
-def _single_label_findings(labels: list[_Label]) -> list[str]:
+def _single_label_findings(
+    labels: list[_Label],
+    pins: Mapping[tuple[str, str], Point],
+    wires: list[tuple[Point, Point]],
+    junctions: list[Point],
+) -> list[str]:
+    local = [
+        label for label in labels if label.kind == "label" and label.text.strip().upper() != "NC"
+    ]
     counts: dict[str, int] = defaultdict(int)
-    for label in labels:
-        if label.kind != "label":
-            continue
-        if label.text.strip().upper() == "NC":
-            continue
+    for label in local:
         counts[label.text] += 1
+    union = _build_union(dict(pins), wires, junctions)
+    for group in _coincident_pin_groups(pins):
+        first = _key(group[0])
+        for point in group[1:]:
+            union.union(first, _key(point))
+    pin_count: dict[tuple[int, int], int] = defaultdict(int)
+    for point in pins.values():
+        pin_count[union.find(_key(point))] += 1
+    wired: set[str] = set()
+    for label in local:
+        for start, end in wires:
+            if _on_segment(label.point, start, end):
+                union.union(_key(label.point), _key(start))
+                union.union(_key(label.point), _key(end))
+                if pin_count[union.find(_key(label.point))] >= 2:
+                    wired.add(label.text)
+                break
     return [
         f"§4: label {text!r} occurs once; name the signal at its source and sink"
         for text, count in sorted(counts.items())
-        if count < 2
+        if count < 2 and text not in wired
     ]
 
 

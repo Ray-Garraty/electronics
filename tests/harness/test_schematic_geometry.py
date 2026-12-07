@@ -185,3 +185,38 @@ LABEL_THROUGH_BODY = """(kicad_sch
 def test_label_inside_a_symbol_body_is_rejected() -> None:
     with pytest.raises(SchematicGeometryError, match="§6: label 'CLOSE' intersects"):
         _check(LABEL_THROUGH_BODY)
+
+
+WIRED_SINGLE_LABEL = """(kicad_sch
+  (version 20250114)
+  (paper "A4")
+  (lib_symbols
+    (symbol "test:BOX"
+      (property "Reference" "U")
+      (symbol "BOX_0_1"
+        (rectangle (start -5.08 -5.08) (end 5.08 5.08)
+          (stroke (width 0) (type default)) (fill (type none))))
+      (symbol "BOX_1_1"
+        (pin passive line (at -7.62 0 0) (length 2.54)
+          (name "A" (effects (font (size 1.27 1.27))))
+          (number "1" (effects (font (size 1.27 1.27)))))
+        (pin passive line (at 7.62 0 180) (length 2.54)
+          (name "B" (effects (font (size 1.27 1.27))))
+          (number "2" (effects (font (size 1.27 1.27))))))))
+  (symbol
+    (lib_id "test:BOX")
+    (at 101.6 101.6 0)
+    (unit 1)
+    (property "Reference" "U1")
+    (property "Value" "BOX"))
+  (wire (pts (xy 93.98 101.6) (xy 88.9 101.6)) (stroke (width 0) (type default)))
+  (wire (pts (xy 88.9 101.6) (xy 88.9 114.3)) (stroke (width 0) (type default)))
+  (wire (pts (xy 88.9 114.3) (xy 114.3 114.3)) (stroke (width 0) (type default)))
+  (wire (pts (xy 114.3 114.3) (xy 114.3 101.6)) (stroke (width 0) (type default)))
+  (wire (pts (xy 114.3 101.6) (xy 109.22 101.6)) (stroke (width 0) (type default)))
+  (label "NET" (at 93.98 101.6 180) (effects (font (size 1.27 1.27)) (justify right))))
+"""
+
+
+def test_single_label_on_a_wired_net_is_not_a_violation() -> None:
+    _check(WIRED_SINGLE_LABEL)

@@ -112,18 +112,22 @@ class _Label:
     text: str
     point: Point
     angle: float
+    justify: str
+    kind: str
 
     def box(self) -> Box:
         width = max(GRID_MM, len(self.text) * GRID_MM * 0.8)
-        height = GRID_MM * 1.6
         x, y = self.point
-        if self.angle in (90.0, 270.0):
-            width, height = height, width
-        if self.angle == 180.0:
-            return (x - width, y - height, x, y)
-        if self.angle == 270.0:
-            return (x, y, x + width, y + height)
-        return (x, y - height, x + width, y)
+        positive = self.justify != "right" if self.kind == "label" else self.angle in (0.0, 90.0)
+        if self.angle in (0.0, 180.0):
+            low, high = y - 1.10, y + 0.71
+            if positive:
+                return (x, low, x + width, high)
+            return (x - width, low, x, high)
+        low, high = x - 1.10, x + 0.71
+        if positive:
+            return (low, y - width, high, y)
+        return (low, y, high, y + width)
 
 
 def measure_schematic(text: str) -> SchematicMetrics:
@@ -183,7 +187,13 @@ def _labels(root: Node) -> list[_Label]:
             if x is None or y is None:
                 continue
             angle = _number(scalar(at, 3) or "0") or 0.0
-            records.append(_Label(scalar(node, 1) or "", (x, y), angle))
+            justify_node = first_child(node, "effects")
+            justify = "left"
+            if justify_node is not None:
+                justify_child = first_child(justify_node, "justify")
+                if justify_child is not None:
+                    justify = (scalar(justify_child, 1) or "left").lower()
+            records.append(_Label(scalar(node, 1) or "", (x, y), angle, justify, name))
     return records
 
 

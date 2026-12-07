@@ -324,7 +324,7 @@ def _number(value: str | None) -> float | None:
 
 def _path_points(path: str) -> list[tuple[float, float]] | None:
     commands = set(re.findall(r"[A-Za-z]", path))
-    if not commands <= {"M", "L"}:
+    if not commands <= {"M", "L", "Z"}:
         return None
     numbers = [float(value) for value in _NUMBER_RE.findall(path)]
     return [(numbers[index], numbers[index + 1]) for index in range(0, len(numbers) - 1, 2)]

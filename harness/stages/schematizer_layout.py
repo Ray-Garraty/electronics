@@ -13,6 +13,7 @@ from __future__ import annotations
 import importlib
 import json
 import re
+import shutil
 import tempfile
 import uuid
 from collections.abc import Mapping, Sequence
@@ -101,7 +102,7 @@ LAYOUT_PRESETS: Mapping[str, Mapping[str, object]] = {
         "seed": 42,
         "tries": 8,
         "sheet_tries": 8,
-        "auto_stub": 4,
+        "auto_stub": False,
         "label_local_nets": True,
         "power_symbols": True,
         "nudge": True,
@@ -599,8 +600,10 @@ def render_candidate(
         effective = replace(effective, seed=seed)
     kicad_dir = output_dir / "kicad"
     svg_dir = output_dir / "svg"
-    kicad_dir.mkdir(parents=True, exist_ok=True)
-    svg_dir.mkdir(parents=True, exist_ok=True)
+    for directory in (kicad_dir, svg_dir):
+        if directory.exists():
+            shutil.rmtree(directory)
+        directory.mkdir(parents=True)
     common = {
         "tool": "kicad9",
         "top_name": str(document["top_name"]),
