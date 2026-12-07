@@ -5,10 +5,11 @@ import re
 from collections.abc import Iterable, Mapping
 from typing import cast
 from xml.etree import ElementTree
-from xml.sax.saxutils import escape
+from xml.sax.saxutils import escape, unescape
 
 SCHEMA_VERSION = 1
 CROP_MARGIN_MM = 5.0
+MIN_TEXT_MM = 1.0
 
 _NUMBER = r"-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
 _NUMBER_RE = re.compile(_NUMBER)
@@ -17,8 +18,15 @@ _TAG_RE = re.compile(r"<[A-Za-z][^>]*>")
 _ROOT_TAG_RE = re.compile(r"<svg\b[^>]*>", re.DOTALL)
 _STROKED_RE = re.compile(r'<g class="stroked-text">.*?</g>\s*', re.DOTALL)
 _TEXT_TAG_RE = re.compile(r"<text\b[^>]*>")
-_HIDDEN_TEXT_RE = re.compile(r'<text[^>]*opacity="0"')
+_TEXT_ELEMENT_RE = re.compile(r"<text\b[^>]*>(.*?)</text>", re.DOTALL)
+_TEXT_LENGTH_RE = re.compile(r'\s+textLength="[^"]*"')
+_LENGTH_ADJUST_RE = re.compile(r'\s+lengthAdjust="[^"]*"')
+_HIDDEN_TEXT_RE = re.compile(r'<text[^>]*(?:opacity="0"|visibility="hidden"|display="none")')
 _STROKED_CLASS = 'class="stroked-text"'
+_COLOR_RE = re.compile(r'\b(fill|stroke)\s*[:=]\s*["\']?([^;"\'\s}]+)', re.IGNORECASE)
+_BLACK = frozenset({"none", "#000", "#000000", "black", "rgb(0,0,0)"})
+_WHITE = frozenset({"#fff", "#ffffff", "white", "rgb(255,255,255)"})
+_FILL = _BLACK | _WHITE
 
 
 class SchematicRenderError(Exception):
@@ -85,6 +93,7 @@ def render_readable_svg(raw: str, sidecar: Mapping[str, object], title: str) -> 
     visible = _replace_element(visible, "desc", _description(sidecar, title))
     visible = _insert_style(visible)
     visible = _crop(visible)
+    visible = _strip_text_metrics(visible)
     metadata = escape(json.dumps(sidecar, sort_keys=True, separators=(",", ":")))
     visible = visible.replace("</svg>", f"<metadata>{metadata}</metadata>\n</svg>")
 
@@ -92,7 +101,139 @@ def render_readable_svg(raw: str, sidecar: Mapping[str, object], title: str) -> 
         ElementTree.fromstring(visible)  # noqa: S314  # SEC: kicad-cli output from committed input
     except ElementTree.ParseError as exc:
         raise SchematicRenderError(f"generated schematic SVG is not well-formed: {exc}") from exc
+    validate_readable_svg(visible, sidecar, title)
     return visible
+
+
+def validate_readable_svg(svg: str, sidecar: Mapping[str, object], title: str) -> None:
+    """Fail closed when the readable SVG violates schematic_generation.md §2/§8."""
+    if "textLength=" in svg or "lengthAdjust=" in svg:
+        raise SchematicRenderError("§2: readable SVG must not use textLength or lengthAdjust")
+    if _STROKED_CLASS in svg:
+        raise SchematicRenderError("§2: readable SVG still contains stroked glyph text")
+    if _HIDDEN_TEXT_RE.search(svg):
+        raise SchematicRenderError("§2: readable SVG contains hidden text")
+    text_elements = _TEXT_ELEMENT_RE.findall(svg)
+    if not text_elements:
+        raise SchematicRenderError("§2: readable SVG contains no real text elements")
+    _check_text_sizes(svg)
+    _check_text_colours(svg)
+    if "font-family:sans-serif" not in svg and 'font-family="sans-serif"' not in svg:
+        raise SchematicRenderError("§2: readable SVG text must use sans-serif")
+    _check_colours(svg)
+    _check_metadata(svg, sidecar, title)
+    _check_required_texts(text_elements, sidecar)
+
+
+def _check_text_sizes(svg: str) -> None:
+    for tag in _TEXT_TAG_RE.findall(svg):
+        attrs = dict(_ATTR_RE.findall(tag))
+        size = _number(attrs.get("font-size"))
+        if size is None:
+            raise SchematicRenderError("§2: every text element must declare a font size")
+        if size < MIN_TEXT_MM:
+            raise SchematicRenderError(
+                f"§2: text font-size {size:g} is below the {MIN_TEXT_MM:g} mm minimum"
+            )
+
+
+def _check_text_colours(svg: str) -> None:
+    for tag in _TEXT_TAG_RE.findall(svg):
+        for match in _COLOR_RE.finditer(tag):
+            prop = match.group(1).lower()
+            value = match.group(2).lower()
+            if (prop == "fill" and value in _WHITE) or (prop == "stroke" and value not in _BLACK):
+                raise SchematicRenderError(
+                    f"§2: text {prop} colour {value!r} is not black on white"
+                )
+
+
+def _check_colours(svg: str) -> None:
+    markup = re.sub(
+        r"<metadata>.*?</metadata>|<desc>.*?</desc>|<title>.*?</title>",
+        "",
+        svg,
+        flags=re.DOTALL,
+    )
+    for match in _COLOR_RE.finditer(markup):
+        prop = match.group(1).lower()
+        value = match.group(2).lower()
+        allowed = _FILL if prop == "fill" else _BLACK
+        if value not in allowed:
+            raise SchematicRenderError(f"§2: {prop} colour {value!r} is not black on white")
+
+
+def _check_metadata(svg: str, sidecar: Mapping[str, object], title: str) -> None:
+    actual_title = _element_text(svg, "title")
+    if actual_title != title:
+        raise SchematicRenderError("§8: <title> does not match the sheet title")
+    if _element_text(svg, "desc") != _description(sidecar, title):
+        raise SchematicRenderError("§8: <desc> does not match the sheet content")
+    raw_metadata = _element_text(svg, "metadata")
+    if raw_metadata is None:
+        raise SchematicRenderError("§8: readable SVG has no <metadata> sidecar")
+    try:
+        embedded = json.loads(raw_metadata)
+    except json.JSONDecodeError as exc:
+        raise SchematicRenderError("§8: <metadata> is not valid sidecar JSON") from exc
+    if embedded != sidecar:
+        raise SchematicRenderError("§8: <metadata> does not match the sidecar JSON")
+
+
+def _element_text(svg: str, name: str) -> str | None:
+    match = re.search(rf"<{name}>(.*?)</{name}>", svg, re.DOTALL)
+    return None if match is None else unescape(match.group(1))
+
+
+def _check_required_texts(text_elements: list[str], sidecar: Mapping[str, object]) -> None:
+    texts = {unescape(element).strip() for element in text_elements}
+    _check_component_texts(texts, sidecar)
+    _check_net_texts(texts, sidecar)
+
+
+def _check_component_texts(texts: set[str], sidecar: Mapping[str, object]) -> None:
+    components = sidecar.get("components")
+    if not isinstance(components, list):
+        raise SchematicRenderError("§8: sidecar components must be a list")
+    for record in cast(list[object], components):
+        if not isinstance(record, dict):
+            raise SchematicRenderError("§8: sidecar component records must be objects")
+        component = cast(dict[str, object], record)
+        ref = component.get("ref")
+        if not isinstance(ref, str) or not any(_is_ref(text, ref) for text in texts):
+            raise SchematicRenderError(f"§2: no real text designator for component {ref!r}")
+        value = component.get("value")
+        if isinstance(value, str) and value and value not in texts:
+            raise SchematicRenderError(f"§2: no real text value {value!r} for {ref}")
+
+
+def _check_net_texts(texts: set[str], sidecar: Mapping[str, object]) -> None:
+    net_records = sidecar.get("nets")
+    if not isinstance(net_records, list):
+        return
+    names: set[str] = set()
+    for record in cast(list[object], net_records):
+        if not isinstance(record, dict):
+            continue
+        name = cast(dict[str, object], record).get("name")
+        if isinstance(name, str) and not name.startswith("unconnected-"):
+            names.add(name)
+    if names and not names.intersection(texts):
+        raise SchematicRenderError("§2: readable SVG has no real net-label text")
+
+
+def _is_ref(text: str, ref: str) -> bool:
+    return text == ref or (
+        text.startswith(ref) and len(text) == len(ref) + 1 and text[-1].isalpha()
+    )
+
+
+def _strip_text_metrics(svg: str) -> str:
+    stripped = _TEXT_LENGTH_RE.sub("", svg)
+    stripped = _LENGTH_ADJUST_RE.sub("", stripped)
+    if "textLength=" in stripped or "lengthAdjust=" in stripped:
+        raise SchematicRenderError("§2: textLength/lengthAdjust could not be removed safely")
+    return stripped
 
 
 def _description(sidecar: Mapping[str, object], title: str) -> str:
@@ -281,9 +422,11 @@ def _crop(svg: str) -> str:
 
 __all__ = [
     "CROP_MARGIN_MM",
+    "MIN_TEXT_MM",
     "SCHEMA_VERSION",
     "SchematicRenderError",
     "build_sidecar",
     "render_readable_svg",
     "sidecar_json",
+    "validate_readable_svg",
 ]

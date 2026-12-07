@@ -189,6 +189,9 @@ candidate records the options used.
 
 ### Phase 2 — SVG compliance cleanup (1 day)
 
+Status: complete. `render_readable_svg()` strips text metrics and runs the §2/§8
+presentation checks; SVG and sidecar are byte-identical on rerun.
+
 Goal: make the committed SVG satisfy §2 and §8 deterministically.
 
 - Remove `textLength` and `lengthAdjust` during readable-SVG conversion, or fail

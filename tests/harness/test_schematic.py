@@ -14,6 +14,7 @@ from harness.gates.invariants import render_board
 from harness.gates.library import LibraryError, check_g_lib
 from harness.gates.schematic import SchematicError, check_g3, export_netlist
 from harness.resolve.context import resolve_context
+from harness.stages.schematic import render_board as render_schematic_board
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "workspace"
 BOARD = Path("boards") / "synth_board"
@@ -327,3 +328,16 @@ def test_missing_kicad_cli_fails_closed(tmp_path: Path, monkeypatch: pytest.Monk
     monkeypatch.setenv("PATH", str(empty))
     with pytest.raises(SchematicError, match="kicad-cli is missing"):
         export_netlist(root / BOARD)
+
+
+def test_rendered_svg_and_sidecar_are_byte_deterministic(tmp_path: Path) -> None:
+    root = _workspace(tmp_path)
+    context = resolve_context(root, "synth_board", {})
+    first = render_schematic_board(context)
+    first_svg = first.svg_path.read_bytes()
+    first_sidecar = first.sidecar_path.read_bytes()
+    assert "textLength=" not in first_svg.decode("utf-8")
+    time.sleep(1.1)
+    second = render_schematic_board(context)
+    assert second.svg_path.read_bytes() == first_svg
+    assert second.sidecar_path.read_bytes() == first_sidecar

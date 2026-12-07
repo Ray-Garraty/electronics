@@ -9,6 +9,7 @@ from harness.render.schematic import (
     SchematicRenderError,
     build_sidecar,
     render_readable_svg,
+    validate_readable_svg,
 )
 
 RAW_SVG = """<?xml version="1.0" standalone="no"?>
@@ -23,6 +24,16 @@ RAW_SVG = """<?xml version="1.0" standalone="no"?>
 text-anchor="start" opacity="0" stroke-opacity="0">R1</text>
 <g class="stroked-text"><desc>R1</desc>
 <path d="M12 15 L17 15" />
+</g>
+<text x="12" y="17" textLength="3" font-size="1.7" lengthAdjust="spacingAndGlyphs"
+text-anchor="start" opacity="0" stroke-opacity="0">10k</text>
+<g class="stroked-text"><desc>10k</desc>
+<path d="M12 17 L15 17" />
+</g>
+<text x="12" y="19" textLength="2" font-size="1.7" lengthAdjust="spacingAndGlyphs"
+text-anchor="start" opacity="0" stroke-opacity="0">N1</text>
+<g class="stroked-text"><desc>N1</desc>
+<path d="M12 19 L14 19" />
 </g>
 </svg>
 """
@@ -48,6 +59,9 @@ def test_render_reveals_real_text_and_drops_stroked_paths() -> None:
     assert 'class="stroked-text"' not in rendered
     assert 'opacity="0"' not in rendered
     assert ">R1</text>" in rendered
+    assert ">10k</text>" in rendered
+    assert "textLength=" not in rendered
+    assert "lengthAdjust=" not in rendered
     assert "2026/12/06" not in rendered
     assert "<title>demo</title>" in rendered
 
@@ -92,3 +106,49 @@ def test_build_sidecar_uses_netlist_and_schematic_metadata() -> None:
     assert sidecar["nets"] == [
         {"name": "N1", "nodes": [{"ref": "R1", "pin": "1"}, {"ref": "R2", "pin": "1"}]}
     ]
+
+
+def _rendered() -> str:
+    return render_readable_svg(RAW_SVG, SIDECAR, "demo")
+
+
+def test_validation_rejects_text_length_and_hidden_text() -> None:
+    with pytest.raises(SchematicRenderError, match="textLength"):
+        validate_readable_svg(
+            _rendered().replace("<text ", '<text textLength="1" '), SIDECAR, "demo"
+        )
+    with pytest.raises(SchematicRenderError, match="hidden text"):
+        validate_readable_svg(_rendered().replace("<text ", '<text opacity="0" '), SIDECAR, "demo")
+
+
+def test_validation_rejects_stroked_text_and_small_text() -> None:
+    with pytest.raises(SchematicRenderError, match="stroked"):
+        validate_readable_svg(_rendered() + '<g class="stroked-text"></g>', SIDECAR, "demo")
+    with pytest.raises(SchematicRenderError, match="below the"):
+        validate_readable_svg(
+            _rendered().replace('font-size="1.7"', 'font-size="0.5"'), SIDECAR, "demo"
+        )
+
+
+def test_validation_rejects_non_black_colours() -> None:
+    with pytest.raises(SchematicRenderError, match="black on white"):
+        validate_readable_svg(
+            _rendered().replace('fill="#000000"', 'fill="#ff0000"'), SIDECAR, "demo"
+        )
+
+
+def test_validation_rejects_metadata_and_title_drift() -> None:
+    with pytest.raises(SchematicRenderError, match="<title>"):
+        validate_readable_svg(
+            _rendered().replace("<title>demo</title>", "<title>other</title>"), SIDECAR, "demo"
+        )
+    with pytest.raises(SchematicRenderError, match="<metadata>"):
+        validate_readable_svg(
+            _rendered().replace('"title":"demo"', '"title":"other"'), SIDECAR, "demo"
+        )
+
+
+def test_validation_rejects_missing_real_text() -> None:
+    rendered = _rendered().replace(">R1</text>", "></text>")
+    with pytest.raises(SchematicRenderError, match="designator"):
+        validate_readable_svg(rendered, SIDECAR, "demo")
