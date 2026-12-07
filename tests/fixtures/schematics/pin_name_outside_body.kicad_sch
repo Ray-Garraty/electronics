@@ -4,14 +4,13 @@
   (paper "A4")
   (lib_symbols
     (symbol "test:IC"
-      (pin_numbers (hide yes))
       (property "Reference" "U")
       (property "Value" "IC")
       (symbol "IC_0_1"
         (rectangle (start -2.54 -2.54) (end 2.54 2.54)
           (stroke (width 0.254) (type default)) (fill (type none))))
       (symbol "IC_1_1"
-        (pin input line (at 0 -10.16 90) (length 7.62)
+        (pin input line (at 0 -10.16 90) (length 2.54)
           (name "FAR_OUTSIDE_NAME" (effects (font (size 1.27 1.27))))
           (number "1" (effects (font (size 1.27 1.27))))))))
 

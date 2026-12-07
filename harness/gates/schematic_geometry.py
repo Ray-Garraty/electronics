@@ -118,10 +118,12 @@ def check_schematic_geometry(text: str) -> GeometrySummary:
     findings: list[str] = []
     findings.extend(_grid_findings(pins, wires, junctions))
     findings.extend(_wire_findings(wires, pins, labels, bodies, sheet_pins, junctions, root))
-    findings.extend(_junction_findings(wires, junctions))
+    findings.extend(_junction_findings(wires, junctions, pins))
     findings.extend(_label_findings(labels, bodies, wires, paper))
+    findings.extend(_text_item_findings(root, lib_symbols, wires, bodies))
     findings.extend(_power_findings(root, lib_symbols, pins, wires, junctions))
-    findings.extend(_single_label_findings(labels, pins, wires, junctions))
+    findings.extend(_single_label_findings(labels))
+    findings.extend(_symbol_overlap_findings(root, lib_symbols))
     if findings:
         shown = "; ".join(findings[:20])
         more = "" if len(findings) <= 20 else f" (+{len(findings) - 20} more)"
@@ -400,7 +402,11 @@ def _touches_other_wire(index: int, point: Point, wires: list[tuple[Point, Point
     )
 
 
-def _junction_findings(wires: list[tuple[Point, Point]], junctions: list[Point]) -> list[str]:
+def _junction_findings(
+    wires: list[tuple[Point, Point]],
+    junctions: list[Point],
+    pins: Mapping[tuple[str, str], Point],
+) -> list[str]:
     findings: list[str] = []
     for junction in junctions:
         count = sum(1 for start, end in wires if _on_segment(junction, start, end))
@@ -408,24 +414,33 @@ def _junction_findings(wires: list[tuple[Point, Point]], junctions: list[Point])
             findings.append(f"§4: junction at {_fmt(junction)} is not at a T-node")
     findings.extend(
         f"§4: T-node at {_fmt(node)} has no junction dot"
-        for node in _t_nodes(wires)
+        for node in _junction_nodes(wires, pins)
         if not any(_close(node, junction) for junction in junctions)
     )
     return findings
 
 
-def _t_nodes(wires: list[tuple[Point, Point]]) -> list[Point]:
-    nodes: dict[tuple[int, int], Point] = {}
-    for index, (start, end) in enumerate(wires):
+def _junction_nodes(
+    wires: list[tuple[Point, Point]], pins: Mapping[tuple[str, str], Point]
+) -> list[Point]:
+    points: dict[tuple[int, int], Point] = {}
+    for start, end in wires:
         for point in (start, end):
-            for other_index, (other_start, other_end) in enumerate(wires):
-                if index == other_index:
-                    continue
-                if _close(point, other_start) or _close(point, other_end):
-                    continue
-                if _on_segment(point, other_start, other_end):
-                    nodes[_key(point)] = point
-    return list(nodes.values())
+            points[_key(point)] = point
+    for point in pins.values():
+        points[_key(point)] = point
+    nodes: list[Point] = []
+    for point in points.values():
+        degree = sum(1 for start, end in wires if _close(point, start) or _close(point, end))
+        degree += 2 * sum(
+            1
+            for start, end in wires
+            if _on_segment(point, start, end) and not (_close(point, start) or _close(point, end))
+        )
+        degree += sum(1 for position in pins.values() if _close(point, position))
+        if degree >= 3:
+            nodes.append(point)
+    return nodes
 
 
 def _label_findings(
@@ -445,6 +460,8 @@ def _label_findings(
             or y2 > height + TOLERANCE_MM
         ):
             findings.append(f"§6: label {label.text!r} is outside the sheet")
+        if abs(label.angle % 180.0) > TOLERANCE_MM:
+            findings.append(f"§6: label {label.text!r} is rotated")
         for other in labels[index + 1 :]:
             if _boxes_overlap(label.box, other.box):
                 if _near(label.point[0], other.point[0]) and _near(label.point[1], other.point[1]):
@@ -464,6 +481,183 @@ def _label_findings(
     return findings
 
 
+@dataclass(frozen=True)
+class _TextItem:
+    text: str
+    point: Point
+    box: Box
+    owner: str
+
+
+def _text_item_findings(
+    root: Node,
+    lib_symbols: Node,
+    wires: list[tuple[Point, Point]],
+    bodies: list[Box],
+) -> list[str]:
+    items = _text_items(root, lib_symbols)
+    boxes = _symbol_body_boxes(root, lib_symbols)
+    findings: list[str] = []
+    findings.extend(
+        f"§6: text {left.text!r} and {right.text!r} overlap"
+        for index, left in enumerate(items)
+        for right in items[index + 1 :]
+        if left.owner != right.owner and _boxes_overlap(left.box, right.box)
+    )
+    findings.extend(
+        f"§4: text {item.text!r} intersects a wire"
+        for item in items
+        if not any(_close(item.point, start) or _close(item.point, end) for start, end in wires)
+        and any(_segment_enters_box(start, end, item.box) for start, end in wires)
+    )
+    findings.extend(
+        f"§6: text {item.text!r} overlaps a symbol body"
+        for item in items
+        for owner, box in boxes.items()
+        if owner != item.owner and _boxes_overlap(item.box, box)
+    )
+    return findings
+
+
+def _text_items(root: Node, lib_symbols: Node) -> list[_TextItem]:
+    return [*_property_text_items(root), *_pin_text_items(root, lib_symbols)]
+
+
+def _property_text_items(root: Node) -> list[_TextItem]:
+    items: list[_TextItem] = []
+    for symbol in child_lists(root, "symbol"):
+        reference = _reference(symbol)
+        if not reference or _is_flag(reference):
+            continue
+        for prop in child_lists(symbol, "property"):
+            name = scalar(prop, 1) or ""
+            if name not in {"Reference", "Value"}:
+                continue
+            text = scalar(prop, 2) or ""
+            point = _at(prop)
+            if not text or point is None or _hidden(prop):
+                continue
+            box = _label_box(text, point, _angle(prop), _justify(prop), "label")
+            items.append(_TextItem(text, point, box, reference))
+    return items
+
+
+def _pin_text_items(root: Node, lib_symbols: Node) -> list[_TextItem]:
+    items: list[_TextItem] = []
+    lib_pins = _lib_pins(lib_symbols)
+    hidden = _lib_pin_numbers_hidden(lib_symbols)
+    for symbol in child_lists(root, "symbol"):
+        lib_id = child_value(symbol, "lib_id")
+        at = first_child(symbol, "at")
+        reference = _reference(symbol)
+        if not lib_id or at is None or not reference or _is_flag(reference):
+            continue
+        placed_x = _number(scalar(at, 1))
+        placed_y = _number(scalar(at, 2))
+        if placed_x is None or placed_y is None:
+            continue
+        angle = int(_number(scalar(at, 3) or "0") or 0)
+        unit = int(child_value(symbol, "unit") or "1")
+        mirror_node = first_child(symbol, "mirror")
+        mirror = scalar(mirror_node, 1) if mirror_node is not None else None
+        if hidden.get(lib_id, False):
+            continue
+        for number, lx, ly, pin_unit in lib_pins.get(lib_id, []):
+            if pin_unit not in (None, 0, unit):
+                continue
+            dx, dy = _transform(lx, ly, angle, mirror)
+            point = (placed_x + dx, placed_y + dy)
+            box = _label_box(number, point, 0.0, "left", "label")
+            items.append(_TextItem(number, point, box, reference))
+    return items
+
+
+def _lib_pin_numbers_hidden(lib_symbols: Node) -> dict[str, bool]:
+    return {
+        scalar(symbol, 1) or "": _pin_numbers_hidden(symbol)
+        for symbol in child_lists(lib_symbols, "symbol")
+    }
+
+
+def _is_flag(reference: str) -> bool:
+    return reference.startswith("#FLG")
+
+
+def _pin_numbers_hidden(symbol: Node) -> bool:
+    node = first_child(symbol, "pin_numbers")
+    if node is None:
+        return False
+    hide = first_child(node, "hide")
+    if hide is not None:
+        return (scalar(hide) or "").lower() in {"yes", "true"}
+    return any(entry == "hide" for entry in node[1:] if isinstance(entry, str))
+
+
+def _hidden(node: Node) -> bool:
+    effects = first_child(node, "effects")
+    if effects is None:
+        return False
+    hide = first_child(effects, "hide")
+    if hide is None:
+        return False
+    return (scalar(hide) or "").lower() in {"yes", "true"} or any(
+        entry == "hide" for entry in hide[1:] if isinstance(entry, str)
+    )
+
+
+def _symbol_overlap_findings(root: Node, lib_symbols: Node) -> list[str]:
+    boxes = _symbol_body_boxes(root, lib_symbols)
+    findings: list[str] = []
+    entries = [(ref, box) for ref, box in boxes.items() if not _is_flag(ref)]
+    for index, (left_ref, left) in enumerate(entries):
+        for right_ref, right in entries[index + 1 :]:
+            if _boxes_overlap(left, right):
+                findings.append(
+                    f"§6: symbol bodies {left_ref} and {right_ref} overlap near "
+                    f"{_fmt((left[0], left[1]))}"
+                )
+    return findings
+
+
+def _symbol_body_boxes(root: Node, lib_symbols: Node) -> dict[str, Box]:
+    library = _lib_body_boxes(lib_symbols)
+    boxes: dict[str, Box] = {}
+    for symbol in child_lists(root, "symbol"):
+        lib_id = child_value(symbol, "lib_id")
+        at = first_child(symbol, "at")
+        reference = _reference(symbol)
+        if not lib_id or at is None or not reference:
+            continue
+        placed_x = _number(scalar(at, 1))
+        placed_y = _number(scalar(at, 2))
+        if placed_x is None or placed_y is None:
+            continue
+        angle = int(_number(scalar(at, 3) or "0") or 0)
+        unit = int(child_value(symbol, "unit") or "1")
+        mirror_node = first_child(symbol, "mirror")
+        mirror = scalar(mirror_node, 1) if mirror_node is not None else None
+        for shape_unit, (x_min, y_min, x_max, y_max) in library.get(lib_id, []):
+            if shape_unit not in (0, unit):
+                continue
+            corners = [
+                _transform(lx, ly, angle, mirror)
+                for lx, ly in ((x_min, y_min), (x_max, y_min), (x_max, y_max), (x_min, y_max))
+            ]
+            box = _bbox([(placed_x + dx, placed_y + dy) for dx, dy in corners])
+            current = boxes.get(reference)
+            boxes[reference] = box if current is None else _merge_boxes(current, box)
+    return boxes
+
+
+def _merge_boxes(left: Box, right: Box) -> Box:
+    return (
+        min(left[0], right[0]),
+        min(left[1], right[1]),
+        max(left[2], right[2]),
+        max(left[3], right[3]),
+    )
+
+
 def _boxes_overlap(left: Box, right: Box) -> bool:
     return (
         left[0] < right[2] - TOLERANCE_MM
@@ -473,39 +667,17 @@ def _boxes_overlap(left: Box, right: Box) -> bool:
     )
 
 
-def _single_label_findings(
-    labels: list[_Label],
-    pins: Mapping[tuple[str, str], Point],
-    wires: list[tuple[Point, Point]],
-    junctions: list[Point],
-) -> list[str]:
+def _single_label_findings(labels: list[_Label]) -> list[str]:
     local = [
         label for label in labels if label.kind == "label" and label.text.strip().upper() != "NC"
     ]
     counts: dict[str, int] = defaultdict(int)
     for label in local:
         counts[label.text] += 1
-    union = _build_union(dict(pins), wires, junctions)
-    for group in _coincident_pin_groups(pins):
-        first = _key(group[0])
-        for point in group[1:]:
-            union.union(first, _key(point))
-    pin_count: dict[tuple[int, int], int] = defaultdict(int)
-    for point in pins.values():
-        pin_count[union.find(_key(point))] += 1
-    wired: set[str] = set()
-    for label in local:
-        for start, end in wires:
-            if _on_segment(label.point, start, end):
-                union.union(_key(label.point), _key(start))
-                union.union(_key(label.point), _key(end))
-                if pin_count[union.find(_key(label.point))] >= 2:
-                    wired.add(label.text)
-                break
     return [
-        f"§4: label {text!r} occurs once; name the signal at its source and sink"
-        for text, count in sorted(counts.items())
-        if count < 2 and text not in wired
+        f"§4: label {label.text!r} occurs once; name the signal at its source and sink"
+        for label in local
+        if counts[label.text] < 2
     ]
 
 

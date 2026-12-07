@@ -4,7 +4,6 @@
   (paper "A4")
   (lib_symbols
     (symbol "test:OPAMP"
-      (pin_numbers (hide yes))
       (property "Reference" "U")
       (property "Value" "OPAMP")
       (symbol "OPAMP_0_1"

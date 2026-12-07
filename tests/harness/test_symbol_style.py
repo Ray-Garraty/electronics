@@ -65,7 +65,7 @@ def _diode(rectangular: bool = False) -> str:
             f" {_PLATE_STROKE})"
         )
     )
-    return f'(symbol "local:D" (symbol "D_0_1" {body}))'
+    return f'(symbol "local:D" (pin_numbers (hide yes)) (symbol "D_0_1" {body}))'
 
 
 def test_rectangular_capacitor_fails() -> None:

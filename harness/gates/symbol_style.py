@@ -3,7 +3,11 @@ from __future__ import annotations
 import itertools
 import math
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
+from typing import cast
+
+import yaml
 
 from harness.gates.bom import BomError, load_selected
 from harness.gates.sexpr import (
@@ -12,6 +16,7 @@ from harness.gates.sexpr import (
     child_lists,
     child_value,
     first_child,
+    head,
     iter_lists,
     parse,
     scalar,
@@ -22,6 +27,7 @@ SCHEMATIC_PATH = Path("design") / "schematic.kicad_sch"
 
 Point = tuple[float, float]
 Segment = tuple[Point, Point]
+Box = tuple[float, float, float, float]
 
 CAPACITOR = "capacitor"
 RESISTOR = "resistor"
@@ -33,6 +39,9 @@ COAX_CONNECTOR = "coax_connector"
 NET_TIE = "net_tie"
 UNKNOWN = "unknown"
 
+VISUAL_RULES_PATH = Path(__file__).resolve().parents[2] / "lib" / "components" / "visual_rules.yaml"
+_PIN_LEAD_TOLERANCE_MM = 0.3
+TOLERANCE_MM = 0.001
 _PARALLEL_EPSILON = 1e-6
 _CONCENTRIC_EPSILON = 1e-6
 _MIN_SEGMENT_MM = 0.5
@@ -81,6 +90,15 @@ def _kind_from_lib_id(lib_id: str) -> str:
 
 def _number(node: Node, index: int) -> float | None:
     value = scalar(node, index)
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except ValueError:
+        return None
+
+
+def _float(value: str | None) -> float | None:
     if value is None:
         return None
     try:
@@ -286,7 +304,246 @@ def _check_diode(symbol: Node, label: str) -> None:
         raise SymbolStyleError(f"{label}: diode must use the triangle-and-bar symbol")
 
 
-def check_symbol(symbol: Node, kind: str, label: str) -> None:
+@lru_cache(maxsize=1)
+def _visual_rules() -> dict[str, object]:
+    try:
+        with VISUAL_RULES_PATH.open(encoding="utf-8") as stream:
+            data = yaml.safe_load(stream)
+    except (OSError, yaml.YAMLError):
+        return {}
+    return cast(dict[str, object], data) if isinstance(data, dict) else {}
+
+
+def _pin_visibility_rule(kind: str) -> str | None:
+    rules = _visual_rules().get("pin_numbers")
+    if not isinstance(rules, dict):
+        return None
+    value = cast(dict[str, object], rules).get(kind)
+    return value if isinstance(value, str) else None
+
+
+def check_pin_visibility(symbol: Node, kind: str, label: str) -> None:
+    rule = _pin_visibility_rule(kind)
+    if rule is None:
+        return
+    hidden = _pin_numbers_hidden(symbol)
+    if rule == "visible" and hidden:
+        raise SymbolStyleError(f"{label}: pin numbers must be visible for a {kind}")
+    if rule == "hidden" and not hidden:
+        raise SymbolStyleError(f"{label}: pin numbers must be hidden for a {kind}")
+
+
+def _pin_inner_end(pin: Node) -> Point | None:
+    at = first_child(pin, "at")
+    length = _float(child_value(pin, "length"))
+    if at is None or length is None:
+        return None
+    x = _float(scalar(at, 1))
+    y = _float(scalar(at, 2))
+    angle = _float(scalar(at, 3) or "0") or 0.0
+    if x is None or y is None:
+        return None
+    return (x + length * math.cos(math.radians(angle)), y + length * math.sin(math.radians(angle)))
+
+
+def check_lead_contact(symbol: Node, label: str) -> None:
+    shapes = _shapes(symbol)
+    if not shapes:
+        return
+    for pin in iter_lists(symbol, "pin"):
+        end = _pin_inner_end(pin)
+        if end is None:
+            continue
+        gap = min(_distance_to_shape(end, shape) for shape in shapes)
+        if gap > _PIN_LEAD_TOLERANCE_MM:
+            number = child_value(pin, "number") or "?"
+            raise SymbolStyleError(
+                f"{label}: pin {number} lead does not reach the symbol body (gap {gap:.3f} mm)"
+            )
+
+
+def _distance_to_shape(point: Point, shape: Node) -> float:
+    kind = head(shape)
+    if kind == "rectangle":
+        start = _xy(first_child(shape, "start") or ())
+        end = _xy(first_child(shape, "end") or ())
+        if start is None or end is None:
+            return math.inf
+        (x1, y1), (x2, y2) = start, end
+        corners = [(x1, y1), (x2, y1), (x2, y2), (x1, y2)]
+        return min(
+            _point_segment_distance(point, (corners[i], corners[(i + 1) % 4])) for i in range(4)
+        )
+    if kind in {"polyline", "polygon"}:
+        points = first_child(shape, "pts")
+        if points is None:
+            return math.inf
+        coords = [
+            (x, y)
+            for xy in child_lists(points, "xy")
+            if (x := _number(xy, 1)) is not None and (y := _number(xy, 2)) is not None
+        ]
+        if len(coords) < 2:
+            return math.inf
+        pairs = list(itertools.pairwise(coords))
+        if kind == "polygon" and coords[0] != coords[-1]:
+            pairs.append((coords[-1], coords[0]))
+        return min(_point_segment_distance(point, segment) for segment in pairs)
+    if kind == "circle":
+        center = _xy(first_child(shape, "center") or ())
+        radius = _float(child_value(shape, "radius"))
+        if center is None or radius is None:
+            return math.inf
+        return abs(math.hypot(point[0] - center[0], point[1] - center[1]) - radius)
+    return math.inf
+
+
+def _point_segment_distance(point: Point, segment: Segment) -> float:
+    (x1, y1), (x2, y2) = segment
+    dx, dy = x2 - x1, y2 - y1
+    length_squared = dx * dx + dy * dy
+    if length_squared == 0:
+        return math.hypot(point[0] - x1, point[1] - y1)
+    t = ((point[0] - x1) * dx + (point[1] - y1) * dy) / length_squared
+    t = max(0.0, min(1.0, t))
+    return math.hypot(point[0] - (x1 + t * dx), point[1] - (y1 + t * dy))
+
+
+def check_pin_names_inside(symbol: Node, label: str) -> None:
+    body = _body_box(symbol)
+    if body is None:
+        return
+    x_min, y_min, x_max, y_max = body
+    for pin in iter_lists(symbol, "pin"):
+        name_node = first_child(pin, "name")
+        name = scalar(name_node, 1) if name_node is not None else None
+        if name in (None, "", "~"):
+            continue
+        end = _pin_inner_end(pin)
+        if end is None:
+            continue
+        if not (x_min - TOLERANCE_MM <= end[0] <= x_max + TOLERANCE_MM):
+            raise SymbolStyleError(f"{label}: pin name {name!r} is outside the symbol body")
+        if not (y_min - TOLERANCE_MM <= end[1] <= y_max + TOLERANCE_MM):
+            raise SymbolStyleError(f"{label}: pin name {name!r} is outside the symbol body")
+
+
+def check_polarity_marks(symbol: Node, label: str) -> None:
+    triangle = _triangle_points(symbol)
+    if not triangle:
+        return
+    for text in iter_lists(symbol, "text"):
+        content = scalar(text, 1)
+        if content not in {"+", "-"}:
+            continue
+        point = _pin_inner_end_like(text)
+        if point is not None and not _point_in_polygon(point, triangle):
+            raise SymbolStyleError(
+                f"{label}: polarity mark {content!r} is outside the amplifier triangle"
+            )
+
+
+def _triangle_points(symbol: Node) -> list[Point]:
+    for polyline in iter_lists(symbol, "polyline"):
+        points = first_child(polyline, "pts")
+        if points is None:
+            continue
+        coords = [
+            (x, y)
+            for xy in child_lists(points, "xy")
+            if (x := _float(scalar(xy, 1))) is not None and (y := _float(scalar(xy, 2))) is not None
+        ]
+        if len(coords) >= 4 and coords[0] == coords[-1]:
+            return coords[:-1]
+    return []
+
+
+def _pin_inner_end_like(node: Node) -> Point | None:
+    at = first_child(node, "at")
+    if at is None:
+        return None
+    x = _float(scalar(at, 1))
+    y = _float(scalar(at, 2))
+    return None if x is None or y is None else (x, y)
+
+
+def _point_in_polygon(point: Point, polygon: list[Point]) -> bool:
+    x, y = point
+    inside = False
+    for index, (x1, y1) in enumerate(polygon):
+        x2, y2 = polygon[(index + 1) % len(polygon)]
+        if (y1 > y) != (y2 > y):
+            intersection = (x2 - x1) * (y - y1) / (y2 - y1) + x1
+            if x < intersection:
+                inside = not inside
+    return inside
+
+
+def _shape_box(node: Node) -> Box | None:
+    kind = head(node)
+    if kind == "rectangle":
+        start = first_child(node, "start")
+        end = first_child(node, "end")
+        if start is None or end is None:
+            return None
+        coords = [
+            (x, y) for point in (start, end) if (xy := _xy(point)) is not None for x, y in [xy]
+        ]
+        return _box(coords)
+    if kind in {"polyline", "polygon"}:
+        points = first_child(node, "pts")
+        if points is None:
+            return None
+        coords = [
+            (x, y)
+            for xy in child_lists(points, "xy")
+            if (x := _number(xy, 1)) is not None and (y := _number(xy, 2)) is not None
+        ]
+        return _box(coords)
+    if kind == "circle":
+        center = first_child(node, "center")
+        radius = _float(child_value(node, "radius"))
+        if center is None or radius is None:
+            return None
+        center_point = _xy(center)
+        if center_point is None:
+            return None
+        x, y = center_point
+        return (x - radius, y - radius, x + radius, y + radius)
+    return None
+
+
+def _box(points: list[Point]) -> Box | None:
+    if not points:
+        return None
+    return (
+        min(point[0] for point in points),
+        min(point[1] for point in points),
+        max(point[0] for point in points),
+        max(point[1] for point in points),
+    )
+
+
+def _body_box(symbol: Node) -> Box | None:
+    boxes = [box for shape in _shapes(symbol) if (box := _shape_box(shape)) is not None]
+    if not boxes:
+        return None
+    return (
+        min(box[0] for box in boxes),
+        min(box[1] for box in boxes),
+        max(box[2] for box in boxes),
+        max(box[3] for box in boxes),
+    )
+
+
+def _shapes(symbol: Node) -> list[Node]:
+    shapes: list[Node] = []
+    for kind in ("rectangle", "polyline", "polygon", "circle", "arc"):
+        shapes.extend(iter_lists(symbol, kind))
+    return shapes
+
+
+def check_symbol_legacy(symbol: Node, kind: str, label: str) -> None:
     if kind == CAPACITOR:
         _check_capacitor(symbol, label)
     elif kind == RESISTOR:
@@ -295,6 +552,17 @@ def check_symbol(symbol: Node, kind: str, label: str) -> None:
         _check_diode(symbol, label)
     elif kind == COAX_CONNECTOR:
         _check_coax_connector(symbol, label)
+
+
+def check_symbol(symbol: Node, kind: str, label: str) -> None:
+    check_symbol_legacy(symbol, kind, label)
+    check_pin_visibility(symbol, kind, label)
+    if kind in {IC, OPAMP, CONNECTOR, COAX_CONNECTOR}:
+        check_pin_names_inside(symbol, label)
+    if kind == OPAMP:
+        check_polarity_marks(symbol, label)
+    if kind in {CAPACITOR, RESISTOR, DIODE, IC, CONNECTOR, COAX_CONNECTOR}:
+        check_lead_contact(symbol, label)
 
 
 def _lib_symbols(root: Node) -> dict[str, Node]:
@@ -337,7 +605,7 @@ def _kinds(board_root: Path) -> dict[str, str]:
     return kinds
 
 
-def check_board_symbols(board_root: Path) -> None:
+def check_board_symbols(board_root: Path, *, visual: bool = False) -> None:
     path = board_root / SCHEMATIC_PATH
     try:
         text = path.read_text(encoding="utf-8")
@@ -360,7 +628,11 @@ def check_board_symbols(board_root: Path) -> None:
         if symbol is None:
             continue
         kind = kinds.get(reference) or _kind_from_lib_id(lib_id)
-        check_symbol(symbol, kind, f"{GATE}: {reference} ({lib_id})")
+        label = f"{GATE}: {reference} ({lib_id})"
+        if visual:
+            check_symbol(symbol, kind, label)
+        else:
+            check_symbol_legacy(symbol, kind, label)
 
 
 __all__ = [
@@ -375,4 +647,5 @@ __all__ = [
     "SymbolStyleError",
     "check_board_symbols",
     "check_symbol",
+    "check_symbol_legacy",
 ]

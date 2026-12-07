@@ -5,6 +5,7 @@ import json
 import re
 import shutil
 import subprocess
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
@@ -57,6 +58,7 @@ from harness.render.values import format_value
 from harness.resolve.context import Context
 
 GATE = "G3"
+_ATTR_RE = re.compile(r'([\w:-]+)="([^"]*)"')
 SCHEMATIC_PATH = Path("design") / "schematic.kicad_sch"
 NETLIST_PATH = Path("design") / "netlist.net"
 SVG_FILENAME = "schematic.svg"
@@ -553,6 +555,55 @@ def _unique_points(points: list[tuple[float, float]]) -> list[tuple[float, float
     return list(unique.values())
 
 
+def _semantic_findings(svg_text: str, netlist: Netlist) -> list[str]:
+    pins = {
+        (attributes.get("data-ref", ""), attributes.get("data-pin", ""))
+        for attributes in _svg_elements(svg_text, "circle", "pin")
+    }
+    expected_pins = {(ref, pin) for ref, ref_pins in netlist.components.items() for pin in ref_pins}
+    ports = {
+        attributes.get("data-net", "") for attributes in _svg_elements(svg_text, "circle", "port")
+    }
+    expected_nets = {name for name in netlist.nets if not name.startswith("unconnected-")}
+    refs = {
+        attributes.get("data-ref", "") for attributes in _svg_elements(svg_text, "rect", "body")
+    }
+    findings: list[str] = []
+    missing_pins = expected_pins - pins
+    extra_pins = pins - expected_pins
+    if missing_pins:
+        findings.append(f"missing pin anchors: {_sample(missing_pins)}")
+    if extra_pins:
+        findings.append(f"unknown pin anchors: {_sample(extra_pins)}")
+    missing_nets = expected_nets - ports
+    extra_nets = ports - expected_nets
+    if missing_nets:
+        findings.append(f"missing port anchors: {_sample(missing_nets)}")
+    if extra_nets:
+        findings.append(f"unknown port anchors: {_sample(extra_nets)}")
+    missing_refs = set(netlist.components) - refs
+    extra_refs = refs - set(netlist.components)
+    if missing_refs:
+        findings.append(f"missing body overlays: {_sample(missing_refs)}")
+    if extra_refs:
+        findings.append(f"unknown body overlays: {_sample(extra_refs)}")
+    return findings
+
+
+def _svg_elements(svg_text: str, tag: str, css_class: str) -> list[dict[str, str]]:
+    elements: list[dict[str, str]] = []
+    for match in re.finditer(rf"<{tag}\b([^>]*)>", svg_text):
+        attributes = dict(_ATTR_RE.findall(match.group(1)))
+        if css_class in (attributes.get("class") or "").split():
+            elements.append(attributes)
+    return elements
+
+
+def _sample(values: Iterable[object]) -> str:
+    ordered = sorted(str(value) for value in values)
+    return ", ".join(ordered[:5]) + ("" if len(ordered) <= 5 else f" (+{len(ordered) - 5})")
+
+
 def _violation(value: object) -> ErcViolation:
     if not isinstance(value, dict):
         raise SchematicError(f"{GATE}: ERC violation must be an object")
@@ -723,7 +774,7 @@ def check_g3(repo_root: Path, context: Context) -> G3Result:
     except LibraryError as exc:
         raise SchematicError(str(exc)) from exc
     try:
-        check_board_symbols(board_root)
+        check_board_symbols(board_root, visual=True)
     except SymbolStyleError as exc:
         raise SchematicError(str(exc)) from exc
     try:
@@ -749,6 +800,12 @@ def check_g3(repo_root: Path, context: Context) -> G3Result:
     erc = run_erc(board_root)
     _check_erc(erc, board_root)
     svg_path = export_svg(board_root, netlist)
+    semantic_findings = _semantic_findings(svg_path.read_text(encoding="utf-8"), netlist)
+    if semantic_findings:
+        raise SchematicError(
+            f"{GATE}: schematic SVG semantic layer has "
+            f"{len(semantic_findings)} violation(s): " + "; ".join(semantic_findings[:10])
+        )
     schematic_sha = _sha256_file(board_root / SCHEMATIC_PATH)
     netlist_sha = _sha256_bytes(netlist.canonical().encode("utf-8"))
     svg_sha = _svg_sha256(svg_path)

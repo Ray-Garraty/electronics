@@ -310,6 +310,22 @@ def test_default_candidate_is_a_single_flat_sheet(tmp_path: Path) -> None:
     assert recorded["flatness"] == 1.0
 
 
+def test_render_candidate_records_quality_evidence(tmp_path: Path) -> None:
+    document = build_generic_netlist(SCHEMATIC, NETLIST, top_name="demo")
+    render_candidate(
+        document,
+        tmp_path / "out",
+        check_netlist=False,
+        check_geometry=False,
+        sheets=("input", "afe"),
+    )
+    quality = json.loads((tmp_path / "out" / "quality.json").read_text(encoding="utf-8"))
+    assert quality["sheets"] == ["input", "afe"]
+    assert "options" in quality
+    assert "seed" in quality
+    assert "metrics" in quality
+
+
 def test_readable_preset_exists_for_the_fidelity_plan() -> None:
     assert "readable" in LAYOUT_PRESETS
     options = resolve_layout_options(LayoutOptions(), preset="readable")

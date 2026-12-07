@@ -1,7 +1,7 @@
 # Schematic Visual Fidelity Plan
 
 Document type: implementation plan
-Status: in progress (V0-V4 complete 2026-12-07; V5-V7 pending)
+Status: in progress (V0-V5 complete 2026-12-07; V6-V7 pending)
 Last updated: 2026-12-07
 Normative sources: `README.md` (Stage 3, G3, §6.8.1, §11);
 `docs/specs/schematic_generation.md` (§1-§11); `docs/code_style.md`;
@@ -873,6 +873,17 @@ invent pin numbers. Do not infer net names. Do not change the sidecar.
 list (expected: the V6 fixes).
 
 ### Phase V5 - Gate enforcement and evidence (2 days)
+
+**Status.** Complete (2026-12-07). `schematic_geometry.py` collects
+Reference/Value/pin text and fails closed on text-text, text-wire, text-body,
+symbol-body overlap, rotated labels, degree>=3 T-nodes and single labels;
+`symbol_style.py` enforces lead contact, pin-name-inside-body, polarity-inside-
+triangle and pin-number visibility from `lib/components/visual_rules.yaml`;
+`check_g3` runs the visual symbol checks and the SVG semantic round trip;
+`render_candidate` writes `quality.json` with options, seed, sheets and
+`schematizer.quality` metrics, and `relayout_board` reports `config.sheets`.
+G3 on the committed board now fails closed on the `C1` lead gap (V6) instead of
+passing silently; the V6 `readable` preset test remains red as sequenced.
 
 **Mission.** Make G3 and the candidate path fail closed on every new rule, and
 record the candidate quality.

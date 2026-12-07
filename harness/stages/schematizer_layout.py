@@ -587,6 +587,7 @@ def render_candidate(
     check_netlist: bool = True,
     check_geometry: bool = True,
     label: str = "schematizer",
+    sheets: Sequence[str] = (),
 ) -> tuple[Path, Path]:
     try:
         module = importlib.import_module("schematizer")
@@ -636,9 +637,27 @@ def render_candidate(
     (output_dir / "layout_options.json").write_text(
         json.dumps(recorded, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
+    quality = {
+        "options": recorded,
+        "seed": effective.seed,
+        "sheets": list(sheets),
+        "metrics": _candidate_metrics(kicad_dir),
+    }
+    (output_dir / "quality.json").write_text(
+        json.dumps(quality, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
     if check_geometry:
         _check_candidate_geometry(kicad_dir, svg_dir, label)
     return kicad_dir, svg_dir
+
+
+def _candidate_metrics(kicad_dir: Path) -> dict[str, object]:
+    try:
+        module = importlib.import_module("schematizer.quality")
+    except ImportError:
+        return {}
+    scorer = cast(Any, module).score_files
+    return cast(dict[str, object], scorer(str(kicad_dir)))
 
 
 def _check_candidate_geometry(kicad_dir: Path, svg_dir: Path, label: str) -> None:

@@ -74,7 +74,9 @@ def relayout_board(
         raise SchematicError(str(exc)) from exc
     target = output_dir if output_dir is not None else context.root / "output" / "schematizer"
     try:
-        kicad_dir, svg_dir = render_candidate(document, target, options=options)
+        kicad_dir, svg_dir = render_candidate(
+            document, target, options=options, sheets=tuple(config.sheets)
+        )
     except SchematizerLayoutError as exc:
         raise SchematicError(str(exc)) from exc
     return RelayoutResult(
@@ -82,7 +84,7 @@ def relayout_board(
         svg_dir=svg_dir,
         components=len(cast(list[object], document["components"])),
         nets=len(cast(list[object], document["nets"])),
-        sheets=(),
+        sheets=tuple(config.sheets),
         options=options,
     )
 
