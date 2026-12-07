@@ -175,6 +175,15 @@ def _schematic_root(schematic_text: str) -> Node:
         ) from exc
 
 
+def require_flat_schematic(schematic_text: str) -> None:
+    """The approved Stage 3 artifact is one flat sheet and one SVG (D1=A)."""
+    if child_lists(_schematic_root(schematic_text), "sheet"):
+        raise SchematicError(
+            f"{GATE}: design/schematic.kicad_sch must be a single flat sheet; "
+            "per-sheet SVGs are not approved artifacts"
+        )
+
+
 def schematic_components(schematic_text: str) -> dict[str, dict[str, str]]:
     root = _schematic_root(schematic_text)
     components: dict[str, dict[str, str]] = {}
@@ -420,6 +429,7 @@ def check_g3(repo_root: Path, context: Context) -> G3Result:
         schematic_text = (board_root / SCHEMATIC_PATH).read_text(encoding="utf-8")
     except OSError as exc:
         raise SchematicError(f"{GATE}: design/schematic.kicad_sch cannot be read: {exc}") from exc
+    require_flat_schematic(schematic_text)
     try:
         connectivity = check_wire_connectivity(schematic_text)
     except WireConnectivityError as exc:
@@ -474,6 +484,7 @@ __all__ = [
     "check_g3",
     "export_netlist",
     "export_svg",
+    "require_flat_schematic",
     "run_erc",
     "schematic_components",
     "schematic_title",

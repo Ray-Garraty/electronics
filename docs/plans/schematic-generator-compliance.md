@@ -87,9 +87,10 @@ This plan does not add a second renderer.
 
 ### D1 — Multi-sheet artifact contract (operator decision, blocks Phase 4)
 
-`docs/specs/schematic_generation.md` calls for functional sheets and per-sheet SVGs;
-`README.md` Stage 3 lists a single `design/schematic.svg` and the current
-`promote_board` produces a flat schematic. These must not be silently reconciled.
+Decision: **A — flat committed schematic.** The netlist remains the source of truth;
+the approved Stage 3 image is the single human-readable `design/schematic.svg`.
+Per-sheet SVGs are not approved artifacts. The candidate layout defaults to a single
+flat sheet, and G3 rejects a committed schematic with child sheets.
 
 Options:
 
@@ -100,8 +101,7 @@ Options:
   sheets and define per-sheet SVG/sidecar names, approval hashes and the top-level
   linking page. Requires a `README.md`/spec amendment before code.
 
-Do not implement Phase 4 until the operator chooses. If the choice is B, update the
-specification first, then tests, then code, per `AGENTS.md`.
+D1 is resolved as A. The B branch below is retained only as the rejected alternative.
 
 ### D2 — Readability-check strictness (technical decision)
 
@@ -249,12 +249,14 @@ Tests:
 Exit criteria: all §7.5 checks run automatically and fail closed; the manual
 checklist remains documented and is not replaced.
 
-### Phase 4 — Multi-sheet promotion (blocked on D1; 2–3 days if B)
+### Phase 4 — Multi-sheet promotion (D1=A selected; B not implemented)
 
-If D1=A: add the spec/README clarification that per-sheet SVGs are candidate
-evidence only; no promotion change.
+Status: complete for D1=A. README and the schematic specification record that the
+committed schematic is one flat sheet and `design/schematic.svg` is the only approved
+image. `LayoutOptions.flatness` defaults to 1.0, and G3 rejects child sheets in the
+committed schematic. Per-sheet promotion is not implemented.
 
-If D1=B:
+If D1=B (rejected):
 
 - Promote a hierarchical `.kicad_sch` with the `schematic_layout.yaml` sheet map.
 - Define per-sheet SVG and sidecar names, the top-level linking page and the
@@ -355,16 +357,15 @@ The plan is complete when:
 | 1 | Layout options and compact preset | 1–2 days |
 | 2 | SVG presentation compliance | 1 day |
 | 3 | Readability/geometry checks | 2–3 days |
-| 4 | Multi-sheet promotion (if D1=B) | 2–3 days |
+| 4 | Multi-sheet promotion (B only; rejected) | — |
 | 5 | Hardening and acceptance | 1–2 days |
 
 Estimates assume the schematizer engine is unchanged and no new dependency is
-introduced. Phase 4 is not started until D1 is answered.
+introduced. D1 is answered as A, so Phase 4 is a documentation and guard change.
 
 ## 12. Open Questions
 
-1. D1: flat committed schematic (A) or hierarchical committed schematic with
-   per-sheet approval artifacts (B)?
+1. D1: resolved as A — flat committed schematic, single approved SVG.
 2. D3: accept the proposed compact preset and runtime budget?
 3. Phase 3: should the geometry checks also run on every `pcb schematic relayout`, or
    only on the final candidate promoted for review?

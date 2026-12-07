@@ -12,7 +12,12 @@ import yaml
 
 from harness.gates.invariants import render_board
 from harness.gates.library import LibraryError, check_g_lib
-from harness.gates.schematic import SchematicError, check_g3, export_netlist
+from harness.gates.schematic import (
+    SchematicError,
+    check_g3,
+    export_netlist,
+    require_flat_schematic,
+)
 from harness.resolve.context import resolve_context
 from harness.stages.schematic import render_board as render_schematic_board
 
@@ -190,6 +195,15 @@ def test_local_part_is_accepted(tmp_path: Path) -> None:
     result = check_g_lib(root, root / BOARD, ("J1",))
     assert result.local == 1
     assert result.placed == 3
+
+
+def test_committed_schematic_must_be_a_single_flat_sheet() -> None:
+    require_flat_schematic('(kicad_sch (version 20250114) (paper "A4") (lib_symbols))')
+    with pytest.raises(SchematicError, match="single flat sheet"):
+        require_flat_schematic(
+            '(kicad_sch (version 20250114) (paper "A4") (lib_symbols) '
+            '(sheet (property "Sheetfile" "child.kicad_sch")))'
+        )
 
 
 def test_g3_requires_g1_approval(tmp_path: Path) -> None:

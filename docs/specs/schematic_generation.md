@@ -16,9 +16,9 @@ by code from those inputs, never typed coordinate by coordinate.
 1. **Netlist.** Components, pins and nets are fixed in `design/schematic.kicad_sch`
    and exported to `design/netlist.net`. Every pin is either in a net or explicitly
    marked NC; every IC has power and ground; every power pin has decoupling.
-2. **Floorplan.** The design is split into functional sheets (for example input,
-   AFE, ADC, reference, I/O). Signal flow is left to right, power at the top, ground
-   at the bottom.
+2. **Floorplan.** The design is organized into functional blocks (for example input,
+   AFE, ADC, reference, I/O) on one flat sheet. Signal flow is left to right, power
+   at the top, ground at the bottom.
 3. **Generation.** The layout engine places symbols and routes wires from the
    netlist and embedded symbol definitions. Pin coordinates are computed by code.
 4. **Automatic verification.** The generated schematic is compared with the netlist;
@@ -135,7 +135,8 @@ labels touch neither lines nor each other. The schematic reads at 100 % zoom.
   labels.
 - IC pin names go inside the body, pin numbers outside above the stub. Do not write
   the same text twice.
-- Separate functional blocks and sheets. Give large blocks a sheet title.
+- Separate functional blocks and title the large ones. The approved schematic is a
+  single flat sheet.
 - Input on the left, output on the right. Feedback loops run below or above the
   amplifier.
 - Draw paired nets (differential inputs, symmetric dividers) symmetrically.
@@ -166,6 +167,9 @@ this comparison passes.
 
 ## 8. Determinism, Metadata and Artifacts
 
+- The committed schematic is one flat sheet; `design/schematic.svg` is the only
+  approved schematic image. Per-sheet SVGs, if a candidate produces them, are
+  candidate evidence and not approved artifacts.
 - Generation is deterministic: the same schematic, netlist, seed and options produce
   byte-identical output, with no generated timestamp.
 - The `<metadata>` element embeds the structured component and net data; the same
@@ -214,7 +218,7 @@ This section maps the rules above to the code and data that enforce them.
 | Netlist source of truth | `harness/gates/schematic.py`, `harness/gates/netlist.py` | G3 netlist and invariant results |
 | Generic-netlist translation | `harness/stages/schematizer_layout.py` | unit tests, generated JSON |
 | Placement and routing | `schematizer` engine via `render_candidate()` | generated `.kicad_sch` and SVG |
-| Functional sheets | `design/schematic_layout.yaml: sheets` | per-sheet SVGs |
+| Functional block grouping | `design/schematic_layout.yaml: sheets` (candidate only) | candidate layout evidence |
 | Official symbol geometry | `design/schematic_layout.yaml: symbol_substitutions` | embedded `lib_symbols` |
 | Symbol conventions | `harness/gates/symbol_style.py` | `DSG-001`, `tests/harness/test_symbol_style.py` |
 | Wire connectivity | `harness/gates/connectivity.py` | G3, `tests/harness/test_connectivity.py` |

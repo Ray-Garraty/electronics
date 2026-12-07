@@ -89,7 +89,7 @@ class LayoutOptions:
     power_symbols: bool = True
     nudge: bool = True
     preplace: bool = True
-    flatness: float = 0.0
+    flatness: float = 1.0
     reuse_layouts: bool = True
     mode: str = "normal"
 

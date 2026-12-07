@@ -82,7 +82,7 @@ def relayout_board(
         svg_dir=svg_dir,
         components=len(cast(list[object], document["components"])),
         nets=len(cast(list[object], document["nets"])),
-        sheets=tuple(config.sheets),
+        sheets=(),
         options=options,
     )
 

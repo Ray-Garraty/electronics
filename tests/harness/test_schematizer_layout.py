@@ -183,7 +183,7 @@ def test_layout_options_defaults() -> None:
     assert options.power_symbols is True
     assert options.nudge is True
     assert options.preplace is True
-    assert options.flatness == 0.0
+    assert options.flatness == 1.0
     assert options.reuse_layouts is True
     assert options.mode == "normal"
 
@@ -295,3 +295,16 @@ def test_render_candidate_geometry_check_rejects_off_grid_candidate(tmp_path: Pa
     document = build_generic_netlist(SCHEMATIC, NETLIST, top_name="demo")
     with pytest.raises(SchematizerLayoutError, match="§"):
         render_candidate(document, tmp_path / "out", check_netlist=False)
+
+
+def test_default_candidate_is_a_single_flat_sheet(tmp_path: Path) -> None:
+    document = build_generic_netlist(
+        SCHEMATIC, NETLIST, top_name="demo", sheet_map={"power": ["U1"]}
+    )
+    kicad_dir, svg_dir = render_candidate(
+        document, tmp_path / "out", check_netlist=False, check_geometry=False
+    )
+    assert [path.name for path in kicad_dir.glob("*.kicad_sch")] == ["demo.kicad_sch"]
+    assert [path.name for path in svg_dir.glob("*.svg")] == ["demo.svg"]
+    recorded = json.loads((tmp_path / "out" / "layout_options.json").read_text(encoding="utf-8"))
+    assert recorded["flatness"] == 1.0
