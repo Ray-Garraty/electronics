@@ -592,8 +592,10 @@ def audit_svg(text: str) -> VisualAudit:
         if _path_is_zero_length(attributes.get("d") or ""):
             zero_length += 1
 
+    circle_classes: dict[int, set[str]] = {}
     for match in re.finditer(r"<circle\b([^>]*)>", text):
         attributes = dict(_ATTR_RE.findall(match.group(1)))
+        circle_classes[len(circles)] = set((attributes.get("class") or "").split())
         circles.append(
             (
                 _number(attributes.get("cx")) or 0.0,
@@ -611,8 +613,13 @@ def audit_svg(text: str) -> VisualAudit:
     duplicate_paths = sum(count - 1 for count in path_keys.values() if count > 1)
     junction_dots = sum(
         1
-        for cx, cy, radius in circles
-        if radius <= 0.6 and not _has_concentric_circle(cx, cy, radius, circles)
+        for index, (cx, cy, radius) in enumerate(circles)
+        if radius <= 0.6
+        and not (circle_classes.get(index, set()) & {"pin", "port"})
+        and (
+            "dot" in circle_classes.get(index, set())
+            or not _has_concentric_circle(cx, cy, radius, circles)
+        )
     )
     boxes = [
         _svg_text_box(point, size, anchor, content)

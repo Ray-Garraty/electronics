@@ -1,3 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="210mm" height="297mm" viewBox="0 0 210 297">
+<circle class="pin" data-ref="R1" data-pin="1" cx="10" cy="10" r="0.3" fill="none"/>
+<rect class="body" data-ref="R1" x="5" y="5" width="4" height="2" fill="none"/>
+<circle class="port" data-net="N1" data-kind="label" cx="20" cy="20" r="0.3" fill="none"/>
 <text x="10" y="10" font-size="1.27">R1</text>
 </svg>

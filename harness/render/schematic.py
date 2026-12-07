@@ -9,6 +9,10 @@ from xml.sax.saxutils import escape, unescape
 
 SCHEMA_VERSION = 1
 CROP_MARGIN_MM = 5.0
+PAGE_WIDTH_MM = 297.0
+PAGE_HEIGHT_MM = 210.0
+PAGE_MARGIN_MM = 10.0
+TITLE_FONT_MM = 3.5
 MIN_TEXT_MM = 1.0
 VIEWBOX_TOLERANCE_MM = 0.01
 
@@ -30,8 +34,12 @@ _WHITE = frozenset({"#fff", "#ffffff", "white", "rgb(255,255,255)"})
 _FILL = _BLACK | _WHITE
 _PATH_TAG_RE = re.compile(r"<path\b[^>]*?/>", re.DOTALL)
 _DOT_TAG_RE = re.compile(r"<circle\b[^>]*\bclass=\"dot\"[^>]*/>")
+_ROTATE_GROUP_RE = re.compile(r'<g\b[^>]*transform="rotate\([^"]*\)"[^>]*>(.*?)</g>', re.DOTALL)
+_FRAME_RE = re.compile(r'<rect\b[^>]*\bclass="frame"[^>]*/>')
+_TITLE_TEXT_RE = re.compile(r'<text\b[^>]*\bclass="title"[^>]*>.*?</text>', re.DOTALL)
 
 Point = tuple[float, float]
+Box = tuple[float, float, float, float]
 
 
 class SchematicRenderError(Exception):
@@ -87,6 +95,11 @@ def render_readable_svg(
     title: str,
     *,
     junctions: Iterable[Point] | None = None,
+    pin_points: Mapping[tuple[str, str], Point] | None = None,
+    body_boxes: Iterable[tuple[str, Box]] | None = None,
+    ports: Iterable[tuple[str, str, Point]] | None = None,
+    value_map: Mapping[str, str] | None = None,
+    hidden_texts: Iterable[str] | None = None,
 ) -> str:
     stripped, removed = _STROKED_RE.subn("", raw)
     if removed == 0:
@@ -100,6 +113,12 @@ def render_readable_svg(
     if "<text" not in visible:
         raise SchematicRenderError("kicad-cli SVG export contains no text to render")
 
+    visible = _unrotate_text(visible)
+    visible = _apply_typography(visible)
+    if hidden_texts:
+        visible = _drop_texts(visible, hidden_texts)
+    if value_map is not None:
+        visible = _apply_values(visible, sidecar, value_map)
     visible = _dedupe(visible)
     visible = _drop_zero_length(visible)
     if junctions is not None:
@@ -107,7 +126,9 @@ def render_readable_svg(
     visible = _replace_element(visible, "title", title)
     visible = _replace_element(visible, "desc", _description(sidecar, title))
     visible = _insert_style(visible)
-    visible = _crop(visible)
+    visible = _canvas(visible, title)
+    if pin_points or body_boxes or ports:
+        visible = _add_semantics(visible, pin_points or {}, body_boxes or (), ports or ())
     visible = _strip_text_metrics(visible)
     metadata = escape(json.dumps(sidecar, sort_keys=True, separators=(",", ":")))
     visible = visible.replace("</svg>", f"<metadata>{metadata}</metadata>\n</svg>")
@@ -116,7 +137,14 @@ def render_readable_svg(
         ElementTree.fromstring(visible)  # noqa: S314  # SEC: kicad-cli output from committed input
     except ElementTree.ParseError as exc:
         raise SchematicRenderError(f"generated schematic SVG is not well-formed: {exc}") from exc
-    validate_readable_svg(visible, sidecar, title, junctions=junctions)
+    validate_readable_svg(
+        visible,
+        sidecar,
+        title,
+        junctions=junctions,
+        value_map=value_map,
+        require_semantics=bool(pin_points or body_boxes or ports),
+    )
     return visible
 
 
@@ -126,6 +154,8 @@ def validate_readable_svg(
     title: str,
     *,
     junctions: Iterable[Point] | None = None,
+    value_map: Mapping[str, str] | None = None,
+    require_semantics: bool = False,
 ) -> None:
     """Fail closed when the readable SVG violates schematic_generation.md §2/§4/§8."""
     if "textLength=" in svg or "lengthAdjust=" in svg:
@@ -137,18 +167,21 @@ def validate_readable_svg(
     text_elements = _TEXT_ELEMENT_RE.findall(svg)
     if not text_elements:
         raise SchematicRenderError("§2: readable SVG contains no real text elements")
+    _check_duplicates(svg)
+    _check_zero_length_paths(svg)
+    if junctions is not None:
+        _check_junctions(svg, junctions)
+    _check_rotation(svg)
+    _check_canvas(svg)
+    if require_semantics:
+        _check_semantics(svg)
     _check_text_sizes(svg)
     _check_text_colours(svg)
     if "font-family:sans-serif" not in svg and 'font-family="sans-serif"' not in svg:
         raise SchematicRenderError("§2: readable SVG text must use sans-serif")
     _check_colours(svg)
-    _check_viewbox(svg)
-    _check_duplicates(svg)
-    _check_zero_length_paths(svg)
-    if junctions is not None:
-        _check_junctions(svg, junctions)
     _check_metadata(svg, sidecar, title)
-    _check_required_texts(text_elements, sidecar)
+    _check_required_texts(text_elements, sidecar, value_map)
 
 
 def _check_duplicates(svg: str) -> None:
@@ -279,6 +312,178 @@ def _points_close(left: Point, right: Point) -> bool:
     )
 
 
+def _unrotate_text(svg: str) -> str:
+    """Normalise rotated text groups to horizontal text (D-V11)."""
+
+    def unwrap(match: re.Match[str]) -> str:
+        inner = match.group(1)
+        if "<text" in inner and not re.search(
+            r"<(?:path|rect|circle|line|polyline|polygon)\b", inner
+        ):
+            return inner
+        return match.group(0)
+
+    return _ROTATE_GROUP_RE.sub(unwrap, svg)
+
+
+def _apply_typography(svg: str) -> str:
+    def add_attributes(match: re.Match[str]) -> str:
+        tag = match.group(0)
+        if "dominant-baseline=" not in tag:
+            tag = tag[:-1] + ' dominant-baseline="central">'
+        if "text-anchor=" not in tag:
+            tag = tag[:-1] + ' text-anchor="start">'
+        return tag
+
+    return _TEXT_TAG_RE.sub(add_attributes, svg)
+
+
+def _drop_texts(svg: str, hidden: Iterable[str]) -> str:
+    blocked = {text.strip() for text in hidden}
+
+    def drop(match: re.Match[str]) -> str:
+        content = unescape(re.sub(r"<[^>]+>", "", match.group(1))).strip()
+        return "" if content in blocked else match.group(0)
+
+    return _TEXT_ELEMENT_RE.sub(drop, svg)
+
+
+def _apply_values(svg: str, sidecar: Mapping[str, object], value_map: Mapping[str, str]) -> str:
+    replacements: dict[str, str] = {}
+    components = sidecar.get("components")
+    if isinstance(components, list):
+        for record in cast(list[object], components):
+            if not isinstance(record, dict):
+                continue
+            component = cast(dict[str, object], record)
+            ref = component.get("ref")
+            raw = component.get("value")
+            if isinstance(ref, str) and isinstance(raw, str) and ref in value_map:
+                replacements[raw] = value_map[ref]
+    replacements = {raw: formatted for raw, formatted in replacements.items() if raw != formatted}
+
+    def replace(match: re.Match[str]) -> str:
+        content = re.sub(r"<[^>]+>", "", match.group(1)).strip()
+        if content in replacements:
+            return match.group(0).replace(match.group(1), escape(replacements[content]))
+        return match.group(0)
+
+    return _TEXT_ELEMENT_RE.sub(replace, svg) if replacements else svg
+
+
+def _add_semantics(
+    svg: str,
+    pin_points: Mapping[tuple[str, str], Point],
+    body_boxes: Iterable[tuple[str, Box]],
+    ports: Iterable[tuple[str, str, Point]],
+) -> str:
+    elements: list[str] = []
+    for (ref, pin), (x, y) in sorted(pin_points.items()):
+        elements.append(
+            f'<circle class="pin" data-ref="{escape(ref)}" data-pin="{escape(pin)}" '
+            f'cx="{x:.4f}" cy="{y:.4f}" r="0.3" fill="none"/>'
+        )
+    for ref, (x1, y1, x2, y2) in sorted(body_boxes):
+        elements.append(
+            f'<rect class="body" data-ref="{escape(ref)}" x="{x1:.4f}" y="{y1:.4f}" '
+            f'width="{x2 - x1:.4f}" height="{y2 - y1:.4f}" fill="none"/>'
+        )
+    for net, kind, (x, y) in sorted(ports):
+        elements.append(
+            f'<circle class="port" data-net="{escape(net)}" data-kind="{escape(kind)}" '
+            f'cx="{x:.4f}" cy="{y:.4f}" r="0.3" fill="none"/>'
+        )
+    if not elements:
+        return svg
+    return svg.replace("</svg>", "\n".join(elements) + "\n</svg>")
+
+
+def _canvas(svg: str, title: str) -> str:
+    root = _ROOT_TAG_RE.search(svg)
+    if root is None:
+        return svg
+    body = svg[root.end() :]
+    bbox = _content_bbox(body)
+    if bbox is not None:
+        min_x, min_y, max_x, max_y = bbox
+        if (
+            min_x < -VIEWBOX_TOLERANCE_MM
+            or min_y < -VIEWBOX_TOLERANCE_MM
+            or max_x > PAGE_WIDTH_MM + VIEWBOX_TOLERANCE_MM
+            or max_y > PAGE_HEIGHT_MM + VIEWBOX_TOLERANCE_MM
+        ):
+            raise SchematicRenderError("§8: schematic content exceeds the fixed A4 landscape frame")
+    tag = _set_attr(root.group(0), "width", f"{PAGE_WIDTH_MM:g}mm")
+    tag = _set_attr(tag, "height", f"{PAGE_HEIGHT_MM:g}mm")
+    tag = _set_attr(tag, "viewBox", f"0 0 {PAGE_WIDTH_MM:g} {PAGE_HEIGHT_MM:g}")
+    background = (
+        f'<rect class="frame" x="0" y="0" width="{PAGE_WIDTH_MM:g}" '
+        f'height="{PAGE_HEIGHT_MM:g}" fill="#FFFFFF"/>'
+    )
+    heading = ""
+    if title:
+        heading = (
+            f'<text class="title" x="{PAGE_WIDTH_MM / 2:.4f}" y="{PAGE_MARGIN_MM / 2:.4f}" '
+            f'font-size="{TITLE_FONT_MM:g}" text-anchor="middle" '
+            f'dominant-baseline="central" fill="#000000" stroke="none">{escape(title)}</text>'
+        )
+    return svg[: root.start()] + tag + background + heading + body
+
+
+def _check_rotation(svg: str) -> None:
+    for match in _TEXT_ELEMENT_RE.finditer(svg):
+        for rotation in re.finditer(r"rotate\(\s*(-?\d+(?:\.\d*)?)", match.group(0)):
+            angle = float(rotation.group(1)) % 360.0
+            if not _near(angle, 0.0) and not _near(angle, 360.0):
+                raise SchematicRenderError("§4: readable SVG contains rotated text")
+    for match in _ROTATE_GROUP_RE.finditer(svg):
+        for rotation in re.finditer(r"rotate\(\s*(-?\d+(?:\.\d*)?)", match.group(0)):
+            angle = float(rotation.group(1)) % 360.0
+            if not _near(angle, 0.0) and not _near(angle, 360.0):
+                raise SchematicRenderError("§4: readable SVG contains rotated text")
+
+
+def _check_canvas(svg: str) -> None:
+    root = _ROOT_TAG_RE.search(svg)
+    if root is None:
+        raise SchematicRenderError("§8: readable SVG has no root element")
+    attrs = dict(_ATTR_RE.findall(root.group(0)))
+    values = _NUMBER_RE.findall(attrs.get("viewBox", ""))
+    if len(values) != 4:
+        raise SchematicRenderError("§8: readable SVG must declare a four-value viewBox")
+    min_x, min_y, width, height = (float(value) for value in values)
+    if not (
+        _near(min_x, 0.0)
+        and _near(min_y, 0.0)
+        and _near(width, PAGE_WIDTH_MM)
+        and _near(height, PAGE_HEIGHT_MM)
+    ):
+        raise SchematicRenderError("§8: readable SVG must use a fixed A4 landscape canvas")
+    body = svg[root.end() :]
+    body = _FRAME_RE.sub("", body)
+    body = _TITLE_TEXT_RE.sub("", body)
+    bbox = _content_bbox(body)
+    if bbox is None:
+        raise SchematicRenderError("§8: readable SVG content cannot be located on the sheet")
+    if (
+        bbox[0] < -VIEWBOX_TOLERANCE_MM
+        or bbox[1] < -VIEWBOX_TOLERANCE_MM
+        or bbox[2] > PAGE_WIDTH_MM + VIEWBOX_TOLERANCE_MM
+        or bbox[3] > PAGE_HEIGHT_MM + VIEWBOX_TOLERANCE_MM
+    ):
+        raise SchematicRenderError("§8: schematic content exceeds the fixed A4 landscape frame")
+
+
+def _check_semantics(svg: str) -> None:
+    for name in ("pin", "port", "body"):
+        if not re.search(rf'class="{name}"', svg):
+            raise SchematicRenderError(f"§2: readable SVG has no semantic {name} layer")
+
+
+def _near(left: float, right: float) -> bool:
+    return abs(left - right) <= VIEWBOX_TOLERANCE_MM
+
+
 def _check_text_sizes(svg: str) -> None:
     for tag in _TEXT_TAG_RE.findall(svg):
         attrs = dict(_ATTR_RE.findall(tag))
@@ -317,29 +522,6 @@ def _check_colours(svg: str) -> None:
             raise SchematicRenderError(f"§2: {prop} colour {value!r} is not black on white")
 
 
-def _check_viewbox(svg: str) -> None:
-    root = _ROOT_TAG_RE.search(svg)
-    if root is None:
-        raise SchematicRenderError("§8: readable SVG has no root element")
-    attrs = dict(_ATTR_RE.findall(root.group(0)))
-    values = _NUMBER_RE.findall(attrs.get("viewBox", ""))
-    if len(values) != 4:
-        raise SchematicRenderError("§8: readable SVG must declare a four-value viewBox")
-    min_x, min_y, width, height = (float(value) for value in values)
-    if width <= 0.0 or height <= 0.0:
-        raise SchematicRenderError("§8: readable SVG viewBox must have positive dimensions")
-    bbox = _content_bbox(svg[root.end() :])
-    if bbox is None:
-        raise SchematicRenderError("§8: readable SVG content cannot be located in its viewBox")
-    if (
-        bbox[0] < min_x - VIEWBOX_TOLERANCE_MM
-        or bbox[1] < min_y - VIEWBOX_TOLERANCE_MM
-        or bbox[2] > min_x + width + VIEWBOX_TOLERANCE_MM
-        or bbox[3] > min_y + height + VIEWBOX_TOLERANCE_MM
-    ):
-        raise SchematicRenderError("§8: readable SVG content lies outside its viewBox")
-
-
 def _check_metadata(svg: str, sidecar: Mapping[str, object], title: str) -> None:
     actual_title = _element_text(svg, "title")
     if actual_title != title:
@@ -362,13 +544,21 @@ def _element_text(svg: str, name: str) -> str | None:
     return None if match is None else unescape(match.group(1))
 
 
-def _check_required_texts(text_elements: list[str], sidecar: Mapping[str, object]) -> None:
+def _check_required_texts(
+    text_elements: list[str],
+    sidecar: Mapping[str, object],
+    value_map: Mapping[str, str] | None = None,
+) -> None:
     texts = {unescape(element).strip() for element in text_elements}
-    _check_component_texts(texts, sidecar)
+    _check_component_texts(texts, sidecar, value_map)
     _check_net_texts(texts, sidecar)
 
 
-def _check_component_texts(texts: set[str], sidecar: Mapping[str, object]) -> None:
+def _check_component_texts(
+    texts: set[str],
+    sidecar: Mapping[str, object],
+    value_map: Mapping[str, str] | None = None,
+) -> None:
     components = sidecar.get("components")
     if not isinstance(components, list):
         raise SchematicRenderError("§8: sidecar components must be a list")
@@ -380,8 +570,10 @@ def _check_component_texts(texts: set[str], sidecar: Mapping[str, object]) -> No
         if not isinstance(ref, str) or not any(_is_ref(text, ref) for text in texts):
             raise SchematicRenderError(f"§2: no real text designator for component {ref!r}")
         value = component.get("value")
-        if isinstance(value, str) and value and value not in texts:
-            raise SchematicRenderError(f"§2: no real text value {value!r} for {ref}")
+        if isinstance(value, str) and value:
+            expected = (value_map or {}).get(ref, value)
+            if expected not in texts:
+                raise SchematicRenderError(f"§2: no real text value {expected!r} for {ref}")
 
 
 def _check_net_texts(texts: set[str], sidecar: Mapping[str, object]) -> None:
@@ -574,27 +766,6 @@ def _set_attr(tag: str, name: str, value: str) -> str:
     if pattern.search(tag):
         return pattern.sub(f'{name}="{value}"', tag, count=1)
     return tag.replace("<svg", f'<svg {name}="{value}"', 1)
-
-
-def _crop(svg: str) -> str:
-    root = _ROOT_TAG_RE.search(svg)
-    if root is None:
-        return svg
-    body = svg[root.end() :]
-    bbox = _content_bbox(body)
-    if bbox is None:
-        return svg
-    min_x, min_y, max_x, max_y = bbox
-    min_x -= CROP_MARGIN_MM
-    min_y -= CROP_MARGIN_MM
-    max_x += CROP_MARGIN_MM
-    max_y += CROP_MARGIN_MM
-    width = max_x - min_x
-    height = max_y - min_y
-    tag = _set_attr(root.group(0), "width", f"{width:.4f}mm")
-    tag = _set_attr(tag, "height", f"{height:.4f}mm")
-    tag = _set_attr(tag, "viewBox", f"{min_x:.4f} {min_y:.4f} {width:.4f} {height:.4f}")
-    return svg[: root.start()] + tag + body
 
 
 __all__ = [

@@ -76,11 +76,13 @@ def test_render_embeds_sidecar_metadata() -> None:
     assert embedded == SIDECAR
 
 
-def test_render_crops_to_content() -> None:
+def test_render_uses_a_fixed_a4_landscape_canvas() -> None:
     rendered = render_readable_svg(RAW_SVG, SIDECAR, "demo")
-    assert 'width="40.0000mm"' in rendered
-    assert 'height="20.0000mm"' in rendered
-    assert 'viewBox="5.0000 5.0000 40.0000 20.0000"' in rendered
+    assert 'width="297mm"' in rendered
+    assert 'height="210mm"' in rendered
+    assert 'viewBox="0 0 297 210"' in rendered
+    assert 'class="frame"' in rendered
+    assert 'class="title"' in rendered
 
 
 def test_render_is_deterministic() -> None:
@@ -157,9 +159,9 @@ def test_validation_rejects_missing_real_text() -> None:
 
 
 def test_validation_rejects_content_outside_the_viewbox() -> None:
-    with pytest.raises(SchematicRenderError, match="outside its viewBox"):
+    with pytest.raises(SchematicRenderError, match="A4"):
         validate_readable_svg(
-            _rendered().replace('viewBox="5.0000 5.0000 40.0000 20.0000"', 'viewBox="0 0 1 1"'),
+            _rendered().replace('viewBox="0 0 297 210"', 'viewBox="0 0 1 1"'),
             SIDECAR,
             "demo",
         )
@@ -218,9 +220,22 @@ def test_duplicate_path_fixture_is_identified() -> None:
 
 def test_validation_rejects_a_missing_semantic_layer() -> None:
     with pytest.raises(SchematicRenderError, match="semantic"):
-        validate_readable_svg(_fixture("semantic_missing.svg"), SIDECAR, "demo")
+        validate_readable_svg(
+            _fixture("semantic_missing.svg"), SIDECAR, "demo", require_semantics=True
+        )
 
 
 def test_validation_rejects_a_portrait_canvas() -> None:
     with pytest.raises(SchematicRenderError, match="A4"):
         validate_readable_svg(_fixture("portrait_canvas.svg"), SIDECAR, "demo")
+
+
+def test_value_formatter_normalises_values() -> None:
+    from harness.render.values import format_value
+
+    assert format_value("4k7", "resistance") == "4.7k"
+    assert format_value("10k", "resistance") == "10k"
+    assert format_value("1M", "resistance") == "1M"
+    assert format_value("100n", "capacitance") == "100 nF"
+    assert format_value("1u", "capacitance") == "1 uF"
+    assert format_value("odd", "resistance") == "odd"

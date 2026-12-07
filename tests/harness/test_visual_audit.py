@@ -43,10 +43,10 @@ def test_committed_baseline_snapshot() -> None:
     _no_drift("duplicate paths", svg.duplicate_paths, 0)
     _no_drift("zero-length paths", svg.zero_length_paths, 0)
     _no_drift("junction dots (SVG)", svg.junction_dots, 21)
-    _no_drift("font sizes", svg.font_sizes, (1.6933,))
-    _no_drift("semantic pins", svg.semantic_pins, 0)
-    _no_drift("semantic ports", svg.semantic_ports, 0)
-    _no_drift("semantic bodies", svg.semantic_bodies, 0)
+    _no_drift("semantic pins", svg.semantic_pins, 65)
+    _no_drift("semantic ports", svg.semantic_ports, 47)
+    _no_drift("semantic bodies", svg.semantic_bodies, 25)
+    _no_drift("font sizes", svg.font_sizes, (1.6933, 3.5))
 
     # The plan prose says 18; the D-V3 definition (wire ends + component pins)
     # over the frozen artifact is the plan's own operator cross-check of 21. A

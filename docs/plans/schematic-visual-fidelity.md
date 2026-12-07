@@ -1,7 +1,7 @@
 # Schematic Visual Fidelity Plan
 
 Document type: implementation plan
-Status: in progress (V0-V3 complete 2026-12-07; V4-V7 pending)
+Status: in progress (V0-V4 complete 2026-12-07; V5-V7 pending)
 Last updated: 2026-12-07
 Normative sources: `README.md` (Stage 3, G3, §6.8.1, §11);
 `docs/specs/schematic_generation.md` (§1-§11); `docs/code_style.md`;
@@ -779,6 +779,12 @@ pin numbers or text positions here. Do not change text content.
 **Handoff.** Report before/after counts and the junction count.
 
 ### Phase V4 - Renderer semantics, text and typography (2.5 days)
+
+**Status.** Complete (2026-12-07). Semantic pin/port/body overlays, value
+formatter (`harness/render/values.py`), A4 landscape canvas with background and
+centred title, typography baseline/anchor, text un-rotation and `PWR_FLAG` text
+hiding. Committed render has 137 text elements, 0 rotated text, values
+`100 nF`/`1 uF`/`4.7k`. Remaining red cases are V5/V6.
 
 **Mission.** Add the semantic SVG layer, render pin numbers/names only as the
 source declares them, normalize values, apply the A4 landscape canvas and

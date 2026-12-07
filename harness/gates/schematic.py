@@ -18,6 +18,7 @@ from harness.gates.connectivity import (
     on_segment,
     placed_pins,
     positions,
+    transform_point,
     wires,
 )
 from harness.gates.decisions import Decision, DecisionError, require_approval
@@ -52,6 +53,7 @@ from harness.render.schematic import (
     sidecar_json,
 )
 from harness.render.svg import canonical_svg_sha256
+from harness.render.values import format_value
 from harness.resolve.context import Context
 
 GATE = "G3"
@@ -152,6 +154,15 @@ def export_netlist(board_root: Path) -> Path:
     return path
 
 
+def _number(value: str | None) -> float | None:
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except ValueError:
+        return None
+
+
 def _property(node: Node, name: str) -> str:
     for prop in child_lists(node, "property"):
         if scalar(prop, 1) == name:
@@ -245,8 +256,29 @@ def export_svg(board_root: Path, netlist: Netlist) -> Path:
         title,
     )
     junctions = _junction_points(schematic_text)
+    root = _schematic_root(schematic_text)
+    lib_symbols = first_child(root, "lib_symbols")
+    pin_points: dict[tuple[str, str], tuple[float, float]] = {}
+    body_boxes: list[tuple[str, tuple[float, float, float, float]]] = []
+    if lib_symbols is not None:
+        pin_points = {
+            key: point
+            for key, point in placed_pins(root, library_pins(lib_symbols)).items()
+            if not key[0].startswith("#")
+        }
+        body_boxes = _body_boxes(root, lib_symbols)
     try:
-        readable = render_readable_svg(raw, sidecar, title, junctions=junctions)
+        readable = render_readable_svg(
+            raw,
+            sidecar,
+            title,
+            junctions=junctions,
+            pin_points=pin_points,
+            body_boxes=body_boxes,
+            ports=_ports(root),
+            value_map=_value_map(schematic_components(schematic_text)),
+            hidden_texts=_hidden_texts(root),
+        )
     except SchematicRenderError as exc:
         raise SchematicError(f"{GATE}: {exc}") from exc
     try:
@@ -257,6 +289,201 @@ def export_svg(board_root: Path, netlist: Netlist) -> Path:
             f"{GATE}: cannot write design/{SVG_FILENAME} or design/{SIDECAR_FILENAME}: {exc}"
         ) from exc
     return path
+
+
+def _value_kind(lib_id: str) -> str:
+    name = lib_id.rsplit(":", 1)[-1].upper()
+    if name in {"C", "CP"} or name.startswith(("C_", "CP_")):
+        return "capacitance"
+    if name in {"R", "RN"} or name.startswith(("R_", "RN_")):
+        return "resistance"
+    return ""
+
+
+def _value_map(components: dict[str, dict[str, str]]) -> dict[str, str]:
+    mapping: dict[str, str] = {}
+    for ref, metadata in components.items():
+        kind = _value_kind(metadata.get("lib_id", ""))
+        value = metadata.get("value", "")
+        if kind and value:
+            mapping[ref] = format_value(value, kind)
+    return mapping
+
+
+def _hidden_texts(root: Node) -> set[str]:
+    hidden: set[str] = set()
+    for symbol in child_lists(root, "symbol"):
+        if not _reference(symbol).startswith("#FLG"):
+            continue
+        value = _property(symbol, "Value")
+        if value:
+            hidden.add(value)
+    return hidden
+
+
+def _ports(root: Node) -> list[tuple[str, str, tuple[float, float]]]:
+    ports: list[tuple[str, str, tuple[float, float]]] = []
+    for name in ("label", "global_label", "hierarchical_label"):
+        for node in child_lists(root, name):
+            at = first_child(node, "at")
+            if at is None:
+                continue
+            x = _number(scalar(at, 1))
+            y = _number(scalar(at, 2))
+            if x is not None and y is not None:
+                ports.append((scalar(node, 1) or "", name, (x, y)))
+    for symbol in child_lists(root, "symbol"):
+        lib_id = child_value(symbol, "lib_id") or ""
+        if not lib_id.startswith("power:"):
+            continue
+        at = first_child(symbol, "at")
+        if at is None:
+            continue
+        x = _number(scalar(at, 1))
+        y = _number(scalar(at, 2))
+        if x is None or y is None:
+            continue
+        net = _property(symbol, "Value") or lib_id.rsplit(":", 1)[-1]
+        ports.append((net, "power", (x, y)))
+    return ports
+
+
+def _body_boxes(
+    root: Node, lib_symbols: Node
+) -> list[tuple[str, tuple[float, float, float, float]]]:
+    library = _lib_body_boxes(lib_symbols)
+    boxes: list[tuple[str, tuple[float, float, float, float]]] = []
+    for symbol in child_lists(root, "symbol"):
+        reference = _reference(symbol)
+        lib_id = child_value(symbol, "lib_id")
+        at = first_child(symbol, "at")
+        if not reference or reference.startswith("#") or not lib_id or at is None:
+            continue
+        placed_x = _number(scalar(at, 1))
+        placed_y = _number(scalar(at, 2))
+        if placed_x is None or placed_y is None:
+            continue
+        angle = int(_number(scalar(at, 3) or "0") or 0)
+        mirror_node = first_child(symbol, "mirror")
+        mirror = scalar(mirror_node, 1) if mirror_node is not None else None
+        unit = int(child_value(symbol, "unit") or "1")
+        shapes: list[tuple[float, float, float, float]] = []
+        for unit_name, unit_shapes in library.get(lib_id, {}).items():
+            if unit_name not in (None, 0, unit):
+                continue
+            for x_min, y_min, x_max, y_max in unit_shapes:
+                corners = [
+                    transform_point(lx, ly, angle, mirror)
+                    for lx, ly in ((x_min, y_min), (x_max, y_min), (x_max, y_max), (x_min, y_max))
+                ]
+                xs = [placed_x + dx for dx, _ in corners]
+                ys = [placed_y + dy for _, dy in corners]
+                shapes.append((min(xs), min(ys), max(xs), max(ys)))
+        if shapes:
+            boxes.append(
+                (
+                    reference,
+                    (
+                        min(shape[0] for shape in shapes),
+                        min(shape[1] for shape in shapes),
+                        max(shape[2] for shape in shapes),
+                        max(shape[3] for shape in shapes),
+                    ),
+                )
+            )
+    return boxes
+
+
+def _lib_body_boxes(
+    lib_symbols: Node,
+) -> dict[str, dict[int | None, list[tuple[float, float, float, float]]]]:
+    library: dict[str, dict[int | None, list[tuple[float, float, float, float]]]] = {}
+    for symbol in child_lists(lib_symbols, "symbol"):
+        name = scalar(symbol, 1)
+        if not name:
+            continue
+        units: dict[int | None, list[tuple[float, float, float, float]]] = {}
+        for sub in child_lists(symbol, "symbol"):
+            sub_name = scalar(sub, 1) or ""
+            unit = _sub_unit_index(sub_name)
+            shapes: list[tuple[float, float, float, float]] = []
+            for child in sub[1:]:
+                shape = _shape_box(child)
+                if shape is not None:
+                    shapes.append(shape)
+            units.setdefault(unit, []).extend(shapes)
+        library[name] = units
+    return library
+
+
+def _sub_unit_index(name: str) -> int | None:
+    match = re.search(r"_(\d+)_(\d+)$", name)
+    return int(match.group(1)) if match else None
+
+
+def _shape_box(node: Node) -> tuple[float, float, float, float] | None:
+    kind = node[0] if node else None
+    if kind == "rectangle":
+        return _rectangle_box(node)
+    if kind in {"polyline", "polygon"}:
+        return _polyline_box(node)
+    if kind in {"circle", "arc"}:
+        return _circle_box(node)
+    return None
+
+
+def _rectangle_box(node: Node) -> tuple[float, float, float, float] | None:
+    start = first_child(node, "start")
+    end = first_child(node, "end")
+    if start is None or end is None:
+        return None
+    x1 = _number(scalar(start, 1))
+    y1 = _number(scalar(start, 2))
+    x2 = _number(scalar(end, 1))
+    y2 = _number(scalar(end, 2))
+    if x1 is None or y1 is None or x2 is None or y2 is None:
+        return None
+    return (min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2))
+
+
+def _polyline_box(node: Node) -> tuple[float, float, float, float] | None:
+    points = first_child(node, "pts")
+    if points is None:
+        return None
+    coords = [
+        (x, y)
+        for xy in child_lists(points, "xy")
+        if (x := _number(scalar(xy, 1))) is not None and (y := _number(scalar(xy, 2))) is not None
+    ]
+    return _bounds(coords)
+
+
+def _circle_box(node: Node) -> tuple[float, float, float, float] | None:
+    coords: list[tuple[float, float]] = []
+    for name in ("start", "mid", "end", "center"):
+        point = first_child(node, name)
+        if point is None:
+            continue
+        x = _number(scalar(point, 1))
+        y = _number(scalar(point, 2))
+        if x is not None and y is not None:
+            coords.append((x, y))
+    radius = _number(child_value(node, "radius"))
+    if radius is not None and coords:
+        cx, cy = coords[-1]
+        return (cx - radius, cy - radius, cx + radius, cy + radius)
+    return _bounds(coords)
+
+
+def _bounds(points: list[tuple[float, float]]) -> tuple[float, float, float, float] | None:
+    if not points:
+        return None
+    return (
+        min(point[0] for point in points),
+        min(point[1] for point in points),
+        max(point[0] for point in points),
+        max(point[1] for point in points),
+    )
 
 
 def _junction_points(schematic_text: str) -> list[tuple[float, float]]:
