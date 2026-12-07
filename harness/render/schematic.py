@@ -10,6 +10,7 @@ from xml.sax.saxutils import escape, unescape
 SCHEMA_VERSION = 1
 CROP_MARGIN_MM = 5.0
 MIN_TEXT_MM = 1.0
+VIEWBOX_TOLERANCE_MM = 0.01
 
 _NUMBER = r"-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
 _NUMBER_RE = re.compile(_NUMBER)
@@ -121,6 +122,7 @@ def validate_readable_svg(svg: str, sidecar: Mapping[str, object], title: str) -
     if "font-family:sans-serif" not in svg and 'font-family="sans-serif"' not in svg:
         raise SchematicRenderError("§2: readable SVG text must use sans-serif")
     _check_colours(svg)
+    _check_viewbox(svg)
     _check_metadata(svg, sidecar, title)
     _check_required_texts(text_elements, sidecar)
 
@@ -161,6 +163,29 @@ def _check_colours(svg: str) -> None:
         allowed = _FILL if prop == "fill" else _BLACK
         if value not in allowed:
             raise SchematicRenderError(f"§2: {prop} colour {value!r} is not black on white")
+
+
+def _check_viewbox(svg: str) -> None:
+    root = _ROOT_TAG_RE.search(svg)
+    if root is None:
+        raise SchematicRenderError("§8: readable SVG has no root element")
+    attrs = dict(_ATTR_RE.findall(root.group(0)))
+    values = _NUMBER_RE.findall(attrs.get("viewBox", ""))
+    if len(values) != 4:
+        raise SchematicRenderError("§8: readable SVG must declare a four-value viewBox")
+    min_x, min_y, width, height = (float(value) for value in values)
+    if width <= 0.0 or height <= 0.0:
+        raise SchematicRenderError("§8: readable SVG viewBox must have positive dimensions")
+    bbox = _content_bbox(svg[root.end() :])
+    if bbox is None:
+        raise SchematicRenderError("§8: readable SVG content cannot be located in its viewBox")
+    if (
+        bbox[0] < min_x - VIEWBOX_TOLERANCE_MM
+        or bbox[1] < min_y - VIEWBOX_TOLERANCE_MM
+        or bbox[2] > min_x + width + VIEWBOX_TOLERANCE_MM
+        or bbox[3] > min_y + height + VIEWBOX_TOLERANCE_MM
+    ):
+        raise SchematicRenderError("§8: readable SVG content lies outside its viewBox")
 
 
 def _check_metadata(svg: str, sidecar: Mapping[str, object], title: str) -> None:

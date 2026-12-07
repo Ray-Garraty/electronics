@@ -236,22 +236,47 @@ def test_g3_requires_g3_approval_and_records_hashes(tmp_path: Path) -> None:
     }
 
 
+def test_g3_refuses_a_geometry_violation(tmp_path: Path) -> None:
+    root = _workspace(tmp_path)
+    _write_bom(root)
+    _render_and_approve_g1(root)
+    path = root / SCHEMATIC
+    violation = (
+        "\t(wire\n"
+        "\t\t(pts\n"
+        "\t\t\t(xy 12.7 12.7) (xy 13.0 12.7)\n"
+        "\t\t)\n"
+        "\t\t(stroke\n"
+        "\t\t\t(width 0)\n"
+        "\t\t\t(type solid)\n"
+        "\t\t)\n"
+        "\t)\n"
+    )
+    path.write_text(
+        path.read_text(encoding="utf-8").replace(
+            "\t(sheet_instances", violation + "\t(sheet_instances"
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(SchematicError, match="§2: wire endpoint"):
+        _check(root)
+
+
 def test_erc_error_fails_g3(tmp_path: Path) -> None:
     root = _workspace(tmp_path)
     _write_bom(root)
     path = root / SCHEMATIC
     text = path.read_text(encoding="utf-8")
-    orphan = (
-        '\t(label "ORPHAN"\n'
-        "\t\t(at 1 1 0)\n"
+    orphan = "".join(
+        f'\t(label "ORPHAN"\n'
+        f"\t\t(at {x} 50.8 0)\n"
         "\t\t(effects\n"
         "\t\t\t(font\n"
         "\t\t\t\t(size 1.27 1.27)\n"
         "\t\t\t)\n"
-        "\t\t\t(justify left bottom)\n"
         "\t\t)\n"
-        '\t\t(uuid "22222222-2222-2222-2222-222222222222")\n'
         "\t)\n"
+        for x in (50.8, 63.5)
     )
     path.write_text(
         text.replace("\t(sheet_instances", orphan + "\t(sheet_instances"), encoding="utf-8"

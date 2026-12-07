@@ -29,6 +29,7 @@ from harness.gates.schematic import (
     schematic_components,
     schematic_title,
 )
+from harness.gates.schematic_geometry import SchematicGeometryError, check_schematic_geometry
 from harness.gates.sexpr import (
     Node,
     SexprError,
@@ -583,6 +584,7 @@ def render_candidate(
     options: LayoutOptions | None = None,
     seed: int | None = None,
     check_netlist: bool = True,
+    check_geometry: bool = True,
     label: str = "schematizer",
 ) -> tuple[Path, Path]:
     try:
@@ -631,7 +633,40 @@ def render_candidate(
     (output_dir / "layout_options.json").write_text(
         json.dumps(recorded, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
+    if check_geometry:
+        _check_candidate_geometry(kicad_dir, svg_dir, label)
     return kicad_dir, svg_dir
+
+
+def _check_candidate_geometry(kicad_dir: Path, svg_dir: Path, label: str) -> None:
+    schematics = sorted(kicad_dir.rglob("*.kicad_sch"))
+    if not schematics:
+        raise SchematizerLayoutError(f"{label}: schematizer wrote no .kicad_sch file")
+    component_refs: set[str] = set()
+    for path in schematics:
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError as exc:
+            raise SchematizerLayoutError(f"{label}: cannot read {path.name}: {exc}") from exc
+        try:
+            check_schematic_geometry(text)
+        except SchematicGeometryError as exc:
+            raise SchematizerLayoutError(f"{label}: {path.name}: {exc}") from exc
+        component_refs.update(schematic_components(text))
+    svg_refs: set[str] = set()
+    for path in sorted(svg_dir.rglob("*.svg")):
+        try:
+            svg = path.read_text(encoding="utf-8")
+        except OSError as exc:
+            raise SchematizerLayoutError(f"{label}: cannot read {path.name}: {exc}") from exc
+        svg_refs.update(re.findall(r'data-ref="([^"#][^"]*)"', svg))
+    if component_refs != svg_refs:
+        missing = ", ".join(sorted(component_refs - svg_refs)) or "none"
+        extra = ", ".join(sorted(svg_refs - component_refs)) or "none"
+        raise SchematizerLayoutError(
+            f"{label}: generated SVG does not match the schematic components "
+            f"(missing: {missing}; extra: {extra})"
+        )
 
 
 _GROUND_LIB_TEMPLATE = """  (symbol "power:{name}"

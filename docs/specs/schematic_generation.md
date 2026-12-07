@@ -2,7 +2,7 @@
 
 Document type: normative engineering specification
 Status: active
-Last updated: 2026-12-06
+Last updated: 2026-12-07
 Precedence: `README.md` defines the workflow stages, artifact paths and gates; this
 document owns the drawing, layout, generation and self-check rules delegated by
 Stage 3 and §6.8.1. On conflict, `README.md` wins.
@@ -220,6 +220,7 @@ This section maps the rules above to the code and data that enforce them.
 | Wire connectivity | `harness/gates/connectivity.py` | G3, `tests/harness/test_connectivity.py` |
 | ERC | `kicad-cli sch erc` via `harness/gates/schematic.py` | `reports/erc_report.md` |
 | Readable SVG | `harness/render/schematic.py`, `harness/render/svg.py` | `tests/harness/test_schematic_render.py` |
+| Geometry and readability | `harness/gates/schematic_geometry.py`, `harness/gates/schematic.py`, `harness/stages/schematizer_layout.py` | G3, candidate gate, `tests/harness/test_schematic_geometry.py` |
 | Candidate layout | `pcb schematic relayout` | `boards/<id>/output/schematizer/` |
 
 The candidate layout is review evidence, not a committed schematic. Replacing the

@@ -345,10 +345,32 @@ class _UnionFind:
             self._parent[right_root] = left_root
 
 
+build_union = _build_union
+close_point = _close
+library_pins = _lib_pins
+no_connect_positions = _no_connect_positions
+on_segment = _on_segment
+placed_pins = _placed_pins
+point_key = _key
+positions = _positions
+transform_point = _transform
+wires = _wires
+
+
 __all__ = [
     "GATE",
     "TOLERANCE_MM",
     "ConnectivitySummary",
     "WireConnectivityError",
+    "build_union",
     "check_wire_connectivity",
+    "close_point",
+    "library_pins",
+    "no_connect_positions",
+    "on_segment",
+    "placed_pins",
+    "point_key",
+    "positions",
+    "transform_point",
+    "wires",
 ]

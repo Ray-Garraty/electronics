@@ -32,12 +32,12 @@ SCHEMATIC = """(kicad_sch
           (fill (type none))))
       (symbol "R_1_1"
         (pin passive line
-          (at -5 0 0)
+          (at -5.08 0 0)
           (length 2)
           (name "~" (effects (font (size 1.27 1.27))))
           (number "1" (effects (font (size 1.27 1.27)))))
         (pin passive line
-          (at 5 0 180)
+          (at 5.08 0 180)
           (length 2)
           (name "~" (effects (font (size 1.27 1.27))))
           (number "2" (effects (font (size 1.27 1.27)))))))
@@ -46,7 +46,7 @@ SCHEMATIC = """(kicad_sch
       (property "Value" "U")
       (symbol "U_1_1"
         (pin power_in line
-          (at 0 -5 90)
+          (at 0 -5.08 90)
           (length 2)
           (name "V+" (effects (font (size 1.27 1.27))))
           (number "1" (effects (font (size 1.27 1.27)))))))
@@ -128,7 +128,7 @@ def test_load_layout_config_defaults_to_empty(tmp_path: Path) -> None:
 
 def test_render_candidate_writes_kicad_and_svg(tmp_path: Path) -> None:
     document = build_generic_netlist(SCHEMATIC, NETLIST, top_name="demo")
-    kicad_dir, svg_dir = render_candidate(document, tmp_path / "out", seed=42)
+    kicad_dir, svg_dir = render_candidate(document, tmp_path / "out", seed=42, check_geometry=False)
     assert list(kicad_dir.glob("*.kicad_sch"))
     assert list(svg_dir.glob("*.svg"))
 
@@ -239,7 +239,9 @@ def test_resolve_layout_options_rejects_unknown_names() -> None:
 def test_render_candidate_records_effective_options(tmp_path: Path) -> None:
     document = build_generic_netlist(SCHEMATIC, NETLIST, top_name="demo")
     options = LayoutOptions(seed=7, tries=1, auto_stub=2)
-    render_candidate(document, tmp_path / "out", options=options, check_netlist=False)
+    render_candidate(
+        document, tmp_path / "out", options=options, check_netlist=False, check_geometry=False
+    )
     recorded = json.loads((tmp_path / "out" / "layout_options.json").read_text(encoding="utf-8"))
     assert recorded == asdict(options)
 
@@ -249,8 +251,8 @@ def test_render_candidate_is_deterministic(tmp_path: Path) -> None:
     options = LayoutOptions(seed=11, tries=1)
     first = tmp_path / "first"
     second = tmp_path / "second"
-    render_candidate(document, first, options=options, check_netlist=False)
-    render_candidate(document, second, options=options, check_netlist=False)
+    render_candidate(document, first, options=options, check_netlist=False, check_geometry=False)
+    render_candidate(document, second, options=options, check_netlist=False, check_geometry=False)
 
     def snapshot(directory: Path) -> dict[str, bytes]:
         suffixes = {".kicad_sch", ".svg", ".json"}
@@ -267,9 +269,29 @@ def test_compact_candidate_writes_files_and_preserves_document(tmp_path: Path) -
     document = build_generic_netlist(SCHEMATIC, NETLIST, top_name="demo")
     before = json.loads(json.dumps(document))
     options = resolve_layout_options(LayoutOptions(), preset="compact")
-    kicad_dir, svg_dir = render_candidate(document, tmp_path / "out", options=options)
+    kicad_dir, svg_dir = render_candidate(
+        document, tmp_path / "out", options=options, check_geometry=False
+    )
     assert list(kicad_dir.glob("*.kicad_sch"))
     assert list(svg_dir.glob("*.svg"))
     assert document == before
     recorded = json.loads((tmp_path / "out" / "layout_options.json").read_text(encoding="utf-8"))
     assert recorded == asdict(options)
+
+
+def test_render_candidate_geometry_check_accepts_clean_candidate(tmp_path: Path) -> None:
+    netlist = Netlist(
+        components={"R1": frozenset({"1", "2"})},
+        nets={
+            "N1": frozenset({("R1", "1")}),
+            "N2": frozenset({("R1", "2")}),
+        },
+    )
+    document = build_generic_netlist(SCHEMATIC, netlist, top_name="demo")
+    render_candidate(document, tmp_path / "out", check_netlist=False)
+
+
+def test_render_candidate_geometry_check_rejects_off_grid_candidate(tmp_path: Path) -> None:
+    document = build_generic_netlist(SCHEMATIC, NETLIST, top_name="demo")
+    with pytest.raises(SchematizerLayoutError, match="§"):
+        render_candidate(document, tmp_path / "out", check_netlist=False)

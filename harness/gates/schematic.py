@@ -24,6 +24,11 @@ from harness.gates.netlist import (
     check_no_floating_components,
     parse_netlist,
 )
+from harness.gates.schematic_geometry import (
+    GeometrySummary,
+    SchematicGeometryError,
+    check_schematic_geometry,
+)
 from harness.gates.sexpr import (
     Node,
     SexprError,
@@ -76,6 +81,7 @@ class ErcReport:
 class G3Result:
     glib: GLibResult
     connectivity: ConnectivitySummary
+    geometry: GeometrySummary
     erc: ErcReport
     netlist: Netlist
     invariants_evaluated: int
@@ -419,6 +425,10 @@ def check_g3(repo_root: Path, context: Context) -> G3Result:
     except WireConnectivityError as exc:
         raise SchematicError(str(exc)) from exc
     try:
+        geometry = check_schematic_geometry(schematic_text)
+    except SchematicGeometryError as exc:
+        raise SchematicError(str(exc)) from exc
+    try:
         netlist_path = export_netlist(board_root)
         netlist = parse_netlist(netlist_path.read_text(encoding="utf-8"))
         check_no_floating_components(netlist)
@@ -436,6 +446,7 @@ def check_g3(repo_root: Path, context: Context) -> G3Result:
     return G3Result(
         glib=glib,
         connectivity=connectivity,
+        geometry=geometry,
         erc=erc,
         netlist=netlist,
         invariants_evaluated=evaluated,

@@ -152,3 +152,12 @@ def test_validation_rejects_missing_real_text() -> None:
     rendered = _rendered().replace(">R1</text>", "></text>")
     with pytest.raises(SchematicRenderError, match="designator"):
         validate_readable_svg(rendered, SIDECAR, "demo")
+
+
+def test_validation_rejects_content_outside_the_viewbox() -> None:
+    with pytest.raises(SchematicRenderError, match="outside its viewBox"):
+        validate_readable_svg(
+            _rendered().replace('viewBox="5.0000 5.0000 40.0000 20.0000"', 'viewBox="0 0 1 1"'),
+            SIDECAR,
+            "demo",
+        )

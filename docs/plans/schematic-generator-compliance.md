@@ -211,6 +211,11 @@ second run is byte-identical.
 
 ### Phase 3 — Automatic readability and geometry checks (2–3 days)
 
+Status: complete. `harness/gates/schematic_geometry.py` enforces the §2/§4/§5/§6
+geometry rules and G3 plus `render_candidate()` fail closed on violations; the
+candidate SVG is cross-checked against the generated schematic's component set, and
+the committed readable SVG now checks `viewBox` containment.
+
 Goal: implement §7.5 and the deterministic part of §10 as a fail-closed check.
 
 Add `harness/gates/schematic_geometry.py` (or extend `connectivity.py` if the shared
