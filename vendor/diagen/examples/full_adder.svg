@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="598" height="296" viewBox="0 0 598 296" font-family="'Latin Modern Roman', 'CMU Serif', 'Times New Roman', serif" font-size="13">
+<title>Full adder</title>
+<rect width="100%" height="100%" fill="white"/>
+<g stroke="black" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path d="M115.8,212 C144.6,212 160.8,228 172.8,244 C160.8,260 144.6,276 115.8,276 C126.8,256.8 126.8,231.2 115.8,212 Z"/>
+<path d="M108.8,212 C119.8,231.2 119.8,256.8 108.8,276"/>
+<polyline points="88.8,224 114.022,224"/>
+<polyline points="88.8,264 114.022,264"/>
+<polyline points="172.8,244 188.8,244"/>
+<path d="M275.8,12 C304.6,12 320.8,28 332.8,44 C320.8,60 304.6,76 275.8,76 C286.8,56.8 286.8,31.2 275.8,12 Z"/>
+<path d="M268.8,12 C279.8,31.2 279.8,56.8 268.8,76"/>
+<polyline points="248.8,24 274.022,24"/>
+<polyline points="248.8,64 274.022,64"/>
+<polyline points="332.8,44 348.8,44"/>
+<path d="M268.8,276 C268.8,276 268.8,212 268.8,212 C268.8,212 300.8,212 300.8,212 C318.474,212 332.8,226.326 332.8,244 C332.8,261.674 318.474,276 300.8,276 C300.8,276 268.8,276 268.8,276 Z"/>
+<polyline points="248.8,224 268.8,224"/>
+<polyline points="248.8,264 268.8,264"/>
+<polyline points="332.8,244 348.8,244"/>
+<path d="M268.8,176 C268.8,176 268.8,112 268.8,112 C268.8,112 300.8,112 300.8,112 C318.474,112 332.8,126.326 332.8,144 C332.8,161.674 318.474,176 300.8,176 C300.8,176 268.8,176 268.8,176 Z"/>
+<polyline points="248.8,124 268.8,124"/>
+<polyline points="248.8,164 268.8,164"/>
+<polyline points="332.8,144 348.8,144"/>
+<path d="M428.8,132 C457.6,132 480.8,148 492.8,164 C480.8,180 457.6,196 428.8,196 C439.8,176.8 439.8,151.2 428.8,132 Z"/>
+<polyline points="408.8,144 434.022,144"/>
+<polyline points="408.8,184 434.022,184"/>
+<polyline points="492.8,164 508.8,164"/>
+<circle cx="28.8" cy="224" r="3"/>
+<circle cx="28.8" cy="264" r="3"/>
+<circle cx="48.8" cy="64" r="3"/>
+<circle cx="568.8" cy="44" r="3"/>
+<circle cx="548.8" cy="164" r="3"/>
+<polyline points="508.8,164 545.8,164"/>
+<polyline points="348.8,144 408.8,144"/>
+<polyline points="368.8,184 408.8,184"/>
+<polyline points="348.8,244 368.8,244"/>
+<polyline points="368.8,184 368.8,244"/>
+<polyline points="31.8,224 88.8,224"/>
+<polyline points="188.8,224 248.8,224"/>
+<polyline points="68.8,204 188.8,204"/>
+<polyline points="188.8,204 188.8,224"/>
+<polyline points="68.8,204 68.8,224"/>
+<circle cx="68.8" cy="224" r="2.8" fill="black" stroke="none"/>
+<polyline points="31.8,264 88.8,264"/>
+<polyline points="188.8,264 248.8,264"/>
+<polyline points="68.8,284 188.8,284"/>
+<polyline points="188.8,264 188.8,284"/>
+<polyline points="68.8,264 68.8,284"/>
+<circle cx="68.8" cy="264" r="2.8" fill="black" stroke="none"/>
+<polyline points="348.8,44 565.8,44"/>
+<polyline points="51.8,64 248.8,64"/>
+<polyline points="228.8,124 248.8,124"/>
+<polyline points="228.8,64 228.8,124"/>
+<circle cx="228.8" cy="64" r="2.8" fill="black" stroke="none"/>
+<polyline points="208.8,164 248.8,164"/>
+<polyline points="188.8,244 208.8,244"/>
+<polyline points="208.8,24 248.8,24"/>
+<polyline points="208.8,24 208.8,244"/>
+<circle cx="208.8" cy="164" r="2.8" fill="black" stroke="none"/>
+</g>
+<text x="22.8" y="227.9" text-anchor="end" fill="black" stroke="none"><tspan>a</tspan></text>
+<text x="22.8" y="267.9" text-anchor="end" fill="black" stroke="none"><tspan>b</tspan></text>
+<text x="42.8" y="67.9" text-anchor="end" fill="black" stroke="none"><tspan>cin</tspan></text>
+<text x="574.8" y="47.9" text-anchor="start" fill="black" stroke="none"><tspan>s</tspan></text>
+<text x="554.8" y="167.9" text-anchor="start" fill="black" stroke="none"><tspan>cout</tspan></text>
+</svg>

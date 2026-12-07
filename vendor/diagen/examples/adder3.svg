@@ -1,0 +1,178 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1564.8" height="296" viewBox="0 0 1564.8 296" font-family="'Latin Modern Roman', 'CMU Serif', 'Times New Roman', serif" font-size="13">
+<title>3-bit ripple-carry adder (gate level)</title>
+<rect width="100%" height="100%" fill="white"/>
+<g stroke="black" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path d="M102.6,20 C131.4,20 147.6,36 159.6,52 C147.6,68 131.4,84 102.6,84 C113.6,64.8 113.6,39.2 102.6,20 Z"/>
+<path d="M95.6,20 C106.6,39.2 106.6,64.8 95.6,84"/>
+<polyline points="75.6,32 100.822,32"/>
+<polyline points="75.6,72 100.822,72"/>
+<polyline points="159.6,52 175.6,52"/>
+<path d="M282.6,220 C311.4,220 327.6,236 339.6,252 C327.6,268 311.4,284 282.6,284 C293.6,264.8 293.6,239.2 282.6,220 Z"/>
+<path d="M275.6,220 C286.6,239.2 286.6,264.8 275.6,284"/>
+<polyline points="255.6,232 280.822,232"/>
+<polyline points="255.6,272 280.822,272"/>
+<polyline points="339.6,252 355.6,252"/>
+<path d="M275.6,84 C275.6,84 275.6,20 275.6,20 C275.6,20 307.6,20 307.6,20 C325.274,20 339.6,34.326 339.6,52 C339.6,69.674 325.274,84 307.6,84 C307.6,84 275.6,84 275.6,84 Z"/>
+<polyline points="255.6,32 275.6,32"/>
+<polyline points="255.6,72 275.6,72"/>
+<polyline points="339.6,52 355.6,52"/>
+<path d="M275.6,184 C275.6,184 275.6,120 275.6,120 C275.6,120 307.6,120 307.6,120 C325.274,120 339.6,134.326 339.6,152 C339.6,169.674 325.274,184 307.6,184 C307.6,184 275.6,184 275.6,184 Z"/>
+<polyline points="255.6,132 275.6,132"/>
+<polyline points="255.6,172 275.6,172"/>
+<polyline points="339.6,152 355.6,152"/>
+<path d="M435.6,100 C464.4,100 487.6,116 499.6,132 C487.6,148 464.4,164 435.6,164 C446.6,144.8 446.6,119.2 435.6,100 Z"/>
+<polyline points="415.6,112 440.822,112"/>
+<polyline points="415.6,152 440.822,152"/>
+<polyline points="499.6,132 515.6,132"/>
+<path d="M602.6,20 C631.4,20 647.6,36 659.6,52 C647.6,68 631.4,84 602.6,84 C613.6,64.8 613.6,39.2 602.6,20 Z"/>
+<path d="M595.6,20 C606.6,39.2 606.6,64.8 595.6,84"/>
+<polyline points="575.6,32 600.822,32"/>
+<polyline points="575.6,72 600.822,72"/>
+<polyline points="659.6,52 675.6,52"/>
+<path d="M762.6,220 C791.4,220 807.6,236 819.6,252 C807.6,268 791.4,284 762.6,284 C773.6,264.8 773.6,239.2 762.6,220 Z"/>
+<path d="M755.6,220 C766.6,239.2 766.6,264.8 755.6,284"/>
+<polyline points="735.6,232 760.822,232"/>
+<polyline points="735.6,272 760.822,272"/>
+<polyline points="819.6,252 835.6,252"/>
+<path d="M755.6,84 C755.6,84 755.6,20 755.6,20 C755.6,20 787.6,20 787.6,20 C805.274,20 819.6,34.326 819.6,52 C819.6,69.674 805.274,84 787.6,84 C787.6,84 755.6,84 755.6,84 Z"/>
+<polyline points="735.6,32 755.6,32"/>
+<polyline points="735.6,72 755.6,72"/>
+<polyline points="819.6,52 835.6,52"/>
+<path d="M755.6,184 C755.6,184 755.6,120 755.6,120 C755.6,120 787.6,120 787.6,120 C805.274,120 819.6,134.326 819.6,152 C819.6,169.674 805.274,184 787.6,184 C787.6,184 755.6,184 755.6,184 Z"/>
+<polyline points="735.6,132 755.6,132"/>
+<polyline points="735.6,172 755.6,172"/>
+<polyline points="819.6,152 835.6,152"/>
+<path d="M915.6,100 C944.4,100 967.6,116 979.6,132 C967.6,148 944.4,164 915.6,164 C926.6,144.8 926.6,119.2 915.6,100 Z"/>
+<polyline points="895.6,112 920.822,112"/>
+<polyline points="895.6,152 920.822,152"/>
+<polyline points="979.6,132 995.6,132"/>
+<path d="M1082.6,20 C1111.4,20 1127.6,36 1139.6,52 C1127.6,68 1111.4,84 1082.6,84 C1093.6,64.8 1093.6,39.2 1082.6,20 Z"/>
+<path d="M1075.6,20 C1086.6,39.2 1086.6,64.8 1075.6,84"/>
+<polyline points="1055.6,32 1080.822,32"/>
+<polyline points="1055.6,72 1080.822,72"/>
+<polyline points="1139.6,52 1155.6,52"/>
+<path d="M1242.6,220 C1271.4,220 1287.6,236 1299.6,252 C1287.6,268 1271.4,284 1242.6,284 C1253.6,264.8 1253.6,239.2 1242.6,220 Z"/>
+<path d="M1235.6,220 C1246.6,239.2 1246.6,264.8 1235.6,284"/>
+<polyline points="1215.6,232 1240.822,232"/>
+<polyline points="1215.6,272 1240.822,272"/>
+<polyline points="1299.6,252 1315.6,252"/>
+<path d="M1235.6,84 C1235.6,84 1235.6,20 1235.6,20 C1235.6,20 1267.6,20 1267.6,20 C1285.274,20 1299.6,34.326 1299.6,52 C1299.6,69.674 1285.274,84 1267.6,84 C1267.6,84 1235.6,84 1235.6,84 Z"/>
+<polyline points="1215.6,32 1235.6,32"/>
+<polyline points="1215.6,72 1235.6,72"/>
+<polyline points="1299.6,52 1315.6,52"/>
+<path d="M1235.6,184 C1235.6,184 1235.6,120 1235.6,120 C1235.6,120 1267.6,120 1267.6,120 C1285.274,120 1299.6,134.326 1299.6,152 C1299.6,169.674 1285.274,184 1267.6,184 C1267.6,184 1235.6,184 1235.6,184 Z"/>
+<polyline points="1215.6,132 1235.6,132"/>
+<polyline points="1215.6,172 1235.6,172"/>
+<polyline points="1299.6,152 1315.6,152"/>
+<path d="M1395.6,100 C1424.4,100 1447.6,116 1459.6,132 C1447.6,148 1424.4,164 1395.6,164 C1406.6,144.8 1406.6,119.2 1395.6,100 Z"/>
+<polyline points="1375.6,112 1400.822,112"/>
+<polyline points="1375.6,152 1400.822,152"/>
+<polyline points="1459.6,132 1475.6,132"/>
+<circle cx="35.6" cy="32" r="3"/>
+<circle cx="35.6" cy="72" r="3"/>
+<circle cx="535.6" cy="32" r="3"/>
+<circle cx="535.6" cy="72" r="3"/>
+<circle cx="1015.6" cy="32" r="3"/>
+<circle cx="1015.6" cy="72" r="3"/>
+<circle cx="195.6" cy="172" r="3"/>
+<circle cx="395.6" cy="252" r="3"/>
+<circle cx="875.6" cy="252" r="3"/>
+<circle cx="1355.6" cy="252" r="3"/>
+<circle cx="1515.6" cy="132" r="3"/>
+<polyline points="355.6,252 392.6,252"/>
+<polyline points="835.6,252 872.6,252"/>
+<polyline points="1315.6,252 1352.6,252"/>
+<polyline points="1475.6,132 1512.6,132"/>
+<polyline points="355.6,152 415.6,152"/>
+<polyline points="835.6,152 895.6,152"/>
+<polyline points="1315.6,152 1375.6,152"/>
+<polyline points="198.6,172 255.6,172"/>
+<polyline points="235.6,232 255.6,232"/>
+<polyline points="235.6,172 235.6,232"/>
+<circle cx="235.6" cy="172" r="2.8" fill="black" stroke="none"/>
+<polyline points="375.6,112 415.6,112"/>
+<polyline points="355.6,52 375.6,52"/>
+<polyline points="375.6,52 375.6,112"/>
+<polyline points="855.6,112 895.6,112"/>
+<polyline points="835.6,52 855.6,52"/>
+<polyline points="855.6,52 855.6,112"/>
+<polyline points="1335.6,112 1375.6,112"/>
+<polyline points="1315.6,52 1335.6,52"/>
+<polyline points="1335.6,52 1335.6,112"/>
+<polyline points="538.6,32 575.6,32"/>
+<polyline points="675.6,32 735.6,32"/>
+<polyline points="555.6,12 675.6,12"/>
+<polyline points="675.6,12 675.6,32"/>
+<polyline points="555.6,12 555.6,32"/>
+<circle cx="555.6" cy="32" r="2.8" fill="black" stroke="none"/>
+<polyline points="538.6,72 575.6,72"/>
+<polyline points="675.6,72 735.6,72"/>
+<polyline points="555.6,92 675.6,92"/>
+<polyline points="675.6,72 675.6,92"/>
+<polyline points="555.6,72 555.6,92"/>
+<circle cx="555.6" cy="72" r="2.8" fill="black" stroke="none"/>
+<polyline points="1018.6,32 1055.6,32"/>
+<polyline points="1155.6,32 1215.6,32"/>
+<polyline points="1035.6,12 1155.6,12"/>
+<polyline points="1155.6,12 1155.6,32"/>
+<polyline points="1035.6,12 1035.6,32"/>
+<circle cx="1035.6" cy="32" r="2.8" fill="black" stroke="none"/>
+<polyline points="1018.6,72 1055.6,72"/>
+<polyline points="1155.6,72 1215.6,72"/>
+<polyline points="1035.6,92 1155.6,92"/>
+<polyline points="1155.6,72 1155.6,92"/>
+<polyline points="1035.6,72 1035.6,92"/>
+<circle cx="1035.6" cy="72" r="2.8" fill="black" stroke="none"/>
+<polyline points="38.6,32 75.6,32"/>
+<polyline points="175.6,32 255.6,32"/>
+<polyline points="55.6,12 175.6,12"/>
+<polyline points="175.6,12 175.6,32"/>
+<polyline points="55.6,12 55.6,32"/>
+<circle cx="55.6" cy="32" r="2.8" fill="black" stroke="none"/>
+<polyline points="38.6,72 75.6,72"/>
+<polyline points="175.6,72 255.6,72"/>
+<polyline points="55.6,92 175.6,92"/>
+<polyline points="175.6,72 175.6,92"/>
+<polyline points="55.6,72 55.6,92"/>
+<circle cx="55.6" cy="72" r="2.8" fill="black" stroke="none"/>
+<polyline points="695.6,132 735.6,132"/>
+<polyline points="675.6,52 695.6,52"/>
+<polyline points="695.6,272 735.6,272"/>
+<polyline points="695.6,52 695.6,272"/>
+<circle cx="695.6" cy="132" r="2.8" fill="black" stroke="none"/>
+<polyline points="1175.6,132 1215.6,132"/>
+<polyline points="1155.6,52 1175.6,52"/>
+<polyline points="1175.6,272 1215.6,272"/>
+<polyline points="1175.6,52 1175.6,272"/>
+<circle cx="1175.6" cy="132" r="2.8" fill="black" stroke="none"/>
+<polyline points="155.6,132 255.6,132"/>
+<polyline points="175.6,52 195.6,52"/>
+<polyline points="155.6,272 255.6,272"/>
+<polyline points="195.6,52 195.6,132"/>
+<polyline points="155.6,132 155.6,272"/>
+<circle cx="195.6" cy="132" r="2.8" fill="black" stroke="none"/>
+<polyline points="535.6,172 735.6,172"/>
+<polyline points="515.6,132 535.6,132"/>
+<polyline points="715.6,232 735.6,232"/>
+<polyline points="535.6,132 535.6,172"/>
+<polyline points="715.6,172 715.6,232"/>
+<circle cx="715.6" cy="172" r="2.8" fill="black" stroke="none"/>
+<polyline points="1015.6,172 1215.6,172"/>
+<polyline points="995.6,132 1015.6,132"/>
+<polyline points="1195.6,232 1215.6,232"/>
+<polyline points="1015.6,132 1015.6,172"/>
+<polyline points="1195.6,172 1195.6,232"/>
+<circle cx="1195.6" cy="172" r="2.8" fill="black" stroke="none"/>
+</g>
+<text x="29.6" y="35.9" text-anchor="end" fill="black" stroke="none"><tspan>a0</tspan></text>
+<text x="29.6" y="75.9" text-anchor="end" fill="black" stroke="none"><tspan>b0</tspan></text>
+<text x="529.6" y="35.9" text-anchor="end" fill="black" stroke="none"><tspan>a1</tspan></text>
+<text x="529.6" y="75.9" text-anchor="end" fill="black" stroke="none"><tspan>b1</tspan></text>
+<text x="1009.6" y="35.9" text-anchor="end" fill="black" stroke="none"><tspan>a2</tspan></text>
+<text x="1009.6" y="75.9" text-anchor="end" fill="black" stroke="none"><tspan>b2</tspan></text>
+<text x="189.6" y="175.9" text-anchor="end" fill="black" stroke="none"><tspan>cin</tspan></text>
+<text x="401.6" y="255.9" text-anchor="start" fill="black" stroke="none"><tspan>s0</tspan></text>
+<text x="881.6" y="255.9" text-anchor="start" fill="black" stroke="none"><tspan>s1</tspan></text>
+<text x="1361.6" y="255.9" text-anchor="start" fill="black" stroke="none"><tspan>s2</tspan></text>
+<text x="1521.6" y="135.9" text-anchor="start" fill="black" stroke="none"><tspan>cout</tspan></text>
+</svg>

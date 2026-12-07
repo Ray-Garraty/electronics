@@ -1,7 +1,7 @@
 # Diagen Layout Engine Replacement Plan
 
 Document type: implementation plan
-Status: draft (DG0 operator/license decision pending)
+Status: active (DG0 accepted and DG1 done; DG2 next)
 Last updated: 2026-12-07
 Normative sources: `README.md` (Stage 3, G3, §6.8.1, §11);
 `docs/specs/schematic_generation.md` (§1-§11); `docs/code_style.md`;
@@ -400,7 +400,8 @@ Every card is self-contained. Feed only the card and its Read set.
 
 ### Phase DG0 - License, scope and acceptance decision (0.5 day)
 
-**Status.** Pending. This is the hard gate before any vendoring.
+**Status.** Done 2026-12-07: ADR 0002 accepted; operator recorded internal-only
+use with no distribution.
 
 **Mission.** Confirm ADR 0002 and record the remaining operator decision (GPL
 distribution) before any vendoring. No code.
@@ -433,7 +434,8 @@ DG1 with an unresolved GPL question.
 
 ### Phase DG1 - Vendor the fork and establish a deterministic baseline (1 day)
 
-**Status.** Blocked by DG0.
+**Status.** Done 2026-12-07: vendored at `c59aa50`; upstream tests (47) and
+`tests/harness/test_diagen_vendor.py` pass; wall-clock cutoff removed.
 
 **Mission.** Vendor diagen at a pinned commit, preserve provenance, run its
 tests, and remove the wall-clock determinism trap.

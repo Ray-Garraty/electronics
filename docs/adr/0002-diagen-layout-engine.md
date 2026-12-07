@@ -1,6 +1,6 @@
 # ADR 0002 — Replace schematizer with a vendored diagen layout engine
 
-- Status: Accepted for implementation; distribution/license sign-off pending
+- Status: Accepted for implementation; distribution decision recorded (internal-only, no distribution)
 - Date: 2026-12-07
 - Scope: Stage 3 schematic layout/routing, KiCad schematic export and SVG render
 - Related: `README.md` (Stage 3, G3, §6.8.1, §11);
@@ -102,6 +102,13 @@ The project constraints are unchanged:
    before any release. If that decision rejects GPL, the fallback is to keep
    diagen as an external/internal tool or to reimplement the needed layout
    ideas clean-room.
+
+   **Decision recorded (2026-12-07, operator): internal-only use, no
+   distribution.** The fork and the combined work are used only inside this
+   repository and its internal workflow; no public release or distribution of
+   the combined work is made. Vendoring and implementation are therefore
+   permitted now. Any future distribution requires a new GPL-compatible
+   operator decision recorded here before release.
 
 10. **Rollback is a first-class outcome.** If the fork cannot satisfy the
     hard requirements (netlist equality, ERC, G3, determinism, A3 fit), revert
