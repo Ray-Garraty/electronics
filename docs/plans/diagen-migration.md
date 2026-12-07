@@ -1,7 +1,7 @@
 # Diagen Layout Engine Replacement Plan
 
 Document type: implementation plan
-Status: active (DG0-DG5 done; DG6 next)
+Status: active (DG0-DG6 done; DG7 next)
 Last updated: 2026-12-08
 Normative sources: `README.md` (Stage 3, G3, §6.8.1, §11);
 `docs/specs/schematic_generation.md` (§1-§11); `docs/code_style.md`;
@@ -716,8 +716,10 @@ change the electrical netlist to fit the drawing.
 
 ### Phase DG6 - SVG renderer, semantic layer and typography (3 days)
 
-**Status.** Blocked by DG4; may follow DG5 or run parallel once the drawing is
-frozen.
+**Status.** Done 2026-12-08: `harness/render/schematic.py` renders one resolved
+`Drawing` as a fixed A3 SVG with the semantic layer, project typography and
+pin-number rules; `tests/harness/test_diagen_svg.py` covers the visual and
+semantic contract.
 
 **Mission.** Make the diagen SVG satisfy the project's visual contract and
 semantic checks, with the same Drawing as the KiCad export.

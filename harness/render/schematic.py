@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import cast
@@ -10,6 +11,7 @@ from xml.etree import ElementTree
 from xml.sax.saxutils import escape, unescape
 
 import yaml
+from diagen import geom as dgeom
 
 SCHEMA_VERSION = 1
 CROP_MARGIN_MM = 5.0
@@ -865,12 +867,521 @@ def _set_attr(tag: str, name: str, value: str) -> str:
     return tag.replace("<svg", f'<svg {name}="{value}"', 1)
 
 
+GRID_MM = 1.27
+_PIN_NUMBER_MIN = 1.0
+_PIN_NUMBER_OFFSET_MM = 0.4
+_DOT_RADIUS_MM = 0.508
+_SEMANTIC_RADIUS_MM = 0.3
+
+
+@dataclass(frozen=True)
+class SemanticPin:
+    """One placed pin: reference, netlist number and resolved grid point."""
+
+    ref: str
+    pin: str
+    number: str
+    kind: str
+    point: tuple[float, float]
+
+
+@dataclass(frozen=True)
+class SemanticPort:
+    """A net boundary marker (a rail symbol in the resolved drawing)."""
+
+    net: str
+    kind: str
+    point: tuple[float, float]
+
+
+@lru_cache(maxsize=1)
+def _pin_number_rules() -> Mapping[str, str]:
+    try:
+        with VISUAL_RULES_PATH.open(encoding="utf-8") as stream:
+            loaded = cast(object, yaml.safe_load(stream))
+    except (OSError, yaml.YAMLError):
+        return {}
+    data = cast(dict[str, object], loaded) if isinstance(loaded, dict) else {}
+    table = data.get("pin_numbers")
+    if not isinstance(table, dict):
+        return {}
+    return {str(key): str(value) for key, value in cast(dict[object, object], table).items()}
+
+
+def _pin_number_visible(kind: str) -> bool:
+    return _pin_number_rules().get(kind, "hidden") == "visible"
+
+
+def _diagen_mm(value: float) -> str:
+    text = f"{value:.4f}".rstrip("0").rstrip(".")
+    return "0" if text in ("", "-0") else text
+
+
+class _SheetScale:
+    """Map drawing grid coordinates into the fixed A3 frame in millimetres."""
+
+    def __init__(self, bbox: tuple[float, float, float, float]) -> None:
+        self.origin_x = PAGE_MARGIN_MM - bbox[0] * GRID_MM
+        self.origin_y = PAGE_MARGIN_MM + TITLE_FONT_MM - bbox[1] * GRID_MM
+        width = (bbox[2] - bbox[0]) * GRID_MM
+        height = (bbox[3] - bbox[1]) * GRID_MM
+        if width > PAGE_WIDTH_MM - 2 * PAGE_MARGIN_MM or height > (
+            PAGE_HEIGHT_MM - 2 * PAGE_MARGIN_MM - TITLE_FONT_MM
+        ):
+            raise SchematicRenderError(
+                f"§8: schematic content does not fit the fixed {PAGE_NAME} landscape frame"
+            )
+
+    def __call__(self, point: tuple[float, float]) -> tuple[float, float]:
+        return (point[0] * GRID_MM + self.origin_x, point[1] * GRID_MM + self.origin_y)
+
+
+def _wire_keys(drawing: dgeom.Drawing) -> set[frozenset[tuple[int, int]]]:
+    keys: set[frozenset[tuple[int, int]]] = set()
+    for segments in drawing.wires.values():
+        for segment in segments:
+            if len(segment) != 2:
+                continue
+            keys.add(
+                frozenset(
+                    {
+                        (round(segment[0][0]), round(segment[0][1])),
+                        (round(segment[1][0]), round(segment[1][1])),
+                    }
+                )
+            )
+    return keys
+
+
+def _junction_keys(drawing: dgeom.Drawing) -> set[tuple[int, int]]:
+    return {(round(x), round(y)) for x, y in drawing.junctions}
+
+
+def _graphic_element(
+    prim: object,
+    scale: _SheetScale,
+    wire_keys: set[frozenset[tuple[int, int]]],
+    junction_keys: set[tuple[int, int]],
+) -> str | None:
+    if isinstance(prim, dgeom.Line):
+        if len(prim.pts) == 2:
+            key = frozenset(
+                {
+                    (round(prim.pts[0][0]), round(prim.pts[0][1])),
+                    (round(prim.pts[1][0]), round(prim.pts[1][1])),
+                }
+            )
+            if key in wire_keys:
+                return None
+        points = " ".join(
+            f"{_diagen_mm(scale(point)[0])},{_diagen_mm(scale(point)[1])}" for point in prim.pts
+        )
+        return (
+            f'<polyline class="sym" points="{points}" fill="none" '
+            f'stroke="#000000" stroke-width="0.2"/>'
+        )
+    if isinstance(prim, dgeom.Poly):
+        points = " ".join(
+            f"{_diagen_mm(scale(point)[0])},{_diagen_mm(scale(point)[1])}" for point in prim.pts
+        )
+        fill = "#000000" if prim.fill == "black" else "#FFFFFF" if prim.fill == "white" else "none"
+        return (
+            f'<polygon class="sym" points="{points}" fill="{fill}" '
+            f'stroke="#000000" stroke-width="0.2"/>'
+        )
+    if isinstance(prim, dgeom.Circle):
+        if (round(prim.c[0]), round(prim.c[1])) in junction_keys and prim.r < 0.2:
+            return None
+        cx, cy = scale(prim.c)
+        fill = "#000000" if prim.fill == "black" else "#FFFFFF" if prim.fill == "white" else "none"
+        return (
+            f'<circle class="sym" cx="{_diagen_mm(cx)}" cy="{_diagen_mm(cy)}" '
+            f'r="{_diagen_mm(prim.r * GRID_MM)}" fill="{fill}" '
+            f'stroke="#000000" stroke-width="0.2"/>'
+        )
+    if isinstance(prim, dgeom.Path):
+        start = scale(prim.start)
+        path = f"M{_diagen_mm(start[0])} {_diagen_mm(start[1])}"
+        for handle_a, handle_b, end in prim.segs:
+            a, b, e = scale(handle_a), scale(handle_b), scale(end)
+            path += (
+                f" C{_diagen_mm(a[0])} {_diagen_mm(a[1])} "
+                f"{_diagen_mm(b[0])} {_diagen_mm(b[1])} "
+                f"{_diagen_mm(e[0])} {_diagen_mm(e[1])}"
+            )
+        if prim.closed:
+            path += " Z"
+        fill = "#000000" if prim.fill == "black" else "#FFFFFF" if prim.fill == "white" else "none"
+        return f'<path class="sym" d="{path}" fill="{fill}" stroke="#000000" stroke-width="0.2"/>'
+    return None
+
+
+def _diagen_text_element(
+    prim: dgeom.Text,
+    scale: _SheetScale,
+    references: frozenset[str],
+    values: frozenset[str],
+    rails: frozenset[str],
+) -> str:
+    x, y = scale(prim.pos)
+    content = escape(prim.s)
+    anchor = "start" if "w" in prim.anchor else "end" if "e" in prim.anchor else "middle"
+    size = TITLE_FONT_MM if prim.size >= 2 else BODY_FONT_MM
+    if prim.s in references:
+        kind = "reference"
+    elif prim.s in values:
+        kind = "value"
+    elif prim.s in rails:
+        kind = "power"
+    else:
+        kind = "text"
+    return (
+        f'<text class="{kind}" x="{_diagen_mm(x)}" y="{_diagen_mm(y)}" '
+        f'font-size="{size:g}" text-anchor="{anchor}" '
+        f'fill="#000000" stroke="none">{content}</text>'
+    )
+
+
+def _text_box_mm(
+    x: float, y: float, size: float, anchor: str, content: str
+) -> tuple[float, float, float, float]:
+    width = max(len(content), 1) * 0.34 * size + 0.2
+    height = 0.85 * size
+    x0 = x - width / 2 if anchor == "middle" else (x if anchor == "start" else x - width)
+    return (x0, y - height / 2, x0 + width, y + height / 2)
+
+
+def _overlaps(
+    left: tuple[float, float, float, float],
+    right: tuple[float, float, float, float],
+    tolerance: float = 0.05,
+) -> bool:
+    return (
+        left[0] + tolerance < right[2]
+        and right[0] + tolerance < left[2]
+        and left[1] + tolerance < right[3]
+        and right[1] + tolerance < left[3]
+    )
+
+
+def _sidecar_sets(
+    sidecar: Mapping[str, object],
+) -> tuple[frozenset[str], frozenset[str], frozenset[str]]:
+    references: set[str] = set()
+    values: set[str] = set()
+    components = sidecar.get("components")
+    if isinstance(components, list):
+        for record in cast(list[object], components):
+            if not isinstance(record, dict):
+                continue
+            component = cast(dict[str, object], record)
+            ref = component.get("ref")
+            value = component.get("value")
+            if isinstance(ref, str):
+                references.add(ref)
+            if isinstance(value, str) and value:
+                values.add(value)
+    names: set[str] = set()
+    nets = sidecar.get("nets")
+    if isinstance(nets, list):
+        for record in cast(list[object], nets):
+            if isinstance(record, dict):
+                name = cast(dict[str, object], record).get("name")
+                if isinstance(name, str):
+                    names.add(name)
+    return frozenset(references), frozenset(values), frozenset(names)
+
+
+def _sidecar_components(sidecar: Mapping[str, object]) -> list[tuple[str, str]]:
+    records: list[tuple[str, str]] = []
+    components = sidecar.get("components")
+    if not isinstance(components, list):
+        return records
+    for record in cast(list[object], components):
+        if not isinstance(record, dict):
+            continue
+        component = cast(dict[str, object], record)
+        ref = component.get("ref")
+        value = component.get("value")
+        if isinstance(ref, str) and isinstance(value, str) and value:
+            records.append((ref, value))
+    return records
+
+
+def _drawing_bbox(
+    drawing: dgeom.Drawing,
+    pins: Iterable[SemanticPin],
+    bodies: Iterable[tuple[str, tuple[float, float, float, float]]],
+    ports: Iterable[SemanticPort],
+) -> tuple[float, float, float, float]:
+    boxes: list[tuple[float, float, float, float]] = [
+        dgeom.prim_box(prim) for prim in drawing.prims
+    ]
+    boxes += [(pin.point[0], pin.point[1], pin.point[0], pin.point[1]) for pin in pins]
+    boxes += [body for _, body in bodies]
+    boxes += [(port.point[0], port.point[1], port.point[0], port.point[1]) for port in ports]
+    return dgeom.union(boxes) or drawing.bbox
+
+
+def _wire_lines(drawing: dgeom.Drawing, scale: _SheetScale) -> list[str]:
+    lines: list[str] = []
+    for net in sorted(drawing.wires):
+        for segment in drawing.wires[net]:
+            if len(segment) != 2:
+                continue
+            start, end = scale(segment[0]), scale(segment[1])
+            lines.append(
+                f'<line class="wire" data-net="{escape(net)}" '
+                f'x1="{_diagen_mm(start[0])}" y1="{_diagen_mm(start[1])}" '
+                f'x2="{_diagen_mm(end[0])}" y2="{_diagen_mm(end[1])}" '
+                'stroke="#000000" stroke-width="0.2"/>'
+            )
+    return lines
+
+
+def _primitive_lines(
+    drawing: dgeom.Drawing,
+    scale: _SheetScale,
+    references: frozenset[str],
+    values: frozenset[str],
+    rails: frozenset[str],
+    wire_keys: set[frozenset[tuple[int, int]]],
+    junction_keys: set[tuple[int, int]],
+) -> tuple[
+    list[str],
+    set[str],
+    dict[str, tuple[tuple[float, float], str]],
+    list[tuple[float, float, float, float]],
+]:
+    lines: list[str] = []
+    drawn_values: set[str] = set()
+    reference_spots: dict[str, tuple[tuple[float, float], str]] = {}
+    text_boxes: list[tuple[float, float, float, float]] = []
+    for prim in drawing.prims:
+        if isinstance(prim, dgeom.Text):
+            if prim.s in values:
+                drawn_values.add(prim.s)
+            if prim.s in references:
+                reference_spots.setdefault(prim.s, (prim.pos, prim.anchor))
+            x, y = scale(prim.pos)
+            text_anchor = (
+                "start" if "w" in prim.anchor else "end" if "e" in prim.anchor else "middle"
+            )
+            text_size = TITLE_FONT_MM if prim.size >= 2 else BODY_FONT_MM
+            text_boxes.append(_text_box_mm(x, y, text_size, text_anchor, prim.s))
+            lines.append(_diagen_text_element(prim, scale, references, values, rails))
+            continue
+        graphic = _graphic_element(prim, scale, wire_keys, junction_keys)
+        if graphic is not None:
+            lines.append(graphic)
+    return lines, drawn_values, reference_spots, text_boxes
+
+
+def _value_lines(
+    sidecar: Mapping[str, object],
+    scale: _SheetScale,
+    reference_spots: Mapping[str, tuple[tuple[float, float], str]],
+    drawn_values: set[str],
+) -> tuple[list[str], list[tuple[float, float, float, float]]]:
+    lines: list[str] = []
+    boxes: list[tuple[float, float, float, float]] = []
+    for ref, value in _sidecar_components(sidecar):
+        if value in drawn_values or ref not in reference_spots:
+            continue
+        spot, anchor = reference_spots[ref]
+        x, y = scale(spot)
+        text_anchor = "start" if "w" in anchor else "end" if "e" in anchor else "middle"
+        text_y = y - BODY_FONT_MM * 1.4
+        boxes.append(_text_box_mm(x, text_y, BODY_FONT_MM, text_anchor, value))
+        lines.append(
+            f'<text class="value" x="{_diagen_mm(x)}" y="{_diagen_mm(text_y)}" '
+            f'font-size="{BODY_FONT_MM:g}" text-anchor="{text_anchor}" '
+            f'fill="#000000" stroke="none">{escape(value)}</text>'
+        )
+    return lines, boxes
+
+
+def _junction_lines(drawing: dgeom.Drawing, scale: _SheetScale) -> list[str]:
+    lines: list[str] = []
+    for junction in drawing.junctions:
+        cx, cy = scale(junction)
+        lines.append(
+            f'<circle class="dot" cx="{_diagen_mm(cx)}" cy="{_diagen_mm(cy)}" '
+            f'r="{_DOT_RADIUS_MM:g}" fill="#000000" stroke="none"/>'
+        )
+    return lines
+
+
+def _body_lines(
+    bodies: Iterable[tuple[str, tuple[float, float, float, float]]], scale: _SheetScale
+) -> list[str]:
+    lines: list[str] = []
+    for ref, body in bodies:
+        x0, y0 = scale((body[0], body[1]))
+        x1, y1 = scale((body[2], body[3]))
+        lines.append(
+            f'<rect class="body" data-ref="{escape(ref)}" x="{_diagen_mm(x0)}" '
+            f'y="{_diagen_mm(y0)}" width="{_diagen_mm(x1 - x0)}" '
+            f'height="{_diagen_mm(y1 - y0)}" fill="none" stroke="#000000"/>'
+        )
+    return lines
+
+
+def _pin_number_point(
+    cx: float,
+    cy: float,
+    centre: tuple[float, float],
+    number: str,
+    text_boxes: list[tuple[float, float, float, float]],
+) -> tuple[float, float]:
+    dx, dy = centre[0] - cx, centre[1] - cy
+    length = (dx * dx + dy * dy) ** 0.5
+    if length < 1e-6:
+        dx, dy, length = 0.0, -1.0, 1.0
+    ux, uy = dx / length, dy / length
+    directions = (
+        (ux, uy),
+        (-uy, ux),
+        (uy, -ux),
+        (-ux, -uy),
+        ((ux - uy) / 2**0.5, (uy + ux) / 2**0.5),
+        ((ux + uy) / 2**0.5, (uy - ux) / 2**0.5),
+    )
+    for distance in (_PIN_NUMBER_OFFSET_MM, 0.7, 1.0, 1.3, 1.6, 2.0, 2.4):
+        for vx, vy in directions:
+            candidate = (cx + vx * distance, cy + vy * distance)
+            box = _text_box_mm(candidate[0], candidate[1], _PIN_NUMBER_MIN, "middle", number)
+            if not any(_overlaps(box, other) for other in text_boxes):
+                return candidate
+    return (cx + ux * _PIN_NUMBER_OFFSET_MM, cy + uy * _PIN_NUMBER_OFFSET_MM)
+
+
+def _pin_lines(
+    pins: Iterable[SemanticPin],
+    bodies: Iterable[tuple[str, tuple[float, float, float, float]]],
+    scale: _SheetScale,
+    text_boxes: list[tuple[float, float, float, float]],
+) -> list[str]:
+    body_centres = {
+        ref: scale(((body[0] + body[2]) / 2, (body[1] + body[3]) / 2)) for ref, body in bodies
+    }
+    lines: list[str] = []
+    for pin in pins:
+        cx, cy = scale(pin.point)
+        lines.append(
+            f'<circle class="pin" data-ref="{escape(pin.ref)}" '
+            f'data-pin="{escape(pin.pin)}" cx="{_diagen_mm(cx)}" cy="{_diagen_mm(cy)}" '
+            f'r="{_SEMANTIC_RADIUS_MM:g}" fill="none" stroke="#000000"/>'
+        )
+        if not _pin_number_visible(pin.kind):
+            continue
+        chosen = _pin_number_point(
+            cx, cy, body_centres.get(pin.ref, (cx, cy)), pin.number, text_boxes
+        )
+        text_boxes.append(_text_box_mm(chosen[0], chosen[1], _PIN_NUMBER_MIN, "middle", pin.number))
+        lines.append(
+            f'<text class="pin-number" x="{_diagen_mm(chosen[0])}" '
+            f'y="{_diagen_mm(chosen[1])}" font-size="{_PIN_NUMBER_MIN:g}" '
+            f'text-anchor="middle" fill="#000000" stroke="none">{escape(pin.number)}</text>'
+        )
+    return lines
+
+
+def _port_lines(ports: Iterable[SemanticPort], scale: _SheetScale) -> list[str]:
+    lines: list[str] = []
+    for port in ports:
+        cx, cy = scale(port.point)
+        lines.append(
+            f'<circle class="port" data-net="{escape(port.net)}" '
+            f'data-kind="{escape(port.kind)}" cx="{_diagen_mm(cx)}" cy="{_diagen_mm(cy)}" '
+            f'r="{_SEMANTIC_RADIUS_MM:g}" fill="none" stroke="#000000"/>'
+        )
+    return lines
+
+
+def render_diagen_svg(
+    drawing: dgeom.Drawing,
+    sidecar: Mapping[str, object],
+    title: str,
+    *,
+    pins: Iterable[SemanticPin] = (),
+    bodies: Iterable[tuple[str, tuple[float, float, float, float]]] = (),
+    ports: Iterable[SemanticPort] = (),
+    value_map: Mapping[str, str] | None = None,
+) -> str:
+    """Render one resolved diagen ``Drawing`` as the approved readable SVG.
+
+    The drawing supplies every coordinate; this function only adds the fixed A3
+    frame, the project typography and the semantic layer, then validates the
+    result with the shared readable-SVG contract.
+    """
+    pin_list = list(pins)
+    body_list = list(bodies)
+    port_list = list(ports)
+    scale = _SheetScale(_drawing_bbox(drawing, pin_list, body_list, port_list))
+    references, values, rails = _sidecar_sets(sidecar)
+    primitive_lines, drawn_values, reference_spots, text_boxes = _primitive_lines(
+        drawing,
+        scale,
+        references,
+        values,
+        rails,
+        _wire_keys(drawing),
+        _junction_keys(drawing),
+    )
+    value_lines, value_boxes = _value_lines(sidecar, scale, reference_spots, drawn_values)
+    text_boxes.extend(value_boxes)
+
+    lines = [
+        '<svg xmlns="http://www.w3.org/2000/svg" '
+        f'width="{PAGE_WIDTH_MM:g}mm" height="{PAGE_HEIGHT_MM:g}mm" '
+        f'viewBox="0 0 {PAGE_WIDTH_MM:g} {PAGE_HEIGHT_MM:g}" '
+        'font-family="sans-serif">',
+        f"<title>{escape(title)}</title>",
+        f"<desc>{escape(_description(sidecar, title))}</desc>",
+        f'<rect class="frame" x="0" y="0" width="{PAGE_WIDTH_MM:g}" '
+        f'height="{PAGE_HEIGHT_MM:g}" fill="#FFFFFF"/>',
+    ]
+    if title:
+        lines.append(
+            f'<text class="title" x="{PAGE_WIDTH_MM / 2:.4f}" y="{PAGE_MARGIN_MM / 2:.4f}" '
+            f'font-size="{TITLE_FONT_MM:g}" text-anchor="middle" '
+            f'fill="#000000" stroke="none">{escape(title)}</text>'
+        )
+    lines += _wire_lines(drawing, scale)
+    lines += primitive_lines
+    lines += value_lines
+    lines += _junction_lines(drawing, scale)
+    lines += _body_lines(body_list, scale)
+    lines += _pin_lines(pin_list, body_list, scale, text_boxes)
+    lines += _port_lines(port_list, scale)
+    metadata = escape(json.dumps(sidecar, sort_keys=True, separators=(",", ":")))
+    lines.append(f"<metadata>{metadata}</metadata>")
+    lines.append("</svg>")
+    svg = _dedupe(_drop_zero_length("\n".join(lines)))
+    if value_map is not None:
+        svg = _apply_values(svg, sidecar, value_map)
+    validate_readable_svg(
+        svg,
+        sidecar,
+        title,
+        junctions=[scale(point) for point in drawing.junctions],
+        value_map=value_map,
+        require_semantics=True,
+    )
+    return svg
+
+
 __all__ = [
     "CROP_MARGIN_MM",
+    "GRID_MM",
     "MIN_TEXT_MM",
     "SCHEMA_VERSION",
     "SchematicRenderError",
+    "SemanticPin",
+    "SemanticPort",
     "build_sidecar",
+    "render_diagen_svg",
     "render_readable_svg",
     "sidecar_json",
     "validate_readable_svg",
