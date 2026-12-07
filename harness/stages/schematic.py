@@ -14,6 +14,7 @@ from harness.gates.schematic import (
     export_netlist,
     export_svg,
 )
+from harness.gates.symbol_style import symbol_kinds_by_lib
 from harness.resolve.context import Context
 from harness.stages.schematizer_layout import (
     PromoteResult,
@@ -21,7 +22,7 @@ from harness.stages.schematizer_layout import (
     SchematizerLayoutError,
     build_generic_netlist,
     load_layout_config,
-    render_candidate,
+    render_best_candidate,
     resolve_layout_options,
 )
 from harness.stages.schematizer_layout import (
@@ -69,13 +70,19 @@ def relayout_board(
             top_name=context.board_id,
             sheet_map=config.sheets,
             substitutions=config.symbol_substitutions,
+            symbol_dirs=(context.root / "design",),
         )
     except SchematizerLayoutError as exc:
         raise SchematicError(str(exc)) from exc
     target = output_dir if output_dir is not None else context.root / "output" / "schematizer"
     try:
-        kicad_dir, svg_dir = render_candidate(
-            document, target, options=options, sheets=tuple(config.sheets)
+        kicad_dir, svg_dir = render_best_candidate(
+            document,
+            target,
+            options=options,
+            sheets=tuple(config.sheets),
+            kinds_by_lib=symbol_kinds_by_lib(context.root, schematic_text),
+            board_root=context.root,
         )
     except SchematizerLayoutError as exc:
         raise SchematicError(str(exc)) from exc

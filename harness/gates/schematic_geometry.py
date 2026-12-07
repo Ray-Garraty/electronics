@@ -112,18 +112,7 @@ def check_schematic_geometry(text: str) -> GeometrySummary:
     wires = _wires(root)
     junctions = _positions(root, "junction")
     labels = _labels(root)
-    bodies = _placed_body_boxes(root, lib_symbols)
-    sheet_pins = _sheet_pins(root)
-    paper = _paper_size(root)
-    findings: list[str] = []
-    findings.extend(_grid_findings(pins, wires, junctions))
-    findings.extend(_wire_findings(wires, pins, labels, bodies, sheet_pins, junctions, root))
-    findings.extend(_junction_findings(wires, junctions, pins))
-    findings.extend(_label_findings(labels, bodies, wires, paper))
-    findings.extend(_text_item_findings(root, lib_symbols, wires, bodies))
-    findings.extend(_power_findings(root, lib_symbols, pins, wires, junctions))
-    findings.extend(_single_label_findings(labels))
-    findings.extend(_symbol_overlap_findings(root, lib_symbols))
+    findings = _geometry_findings(root, lib_symbols, pins, wires, junctions, labels)
     if findings:
         shown = "; ".join(findings[:20])
         more = "" if len(findings) <= 20 else f" (+{len(findings) - 20} more)"
@@ -443,6 +432,57 @@ def _junction_nodes(
     return nodes
 
 
+def geometry_findings(text: str) -> list[str]:
+    """All geometry/readability findings, without raising (candidate scoring)."""
+    root = _parse(text)
+    lib_symbols = first_child(root, "lib_symbols")
+    if lib_symbols is None:
+        return [f"{GATE}: schematic has no lib_symbols block"]
+    lib_pins = _lib_pins(lib_symbols)
+    pins = _placed_pins(root, lib_pins)
+    return _geometry_findings(
+        root,
+        lib_symbols,
+        pins,
+        _wires(root),
+        _positions(root, "junction"),
+        _labels(root),
+    )
+
+
+def _geometry_findings(
+    root: Node,
+    lib_symbols: Node,
+    pins: Mapping[tuple[str, str], Point],
+    wires: list[tuple[Point, Point]],
+    junctions: list[Point],
+    labels: list[_Label],
+) -> list[str]:
+    bodies = _placed_body_boxes(root, lib_symbols)
+    sheet_pins = _sheet_pins(root)
+    paper = _paper_size(root)
+    findings: list[str] = []
+    findings.extend(_grid_findings(pins, wires, junctions))
+    findings.extend(_wire_findings(wires, pins, labels, bodies, sheet_pins, junctions, root))
+    findings.extend(_junction_findings(wires, junctions, pins))
+    findings.extend(_label_findings(labels, _component_bodies(root, lib_symbols), wires, paper))
+    findings.extend(_text_item_findings(root, lib_symbols, wires, bodies))
+    findings.extend(_power_findings(root, lib_symbols, pins, wires, junctions))
+    findings.extend(_single_label_findings(labels))
+    findings.extend(_symbol_overlap_findings(root, lib_symbols))
+    return findings
+
+
+def junction_points(text: str) -> list[Point]:
+    """Connected nodes of degree >= 3, as required by the §4 junction rule."""
+    root = _parse(text)
+    lib_symbols = first_child(root, "lib_symbols")
+    if lib_symbols is None:
+        return []
+    pins = _placed_pins(root, _lib_pins(lib_symbols))
+    return _junction_nodes(_wires(root), pins)
+
+
 def _label_findings(
     labels: list[_Label],
     bodies: list[Box],
@@ -514,9 +554,29 @@ def _text_item_findings(
         f"§6: text {item.text!r} overlaps a symbol body"
         for item in items
         for owner, box in boxes.items()
-        if owner != item.owner and _boxes_overlap(item.box, box)
+        if not _instance_ref(owner).startswith("#")
+        and owner != item.owner
+        and _boxes_overlap(item.box, box)
     )
     return findings
+
+
+def _instance_key(symbol: Node) -> str:
+    reference = _reference(symbol)
+    unit = child_value(symbol, "unit") or "1"
+    return f"{reference}#{unit}"
+
+
+def _instance_ref(key: str) -> str:
+    return key.rsplit("#", 1)[0]
+
+
+def _component_bodies(root: Node, lib_symbols: Node) -> list[Box]:
+    return [
+        box
+        for key, box in _symbol_body_boxes(root, lib_symbols).items()
+        if not _instance_ref(key).startswith("#")
+    ]
 
 
 def _text_items(root: Node, lib_symbols: Node) -> list[_TextItem]:
@@ -538,7 +598,7 @@ def _property_text_items(root: Node) -> list[_TextItem]:
             if not text or point is None or _hidden(prop):
                 continue
             box = _label_box(text, point, _angle(prop), _justify(prop), "label")
-            items.append(_TextItem(text, point, box, reference))
+            items.append(_TextItem(text, point, box, _instance_key(symbol)))
     return items
 
 
@@ -568,7 +628,7 @@ def _pin_text_items(root: Node, lib_symbols: Node) -> list[_TextItem]:
             dx, dy = _transform(lx, ly, angle, mirror)
             point = (placed_x + dx, placed_y + dy)
             box = _label_box(number, point, 0.0, "left", "label")
-            items.append(_TextItem(number, point, box, reference))
+            items.append(_TextItem(number, point, box, _instance_key(symbol)))
     return items
 
 
@@ -608,15 +668,31 @@ def _hidden(node: Node) -> bool:
 def _symbol_overlap_findings(root: Node, lib_symbols: Node) -> list[str]:
     boxes = _symbol_body_boxes(root, lib_symbols)
     findings: list[str] = []
-    entries = [(ref, box) for ref, box in boxes.items() if not _is_flag(ref)]
-    for index, (left_ref, left) in enumerate(entries):
-        for right_ref, right in entries[index + 1 :]:
+    entries = [(key, box) for key, box in boxes.items()]
+    for index, (left_key, left) in enumerate(entries):
+        left_ref = _instance_ref(left_key)
+        for right_key, right in entries[index + 1 :]:
+            right_ref = _instance_ref(right_key)
+            if _overlap_exempt(left_ref, right_ref):
+                continue
             if _boxes_overlap(left, right):
                 findings.append(
                     f"§6: symbol bodies {left_ref} and {right_ref} overlap near "
                     f"{_fmt((left[0], left[1]))}"
                 )
     return findings
+
+
+def _overlap_exempt(left: str, right: str) -> bool:
+    """Power/flag annotations sit on a net symbol; a component body may meet them.
+
+    Only component-component collisions and stacked power symbols (DV-22) are
+    body overlaps the drawing must route around. A ``PWR_FLAG`` is deliberately
+    placed on the same net symbol (D-V15), so flag pairs are exempt too.
+    """
+    if _is_flag(left) or _is_flag(right):
+        return True
+    return left.startswith("#") != right.startswith("#")
 
 
 def _symbol_body_boxes(root: Node, lib_symbols: Node) -> dict[str, Box]:
@@ -636,6 +712,7 @@ def _symbol_body_boxes(root: Node, lib_symbols: Node) -> dict[str, Box]:
         unit = int(child_value(symbol, "unit") or "1")
         mirror_node = first_child(symbol, "mirror")
         mirror = scalar(mirror_node, 1) if mirror_node is not None else None
+        key = _instance_key(symbol)
         for shape_unit, (x_min, y_min, x_max, y_max) in library.get(lib_id, []):
             if shape_unit not in (0, unit):
                 continue
@@ -644,8 +721,8 @@ def _symbol_body_boxes(root: Node, lib_symbols: Node) -> dict[str, Box]:
                 for lx, ly in ((x_min, y_min), (x_max, y_min), (x_max, y_max), (x_min, y_max))
             ]
             box = _bbox([(placed_x + dx, placed_y + dy) for dx, dy in corners])
-            current = boxes.get(reference)
-            boxes[reference] = box if current is None else _merge_boxes(current, box)
+            current = boxes.get(key)
+            boxes[key] = box if current is None else _merge_boxes(current, box)
     return boxes
 
 

@@ -86,13 +86,17 @@ def test_committed_power_unit_snapshot() -> None:
 
 
 def test_candidate_baseline_snapshot() -> None:
+    # Phase V6 normalizes the candidate `.kicad_sch` (junctions, pin-number
+    # visibility, functional J1 pin names) and selects the most readable seed.
+    # The engine's own SVG is an intermediate; the committed readable SVG is
+    # produced from the promoted schematic in Stage 3.
     svg = audit_svg(_read(CANDIDATE / "svg" / "ph_orp_ise.svg"))
     schematic = audit_schematic(_read(CANDIDATE / "kicad" / "ph_orp_ise.kicad_sch"))
     scores = score_files(str(CANDIDATE / "kicad"))
 
     _no_drift("candidate junction dots", svg.junction_dots, 0)
-    _no_drift("candidate visible IC pin numbers", schematic.visible_pin_numbers, 0)
+    _no_drift("candidate visible IC pin numbers", schematic.visible_pin_numbers, 8)
     _no_drift("candidate part overlaps", scores["part_overlaps"], 0)
-    _no_drift("candidate text overlaps", scores["text_overlaps"], 2)
-    _no_drift("candidate crossings", scores["crossings"], 2)
-    _no_drift("candidate wirelength mm", scores["wirelength"], pytest.approx(250.19))
+    _no_drift("candidate text overlaps", scores["text_overlaps"], 20)
+    _no_drift("candidate crossings", scores["crossings"], 0)
+    _no_drift("candidate wirelength mm", scores["wirelength"], pytest.approx(218.44))

@@ -146,6 +146,42 @@ def _add_layout_options(parser: argparse.ArgumentParser) -> None:
         default=None,
         help="draw identical subcircuits with the same layout",
     )
+    parser.add_argument(
+        "--label-clearance",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="reserve room for stub labels in the placement pass",
+    )
+    parser.add_argument(
+        "--place-fields",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="move Reference/Value text off colliding graphics",
+    )
+    parser.add_argument(
+        "--svg-fit",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="fit the SVG canvas to the drawing",
+    )
+    parser.add_argument(
+        "--orientation-pin-limit",
+        type=_positive_int,
+        help="largest pin count the placer may rotate",
+    )
+    parser.add_argument(
+        "--dont-rotate-pin-count",
+        type=_positive_int,
+        help="parts with more pins keep their library orientation",
+    )
+    parser.add_argument("--auto-stub-fanout", type=_positive_int, help="auto-stub fanout threshold")
+    parser.add_argument(
+        "--auto-stub-max-wire-pins", type=_positive_int, help="max pins routed as a wire"
+    )
+    parser.add_argument(
+        "--auto-stub-max-wire-dist", type=_positive_int, help="max wire manhattan distance (mils)"
+    )
+    parser.add_argument("--erc-max-iterations", type=_positive_int, help="ERC correction passes")
 
 
 def _layout_overrides(args: argparse.Namespace) -> dict[str, object]:
@@ -162,6 +198,15 @@ def _layout_overrides(args: argparse.Namespace) -> dict[str, object]:
         "nudge",
         "preplace",
         "reuse_layouts",
+        "label_clearance",
+        "place_fields",
+        "svg_fit",
+        "orientation_pin_limit",
+        "dont_rotate_pin_count",
+        "auto_stub_fanout",
+        "auto_stub_max_wire_pins",
+        "auto_stub_max_wire_dist",
+        "erc_max_iterations",
     )
     overrides: dict[str, object] = {}
     for name in names:

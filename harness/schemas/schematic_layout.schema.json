@@ -74,6 +74,39 @@
             "normal",
             "labels"
           ]
+        },
+        "label_clearance": {
+          "type": "boolean"
+        },
+        "place_fields": {
+          "type": "boolean"
+        },
+        "svg_fit": {
+          "type": "boolean"
+        },
+        "orientation_pin_limit": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "dont_rotate_pin_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "auto_stub_fanout": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "auto_stub_max_wire_pins": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "auto_stub_max_wire_dist": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "erc_max_iterations": {
+          "type": "integer",
+          "minimum": 0
         }
       }
     }

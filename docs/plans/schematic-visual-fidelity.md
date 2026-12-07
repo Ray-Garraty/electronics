@@ -1,7 +1,7 @@
 # Schematic Visual Fidelity Plan
 
 Document type: implementation plan
-Status: in progress (V0-V5 complete 2026-12-07; V6-V7 pending)
+Status: in progress (V0-V6 complete 2026-12-07; V7 pending)
 Last updated: 2026-12-07
 Normative sources: `README.md` (Stage 3, G3, §6.8.1, §11);
 `docs/specs/schematic_generation.md` (§1-§11); `docs/code_style.md`;
@@ -960,6 +960,22 @@ count only labels. Do not use prose overrides.
 expected V6 fixes.
 
 ### Phase V6 - Layout, symbols and floorplan (3 days)
+
+**Status.** Complete (2026-12-07). The `readable` preset and all compiled-engine
+options are wired through `LayoutOptions`, the schema and the CLI; official
+`Device:C/R/D` substitutions close the capacitor lead gap and a board-local
+`BNC_COAX`/`CONN_1X05_J1` snapshot in `boards/ph_orp_ise/design/` gives the
+coax glyph and the functional J1 pin names (`+5V`/`+3V3`/`DGND`/`SDA`/`SCL`).
+`normalize_candidate_schematic` deterministically adds junction dots, sets
+pin-number visibility from `visual_rules.yaml` and un-rotates labels; the
+selector `render_best_candidate` scores seeds 42-49 and keeps the first with
+zero geometry and symbol findings (seed 43), writing `quality.json` with the
+effective options, seed and sheets. Candidate `.kicad_sch` now passes
+`check_schematic_geometry` and `check_candidate_symbols` with 10 junctions, 0
+text/symbol overlaps, 0 rotated text, visible IC/connector numbers and distinct
+`AGND`/`DGND` glyphs. Promotion still needs one V7 pass: a single visible
+`DGND` ground value overlaps J1 pin numbers 4/5, so the promoted file must place
+that value or hide it under the legend before G3.
 
 **Mission.** Make the candidate and the committed source satisfy the layout,
 symbol and floorplan rules.

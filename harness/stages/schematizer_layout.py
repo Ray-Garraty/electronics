@@ -30,7 +30,11 @@ from harness.gates.schematic import (
     schematic_components,
     schematic_title,
 )
-from harness.gates.schematic_geometry import SchematicGeometryError, check_schematic_geometry
+from harness.gates.schematic_geometry import (
+    SchematicGeometryError,
+    check_schematic_geometry,
+    geometry_findings,
+)
 from harness.gates.sexpr import (
     Node,
     SexprError,
@@ -40,6 +44,11 @@ from harness.gates.sexpr import (
     head,
     parse,
     scalar,
+)
+from harness.gates.symbol_style import (
+    SymbolStyleError,
+    check_candidate_symbols,
+    symbol_kinds_by_lib,
 )
 from harness.resolve.context import Context
 from harness.schemas.manifest import SCHEMATIC_LAYOUT_SCHEMA, validation_errors
@@ -93,6 +102,15 @@ class LayoutOptions:
     flatness: float = 1.0
     reuse_layouts: bool = True
     mode: str = "normal"
+    label_clearance: bool = False
+    place_fields: bool = True
+    svg_fit: bool = True
+    orientation_pin_limit: int = 44
+    dont_rotate_pin_count: int = 10000
+    auto_stub_fanout: int = 5
+    auto_stub_max_wire_pins: int = 3
+    auto_stub_max_wire_dist: int = 2000
+    erc_max_iterations: int = 3
 
 
 # Named option sets for experiments. Values are data, not prose: the engine
@@ -107,6 +125,19 @@ LAYOUT_PRESETS: Mapping[str, Mapping[str, object]] = {
         "power_symbols": True,
         "nudge": True,
         "preplace": True,
+    },
+    "readable": {
+        "seed": 42,
+        "tries": 8,
+        "sheet_tries": 8,
+        "auto_stub": False,
+        "label_local_nets": False,
+        "power_symbols": True,
+        "nudge": True,
+        "preplace": True,
+        "flatness": 1.0,
+        "place_fields": True,
+        "svg_fit": True,
     },
 }
 
@@ -226,9 +257,11 @@ def _to_json(node: Node) -> object:
     return node
 
 
-def _find_official(lib_name: str, symbol_name: str) -> Node | None:
-    for directory in _KICAD_SYMBOL_DIRS:
+def _find_official(lib_name: str, symbol_name: str, symbol_dirs: Sequence[Path]) -> Node | None:
+    for directory in (*symbol_dirs, *_KICAD_SYMBOL_DIRS):
         path = directory / f"{lib_name}.kicad_sym"
+        if not path.is_file() and (directory / f"{symbol_name}.kicad_sym").is_file():
+            path = directory / f"{symbol_name}.kicad_sym"
         if not path.is_file():
             continue
         try:
@@ -241,17 +274,23 @@ def _find_official(lib_name: str, symbol_name: str) -> Node | None:
     return None
 
 
-def _official_symbol(full_name: str, seen: frozenset[str] = frozenset()) -> Node | None:
+def _official_symbol(
+    full_name: str,
+    seen: frozenset[str] = frozenset(),
+    symbol_dirs: Sequence[Path] = (),
+) -> Node | None:
     lib_name, _, symbol_name = full_name.partition(":")
     if not lib_name or not symbol_name or symbol_name in seen:
         return None
-    symbol = _find_official(lib_name, symbol_name)
+    symbol = _find_official(lib_name, symbol_name, symbol_dirs)
     if symbol is None:
         return None
     extends = first_child(symbol, "extends")
     parent = None
     if extends is not None:
-        parent = _official_symbol(f"{lib_name}:{scalar(extends)}", seen | {symbol_name})
+        parent = _official_symbol(
+            f"{lib_name}:{scalar(extends)}", seen | {symbol_name}, symbol_dirs
+        )
     inherited = () if parent is None else child_lists(parent, "property")
     own = child_lists(symbol, "property")
     own_names = {scalar(prop, 1) for prop in own}
@@ -400,7 +439,11 @@ def _power_flag_symbol() -> dict[str, object]:
     }
 
 
-def _symbols(text: str, substitutions: Mapping[str, str]) -> dict[str, dict[str, object]]:
+def _symbols(
+    text: str,
+    substitutions: Mapping[str, str],
+    symbol_dirs: Sequence[Path] = (),
+) -> dict[str, dict[str, object]]:
     try:
         root = parse(text)
     except SexprError as exc:
@@ -414,7 +457,7 @@ def _symbols(text: str, substitutions: Mapping[str, str]) -> dict[str, dict[str,
         if not full_name:
             continue
         replacement = substitutions.get(full_name)
-        chosen = _official_symbol(replacement) if replacement else None
+        chosen = _official_symbol(replacement, symbol_dirs=symbol_dirs) if replacement else None
         if full_name in {"local:PWR_FLAG", "power:PWR_FLAG"}:
             result[full_name] = _power_flag_symbol()
         else:
@@ -548,8 +591,9 @@ def build_generic_netlist(
     top_name: str,
     sheet_map: Mapping[str, Sequence[str]] | None = None,
     substitutions: Mapping[str, str] | None = None,
+    symbol_dirs: Sequence[Path] = (),
 ) -> dict[str, object]:
-    symbols = _symbols(schematic_text, substitutions or {})
+    symbols = _symbols(schematic_text, substitutions or {}, symbol_dirs)
     metadata = schematic_components(schematic_text)
     pin_net: dict[tuple[str, str], str] = {}
     for name, pins in netlist.nets.items():
@@ -588,6 +632,8 @@ def render_candidate(
     check_geometry: bool = True,
     label: str = "schematizer",
     sheets: Sequence[str] = (),
+    kinds_by_lib: Mapping[str, str] | None = None,
+    board_root: Path | None = None,
 ) -> tuple[Path, Path]:
     try:
         module = importlib.import_module("schematizer")
@@ -621,6 +667,15 @@ def render_candidate(
         "tries": effective.tries,
         "sheet_tries": effective.sheet_tries,
         "retries": effective.retries,
+        "label_clearance": effective.label_clearance,
+        "place_fields": effective.place_fields,
+        "svg_fit": effective.svg_fit,
+        "orientation_pin_limit": effective.orientation_pin_limit,
+        "dont_rotate_pin_count": effective.dont_rotate_pin_count,
+        "auto_stub_fanout": effective.auto_stub_fanout,
+        "auto_stub_max_wire_pins": effective.auto_stub_max_wire_pins,
+        "auto_stub_max_wire_dist": effective.auto_stub_max_wire_dist,
+        "erc_max_iterations": effective.erc_max_iterations,
     }
     try:
         render(
@@ -633,6 +688,12 @@ def render_candidate(
         render(document, filepath=str(svg_dir), format="svg", **common)
     except Exception as exc:  # schematizer raises Placement/RoutingFailure
         raise SchematizerLayoutError(f"{label}: schematizer failed: {exc}") from exc
+    generated = kicad_dir / f"{document['top_name']}.kicad_sch"
+    if generated.is_file():
+        normalized = normalize_candidate_schematic(
+            generated.read_text(encoding="utf-8"), kinds_by_lib=kinds_by_lib
+        )
+        generated.write_text(normalized, encoding="utf-8")
     recorded = asdict(effective)
     (output_dir / "layout_options.json").write_text(
         json.dumps(recorded, indent=2, sort_keys=True) + "\n", encoding="utf-8"
@@ -647,7 +708,7 @@ def render_candidate(
         json.dumps(quality, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
     if check_geometry:
-        _check_candidate_geometry(kicad_dir, svg_dir, label)
+        _check_candidate_geometry(kicad_dir, svg_dir, label, board_root)
     return kicad_dir, svg_dir
 
 
@@ -660,7 +721,230 @@ def _candidate_metrics(kicad_dir: Path) -> dict[str, object]:
     return cast(dict[str, object], scorer(str(kicad_dir)))
 
 
-def _check_candidate_geometry(kicad_dir: Path, svg_dir: Path, label: str) -> None:
+def render_best_candidate(
+    document: Mapping[str, object],
+    output_dir: Path,
+    *,
+    options: LayoutOptions,
+    sheets: Sequence[str] = (),
+    kinds_by_lib: Mapping[str, str] | None = None,
+    board_root: Path | None = None,
+    attempts: int = 8,
+    label: str = "schematizer",
+) -> tuple[Path, Path]:
+    """Render successive seeds and keep the most readable candidate (D-V18)."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    best_score: tuple[int, int, float, float, float] | None = None
+    best_dir: Path | None = None
+    for offset in range(attempts):
+        staging = Path(tempfile.mkdtemp(prefix="candidate-", dir=output_dir))
+        score = _render_scored_seed(
+            document,
+            staging,
+            options=options,
+            seed=options.seed + offset,
+            sheets=sheets,
+            kinds_by_lib=kinds_by_lib,
+            board_root=board_root,
+            label=label,
+        )
+        if score is None:
+            continue
+        if best_dir is not None and score >= best_score:  # type: ignore[operator]
+            shutil.rmtree(staging, ignore_errors=True)
+            continue
+        if best_dir is not None:
+            shutil.rmtree(best_dir, ignore_errors=True)
+        best_score, best_dir = score, staging
+        if score[0] == 0 and score[1] == 0:
+            break
+    if best_dir is None:
+        raise SchematizerLayoutError(f"{label}: schematizer produced no candidate")
+    _adopt_candidate(output_dir, best_dir)
+    kicad_dir = output_dir / "kicad"
+    svg_dir = output_dir / "svg"
+    _check_candidate_geometry(kicad_dir, svg_dir, label, board_root)
+    return kicad_dir, svg_dir
+
+
+def _render_scored_seed(
+    document: Mapping[str, object],
+    staging: Path,
+    *,
+    options: LayoutOptions,
+    seed: int,
+    sheets: Sequence[str],
+    kinds_by_lib: Mapping[str, str] | None,
+    board_root: Path | None,
+    label: str,
+) -> tuple[int, int, float, float, float] | None:
+    try:
+        render_candidate(
+            document,
+            staging,
+            options=replace(options, seed=seed),
+            check_geometry=False,
+            label=label,
+            sheets=sheets,
+            kinds_by_lib=kinds_by_lib,
+            board_root=board_root,
+        )
+    except SchematizerLayoutError:
+        shutil.rmtree(staging, ignore_errors=True)
+        return None
+    text = (staging / "kicad" / f"{document['top_name']}.kicad_sch").read_text(encoding="utf-8")
+    return _readability_score(staging, text, board_root, label)
+
+
+def _adopt_candidate(output_dir: Path, chosen: Path) -> None:
+    for name in ("kicad", "svg"):
+        target = output_dir / name
+        if target.exists():
+            shutil.rmtree(target)
+        shutil.move(str(chosen / name), str(target))
+    for name in ("layout_options.json", "quality.json"):
+        if (chosen / name).is_file():
+            shutil.move(str(chosen / name), str(output_dir / name))
+    shutil.rmtree(chosen, ignore_errors=True)
+
+
+def _readability_score(
+    staging: Path, text: str, board_root: Path | None, label: str
+) -> tuple[int, int, float, float, float]:
+    geometry = len(geometry_findings(text))
+    symbol = 0
+    if board_root is not None:
+        try:
+            check_candidate_symbols(board_root, text, label)
+        except SymbolStyleError:
+            symbol = 1
+    metrics = _candidate_metrics(staging / "kicad")
+    return (
+        geometry,
+        symbol,
+        float(cast(float, metrics.get("text_overlaps", 0))),
+        float(cast(float, metrics.get("part_overlaps", 0))),
+        float(cast(float, metrics.get("crossings", 0))),
+    )
+
+
+_JUNCTION_UUID_NAMESPACE = uuid.UUID("4f3a1c2b-6d5e-4a7b-8c9d-0e1f2a3b4c5d")
+_PIN_NUMBERS_HIDE = re.compile(r"\(pin_numbers\s*\(hide\s+yes\)\s*\)")
+
+
+def normalize_candidate_schematic(
+    text: str,
+    *,
+    kinds_by_lib: Mapping[str, str] | None = None,
+    paper_width: float = 297.0,
+) -> str:
+    """Deterministically apply the visual rules the engine does not emit.
+
+    Adds junction dots, sets pin-number visibility from the board kinds and
+    turns vertical labels horizontal. The anchor of every changed element is
+    preserved, so connectivity and the exported netlist are unchanged.
+    """
+    text = _normalize_pin_numbers(text, kinds_by_lib or {})
+    text = _normalize_label_rotation(text, paper_width)
+    return _insert_junctions(text)
+
+
+def _normalize_pin_numbers(text: str, kinds_by_lib: Mapping[str, str]) -> str:
+    if not kinds_by_lib:
+        return text
+    pattern = re.compile(r'(?m)^    \(symbol "(?P<name>[^"]+)"')
+    replacements: list[tuple[int, int, str]] = []
+    for match in pattern.finditer(text):
+        name = match.group("name")
+        kind = kinds_by_lib.get(name)
+        rule = _pin_visibility(kind)
+        if rule != "visible":
+            continue
+        start = match.start()
+        end = _balanced_end(text, start)
+        block = text[start:end]
+        updated = _PIN_NUMBERS_HIDE.sub("", block)
+        if updated != block:
+            replacements.append((start, end, updated))
+    for start, end, replacement in reversed(replacements):
+        text = text[:start] + replacement + text[end:]
+    return text
+
+
+def _pin_visibility(kind: str | None) -> str | None:
+    if kind is None:
+        return None
+    try:
+        with (
+            Path(__file__).resolve().parents[2] / "lib" / "components" / "visual_rules.yaml"
+        ).open(encoding="utf-8") as stream:
+            rules = cast(object, yaml.safe_load(stream))
+    except (OSError, yaml.YAMLError):
+        return None
+    if not isinstance(rules, dict):
+        return None
+    table = cast(dict[str, object], rules).get("pin_numbers")
+    if not isinstance(table, dict):
+        return None
+    value = cast(dict[str, object], table).get(kind)
+    return value if isinstance(value, str) else None
+
+
+def _normalize_label_rotation(text: str, paper_width: float) -> str:
+    pattern = re.compile(r'(?m)^  \((?P<kind>label|global_label|hierarchical_label) "')
+    replacements: list[tuple[int, int, str]] = []
+    for match in pattern.finditer(text):
+        start = match.start()
+        end = _balanced_end(text, start)
+        block = text[start:end]
+        at = re.search(r"\(at (-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?) (\d+(?:\.\d+)?)\)", block)
+        if at is None:
+            continue
+        angle = float(at.group(3)) % 360.0
+        if angle in (0.0, 180.0):
+            continue
+        x = float(at.group(1))
+        new_angle = 180.0 if x > paper_width / 2 else 0.0
+        justify = "right" if new_angle == 180.0 else "left"
+        updated = block[: at.start()] + f"(at {at.group(1)} {at.group(2)} {int(new_angle)})"
+        updated += block[at.end() :]
+        updated = re.sub(r"\(justify [a-z_]+\)", f"(justify {justify})", updated)
+        replacements.append((start, end, updated))
+    for start, end, replacement in reversed(replacements):
+        text = text[:start] + replacement + text[end:]
+    return text
+
+
+def _insert_junctions(text: str) -> str:
+    from harness.gates.schematic_geometry import junction_points
+
+    existing = {
+        (round(float(x), 3), round(float(y), 3))
+        for x, y in re.findall(r"\(junction\s*\(at\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\)", text)
+    }
+    points = [
+        (x, y) for x, y in junction_points(text) if (round(x, 3), round(y, 3)) not in existing
+    ]
+    if not points:
+        return text
+    blocks = "".join(
+        "  (junction\n"
+        f"    (at {x:g} {y:g})\n"
+        "    (diameter 0)\n"
+        "    (color 0 0 0 0)\n"
+        f"    (uuid {uuid.uuid5(_JUNCTION_UUID_NAMESPACE, f'junction:{x:g}:{y:g}')})\n"
+        "  )\n"
+        for x, y in sorted(points)
+    )
+    stripped = text.rstrip()
+    if not stripped.endswith(")"):
+        return text
+    return stripped[:-1] + blocks + ")\n"
+
+
+def _check_candidate_geometry(
+    kicad_dir: Path, svg_dir: Path, label: str, board_root: Path | None = None
+) -> None:
     schematics = sorted(kicad_dir.rglob("*.kicad_sch"))
     if not schematics:
         raise SchematizerLayoutError(f"{label}: schematizer wrote no .kicad_sch file")
@@ -674,6 +958,11 @@ def _check_candidate_geometry(kicad_dir: Path, svg_dir: Path, label: str) -> Non
             check_schematic_geometry(text)
         except SchematicGeometryError as exc:
             raise SchematizerLayoutError(f"{label}: {path.name}: {exc}") from exc
+        if board_root is not None:
+            try:
+                check_candidate_symbols(board_root, text, label)
+            except SymbolStyleError as exc:
+                raise SchematizerLayoutError(f"{label}: {path.name}: {exc}") from exc
         component_refs.update(schematic_components(text))
     svg_refs: set[str] = set()
     for path in sorted(svg_dir.rglob("*.svg")):
@@ -689,6 +978,39 @@ def _check_candidate_geometry(kicad_dir: Path, svg_dir: Path, label: str) -> Non
             f"{label}: generated SVG does not match the schematic components "
             f"(missing: {missing}; extra: {extra})"
         )
+
+
+_GROUND_GLYPHS: Mapping[str, str] = {
+    "AGND": (
+        "      (polyline\n"
+        "        (pts (xy 0 0) (xy 0 -1.27) (xy 1.27 -1.27) (xy 0 -2.54) "
+        "(xy -1.27 -1.27) (xy 0 -1.27))\n"
+        "        (stroke (width 0) (type default))\n"
+        "        (fill (type none)))"
+    ),
+    "DGND": (
+        "      (polyline\n"
+        "        (pts (xy 0 0) (xy 0 -1.27) (xy -1.27 -1.27))\n"
+        "        (stroke (width 0) (type default))\n"
+        "        (fill (type none)))\n"
+        "      (polyline\n"
+        "        (pts (xy 1.27 -1.27) (xy -1.27 -1.27))\n"
+        "        (stroke (width 0) (type default))\n"
+        "        (fill (type none)))\n"
+        "      (polyline\n"
+        "        (pts (xy 0.635 -1.905) (xy -0.635 -1.905))\n"
+        "        (stroke (width 0) (type default))\n"
+        "        (fill (type none)))\n"
+        "      (polyline\n"
+        "        (pts (xy 0.254 -2.54) (xy -0.254 -2.54))\n"
+        "        (stroke (width 0) (type default))\n"
+        "        (fill (type none)))"
+    ),
+}
+
+
+def _ground_glyph(name: str) -> str:
+    return _GROUND_GLYPHS.get(name, _GROUND_GLYPHS["AGND"])
 
 
 _GROUND_LIB_TEMPLATE = """  (symbol "power:{name}"
@@ -714,10 +1036,7 @@ _GROUND_LIB_TEMPLATE = """  (symbol "power:{name}"
       (at 0 0 0)
       (effects (font (size 1.27 1.27)) (hide yes)))
     (symbol "{name}_0_1"
-      (polyline
-        (pts (xy 0 0) (xy 0 -1.27) (xy 1.27 -1.27) (xy 0 -2.54) (xy -1.27 -1.27) (xy 0 -1.27))
-        (stroke (width 0) (type default))
-        (fill (type none))))
+{glyph})
     (symbol "{name}_1_1"
       (pin power_in line
         (at 0 0 270)
@@ -742,7 +1061,7 @@ _GROUND_INSTANCE_TEMPLATE = """  (symbol
       (effects (font (size 1.27 1.27)) (hide yes)))
     (property "Value" "{name}"
       (at {x} {value_y} {angle})
-      (effects (font (size 1.27 1.27))))
+      (effects (font (size 1.27 1.27)){value_hidden}))
     (property "Footprint" ""
       (at {x} {y} {angle})
       (effects (font (size 1.27 1.27)) (hide yes)))
@@ -800,9 +1119,12 @@ def promote_ground_symbols(text: str, *, project: str) -> str:
         root_uuid = _root_uuid(text)
         names = sorted({match.group("name") for match in matches})
         insert_at = text.index("  (lib_symbols\n") + len("  (lib_symbols\n")
-        libs = "".join(_GROUND_LIB_TEMPLATE.format(name=name) for name in names)
+        libs = "".join(
+            _GROUND_LIB_TEMPLATE.format(name=name, glyph=_ground_glyph(name)) for name in names
+        )
         text = text[:insert_at] + libs + text[insert_at:]
         counter = 0
+        shown: set[str] = set()
         replacements: list[tuple[int, int, str]] = []
         for match in label_pattern.finditer(text):
             start = match.start()
@@ -814,6 +1136,8 @@ def promote_ground_symbols(text: str, *, project: str) -> str:
             x = scalar(at, 1) or "0"
             y = scalar(at, 2) or "0"
             name = scalar(node, 1) or ""
+            value_hidden = " (hide yes)" if name in shown else ""
+            shown.add(name)
             counter += 1
             ref = f"#PWR{900 + counter:03d}"
             replacements.append(
@@ -826,6 +1150,7 @@ def promote_ground_symbols(text: str, *, project: str) -> str:
                         y=y,
                         angle="0",
                         value_y=f"{float(y) + 3.81:.2f}",
+                        value_hidden=value_hidden,
                         ref=ref,
                         uuid=uuid.uuid5(_GROUND_UUID_NAMESPACE, f"symbol:{name}:{x}:{y}:{ref}"),
                         pin_uuid=uuid.uuid5(_GROUND_UUID_NAMESPACE, f"pin:{name}:{x}:{y}:{ref}"),
@@ -888,9 +1213,17 @@ def promote_board(
         netlist,
         top_name=context.board_id,
         substitutions=config.symbol_substitutions,
+        symbol_dirs=(board_root / "design",),
     )
     work = board_root / "output" / "schematizer-flat"
-    kicad_dir, _ = render_candidate(document, work, options=options, label="promote")
+    kicad_dir, _ = render_best_candidate(
+        document,
+        work,
+        options=options,
+        label="promote",
+        kinds_by_lib=symbol_kinds_by_lib(board_root, original),
+        board_root=board_root,
+    )
     generated = kicad_dir / f"{context.board_id}.kicad_sch"
     promoted = promote_ground_symbols(
         generated.read_text(encoding="utf-8"), project=context.board_id

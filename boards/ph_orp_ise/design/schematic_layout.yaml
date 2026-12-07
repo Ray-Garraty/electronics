@@ -8,8 +8,12 @@ sheets:
   io: [J1, R3, R7, NT1]
 
 symbol_substitutions:
+  local:C: Device:C
+  local:R: Device:R
+  local:D: Device:D
+  local:BNC: local:BNC_COAX
   local:TLC4502: Amplifier_Operational:LM2904
   local:ADS1115: Analog_ADC:ADS1115IDGS
   local:REF3025: Reference_Voltage:REF3025
-  local:CONN_1X05: Connector_Generic:Conn_01x05
+  local:CONN_1X05: local:CONN_1X05_J1
   local:NET_TIE: Device:NetTie_2

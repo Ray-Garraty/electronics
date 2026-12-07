@@ -635,6 +635,42 @@ def check_board_symbols(board_root: Path, *, visual: bool = False) -> None:
             check_symbol_legacy(symbol, kind, label)
 
 
+def symbol_kinds_by_lib(board_root: Path, text: str) -> dict[str, str]:
+    """Map embedded lib ids to visual kinds using the board BOM grouping."""
+    try:
+        root = parse(text)
+    except SexprError:
+        return {}
+    try:
+        kinds = _kinds(board_root)
+    except SymbolStyleError:
+        kinds = {}
+    result: dict[str, str] = {}
+    for reference, lib_id in sorted(_placed_parts(root).items()):
+        kind = kinds.get(reference) or _kind_from_lib_id(lib_id)
+        result[lib_id] = kind
+    return result
+
+
+def check_candidate_symbols(board_root: Path, text: str, label: str = "candidate") -> None:
+    """Apply the visual symbol rules to a generated candidate schematic."""
+    try:
+        root = parse(text)
+    except SexprError as exc:
+        raise SymbolStyleError(f"{label}: schematic is not valid S-expression: {exc}") from exc
+    symbols = _lib_symbols(root)
+    try:
+        kinds = _kinds(board_root)
+    except SymbolStyleError:
+        kinds = {}
+    for reference, lib_id in sorted(_placed_parts(root).items()):
+        symbol = symbols.get(lib_id)
+        if symbol is None:
+            continue
+        kind = kinds.get(reference) or _kind_from_lib_id(lib_id)
+        check_symbol(symbol, kind, f"{label}: {reference} ({lib_id})")
+
+
 __all__ = [
     "CAPACITOR",
     "COAX_CONNECTOR",
@@ -646,6 +682,8 @@ __all__ = [
     "SCHEMATIC_PATH",
     "SymbolStyleError",
     "check_board_symbols",
+    "check_candidate_symbols",
     "check_symbol",
     "check_symbol_legacy",
+    "symbol_kinds_by_lib",
 ]

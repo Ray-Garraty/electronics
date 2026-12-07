@@ -333,3 +333,40 @@ def test_readable_preset_exists_for_the_fidelity_plan() -> None:
     assert options.place_fields is True
     assert options.tries >= 8
     assert options.sheet_tries >= 8
+
+
+NORMALIZE_SOURCE = """(kicad_sch
+  (version 20250114)
+  (paper "A4")
+  (lib_symbols
+    (symbol "test:IC"
+      (pin_numbers (hide yes))
+      (symbol "IC_0_1"
+        (rectangle (start -1 -1) (end 1 1)
+          (stroke (width 0) (type default)) (fill (type none))))))
+  (wire (pts (xy 50.8 50.8) (xy 60.96 50.8)) (stroke (width 0) (type default)))
+  (wire (pts (xy 50.8 50.8) (xy 40.64 50.8)) (stroke (width 0) (type default)))
+  (wire (pts (xy 50.8 50.8) (xy 50.8 40.64)) (stroke (width 0) (type default)))
+  (label "RAIL" (at 50.8 40.64 90) (effects (font (size 1.27 1.27)) (justify left)))
+)
+"""
+
+
+def test_normalize_candidate_adds_junctions_and_unrotates_labels() -> None:
+    from harness.stages.schematizer_layout import normalize_candidate_schematic
+
+    normalized = normalize_candidate_schematic(NORMALIZE_SOURCE)
+    assert "(junction" in normalized
+    assert "(at 50.8 40.64 0)" in normalized
+    assert '(label "RAIL"' in normalized
+    normalized_again = normalize_candidate_schematic(normalized)
+    assert normalized_again == normalized
+
+
+def test_normalize_candidate_sets_pin_number_visibility_by_kind() -> None:
+    from harness.stages.schematizer_layout import normalize_candidate_schematic
+
+    visible = normalize_candidate_schematic(NORMALIZE_SOURCE, kinds_by_lib={"test:IC": "ic"})
+    assert "(pin_numbers" not in visible
+    hidden = normalize_candidate_schematic(NORMALIZE_SOURCE, kinds_by_lib={"test:IC": "resistor"})
+    assert "(pin_numbers (hide yes))" in hidden
