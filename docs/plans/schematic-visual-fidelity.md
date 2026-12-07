@@ -1,7 +1,7 @@
 # Schematic Visual Fidelity Plan
 
 Document type: implementation plan
-Status: planned (operator decisions recorded; implementation pending)
+Status: in progress (V0 complete 2026-12-07; V1-V7 pending)
 Last updated: 2026-12-07
 Normative sources: `README.md` (Stage 3, G3, §6.8.1, §11);
 `docs/specs/schematic_generation.md` (§1-§11); `docs/code_style.md`;
@@ -153,9 +153,9 @@ rules exist, "green" is not evidence. That is why V1/V2 precede V3-V6.
 
 Confirmed by measurement:
 
-- P0-1 junction dots: 0 `(junction)`; 18 degree >= 3 points (the operator count
-  of 21 depends on whether power and net-tie pins are included; the test fixes
-  the definition).
+- P0-1 junction dots: 0 `(junction)`; 21 degree >= 3 points under the D-V3
+  definition (wire ends plus component pins; the earlier count of 18 was not
+  reproducible from the frozen artifact).
 - P0-2 crossings: exactly (109.22,121.92), (109.22,137.16), (132.08,137.16),
   (134.62,137.16), (227.33,127.00). Under D-V10 crossings are allowed; only
   connected crossings need a dot, and these five are unconnected.
@@ -455,6 +455,11 @@ Every card is self-contained. Feed only the card and its Read set.
 
 ### Phase V0 - Reproducible visual baseline (0.5 day)
 
+**Status.** Complete (2026-12-07). Evidence:
+`boards/ph_orp_ise/output/schematic-baseline/audit.json`; helper
+`tests/support/schematic_quality.py`; test `tests/harness/test_visual_audit.py`.
+The junction-node count was settled at 21 under D-V3 (see §4.4).
+
 **Mission.** Add a test-only audit helper and freeze the current defects as
 evidence. No production code changes.
 
@@ -463,9 +468,10 @@ they differ, stop and report "baseline drift"):
 
 - committed SVG: 247 `<text>` / 140 unique / 107 duplicate; 378 paths / 285
   unique / 93 duplicate; 82 zero-length paths; 0 junction dots.
-- committed `.kicad_sch`: 0 `(junction)`; 18 degree >= 3 points; 10 local
-  labels, each once; all 15 symbols hide pin numbers; `local:C` lead gap
-  1.778 mm; `local:TLC4502` unit 3 has 2 pins and no graphics.
+- committed `.kicad_sch`: 0 `(junction)`; 21 degree >= 3 points (D-V3: wire
+  ends plus component pins); 10 local labels, each once; all 15 symbols hide
+  pin numbers; `local:C` lead gap 1.778 mm; `local:TLC4502` unit 3 has 2 pins
+  and no graphics.
 - schematizer metric: committed `part_overlaps: 9`, `text_overlaps: 10`,
   `crossings: 5`, `wirelength: 585.47`; candidate `part_overlaps: 0`,
   `text_overlaps: 2`, `crossings: 2`, `wirelength: 250.19`.
@@ -520,7 +526,7 @@ landscape), D-V19 (semantic layer).
 ```
 
 **Expected.** `audit.json` (or the test output) reports: 107 duplicate texts,
-93 duplicate paths, 82 zero-length paths, 18 degree>=3 points, 0 junction dots,
+93 duplicate paths, 82 zero-length paths, 21 degree>=3 points, 0 junction dots,
 10 single labels, 0 visible IC pin numbers, `local:C` gap 1.778 mm, 10 text
 overlaps.
 
