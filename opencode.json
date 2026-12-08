@@ -51,7 +51,13 @@
 			"git reset --soft*": "deny",
 			"git reset HEAD*": "deny",
 			"git clean -fdx*": "deny",
-			"git push --force*": "deny"
+			"git push --force*": "deny",
+			"git branch*": "deny",
+			"git checkout -b*": "deny",
+			"git checkout -B*": "deny",
+			"git switch -c*": "deny",
+			"git switch -C*": "deny",
+			"git worktree add*": "deny"
 		},
 		"external_directory": "allow",
 		"read": {

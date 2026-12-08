@@ -34,6 +34,9 @@ this file is wrong.
 - **Do not overwrite existing designs**, and never bend placement/routing just to
   make a gate or a visual check pass.
 - **Do not commit unless explicitly asked.**
+- **Never create git branches** (e.g. `git branch`, `git checkout -b`,
+  `git switch -c`). Work stays on the current branch; branching is the
+  operator's decision.
 
 ## Interaction with the operator
 
