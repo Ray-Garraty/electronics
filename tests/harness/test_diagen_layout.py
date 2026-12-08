@@ -108,32 +108,24 @@ def test_regions_are_contiguous_bands_in_declared_order() -> None:
             assert max(bands[previous]) < min(bands[following])
 
 
-def test_decoupling_caps_sit_on_their_ic_power_node() -> None:
-    circuit, table = _board()
+def test_decoupling_caps_stay_in_their_ic_block_and_rail_up() -> None:
+    circuit, _ = _board()
     layout = _layout(circuit)
-    decoupling = {
-        "C1": "U1",
-        "C2": "U1",
-        "C3": "U2",
-        "C4": "U2",
-        "C5": "U3",
-        "C6": "U3",
+    blocks = {
+        "C1": "afe",
+        "C2": "afe",
+        "C3": "ref",
+        "C4": "ref",
+        "C5": "adc",
+        "C6": "adc",
     }
     components = {component.id: component for component in circuit.components}
-
-    for cap, host in decoupling.items():
-        node = layout.node_of[cap]
-        references = {table.symbols[member.comp.id].reference for member in node.members}
-        assert host in references, f"{cap} is not mounted on {host}"
-        assert components[cap].attrs["decouple"] in {member.comp.id for member in node.members}
-        cap_nets = set(components[cap].pins.values())
-        host_rails = {
-            net
-            for member in node.members
-            for net in components[member.comp.id].pins.values()
-            if circuit.rail_kind(net) is not None
-        }
-        assert cap_nets & host_rails
+    for cap, block in blocks.items():
+        assert components[cap].attrs.get("region") == block, cap
+        inst = layout.insts[cap]
+        # pin "a" is the rail side after _orient_shunts: it must sit above
+        # the ground pin so the sheet reads power-top / ground-bottom.
+        assert inst.pin_pos("a")[1] < inst.pin_pos("b")[1], f"{cap} rail is not on top"
 
 
 def test_candidate_has_no_part_or_text_overlap() -> None:

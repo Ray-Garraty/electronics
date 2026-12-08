@@ -42,6 +42,20 @@
             "minLength": 1
           }
         },
+        "hflip": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "rank": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
         "nc": {
           "type": "array",
           "items": {

@@ -21,6 +21,7 @@ from diagen.symbols import Pin, SymbolDef
 from harness.gates.netlist import Netlist, normalize_net_name
 from harness.gates.schematic import schematic_title
 from harness.gates.sexpr import Node, child_lists, child_value, first_child, head, parse, scalar
+from harness.render.values import ground_glyphs
 
 GRID_MM = 1.27
 _GRID_TOL = 1e-6
@@ -77,6 +78,7 @@ class LayoutHints:
     rails: Mapping[str, str]
     decoupling: Mapping[str, str]
     no_connects: frozenset[tuple[str, str]]
+    ranks: Mapping[str, int]
 
 
 @dataclass(frozen=True)
@@ -672,7 +674,33 @@ def _layout_hints(layout_config: Mapping[str, object] | None) -> LayoutHints:
         pair = _items(item)
         if len(pair) == 2:
             no_connects.add((str(pair[0]), str(pair[1])))
-    return LayoutHints(regions, region_of, unit_regions, rails, decoupling, frozenset(no_connects))
+    ranks: dict[str, int] = {}
+    for ref, value in _mapping(diagen.get("rank")).items():
+        try:
+            ranks[str(ref)] = int(str(value))
+        except (TypeError, ValueError) as exc:
+            raise DiagenAdapterError(f"rank: bad value {value!r} for {ref!r}") from exc
+    return LayoutHints(
+        regions, region_of, unit_regions, rails, decoupling, frozenset(no_connects), ranks
+    )
+
+
+def _apply_diagen_options(
+    circuit: Circuit,
+    hints: LayoutHints,
+    layout_config: Mapping[str, object] | None,
+) -> None:
+    """Copy the drawing options from the layout config onto the diagen circuit."""
+    circuit.ground_glyphs.update(ground_glyphs())
+    if hints.regions:
+        circuit.options["regions"] = ",".join(hints.regions)
+    diagen = _mapping(_mapping(layout_config).get("diagen"))
+    region_layout = diagen.get("region_layout")
+    if isinstance(region_layout, str) and region_layout.strip():
+        circuit.options["region_layout"] = region_layout.strip()
+    hflip = _names(diagen.get("hflip"))
+    if hflip:
+        circuit.options["hflip"] = ",".join(hflip)
 
 
 def build_diagen_circuit(
@@ -697,11 +725,7 @@ def build_diagen_circuit(
     circuit = Circuit(title=schematic_title(schematic_text))
     circuit.rails.update(_power_rails(root, netlist))
     circuit.rails.update(hints.rails)
-    if hints.regions:
-        circuit.options["regions"] = ",".join(hints.regions)
-    region_layout = _mapping(_mapping(layout_config).get("diagen")).get("region_layout")
-    if isinstance(region_layout, str) and region_layout.strip():
-        circuit.options["region_layout"] = region_layout.strip()
+    _apply_diagen_options(circuit, hints, layout_config)
     entries: dict[str, ImportedSymbol] = {}
     all_no_connects: set[tuple[str, str]] = set()
     for reference, instances in placed.items():
@@ -779,6 +803,9 @@ def _apply_layout_hints(
             region = unit_region
         if region is not None:
             component.attrs["region"] = region
+        rank = hints.ranks.get(entry.reference)
+        if rank is not None:
+            component.attrs["rank"] = str(rank)
         host = hints.decoupling.get(entry.reference)
         if host is None:
             continue

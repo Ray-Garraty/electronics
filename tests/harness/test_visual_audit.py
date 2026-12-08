@@ -43,7 +43,7 @@ def test_committed_baseline_snapshot() -> None:
     _no_drift("duplicate paths", svg.duplicate_paths, 0)
     _no_drift("zero-length paths", svg.zero_length_paths, 0)
     _no_drift("rotated text", svg.rotated_text, 0)
-    _no_drift("junction dots (SVG)", svg.junction_dots, 10)
+    _no_drift("junction dots (SVG)", svg.junction_dots, 11)
     _no_drift("semantic pins", svg.semantic_pins, 65)
     _no_drift("semantic ports", svg.semantic_ports, 64)
     _no_drift("semantic bodies", svg.semantic_bodies, 25)

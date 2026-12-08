@@ -100,7 +100,12 @@ def _semantics() -> tuple[
             point = placed.pt((pin.x, pin.y))
             pins.append(
                 SemanticPin(
-                    entry.reference, imported.number, imported.number, entry.logical_type, point
+                    entry.reference,
+                    imported.number,
+                    imported.number,
+                    entry.logical_type,
+                    point,
+                    imported.name,
                 )
             )
             net = component.pins.get(canonical)
@@ -229,6 +234,55 @@ def test_pin_numbers_follow_visual_rules() -> None:
     )
     rendered = _render().count('class="pin-number"')
     assert rendered == expected
+
+
+def test_ic_and_connector_pin_names_render_inside() -> None:
+    svg = _render()
+    names = set(re.findall(r'class="pin-name"[^>]*>([^<]*)<', svg))
+    for expected in (
+        "AIN0",
+        "AIN1",
+        "AIN2",
+        "AIN3",
+        "VDD",
+        "ADDR",
+        "ALERT/RDY",
+        "+5V",
+        "+3V3",
+        "DGND",
+    ):
+        assert expected in names, expected
+
+
+def test_ground_glyphs_are_distinct_and_named() -> None:
+    from diagen.layout import rail_symbol
+
+    agnd = rail_symbol("gnd", "AGND", (0, 0), "D", "agnd")
+    dgnd = rail_symbol("gnd", "DGND", (0, 0), "D", "dgnd")
+    assert agnd != dgnd
+    agnd_lines = agnd[1:]  # the first primitive is the lead
+    dgnd_lines = dgnd[1:]
+    assert any(line.pts[0][0] != line.pts[1][0] for line in agnd_lines)  # triangle slants
+    assert all(line.pts[0][1] == line.pts[1][1] for line in dgnd_lines)  # bars are flat
+    svg = _render()
+    assert re.search(r'class="power"[^>]*>AGND<', svg)
+    assert re.search(r'class="power"[^>]*>DGND<', svg)
+
+
+def test_bnc_centre_feeds_r4_in_a_straight_run() -> None:
+    _, _, drawing, layout, _, _, _ = _artifacts()  # type: ignore[misc]
+    segments = drawing.wires["VIN_ELEC"]  # type: ignore[attr-defined]
+    assert len(segments) == 1, segments
+    (ax, ay), (bx, by) = segments[0]
+    assert ay == by, "the BNC centre -> R4 run must be horizontal"
+    assert ax < bx, "the run must go from the BNC centre into R4"
+    assert layout.node_of["J2"].x < layout.node_of["R4"].x  # type: ignore[attr-defined]
+
+
+def test_i2c_pullups_sit_left_of_the_connector() -> None:
+    bodies = dict(_semantics()[1])
+    for pullup in ("R3", "R7"):
+        assert bodies[pullup][2] < bodies["J1"][0], pullup
 
 
 def test_semantic_round_trip_matches_the_netlist() -> None:

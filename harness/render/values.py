@@ -71,4 +71,14 @@ def _unit_suffix(value: str) -> str:
     return value
 
 
-__all__ = ["format_value"]
+@lru_cache(maxsize=1)
+def ground_glyphs() -> dict[str, str]:
+    """Map ground net name -> glyph name from the visual-rules SSOT."""
+    rules = _rules().get("ground_glyphs")
+    if not isinstance(rules, dict):
+        return {}
+    mapping = cast(dict[str, object], rules)
+    return {str(net): str(glyph) for net, glyph in mapping.items()}
+
+
+__all__ = ["format_value", "ground_glyphs"]

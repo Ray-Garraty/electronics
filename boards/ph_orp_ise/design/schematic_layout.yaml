@@ -10,16 +10,19 @@ sheets:
   ref: [U2, C3, C4]
   vdiv: [R1, R2]
   vg: []
-  io: [J1, R3, R7, NT1]
+  # I2C pull-ups sit between the ADC and the connector, as in the reference,
+  # not past the connector on the far right.
+  pullups: [R3, R7]
+  io: [J1, NT1]
 
 diagen:
   # Functional floorplan in signal order: each region becomes a contiguous band
   # of columns. Membership comes from the `sheets` mapping above, not a copy.
-  regions: [input, afe, ref, vdiv, vg, adc, io]
+  regions: [input, afe, ref, vdiv, vg, adc, pullups, io]
   # Signal chain on one line of equal-height blocks; the virtual-ground stage
   # (REF3025, its divider and U1B) forms the lower line, left to right, as in
   # the reference drawing.
-  region_layout: "input:0,afe:0,adc:0,io:0,ref:1,vdiv:1,vg:1"
+  region_layout: "input:0,afe:0,adc:0,pullups:0,io:0,ref:1,vdiv:1,vg:1"
   # The dual op-amp package is split by unit: unit 1 (U1A, input buffer) stays
   # in AFE, unit 2 (U1B, virtual-ground buffer) joins the lower reference line.
   unit_regions:
@@ -29,14 +32,23 @@ diagen:
     "+3V3": pos
     AGND: gnd
     DGND: gnd
-  # Decoupling capacitors mounted on the matching power pin of their IC.
+  # Horizontal flip so the BNC centre pin faces the series resistor, giving
+  # the reference's straight J2 -> R4 -> U1A pin 3 run instead of a loop.
+  hflip: [J2, J3]
+  # Explicit input-side order: the connectors are sources (column 0), R4 is
+  # their series element (column 1), so the BNC centre -> R4 -> U1A pin 3 run
+  # stays straight and left-to-right.
+  rank:
+    J2: 0
+    J3: 0
+    R4: 1
+  # Decoupling capacitors mounted pin-to-pin on a downward IC power pin.
+  # C3-C6 hang off upward (+5V/+3V3) IC pins; pin-mounting would flip their
+  # rail to the bottom, so they stay rail-up shunts with their own power
+  # symbols in the ref/adc regions instead.
   decoupling:
     C1: U1
     C2: U1
-    C3: U2
-    C4: U2
-    C5: U3
-    C6: U3
   # Intentionally unused pins, in addition to the netlist's unconnected nets.
   nc:
     - [U3, "2"]

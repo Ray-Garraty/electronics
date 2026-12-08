@@ -61,6 +61,10 @@ class Circuit:
     options: dict[str, str] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
     no_connects: set[tuple[str, str]] = field(default_factory=set)
+    # Optional per-net ground artwork ("agnd" triangle, "dgnd" bars).
+    # Supplied by the caller from its visual-rules SSOT so the engine stays
+    # generic.
+    ground_glyphs: dict[str, str] = field(default_factory=dict)
 
     def rail_kind(self, net):
         if net in self.rails:

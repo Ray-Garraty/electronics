@@ -119,8 +119,13 @@ class Node:
 
 # --- rail symbols ---------------------------------------------------------------
 
-def rail_symbol(kind, net, pos, d):
-    """Artwork for a ground/supply symbol attached to a pin at `pos` facing `d`."""
+def rail_symbol(kind, net, pos, d, glyph=None):
+    """Artwork for a ground/supply symbol attached to a pin at `pos` facing `d`.
+
+    ``glyph`` selects the ground shape ("agnd" triangle, "dgnd" bars); it comes
+    from the caller's visual-rules SSOT. The caller labels every ground glyph so
+    AGND and DGND stay distinguishable on the sheet.
+    """
     x, y = pos
     dx, dy = DIRS[d]
     sx, sy = x + dx, y + dy
@@ -129,9 +134,16 @@ def rail_symbol(kind, net, pos, d):
         if d != "D":
             prims.append(Line([(sx, sy), (sx, sy + 0.5)]))
             sy += 0.5
-        for i, half in enumerate((0.6, 0.38, 0.16)):
-            yy = sy + 0.22 * i
-            prims.append(Line([(sx - half, yy), (sx + half, yy)]))
+        if glyph == "agnd":
+            prims.append(Line([(sx - 0.6, sy), (sx + 0.6, sy)]))
+            prims.append(Line([(sx - 0.6, sy), (sx, sy + 0.7)]))
+            prims.append(Line([(sx + 0.6, sy), (sx, sy + 0.7)]))
+            sy += 0.7
+        else:
+            for i, half in enumerate((0.6, 0.38, 0.16)):
+                yy = sy + 0.22 * i
+                prims.append(Line([(sx - half, yy), (sx + half, yy)]))
+            sy += 0.44
         return prims
     label = net
     up = kind == "pos"
@@ -210,10 +222,17 @@ class Layout:
         self.ckt = ckt
         self.opts = dict(ckt.options)
         self.opts.update({k: v for k, v in (opts or {}).items() if v is not None})
+        self.hflip = self._ref_set(self.opts.get("hflip"))
         self.insts: dict[str, Inst] = {}
         self.nodes: list[Node] = []
         self.node_of: dict[str, Node] = {}
         self.sat_kind: dict[str, str] = {}
+
+    @staticmethod
+    def _ref_set(raw):
+        if isinstance(raw, str):
+            return {item.strip() for item in raw.split(",") if item.strip()}
+        return {str(item) for item in (raw or ())}
 
     # helpers
     def rail(self, net):
@@ -304,7 +323,10 @@ class Layout:
                     mirror = not mirror
                 if c.id in self.opts.get("flips", ()):     # the engine's search may mirror it
                     mirror = not mirror
-                inst.t = Transform(0, mirror)
+                # A pure horizontal flip (mirror y, then a half turn) points the
+                # part's "in" pins into the sheet; the BNC centre lead then
+                # faces the series resistor instead of the sheet margin.
+                inst.t = Transform(2, True) if c.id in self.hflip else Transform(0, mirror)
                 continue
             na, nb = c.pins.get("a"), c.pins.get("b")
             ra, rb = self.orail(na) if na else None, self.orail(nb) if nb else None
@@ -1498,7 +1520,8 @@ class Layout:
                 continue
             kind = self.rail(net)
             if kind:
-                prims += rail_symbol(kind, net, inst.pin_pos(p), inst.pin_dir(p))
+                glyph = self.ckt.ground_glyphs.get(net) if kind == "gnd" else None
+                prims += rail_symbol(kind, net, inst.pin_pos(p), inst.pin_dir(p), glyph)
         prims += make_label(inst)
         return prims
 

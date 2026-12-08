@@ -1325,6 +1325,31 @@ def _pin_number_point(
     return (cx + ux * _PIN_NUMBER_OFFSET_MM, cy + uy * _PIN_NUMBER_OFFSET_MM)
 
 
+def _drawable_pin_name(pin: SemanticPin, counts: dict[str, int]) -> bool:
+    name = pin.name.strip()
+    if not name or name == "~" or name == pin.number or name.lower().startswith("pin_"):
+        return False
+    if pin.kind == "connector":
+        return counts.get(pin.ref, 0) >= 3
+    return pin.kind == "ic"
+
+
+def _pin_name_spots(
+    cx: float, cy: float, centre: tuple[float, float]
+) -> Iterable[tuple[float, float, str]]:
+    """Candidate positions for a pin name, heading into the body."""
+    dx, dy = centre[0] - cx, centre[1] - cy
+    if abs(dx) >= abs(dy):
+        anchor = "start" if dx > 0 else "end"
+        sign = 1.0 if dx > 0 else -1.0
+        for distance in (1.8, 2.8, 3.8, 4.8):
+            yield cx + sign * distance, cy, anchor
+    else:
+        sign = 1.0 if dy > 0 else -1.0
+        for distance in (1.8, 2.8, 3.8, 4.8):
+            yield cx, cy + sign * distance, "middle"
+
+
 def _pin_lines(
     pins: Iterable[SemanticPin],
     bodies: Iterable[tuple[str, tuple[float, float, float, float]]],
@@ -1334,8 +1359,12 @@ def _pin_lines(
     body_centres = {
         ref: scale(((body[0] + body[2]) / 2, (body[1] + body[3]) / 2)) for ref, body in bodies
     }
+    pin_list = list(pins)
+    pin_counts: dict[str, int] = {}
+    for pin in pin_list:
+        pin_counts[pin.ref] = pin_counts.get(pin.ref, 0) + 1
     lines: list[str] = []
-    for pin in pins:
+    for pin in pin_list:
         cx, cy = scale(pin.point)
         lines.append(
             f'<circle class="pin" data-ref="{escape(pin.ref)}" '
@@ -1359,6 +1388,20 @@ def _pin_lines(
                         f"{escape(pin.name)}</text>"
                     )
                     break
+        elif pin.kind in {"ic", "connector"} and _drawable_pin_name(pin, pin_counts):
+            centre = body_centres.get(pin.ref, (cx, cy))
+            for sx, sy, anchor in _pin_name_spots(cx, cy, centre):
+                box = _text_box_mm(sx, sy, _PIN_FONT_MM, anchor, pin.name)
+                if any(_overlaps(box, other) for other in text_boxes):
+                    continue
+                text_boxes.append(box)
+                lines.append(
+                    f'<text class="pin-name" x="{_diagen_mm(sx)}" '
+                    f'y="{_diagen_mm(sy)}" font-size="{_PIN_FONT_MM:g}" '
+                    f'text-anchor="{anchor}" fill="#000000" stroke="none">'
+                    f"{escape(pin.name)}</text>"
+                )
+                break
         if not _pin_number_visible(pin.kind):
             continue
         chosen = _pin_number_point(
@@ -1452,6 +1495,28 @@ def _net_label_lines(
             f'font-size="{_NET_FONT_MM:g}" text-anchor="start" '
             f'font-style="italic" fill="{_COLOUR_WIRE}" stroke="none">'
             f"{escape(net)}</text>"
+        )
+    return lines
+
+
+def _rail_label_lines(
+    ports: Iterable[SemanticPort],
+    scale: _SheetScale,
+    wires: list[tuple[tuple[float, float], tuple[float, float]]],
+    text_boxes: list[tuple[float, float, float, float]],
+) -> list[str]:
+    """Name every ground glyph with its net so AGND and DGND stay distinct."""
+    lines: list[str] = []
+    for port in ports:
+        if port.kind != "gnd":
+            continue
+        x, y = scale((port.point[0], port.point[1] + 3.0))
+        x, y = _place_clear_text(x, y, BODY_FONT_MM, "middle", port.net, wires, text_boxes)
+        text_boxes.append(_text_box_mm(x, y, BODY_FONT_MM, "middle", port.net))
+        lines.append(
+            f'<text class="power" x="{_diagen_mm(x)}" y="{_diagen_mm(y)}" '
+            f'font-size="{BODY_FONT_MM:g}" text-anchor="middle" '
+            f'fill="#000000" stroke="none">{escape(port.net)}</text>'
         )
     return lines
 
@@ -1710,6 +1775,7 @@ def render_diagen_svg(
     pin_lines = _pin_lines(pin_list, body_list, scale, text_boxes)
     rail_nets = {port.net for port in port_list if port.kind != "net"}
     net_lines = _net_label_lines(drawing, scale, rail_nets, wire_segments, text_boxes)
+    rail_label_lines = _rail_label_lines(port_list, scale, wire_segments, text_boxes)
     heading_lines = _region_heading_lines(region_list, body_list, pin_list, scale, text_boxes)
 
     lines = [
@@ -1726,6 +1792,7 @@ def render_diagen_svg(
         *primitive_lines,
         *value_lines,
         *net_lines,
+        *rail_label_lines,
         *_junction_lines(drawing, scale),
         *_body_lines(body_list, scale),
         *pin_lines,

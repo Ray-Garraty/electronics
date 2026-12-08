@@ -164,13 +164,17 @@ coordinates. There are no floating symbols.
 - Place ground at every pin that needs it: a divider's lower end, a decoupling
   capacitor's second pin, an IC ground pin.
 - `AGND` and `DGND` are different nets. Show their join explicitly with a link or a
-  0 Ω resistor, and give them distinct IEC glyphs (they are not one shared symbol).
-  Each ground or power name appears once per domain, or in a legend; it is not
-  repeated on every instance.
+  0 Ω resistor, and give them distinct IEC glyphs (they are not one shared symbol:
+  `AGND` is the filled triangle, `DGND` the stacked bars). Every ground glyph
+  carries its net name below it so the two stay distinguishable, and the label
+  box never crosses a wire or another text.
 - A power symbol's name matches the netlist net name exactly.
 - Every IC shows and connects its power and ground pins. A 100 nF capacitor to
   ground sits next to every power pin; a second bulk capacitor is allowed. The
   decoupling capacitor is the nearest component on its rail inside the IC's block.
+  It is drawn power-up / ground-down: when the IC power pin faces up it is placed
+  as a rail shunt with its own power symbols (a 0-length named join) rather than
+  pin-to-pin, so the rail never ends up on the bottom.
 - Reference and bias voltages (`VREF`, `VBIAS`) are separate named nets.
 - A `PWR_FLAG` is kept for ERC, but its reference and value text are hidden; the
   symbol sits on the same net symbol so it does not add a second visible glyph.

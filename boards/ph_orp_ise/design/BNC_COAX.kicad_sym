@@ -79,7 +79,7 @@
 			(polyline
 				(pts
 					(xy -2.54 0)
-					(xy -1.778 0)
+					(xy -0.508 0)
 				)
 				(stroke
 					(width 0)
@@ -91,7 +91,7 @@
 			)
 			(polyline
 				(pts
-					(xy 0 -0.508)
+					(xy 0 -1.778)
 					(xy 0 -2.54)
 				)
 				(stroke
