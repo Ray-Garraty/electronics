@@ -98,22 +98,37 @@ concrete location or count, for example:
 
 ### Phase 2 - Prioritize for one session
 
-Score candidate fixes and keep only the set that fits the remaining context
-window (target work budget 100-150 KB) and one session. Rank by:
+Evaluate candidates against this fixed priority order; never polish a lower
+priority while a higher one is still broken. Keep only the set that fits the
+remaining context window (target work budget 100-150 KB) and one session.
 
-1. **Legibility blockers first** - overlaps, missing pin numbers, unreadable
-   text, wires through bodies, ambiguous junctions, no power/ground glyphs.
-   These hurt a human reading the sheet.
-2. **Structural readability** - signal flow left-to-right, power top / ground
-   bottom, block grouping, symmetric paired nets, decoupling at their pins.
-3. **Visual polish** - color theme, typography weight/style, frame/title block,
-   zoom-safe stray geometry.
+1. **Component placement and orientation on the sheet.** Where parts sit and
+   which way they face is what decides readability, wire length and wire
+   routing. Fix the floorplan first: left-to-right signal flow, power at the
+   top, ground at the bottom, related parts together, decoupling at its power
+   pin, symmetric paired nets. Change placement through the generator
+   (`design/schematic_layout.yaml` regions and the diagen layout), never by
+   nudging the SVG by hand.
+2. **No overlaps.** No label over label, label over a symbol outline, label over
+   a wire, or a wire through a body. Treat the geometry gate and the
+   SVG-to-netlist round-trip as hard evidence, and do not trust a coarse
+   bounding box that underestimates glyph width: bold uppercase text is much
+   wider than the `0.34 * size` heuristic. Widen the check for bold headings.
+3. **No needless wire bends.** Prefer straight or single-bend runs where the
+   topology allows. Remove detours, stubs and zigzags that add length without
+   meaning, but keep real branches and the junction dots they require.
+4. **Power and ground symbol orientation.** Every GND glyph points down and the
+   wire from the nearest pin or node reaches it from above; every VCC / +3V3 /
+   +5V glyph points up and the wire reaches it from below. A flipped glyph, or a
+   wire arriving from the wrong side, is a defect fixed in the generator, not a
+   style choice.
 
-For each chosen item state: the observed gap, the exact code/spec location that
+Within each priority, prefer changes that improve more of the sheet at once.
+State for each chosen item: the observed gap, the exact code/spec location that
 owns it, the expected visual result, and the risk to a correctness gate. **Drop
 anything that cannot be verified with the geometry gate and the SVG/netlist
 round-trip.** Present this prioritized list to the user before editing when the
-scope is ambiguous or would touch routing/placement policy.
+scope is ambiguous or would change design intent (nets, BOM, approvals).
 
 ### Phase 3 - Fix, regenerate, verify, present
 
@@ -156,6 +171,7 @@ For each chosen item, in priority order:
 An iteration is done when every chosen item is verified and presented. The
 overall effort is done when the prioritized list is empty: the sheet meets the
 `§10` visual checklist, the golden's readability level is matched for the
-categories the user cares about, and all gates pass. Stop and ask the user
-before expanding scope beyond legibility/readability polish (for example a full
-re-layout) or before promoting changes to the committed schematic.
+categories the user cares about, and all gates pass. Placement and orientation
+work is in scope (it is priority 1); drive it through the generator and keep the
+gates green. Stop and ask the user before changing design intent (nets, BOM,
+approvals) or before promoting changes to the committed schematic.
