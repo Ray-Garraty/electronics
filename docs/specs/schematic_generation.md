@@ -44,12 +44,13 @@ one scale. Every pin, wire endpoint and junction lies on the grid.
 
 | Parameter | Value |
 | --- | --- |
-| Sheet | fixed A3 landscape (`420 x 297` mm) with a uniform margin, white background and a centred title (D-V7, operator: A4 cannot hold the 28-part design) |
+| Sheet | fixed A3 landscape (`420 x 297` mm) with a double drawing border, a 20 mm content margin, white background, zone markers and a lower-right title block (D-V7, operator: A4 cannot hold the 28-part design) |
 | Grid | 1.27 mm for pins, wire endpoints and junctions; one diagen grid unit maps to 1.27 mm (50 mil) |
 | Stroke | one equal width for wires and symbols; `round` caps and joins; `fill` `none` for wires |
 | Junction | filled dot at every connected node of degree >= 3 and at every wire endpoint on another wire's interior |
 | Text | `sans-serif`, real `<text>` elements; tiered sizes (title > body > pin numbers), never below 1.0 mm equivalent; explicit baseline and anchor |
-| Colour | black lines and text on white; a colour accent only with a legend |
+| Colour | semantic palette: symbols and body text black; wires, junction dots and signal-net names green `#006b2d`; pin numbers dark red `#8a1c1c`; block headings blue `#123a6b`. The colour carries meaning (conductor vs annotation vs pin id), not decoration, so no legend is required |
+| Frame | double drawing border (inner at the 20 mm content margin, outer 5 mm outside it), zone markers (columns `1`-`8`, rows `A`-`F`) and a title block in the lower-right corner |
 | Symbol fill | none or the KiCad background fill; wires never show through a body |
 | Metadata | `<title>` and `<desc>`; structured component/net data in `<metadata>` and the sidecar JSON |
 
@@ -256,10 +257,15 @@ this comparison passes.
 - Candidate layouts and the diagen report are written under `output/diagen/` as
   git-ignored review evidence. They are never a substitute for the committed
   schematic and never an approved artifact.
-- The rendered SVG uses a fixed A3 landscape canvas (`420 x 297` mm) with a
-  uniform 10 mm margin, a white background and a centred title. It is not cropped
-  to its content, and content that exceeds the A3 frame is an error. The operator
-  selected A3 after the A4 measurement showed the design does not fit (D-V7).
+- The rendered SVG uses a fixed A3 landscape canvas (`420 x 297` mm), a white
+  background, a double drawing border with zone markers (columns `1`-`8`, rows
+  `A`-`F`) and a title block in the lower-right corner. Content is laid out
+  inside the 20 mm inner border. It is not cropped to its content, and content
+  that exceeds the inner frame is an error. The operator selected A3 after the
+  A4 measurement showed the design does not fit (D-V7).
+- The title block is deterministic: it carries the sheet title, the netlist
+  source, the paper format and the sheet number; it must not embed a timestamp,
+  so two runs stay byte-identical.
 - Generated SVG, sidecar and netlist are never hand-edited; regenerate them from
   their inputs.
 - One generator run emits each element once; re-running produces the same file, not
@@ -285,7 +291,8 @@ the same items against the coordinates.
 - [ ] No text overlaps another text, a wire or a symbol body, across every class.
 - [ ] No wire crosses a symbol body, text or a foreign pin.
 - [ ] No empty regions large enough to suggest a misplaced block.
-- [ ] All text and graphics are inside the A3 landscape frame and its margin.
+- [ ] All text and graphics are inside the A3 landscape frame and its inner margin.
+- [ ] The double border, zone markers (`1`-`8`, `A`-`F`) and the lower-right title block are present and clear of the drawing.
 - [ ] Signal flows left to right; power is at the top, ground at the bottom.
 - [ ] Every ground and power symbol touches a pin or a wire.
 - [ ] Every connected node of degree >= 3 has exactly one junction dot; a connected

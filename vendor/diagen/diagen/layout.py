@@ -41,6 +41,19 @@ def gap_y(a, b):
     return 1 if _is_port(a) and _is_port(b) else GAP_Y
 
 
+def _rot_to(sym, desired):
+    """Quarter turns that point pin a in `desired` (L/R/U/D).
+
+    Imported KiCad symbols are not always drawn horizontally, so pick the
+    rotation from the symbol's own pin direction instead of assuming pin a
+    already points left.
+    """
+    for rot in range(4):
+        if Transform(rot).dir(sym.pins["a"].dir) == desired:
+            return rot
+    return 0
+
+
 CLEARANCE = 0.3    # a wire row this close to a drawing is not free (as in the router)
 
 
@@ -299,18 +312,18 @@ class Layout:
                 # series; may be flipped later. A part that only spans two pins
                 # on one side of another part (a source across a transformer
                 # winding) stands upright beside them instead.
-                inst.t = Transform(self._across_pins(c) or 0)
+                across = self._across_pins(c)
+                desired = "L" if across is None else ("U" if across == 1 else "D")
+                inst.t = Transform(_rot_to(sym, desired))
                 continue
             # Vertical. Decide which pin goes on top.
             rank = {"pos": 0, None: 1, "neg": 2, "gnd": 2}
             a_top = rank[ra] <= rank[rb]
-            if ra is None and rb is None:
-                a_top = True
             if ra == rb:
                 a_top = True
             if sym.source and ra is None and rb == "gnd":
                 a_top = True
-            inst.t = Transform(1) if a_top else Transform(3)
+            inst.t = Transform(_rot_to(sym, "U" if a_top else "D"))
 
     def _across_pins(self, c):
         """Rotation (1: pin a on top, 3: pin b on top) for a two-terminal part
@@ -1324,14 +1337,16 @@ class Layout:
         root = self.root
         for cid, inst in self.insts.items():
             sym, c = inst.sym, inst.comp
-            if not sym.two_terminal or inst.t.rot != 0:
+            if not sym.two_terminal:
+                continue
+            if inst.t.dir(sym.pins["a"].dir) not in ("L", "R"):
                 continue
             if cid in self.parent and self.sat_kind[cid] == "above":
                 host = self.insts[self.parent[cid]]
                 ins = {host.comp.pins[p] for p, pin in host.sym.pins.items()
                        if pin.kind == "in" and p in host.comp.pins}
                 if c.pins["b"] in ins and c.pins["a"] not in ins:
-                    inst.t = Transform(2)
+                    inst.t = Transform((inst.t.rot + 2) % 4, inst.t.mirror)
                 continue
             me = root(cid)
             my = self.layer[me]
@@ -1340,7 +1355,7 @@ class Layout:
                 ls = [self.layer[root(o)] for o, _ in self.net_pins[net] if root(o) != me]
                 return sum(ls) / len(ls) if ls else my
             if side(c.pins["a"]) > side(c.pins["b"]):
-                inst.t = Transform(2)
+                inst.t = Transform((inst.t.rot + 2) % 4, inst.t.mirror)
 
     # node construction ------------------------------------------------------------------
     def _build_nodes(self):
@@ -1440,7 +1455,7 @@ class Layout:
             hx, hy = parent.pin_pos(hp)
             d = parent.pin_dir(hp)
             want = "D" if d == "U" else "U"
-            for rot in (1, 3):
+            for rot in range(4):
                 t = Transform(rot)
                 if t.dir(inst.sym.pins[sp].dir) == want:
                     inst.t = t
@@ -2116,6 +2131,80 @@ class Layout:
         for n in self.nodes:
             n.x -= round(x0)
             n.y -= round(y0)
+        self._slot_regions()
+
+    def _slot_regions(self):
+        """Re-place whole regions into an explicit floorplan of equal-height slots.
+
+        ``region_layout=input:0,afe:0,adc:0,io:0,ref:1`` gives each region a row
+        (default 0). Regions in one row are laid left to right in the declared
+        order, vertically centred in a common-height band, so they read as one
+        line of rectangular blocks. Rows stack top to bottom. Each region is
+        only translated as a rigid block; internal placement and routing are
+        unchanged and inter-region nets are routed afterwards by the engine.
+        """
+        spec = self.opts.get("region_layout")
+        order = self.opts.get("regions")
+        if not spec or not order:
+            return
+        if isinstance(order, str):
+            order = [name.strip() for name in order.split(",") if name.strip()]
+        else:
+            order = [str(name) for name in order if str(name)]
+        row_of = {}
+        for item in str(spec).split(","):
+            name, _, row = item.partition(":")
+            if name.strip():
+                try:
+                    row_of[name.strip()] = int(row) if row.strip() else 0
+                except ValueError:
+                    row_of[name.strip()] = 0
+
+        def region_of(node):
+            for member in node.members:
+                region = member.comp.attrs.get("region")
+                if region:
+                    return region
+            return None
+
+        groups = {}
+        for node in self.nodes:
+            groups.setdefault(region_of(node), []).append(node)
+        if not groups:
+            return
+        names = [name for name in order if name in groups]
+        names += [name for name in groups if name not in order]
+
+        def bbox(nodes):
+            return (
+                min(n.x + n.box[0] for n in nodes),
+                min(n.y + n.box[1] for n in nodes),
+                max(n.x + n.box[2] for n in nodes),
+                max(n.y + n.box[3] for n in nodes),
+            )
+
+        gap = 6
+        row_gap = 8
+        rows = {}
+        for name in names:
+            rows.setdefault(row_of.get(name, 0), []).append(name)
+        cursor_y = 0
+        for row in sorted(rows):
+            members = rows[row]
+            boxes = {name: bbox(groups[name]) for name in members}
+            band_h = max(boxes[name][3] - boxes[name][1] for name in members)
+            cursor_x = 0
+            for name in members:
+                left, top, right, bottom = boxes[name]
+                width = right - left
+                height = bottom - top
+                tx = cursor_x - left
+                ty = cursor_y + (band_h - height) / 2 - top
+                for node in groups[name]:
+                    node.x += round(tx)
+                    node.y += round(ty)
+                cursor_x += math.ceil(width) + gap
+            cursor_y += band_h + row_gap
 
 
 def _misalign(links, nodes):

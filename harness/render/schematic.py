@@ -69,6 +69,14 @@ _COLOR_RE = re.compile(r'\b(fill|stroke)\s*[:=]\s*["\']?([^;"\'\s}]+)', re.IGNOR
 _BLACK = frozenset({"none", "#000", "#000000", "black", "rgb(0,0,0)"})
 _WHITE = frozenset({"#fff", "#ffffff", "white", "rgb(255,255,255)"})
 _FILL = _BLACK | _WHITE
+_COLOUR_WIRE = "#006b2d"
+_COLOUR_PIN = "#8a1c1c"
+_COLOUR_HEAD = "#123a6b"
+_PALETTE = frozenset({*_FILL, _COLOUR_WIRE, _COLOUR_PIN, _COLOUR_HEAD})
+FRAME_INNER_MM = 20.0
+FRAME_OUTER_MM = 15.0
+_FRAME_COLUMNS = 8
+_FRAME_ROWS = 6
 _PATH_TAG_RE = re.compile(r"<path\b[^>]*?/>", re.DOTALL)
 _DOT_TAG_RE = re.compile(r"<circle\b[^>]*\bclass=\"dot\"[^>]*/>")
 _ROTATE_GROUP_RE = re.compile(r'<g\b[^>]*transform="rotate\([^"]*\)"[^>]*>(.*?)</g>', re.DOTALL)
@@ -610,9 +618,10 @@ def _check_colours(svg: str) -> None:
     for match in _COLOR_RE.finditer(markup):
         prop = match.group(1).lower()
         value = match.group(2).lower()
-        allowed = _FILL if prop == "fill" else _BLACK
-        if value not in allowed:
-            raise SchematicRenderError(f"§2: {prop} colour {value!r} is not black on white")
+        if value not in _PALETTE:
+            raise SchematicRenderError(
+                f"§2: {prop} colour {value!r} is outside the semantic palette"
+            )
 
 
 def _check_metadata(svg: str, sidecar: Mapping[str, object], title: str) -> None:
@@ -926,12 +935,12 @@ class _SheetScale:
     """Map drawing grid coordinates into the fixed A3 frame in millimetres."""
 
     def __init__(self, bbox: tuple[float, float, float, float]) -> None:
-        self.origin_x = PAGE_MARGIN_MM - bbox[0] * GRID_MM
-        self.origin_y = PAGE_MARGIN_MM + TITLE_FONT_MM - bbox[1] * GRID_MM
+        self.origin_x = FRAME_INNER_MM - bbox[0] * GRID_MM
+        self.origin_y = FRAME_INNER_MM + TITLE_FONT_MM - bbox[1] * GRID_MM
         width = (bbox[2] - bbox[0]) * GRID_MM
         height = (bbox[3] - bbox[1]) * GRID_MM
-        if width > PAGE_WIDTH_MM - 2 * PAGE_MARGIN_MM or height > (
-            PAGE_HEIGHT_MM - 2 * PAGE_MARGIN_MM - TITLE_FONT_MM
+        if width > PAGE_WIDTH_MM - 2 * FRAME_INNER_MM or height > (
+            PAGE_HEIGHT_MM - 2 * FRAME_INNER_MM - TITLE_FONT_MM
         ):
             raise SchematicRenderError(
                 f"§8: schematic content does not fit the fixed {PAGE_NAME} landscape frame"
@@ -1187,7 +1196,7 @@ def _wire_lines(drawing: dgeom.Drawing, scale: _SheetScale) -> list[str]:
                 f'<line class="wire" data-net="{escape(net)}" '
                 f'x1="{_diagen_mm(start[0])}" y1="{_diagen_mm(start[1])}" '
                 f'x2="{_diagen_mm(end[0])}" y2="{_diagen_mm(end[1])}" '
-                f'stroke="#000000" stroke-width="{_STROKE_MM:g}"/>'
+                f'stroke="{_COLOUR_WIRE}" stroke-width="{_STROKE_MM:g}"/>'
             )
     return lines
 
@@ -1267,7 +1276,7 @@ def _junction_lines(drawing: dgeom.Drawing, scale: _SheetScale) -> list[str]:
         cx, cy = scale(junction)
         lines.append(
             f'<circle class="dot" cx="{_diagen_mm(cx)}" cy="{_diagen_mm(cy)}" '
-            f'r="{_DOT_RADIUS_MM:g}" fill="#000000" stroke="none"/>'
+            f'r="{_DOT_RADIUS_MM:g}" fill="{_COLOUR_WIRE}" stroke="none"/>'
         )
     return lines
 
@@ -1359,7 +1368,7 @@ def _pin_lines(
         lines.append(
             f'<text class="pin-number" x="{_diagen_mm(chosen[0])}" '
             f'y="{_diagen_mm(chosen[1])}" font-size="{_PIN_FONT_MM:g}" '
-            f'text-anchor="middle" fill="#000000" stroke="none">{escape(pin.number)}</text>'
+            f'text-anchor="middle" fill="{_COLOUR_PIN}" stroke="none">{escape(pin.number)}</text>'
         )
     return lines
 
@@ -1441,7 +1450,7 @@ def _net_label_lines(
         lines.append(
             f'<text class="net" x="{_diagen_mm(px)}" y="{_diagen_mm(py)}" '
             f'font-size="{_NET_FONT_MM:g}" text-anchor="start" '
-            f'font-style="italic" fill="#000000" stroke="none">'
+            f'font-style="italic" fill="{_COLOUR_WIRE}" stroke="none">'
             f"{escape(net)}</text>"
         )
     return lines
@@ -1511,8 +1520,14 @@ def _region_heading_lines(
         if extent is None:
             continue
         left, right, top = extent
-        # Include any label already drawn over the region so the heading clears it.
-        region_tops = [box[1] for box in text_boxes if box[2] > left and box[0] < right]
+        # Include labels drawn over this region's own band (just above its
+        # topmost part), not labels from a region stacked above it.
+        band = _HEADING_FONT_MM * 4
+        region_tops = [
+            box[1]
+            for box in text_boxes
+            if box[2] > left and box[0] < right and box[3] >= top - band
+        ]
         base = min([top, *region_tops]) - _HEADING_FONT_MM * 1.1
         heading = region.replace("_", " ").upper()
         chosen = _choose_heading(left, base, heading, text_boxes)
@@ -1523,9 +1538,129 @@ def _region_heading_lines(
         lines.append(
             f'<text class="head" x="{_diagen_mm(px)}" y="{_diagen_mm(py)}" '
             f'font-size="{_HEADING_FONT_MM:g}" text-anchor="start" '
-            f'font-weight="bold" fill="#000000" stroke="none">{escape(heading)}</text>'
+            f'font-weight="bold" fill="{_COLOUR_HEAD}" stroke="none">{escape(heading)}</text>'
         )
     return lines
+
+
+def _sheet_frame(title: str) -> list[str]:
+    """The deterministic drawing border, zone markers and title block."""
+    inner_x, inner_y = 20.0, 10.0
+    inner_w, inner_h = 390.0, 277.0
+    outer_x, outer_y = 15.0, 5.0
+    outer_w, outer_h = 400.0, 287.0
+    lines = [
+        f'<rect class="frame" x="0" y="0" width="{PAGE_WIDTH_MM:g}" '
+        f'height="{PAGE_HEIGHT_MM:g}" fill="#FFFFFF" stroke="none"/>',
+        f'<rect class="frame" x="{outer_x:g}" y="{outer_y:g}" width="{outer_w:g}" '
+        f'height="{outer_h:g}" fill="none" stroke="#000000" stroke-width="0.25"/>',
+        f'<rect class="frame" x="{inner_x:g}" y="{inner_y:g}" width="{inner_w:g}" '
+        f'height="{inner_h:g}" fill="none" stroke="#000000" stroke-width="0.7"/>',
+    ]
+    columns = _FRAME_COLUMNS
+    rows = _FRAME_ROWS
+    col_w = inner_w / columns
+    row_h = inner_h / rows
+    for index in range(columns):
+        centre = inner_x + (index + 0.5) * col_w
+        lines.append(
+            f'<text class="frt" x="{centre:.4f}" y="8.6" font-size="3" '
+            f'text-anchor="middle" fill="#000000" stroke="none">{index + 1}</text>'
+        )
+        lines.append(
+            f'<text class="frt" x="{centre:.4f}" y="290.6" font-size="3" '
+            f'text-anchor="middle" fill="#000000" stroke="none">{index + 1}</text>'
+        )
+    for index in range(1, columns):
+        x = inner_x + index * col_w
+        lines.append(
+            f'<line class="fr" x1="{x:.4f}" y1="{outer_y:g}" x2="{x:.4f}" '
+            f'y2="{inner_y:g}" stroke="#000000" stroke-width="0.25"/>'
+        )
+        lines.append(
+            f'<line class="fr" x1="{x:.4f}" y1="{inner_y + inner_h:g}" x2="{x:.4f}" '
+            f'y2="{outer_y + outer_h:g}" stroke="#000000" stroke-width="0.25"/>'
+        )
+    for index in range(rows):
+        centre = inner_y + (index + 0.5) * row_h
+        letter = chr(ord("A") + index)
+        lines.append(
+            f'<text class="frt" x="17.5" y="{centre:.4f}" font-size="3" '
+            f'text-anchor="middle" fill="#000000" stroke="none">{letter}</text>'
+        )
+        lines.append(
+            f'<text class="frt" x="412.5" y="{centre:.4f}" font-size="3" '
+            f'text-anchor="middle" fill="#000000" stroke="none">{letter}</text>'
+        )
+    for index in range(1, rows):
+        y = inner_y + index * row_h
+        lines.append(
+            f'<line class="fr" x1="{outer_x:g}" y1="{y:.4f}" x2="{inner_x:g}" '
+            f'y2="{y:.4f}" stroke="#000000" stroke-width="0.25"/>'
+        )
+        lines.append(
+            f'<line class="fr" x1="{inner_x + inner_w:g}" y1="{y:.4f}" '
+            f'x2="{outer_x + outer_w:g}" y2="{y:.4f}" '
+            f'stroke="#000000" stroke-width="0.25"/>'
+        )
+    block_x, block_y, block_w, block_h = 230.0, 257.0, 180.0, 30.0
+    lines += [
+        f'<rect class="fr" x="{block_x:g}" y="{block_y:g}" width="{block_w:g}" '
+        f'height="{block_h:g}" fill="none" stroke="#000000" stroke-width="0.7"/>',
+        '<line class="fr" x1="230" y1="271" x2="410" y2="271" '
+        'stroke="#000000" stroke-width="0.25"/>',
+        '<line class="fr" x1="230" y1="279" x2="410" y2="279" '
+        'stroke="#000000" stroke-width="0.25"/>',
+        '<line class="fr" x1="350" y1="271" x2="350" y2="287" '
+        'stroke="#000000" stroke-width="0.25"/>',
+        '<line class="fr" x1="380" y1="271" x2="380" y2="287" '
+        'stroke="#000000" stroke-width="0.25"/>',
+    ]
+
+    def cell(x: float, y: float, text: str, css: str = "frt") -> str:
+        return (
+            f'<text class="{css}" x="{x:g}" y="{y:g}" font-size="2.2" '
+            f'text-anchor="start" fill="#000000" stroke="none">{escape(text)}</text>'
+        )
+
+    lines += [
+        cell(233, 261, "Title"),
+        cell(233, 267.5, title, "title"),
+        cell(233, 276.5, "Electrical schematic diagram"),
+        cell(233, 284.5, "Source: schematic.kicad_sch netlist"),
+        cell(352, 273.8, "Revision"),
+        cell(352, 277.8, "\u2014"),
+        cell(352, 281.8, "Sheet"),
+        cell(352, 285.8, "1 / 1"),
+        cell(382, 273.8, "Format"),
+        cell(382, 277.8, "A3"),
+        cell(382, 281.8, "Scale"),
+        cell(382, 285.8, "\u2014"),
+    ]
+    return lines
+
+
+def _fit_transform(
+    bbox: tuple[float, float, float, float],
+) -> tuple[float, float, float]:
+    """Uniform scale + translation that grow the drawing to fill the frame."""
+    width = bbox[2] - bbox[0]
+    height = bbox[3] - bbox[1]
+    pad = 6.0
+    avail_w = PAGE_WIDTH_MM - 2 * FRAME_INNER_MM - 2 * pad
+    avail_h = PAGE_HEIGHT_MM - 2 * FRAME_INNER_MM - 2 * pad
+    fit = min(avail_w / width, avail_h / height) if width > 0 and height > 0 else 1.0
+    factor = max(1.0, min(fit, 2.5))
+    target = FRAME_INNER_MM + pad
+    tx = target - bbox[0] * factor
+    ty = target - bbox[1] * factor
+    return factor, tx, ty
+
+
+def _drawing_group(lines: Iterable[str], factor: float, tx: float, ty: float) -> str:
+    """Wrap the drawing so it scales uniformly about its own top-left corner."""
+    body = "\n".join(lines)
+    return f'<g transform="translate({tx:.4f} {ty:.4f}) scale({factor:.4f})">\n{body}\n</g>'
 
 
 def render_diagen_svg(
@@ -1549,7 +1684,8 @@ def render_diagen_svg(
     body_list = list(bodies)
     port_list = list(ports)
     region_list = list(regions)
-    scale = _SheetScale(_drawing_bbox(drawing, pin_list, body_list, port_list))
+    drawing_box = _drawing_bbox(drawing, pin_list, body_list, port_list)
+    scale = _SheetScale(drawing_box)
     references, values, rails = _sidecar_sets(sidecar)
     wire_segments = [
         (scale(segment[0]), scale(segment[1]))
@@ -1583,24 +1719,25 @@ def render_diagen_svg(
         'font-family="sans-serif">',
         f"<title>{escape(title)}</title>",
         f"<desc>{escape(_description(sidecar, title))}</desc>",
-        f'<rect class="frame" x="0" y="0" width="{PAGE_WIDTH_MM:g}" '
-        f'height="{PAGE_HEIGHT_MM:g}" fill="#FFFFFF"/>',
     ]
-    if title:
-        lines.append(
-            f'<text class="title" x="{PAGE_WIDTH_MM / 2:.4f}" y="{PAGE_MARGIN_MM / 2:.4f}" '
-            f'font-size="{TITLE_FONT_MM:g}" text-anchor="middle" '
-            f'fill="#000000" stroke="none">{escape(title)}</text>'
-        )
-    lines += _wire_lines(drawing, scale)
-    lines += primitive_lines
-    lines += value_lines
-    lines += net_lines
-    lines += _junction_lines(drawing, scale)
-    lines += _body_lines(body_list, scale)
-    lines += pin_lines
-    lines += _port_lines(port_list, scale)
-    lines += heading_lines
+    lines += _sheet_frame(title)
+    drawing_lines = [
+        *_wire_lines(drawing, scale),
+        *primitive_lines,
+        *value_lines,
+        *net_lines,
+        *_junction_lines(drawing, scale),
+        *_body_lines(body_list, scale),
+        *pin_lines,
+        *_port_lines(port_list, scale),
+        *heading_lines,
+    ]
+    drawing_box_mm = _content_bbox("\n".join(drawing_lines))
+    if drawing_box_mm is None:
+        lines.extend(drawing_lines)
+    else:
+        factor, tx, ty = _fit_transform(drawing_box_mm)
+        lines.append(_drawing_group(drawing_lines, factor, tx, ty))
     metadata = escape(json.dumps(sidecar, sort_keys=True, separators=(",", ":")))
     lines.append(f"<metadata>{metadata}</metadata>")
     lines.append("</svg>")

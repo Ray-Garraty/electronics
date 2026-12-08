@@ -73,6 +73,7 @@ class LayoutHints:
 
     regions: tuple[str, ...]
     region_of: Mapping[str, str]
+    unit_regions: Mapping[tuple[str, int], str]
     rails: Mapping[str, str]
     decoupling: Mapping[str, str]
     no_connects: frozenset[tuple[str, str]]
@@ -657,6 +658,13 @@ def _layout_hints(layout_config: Mapping[str, object] | None) -> LayoutHints:
         for ref in _items(refs):
             region_of.setdefault(str(ref), str(region))
     regions = _names(diagen.get("regions")) or tuple(str(key) for key in sheets)
+    unit_regions: dict[tuple[str, int], str] = {}
+    for ref, unit_map in _mapping(diagen.get("unit_regions")).items():
+        for unit, region in _mapping(unit_map).items():
+            try:
+                unit_regions[(str(ref), int(unit))] = str(region)
+            except (TypeError, ValueError) as exc:
+                raise DiagenAdapterError(f"unit_regions: bad unit {unit!r} for {ref!r}") from exc
     rails = {str(key): str(value) for key, value in _mapping(diagen.get("rails")).items()}
     decoupling = {str(key): str(value) for key, value in _mapping(diagen.get("decoupling")).items()}
     no_connects: set[tuple[str, str]] = set()
@@ -664,7 +672,7 @@ def _layout_hints(layout_config: Mapping[str, object] | None) -> LayoutHints:
         pair = _items(item)
         if len(pair) == 2:
             no_connects.add((str(pair[0]), str(pair[1])))
-    return LayoutHints(regions, region_of, rails, decoupling, frozenset(no_connects))
+    return LayoutHints(regions, region_of, unit_regions, rails, decoupling, frozenset(no_connects))
 
 
 def build_diagen_circuit(
@@ -691,6 +699,9 @@ def build_diagen_circuit(
     circuit.rails.update(hints.rails)
     if hints.regions:
         circuit.options["regions"] = ",".join(hints.regions)
+    region_layout = _mapping(_mapping(layout_config).get("diagen")).get("region_layout")
+    if isinstance(region_layout, str) and region_layout.strip():
+        circuit.options["region_layout"] = region_layout.strip()
     entries: dict[str, ImportedSymbol] = {}
     all_no_connects: set[tuple[str, str]] = set()
     for reference, instances in placed.items():
@@ -763,6 +774,9 @@ def _apply_layout_hints(
     for component in circuit.components:
         entry = entries[component.id]
         region = hints.region_of.get(entry.reference)
+        unit_region = hints.unit_regions.get((entry.reference, entry.unit))
+        if unit_region is not None:
+            region = unit_region
         if region is not None:
             component.attrs["region"] = region
         host = hints.decoupling.get(entry.reference)

@@ -138,7 +138,7 @@ def test_validation_rejects_stroked_text_and_small_text() -> None:
 
 
 def test_validation_rejects_non_black_colours() -> None:
-    with pytest.raises(SchematicRenderError, match="black on white"):
+    with pytest.raises(SchematicRenderError, match="semantic palette"):
         validate_readable_svg(
             _rendered().replace('fill="#000000"', 'fill="#ff0000"'), SIDECAR, "demo"
         )

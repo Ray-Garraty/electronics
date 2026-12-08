@@ -26,6 +26,7 @@ from harness.render.schematic import (
     _text_box_mm,
     build_sidecar,
     render_diagen_svg,
+    validate_readable_svg,
 )
 from harness.render.values import format_value
 from harness.stages.diagen_adapter import SymbolTable, build_diagen_circuit
@@ -176,6 +177,25 @@ def test_canvas_typography_and_semantics() -> None:
     assert audit.semantic_bodies == len(bodies)
     assert audit.semantic_ports == len(ports)
     assert audit.junction_dots > 0
+
+
+def test_sheet_theme_and_frame() -> None:
+    svg = _render()
+    assert 'class="wire"' in svg and 'stroke="#006b2d"' in svg
+    assert 'class="dot"' in svg and 'fill="#006b2d"' in svg
+    assert 'class="net"' in svg and 'fill="#006b2d"' in svg
+    assert 'class="pin-number"' in svg and 'fill="#8a1c1c"' in svg
+    assert 'class="head"' in svg and 'fill="#123a6b"' in svg
+    assert 'class="frt"' in svg
+    assert "Electrical schematic diagram" in svg
+    assert "Source: schematic.kicad_sch netlist" in svg
+
+
+def test_out_of_palette_colour_is_rejected() -> None:
+    _, _, _, _, _, sidecar, _ = _artifacts()  # type: ignore[misc]
+    svg = _render().replace('stroke="#006b2d"', 'stroke="#ff00ff"', 1)
+    with pytest.raises(SchematicRenderError, match="palette"):
+        validate_readable_svg(svg, sidecar, PROJECT, require_semantics=True)
 
 
 def test_no_duplicates_rotations_or_collisions() -> None:

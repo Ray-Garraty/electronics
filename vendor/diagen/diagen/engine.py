@@ -369,6 +369,25 @@ def _build_once(ckt: Circuit, opts):
     for p in stubs:
         blocked.discard(p)
 
+    # Two decoupling parts stacked on one IC rail pin can each emit the same
+    # power symbol at the coincident point; keep one copy.
+    seen_text = set()
+    unique_prims = []
+    for prim in prims:
+        if isinstance(prim, Text):
+            key = (
+                prim.s,
+                round(prim.pos[0], 6),
+                round(prim.pos[1], 6),
+                prim.anchor,
+                prim.size,
+            )
+            if key in seen_text:
+                continue
+            seen_text.add(key)
+        unique_prims.append(prim)
+    prims = unique_prims
+
     box = union([prim_box(p) for p in prims] + [(x, y, x, y) for x, y in pins])
     margin = 4
     x0, x1 = math.floor(box[0]) - margin, math.ceil(box[2]) + margin

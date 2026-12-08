@@ -162,9 +162,10 @@ def _segments(drawing: Drawing) -> dict[str, list[tuple[tuple[int, int], tuple[i
     run's endpoint that lands inside it.
     """
     result: dict[str, list[tuple[tuple[int, int], tuple[int, int]]]] = {}
+    junction_points = {(round(x), round(y)) for x, y in drawing.junctions}
     for net in sorted(drawing.wires):
         raw = [tuple((round(p[0]), round(p[1])) for p in seg) for seg in drawing.wires[net]]
-        points = {point for seg in raw for point in seg}
+        points = {point for seg in raw for point in seg} | junction_points
         split: list[tuple[tuple[int, int], tuple[int, int]]] = []
         for seg in raw:
             if len(seg) != 2:
@@ -701,6 +702,7 @@ def _stub_labels(
             )
             if placed is not None:
                 stubs.append(placed)
+                all_segments.append(placed)
             if len(chosen) == 2:
                 break
         if len(chosen) == 2:
@@ -755,8 +757,8 @@ def _place_net_labels(
 ]:
     chosen = _direct_labels(net, segments, all_segments, obstacles, page, placed_boxes)
     stubs = _stub_labels(net, segments, all_segments, obstacles, page, placed_boxes, chosen)
-    if len(chosen) != 2:
-        raise DiagenExportError(f"net '{net}': cannot place two collision-free labels")
+    if not chosen:
+        raise DiagenExportError(f"net '{net}': cannot place a collision-free label")
     return chosen, stubs
 
 

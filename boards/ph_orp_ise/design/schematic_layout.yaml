@@ -1,16 +1,29 @@
 # Functional sheets and symbol geometry substitutions for the candidate
 # diagen layout. The committed schematic remains the source of truth.
+# Region membership follows the signal chain so the drawing reads left to
+# right: electrode input -> buffer/AFE (with its feedback resistors) ->
+# reference -> ADC with its input clamps -> I/O.
 sheets:
-  input: [J2, J3, R4, D1, D2, D3, D4, R5, R6]
-  afe: [U1, R1, R2, C1, C2]
-  adc: [U3, C5, C6]
+  input: [J2, J3, R4]
+  afe: [U1, R5, R6, C1, C2]
+  adc: [D1, D2, D3, D4, U3, C5, C6]
   ref: [U2, C3, C4]
+  vdiv: [R1, R2]
+  vg: []
   io: [J1, R3, R7, NT1]
 
 diagen:
   # Functional floorplan in signal order: each region becomes a contiguous band
   # of columns. Membership comes from the `sheets` mapping above, not a copy.
-  regions: [input, afe, ref, adc, io]
+  regions: [input, afe, ref, vdiv, vg, adc, io]
+  # Signal chain on one line of equal-height blocks; the virtual-ground stage
+  # (REF3025, its divider and U1B) forms the lower line, left to right, as in
+  # the reference drawing.
+  region_layout: "input:0,afe:0,adc:0,io:0,ref:1,vdiv:1,vg:1"
+  # The dual op-amp package is split by unit: unit 1 (U1A, input buffer) stays
+  # in AFE, unit 2 (U1B, virtual-ground buffer) joins the lower reference line.
+  unit_regions:
+    U1: {2: vg}
   rails:
     "+5V": pos
     "+3V3": pos

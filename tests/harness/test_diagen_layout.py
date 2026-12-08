@@ -10,6 +10,7 @@ import itertools
 from functools import lru_cache
 from pathlib import Path
 
+import pytest
 import yaml
 from diagen import parse as parse_diagen
 from diagen import to_svg
@@ -19,7 +20,12 @@ from diagen.layout import Layout
 from diagen.netlist import Circuit
 
 from harness.gates.netlist import parse_netlist
-from harness.stages.diagen_adapter import SymbolTable, build_diagen_circuit
+from harness.stages.diagen_adapter import (
+    DiagenAdapterError,
+    SymbolTable,
+    _layout_hints,
+    build_diagen_circuit,
+)
 
 REPO = Path(__file__).parents[2]
 DESIGN = REPO / "boards" / "ph_orp_ise" / "design"
@@ -55,6 +61,32 @@ def _body_boxes(layout: Layout) -> dict[str, tuple[float, float, float, float]]:
 
 def _overlap(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> bool:
     return a[0] < b[2] - 1e-9 and b[0] < a[2] - 1e-9 and a[1] < b[3] - 1e-9 and b[1] < a[3] - 1e-9
+
+
+def test_dual_opamp_unit_can_sit_in_its_own_region() -> None:
+    circuit, _ = _board()
+    regions = {component.id: component.attrs.get("region") for component in circuit.components}
+    assert regions["U1.1"] == "afe"
+    assert regions["U1.2"] == "vg"
+
+
+def test_reference_line_sits_below_the_signal_line() -> None:
+    circuit, _ = _board()
+    layout = _layout(circuit)
+    top_regions = {"input", "afe", "adc", "io"}
+    lower_regions = {"ref", "vdiv", "vg"}
+    top = [node.y for node in layout.nodes if node.anchor.comp.attrs.get("region") in top_regions]
+    lower = [
+        node.y for node in layout.nodes if node.anchor.comp.attrs.get("region") in lower_regions
+    ]
+    assert top and lower
+    assert max(top) < min(lower)
+
+
+def test_bad_unit_region_is_rejected() -> None:
+    bad = {"diagen": {"unit_regions": {"U1": {"x": "ref"}}}}
+    with pytest.raises(DiagenAdapterError):
+        _layout_hints(bad)
 
 
 def test_regions_are_contiguous_bands_in_declared_order() -> None:

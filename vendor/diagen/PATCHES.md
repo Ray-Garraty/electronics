@@ -99,3 +99,52 @@ Changes:
 
 Effect: an exporter can read the routed nets and the placed instances from one
 layout run, so the KiCad output and the SVG cannot diverge.
+
+## DG6-1: explicit region floorplan (`diagen/layout.py`)
+
+Rationale: the board layout file declares the signal cascades and where they
+belong on the sheet. Functional column bands alone keep every region on one
+line at the top-left; the operator asked for equal-height cascade blocks on one
+line with the reference stage (REF3025) below the signal chain, as in the
+reference drawing.
+
+Changes:
+
+- `diagen/layout.py`: `Layout._slot_regions` runs after `_place`'s
+  normalization. It groups nodes by their anchor's `region=` tag, reads
+  `option region_layout=<region>:<row>,...`, and rigidly translates each region
+  into its row's band: regions in one row sit left to right in the declared
+  order, vertically centred in a common-height band, and rows stack downward.
+  Only whole-region translation is applied, so intra-region placement is
+  unchanged and the engine routes inter-region nets afterwards.
+
+Effect: the same circuit and layout file place the cascades as one line of
+equal-height blocks with the reference block below, deterministically.
+
+## DG7-1: orient parts from their real pin direction
+
+Rationale: imported KiCad two-terminal symbols (Device:R, Device:C, Device:D)
+are drawn vertically (pin `a` points up), but the engine assumed the canonical
+horizontal frame (pin `a` points left). Every series part therefore came out
+vertical and every shunt part horizontal — the opposite of the reference
+drawing. The engine must honour the symbol it was given instead of assuming a
+frame.
+
+Changes:
+
+- `diagen/layout.py`: new `_rot_to(sym, desired)` picks the quarter turns that
+  point pin `a` in a target direction.
+- `diagen/layout.py`: `_orient_shunts` derives the rotation from the symbol's
+  own pin direction (series → pin `a` left, shunt → `a` toward the rail) and
+  maps the `_across_pins` upright case to an `a`-top/`a`-bottom target.
+- `diagen/layout.py`: `_orient_series` recognises horizontal parts from the
+  placed pin direction (not `rot == 0`) and swaps `a`/`b` by adding two quarter
+  turns, preserving the base rotation.
+- `diagen/layout.py`: the decoupling `stack` mount searches all four quarter
+  turns for the one that points the child's pin at the host pin.
+- `diagen/engine.py`: drop duplicate `Text` decor primitives at one point (two
+  decoupling parts stacked on a shared rail pin emitted the same power symbol).
+
+Effect: series resistors R4/R5/R6 and divider R1 lie horizontally, shunts and
+pull-ups R2/R3/R7 stand vertically, and decoupling capacitors stack without
+clashing labels — matching the reference convention for any imported orientation.
