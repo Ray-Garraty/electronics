@@ -49,7 +49,7 @@ def _canvas_rule() -> tuple[str, float, float]:
 PAGE_NAME, PAGE_WIDTH_MM, PAGE_HEIGHT_MM = _canvas_rule()
 PAGE_MARGIN_MM = 10.0
 TITLE_FONT_MM = 3.5
-BODY_FONT_MM = 1.2
+BODY_FONT_MM = 1.5
 MIN_TEXT_MM = 1.0
 VIEWBOX_TOLERANCE_MM = 0.01
 
@@ -868,12 +868,14 @@ def _set_attr(tag: str, name: str, value: str) -> str:
 
 
 GRID_MM = 1.27
-_PIN_NUMBER_MIN = 1.0
+_PIN_FONT_MM = 1.3
 _PIN_NUMBER_OFFSET_MM = 0.4
 _DOT_RADIUS_MM = 0.508
 _SEMANTIC_RADIUS_MM = 0.3
-_SYMBOL_STROKE_MM = 0.0667
-_BODY_STROKE_MM = 0.3333
+_STROKE_MM = 0.3
+_HEADING_FONT_MM = 2.2
+_HEADING_WIDTH = 0.62
+_NET_FONT_MM = BODY_FONT_MM
 
 
 @dataclass(frozen=True)
@@ -981,7 +983,7 @@ def _graphic_element(
         )
         return (
             f'<polyline class="sym" points="{points}" fill="none" '
-            f'stroke="#000000" stroke-width="{_SYMBOL_STROKE_MM:g}"/>'
+            f'stroke="#000000" stroke-width="{_STROKE_MM:g}"/>'
         )
     if isinstance(prim, dgeom.Poly):
         points = " ".join(
@@ -990,7 +992,7 @@ def _graphic_element(
         fill = "#000000" if prim.fill == "black" else "#FFFFFF" if prim.fill == "white" else "none"
         return (
             f'<polygon class="sym" points="{points}" fill="{fill}" '
-            f'stroke="#000000" stroke-width="{_SYMBOL_STROKE_MM:g}"/>'
+            f'stroke="#000000" stroke-width="{_STROKE_MM:g}"/>'
         )
     if isinstance(prim, dgeom.Circle):
         if (round(prim.c[0]), round(prim.c[1])) in junction_keys and prim.r < 0.2:
@@ -1000,7 +1002,7 @@ def _graphic_element(
         return (
             f'<circle class="sym" cx="{_diagen_mm(cx)}" cy="{_diagen_mm(cy)}" '
             f'r="{_diagen_mm(prim.r * GRID_MM)}" fill="{fill}" '
-            f'stroke="#000000" stroke-width="{_SYMBOL_STROKE_MM:g}"/>'
+            f'stroke="#000000" stroke-width="{_STROKE_MM:g}"/>'
         )
     if isinstance(prim, dgeom.Path):
         start = scale(prim.start)
@@ -1015,7 +1017,7 @@ def _graphic_element(
         if prim.closed:
             path += " Z"
         fill = "#000000" if prim.fill == "black" else "#FFFFFF" if prim.fill == "white" else "none"
-        return f'<path class="sym" d="{path}" fill="{fill}" stroke="#000000" stroke-width="{_SYMBOL_STROKE_MM:g}"/>'
+        return f'<path class="sym" d="{path}" fill="{fill}" stroke="#000000" stroke-width="{_STROKE_MM:g}"/>'
     return None
 
 
@@ -1085,9 +1087,10 @@ def _diagen_text_element(
         kind = "power"
     else:
         kind = "text"
+    weight = ' font-weight="bold"' if kind == "reference" else ""
     return (
         f'<text class="{kind}" x="{_diagen_mm(x)}" y="{_diagen_mm(y)}" '
-        f'font-size="{size:g}" text-anchor="{anchor}" '
+        f'font-size="{size:g}" text-anchor="{anchor}"{weight} '
         f'fill="#000000" stroke="none">{content}</text>'
     )
 
@@ -1184,7 +1187,7 @@ def _wire_lines(drawing: dgeom.Drawing, scale: _SheetScale) -> list[str]:
                 f'<line class="wire" data-net="{escape(net)}" '
                 f'x1="{_diagen_mm(start[0])}" y1="{_diagen_mm(start[1])}" '
                 f'x2="{_diagen_mm(end[0])}" y2="{_diagen_mm(end[1])}" '
-                'stroke="#000000" stroke-width="0.2"/>'
+                f'stroke="#000000" stroke-width="{_STROKE_MM:g}"/>'
             )
     return lines
 
@@ -1307,7 +1310,7 @@ def _pin_number_point(
     for distance in (_PIN_NUMBER_OFFSET_MM, 0.7, 1.0, 1.3, 1.6, 2.0, 2.4):
         for vx, vy in directions:
             candidate = (cx + vx * distance, cy + vy * distance)
-            box = _text_box_mm(candidate[0], candidate[1], _PIN_NUMBER_MIN, "middle", number)
+            box = _text_box_mm(candidate[0], candidate[1], _PIN_FONT_MM, "middle", number)
             if not any(_overlaps(box, other) for other in text_boxes):
                 return candidate
     return (cx + ux * _PIN_NUMBER_OFFSET_MM, cy + uy * _PIN_NUMBER_OFFSET_MM)
@@ -1337,12 +1340,12 @@ def _pin_lines(
             ux, uy = (dx / length, dy / length) if length > 1e-6 else (1.0, 0.0)
             for distance in (0.9, 1.2, 1.5, 1.8, 2.1):
                 sx, sy = cx + ux * distance, cy + uy * distance
-                box = _text_box_mm(sx, sy, _PIN_NUMBER_MIN, "middle", pin.name)
+                box = _text_box_mm(sx, sy, _PIN_FONT_MM, "middle", pin.name)
                 if not any(_overlaps(box, other) for other in text_boxes):
                     text_boxes.append(box)
                     lines.append(
                         f'<text class="pin-name" x="{_diagen_mm(sx)}" '
-                        f'y="{_diagen_mm(sy)}" font-size="{_PIN_NUMBER_MIN:g}" '
+                        f'y="{_diagen_mm(sy)}" font-size="{_PIN_FONT_MM:g}" '
                         f'text-anchor="middle" fill="#000000" stroke="none">'
                         f"{escape(pin.name)}</text>"
                     )
@@ -1352,10 +1355,10 @@ def _pin_lines(
         chosen = _pin_number_point(
             cx, cy, body_centres.get(pin.ref, (cx, cy)), pin.number, text_boxes
         )
-        text_boxes.append(_text_box_mm(chosen[0], chosen[1], _PIN_NUMBER_MIN, "middle", pin.number))
+        text_boxes.append(_text_box_mm(chosen[0], chosen[1], _PIN_FONT_MM, "middle", pin.number))
         lines.append(
             f'<text class="pin-number" x="{_diagen_mm(chosen[0])}" '
-            f'y="{_diagen_mm(chosen[1])}" font-size="{_PIN_NUMBER_MIN:g}" '
+            f'y="{_diagen_mm(chosen[1])}" font-size="{_PIN_FONT_MM:g}" '
             f'text-anchor="middle" fill="#000000" stroke="none">{escape(pin.number)}</text>'
         )
     return lines
@@ -1373,6 +1376,158 @@ def _port_lines(ports: Iterable[SemanticPort], scale: _SheetScale) -> list[str]:
     return lines
 
 
+def _net_label_bases(
+    segment: tuple[tuple[float, float], tuple[float, float]],
+) -> list[tuple[float, float]]:
+    (x1, y1), (x2, y2) = segment
+    if abs(y1 - y2) < 1e-6:
+        offset = _NET_FONT_MM * 1.1
+        return [((x1 + x2) / 2, y1 - offset), (x1, y1 - offset), (x2, y2 - offset)]
+    if abs(x1 - x2) < 1e-6:
+        return [((x1 + x2) / 2 + 0.8, (y1 + y2) / 2), (x1 + 0.8, y1), (x2 + 0.8, y2)]
+    return []
+
+
+def _try_net_label(
+    net: str,
+    bases: list[tuple[float, float]],
+    wires: list[tuple[tuple[float, float], tuple[float, float]]],
+    text_boxes: list[tuple[float, float, float, float]],
+) -> tuple[float, float] | None:
+    for bx, by in bases:
+        px, py = _place_clear_text(bx, by, _NET_FONT_MM, "start", net, wires, text_boxes)
+        box = _text_box_mm(px, py, _NET_FONT_MM, "start", net)
+        if box[0] < 0 or box[1] < 0 or box[2] > PAGE_WIDTH_MM or box[3] > PAGE_HEIGHT_MM:
+            continue
+        if any(_overlaps(box, other) for other in text_boxes):
+            continue
+        if any(_wire_hits_box(wire, box) for wire in wires):
+            continue
+        text_boxes.append(box)
+        return px, py
+    return None
+
+
+def _net_label_lines(
+    drawing: dgeom.Drawing,
+    scale: _SheetScale,
+    rail_nets: set[str],
+    wires: list[tuple[tuple[float, float], tuple[float, float]]],
+    text_boxes: list[tuple[float, float, float, float]],
+) -> list[str]:
+    """Name every fully routed signal net once, off its wire and collision-free."""
+    lines: list[str] = []
+    for net in sorted(drawing.wires):
+        if net in rail_nets or net.lower().startswith("unconnected-"):
+            continue
+        segments = [
+            (scale(segment[0]), scale(segment[1]))
+            for segment in drawing.wires[net]
+            if len(segment) == 2
+        ]
+        if not segments:
+            continue
+        segments.sort(
+            key=lambda seg: -((seg[1][0] - seg[0][0]) ** 2 + (seg[1][1] - seg[0][1]) ** 2)
+        )
+        chosen = None
+        for segment in segments:
+            chosen = _try_net_label(net, _net_label_bases(segment), wires, text_boxes)
+            if chosen is not None:
+                break
+        if chosen is None:
+            continue
+        px, py = chosen
+        lines.append(
+            f'<text class="net" x="{_diagen_mm(px)}" y="{_diagen_mm(py)}" '
+            f'font-size="{_NET_FONT_MM:g}" text-anchor="start" '
+            f'font-style="italic" fill="#000000" stroke="none">'
+            f"{escape(net)}</text>"
+        )
+    return lines
+
+
+def _heading_box(x: float, y: float, heading: str) -> tuple[float, float, float, float]:
+    width = max(len(heading), 1) * _HEADING_WIDTH * _HEADING_FONT_MM
+    half = _HEADING_FONT_MM * 0.5
+    return (x, y - half, x + width, y + half)
+
+
+def _region_extent(
+    refs: Iterable[str],
+    body_map: Mapping[str, tuple[float, float, float, float]],
+    pin_points: Mapping[str, list[tuple[float, float]]],
+    scale: _SheetScale,
+) -> tuple[float, float, float] | None:
+    xs: list[float] = []
+    ys: list[float] = []
+    for ref in refs:
+        box = body_map.get(ref)
+        if box is not None:
+            xs.extend((box[0], box[2]))
+            ys.extend((box[1], box[3]))
+        for point in pin_points.get(ref, []):
+            xs.append(point[0])
+            ys.append(point[1])
+    if not xs:
+        return None
+    left = scale((min(xs), min(ys)))[0]
+    right = scale((max(xs), max(ys)))[0]
+    top = scale((min(xs), min(ys)))[1]
+    return left, right, top
+
+
+def _choose_heading(
+    left: float,
+    base: float,
+    heading: str,
+    text_boxes: list[tuple[float, float, float, float]],
+) -> tuple[float, float, tuple[float, float, float, float]] | None:
+    for dy in (0.0, -1.6, -3.2, 1.6, -4.8):
+        box = _heading_box(left, base + dy, heading)
+        if box[0] < 0 or box[1] < 0 or box[2] > PAGE_WIDTH_MM or box[3] > PAGE_HEIGHT_MM:
+            continue
+        if any(_overlaps(box, other) for other in text_boxes):
+            continue
+        return left, base + dy, box
+    return None
+
+
+def _region_heading_lines(
+    regions: Iterable[tuple[str, Iterable[str]]],
+    bodies: list[tuple[str, tuple[float, float, float, float]]],
+    pins: list[SemanticPin],
+    scale: _SheetScale,
+    text_boxes: list[tuple[float, float, float, float]],
+) -> list[str]:
+    """Title each functional block from the layout's region membership."""
+    body_map = dict(bodies)
+    pin_points: dict[str, list[tuple[float, float]]] = {}
+    for pin in pins:
+        pin_points.setdefault(pin.ref, []).append(pin.point)
+    lines: list[str] = []
+    for region, refs in regions:
+        extent = _region_extent(refs, body_map, pin_points, scale)
+        if extent is None:
+            continue
+        left, right, top = extent
+        # Include any label already drawn over the region so the heading clears it.
+        region_tops = [box[1] for box in text_boxes if box[2] > left and box[0] < right]
+        base = min([top, *region_tops]) - _HEADING_FONT_MM * 1.1
+        heading = region.replace("_", " ").upper()
+        chosen = _choose_heading(left, base, heading, text_boxes)
+        if chosen is None:
+            continue
+        px, py, box = chosen
+        text_boxes.append(box)
+        lines.append(
+            f'<text class="head" x="{_diagen_mm(px)}" y="{_diagen_mm(py)}" '
+            f'font-size="{_HEADING_FONT_MM:g}" text-anchor="start" '
+            f'font-weight="bold" fill="#000000" stroke="none">{escape(heading)}</text>'
+        )
+    return lines
+
+
 def render_diagen_svg(
     drawing: dgeom.Drawing,
     sidecar: Mapping[str, object],
@@ -1381,6 +1536,7 @@ def render_diagen_svg(
     pins: Iterable[SemanticPin] = (),
     bodies: Iterable[tuple[str, tuple[float, float, float, float]]] = (),
     ports: Iterable[SemanticPort] = (),
+    regions: Iterable[tuple[str, Iterable[str]]] = (),
     value_map: Mapping[str, str] | None = None,
 ) -> str:
     """Render one resolved diagen ``Drawing`` as the approved readable SVG.
@@ -1392,6 +1548,7 @@ def render_diagen_svg(
     pin_list = list(pins)
     body_list = list(bodies)
     port_list = list(ports)
+    region_list = list(regions)
     scale = _SheetScale(_drawing_bbox(drawing, pin_list, body_list, port_list))
     references, values, rails = _sidecar_sets(sidecar)
     wire_segments = [
@@ -1414,6 +1571,10 @@ def render_diagen_svg(
         sidecar, scale, reference_spots, drawn_values, wire_segments, text_boxes
     )
     text_boxes.extend(value_boxes)
+    pin_lines = _pin_lines(pin_list, body_list, scale, text_boxes)
+    rail_nets = {port.net for port in port_list if port.kind != "net"}
+    net_lines = _net_label_lines(drawing, scale, rail_nets, wire_segments, text_boxes)
+    heading_lines = _region_heading_lines(region_list, body_list, pin_list, scale, text_boxes)
 
     lines = [
         '<svg xmlns="http://www.w3.org/2000/svg" '
@@ -1434,10 +1595,12 @@ def render_diagen_svg(
     lines += _wire_lines(drawing, scale)
     lines += primitive_lines
     lines += value_lines
+    lines += net_lines
     lines += _junction_lines(drawing, scale)
     lines += _body_lines(body_list, scale)
-    lines += _pin_lines(pin_list, body_list, scale, text_boxes)
+    lines += pin_lines
     lines += _port_lines(port_list, scale)
+    lines += heading_lines
     metadata = escape(json.dumps(sidecar, sort_keys=True, separators=(",", ":")))
     lines.append(f"<metadata>{metadata}</metadata>")
     lines.append("</svg>")

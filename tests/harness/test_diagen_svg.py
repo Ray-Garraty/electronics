@@ -121,6 +121,13 @@ def _value_map() -> dict[str, str]:
     return result
 
 
+def _regions() -> list[tuple[str, list[str]]]:
+    config = yaml.safe_load((DESIGN / "schematic_layout.yaml").read_text(encoding="utf-8"))
+    sheets = config.get("sheets") or {}
+    listed = (config.get("diagen") or {}).get("regions") or list(sheets)
+    return [(region, [str(ref) for ref in sheets[region]]) for region in listed if region in sheets]
+
+
 def _render(drawing: Drawing | None = None) -> str:
     _, _, resolved, _, _, sidecar, _ = _artifacts()  # type: ignore[misc]
     pins, bodies, ports = _semantics()
@@ -131,6 +138,7 @@ def _render(drawing: Drawing | None = None) -> str:
         pins=pins,
         bodies=bodies,
         ports=ports,
+        regions=_regions(),
         value_map=_value_map(),
     )
 

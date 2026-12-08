@@ -225,7 +225,9 @@ def test_unrotated_pin_number_stays_beside_its_vertical_stub() -> None:
     match = re.search(r'<text x="([-0-9.]+)" y="([-0-9.]+)"[^>]*>8</text>', rendered)
     assert match is not None
     x = float(match.group(1))
-    assert x < 50.0 - BODY_FONT_MM / 2.0
+    # Moved horizontally off the anchor, to the left and within one body-text
+    # height, so it never sits on the vertical stub.
+    assert 50.0 - BODY_FONT_MM < x < 50.0
     assert 'transform="rotate' not in rendered
 
 

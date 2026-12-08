@@ -54,8 +54,8 @@ one scale. Every pin, wire endpoint and junction lies on the grid.
 | Metadata | `<title>` and `<desc>`; structured component/net data in `<metadata>` and the sidecar JSON |
 
 Text classes. Every text belongs to one class: reference, value, pin name, pin
-number, net label, power/ground name, or title. A class has one size and one
-anchor model; text is never rotated.
+number, net label, power/ground name, block heading, or title. A class has one
+size and one anchor model; text is never rotated.
 
 `textLength` and `lengthAdjust` are not used: they stretch text and destroy
 readability. Real `<text>` elements are emitted for every designator, value, pin
@@ -197,6 +197,9 @@ labels touch neither lines nor each other. The schematic reads at 100 % zoom.
   them (§3).
 - Separate functional blocks and title the large ones. The approved schematic is a
   single flat sheet.
+- Name every fully routed signal net with one net label placed off its wire. A block
+  heading is the uppercased name of the region declared under `diagen.regions` in
+  `design/schematic_layout.yaml`, drawn above the region it groups.
 - Use the functional floorplan: input, then AFE, then ADC left to right; the
   reference block beside the AFE; I/O at the right edge; power in a band above and
   ground below. Keep units of one package together.

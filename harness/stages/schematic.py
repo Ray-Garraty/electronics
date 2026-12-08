@@ -118,6 +118,28 @@ def _layout_config(board_root: Path) -> dict[str, object]:
     return cast(dict[str, object], loaded) if isinstance(loaded, dict) else {}
 
 
+def _region_membership(config: Mapping[str, object]) -> list[tuple[str, list[str]]]:
+    """Resolve the ordered functional regions and their component references."""
+    sheets = config.get("sheets")
+    if not isinstance(sheets, dict):
+        return []
+    table = cast(dict[str, object], sheets)
+    regions: list[str] = []
+    diagen = config.get("diagen")
+    if isinstance(diagen, dict):
+        listed = cast(dict[str, object], diagen).get("regions")
+        if isinstance(listed, list):
+            regions = [name for name in cast(list[object], listed) if isinstance(name, str)]
+    if not regions:
+        regions = [str(key) for key in table]
+    membership: list[tuple[str, list[str]]] = []
+    for region in regions:
+        refs = table.get(region)
+        if isinstance(refs, list):
+            membership.append((region, [str(ref) for ref in cast(list[object], refs)]))
+    return membership
+
+
 def _placed(layout: _Layout, component_id: str) -> _Transform:
     node = layout.node_of[component_id]
     return layout.insts[component_id].moved(node.x, node.y)
@@ -212,6 +234,7 @@ def _build_artifacts(
     netlist: Netlist,
     schematic_text: str,
     project: str,
+    regions: list[tuple[str, list[str]]],
 ) -> tuple[str, str, dict[str, object]]:
     title = schematic_title(schematic_text)
     pins, bodies, ports = _semantics(circuit, table, cast(_Layout, layout))
@@ -233,6 +256,7 @@ def _build_artifacts(
         pins=pins,
         bodies=bodies,
         ports=ports,
+        regions=regions,
         value_map=_value_map(table),
     )
     return kicad_text, svg, sidecar
@@ -248,8 +272,9 @@ def build_diagen(context: Context) -> DiagenBuild:
         )
     except (OSError, NetlistError) as exc:
         raise SchematicError(str(exc)) from exc
+    config = _layout_config(board_root)
     try:
-        circuit, table = build_diagen_circuit(netlist, schematic_text, _layout_config(board_root))
+        circuit, table = build_diagen_circuit(netlist, schematic_text, config)
         drawing, report, layout = cast(tuple[Drawing, _Report, Layout], build_with_layout(circuit))
     except Exception as exc:
         raise SchematicError(f"diagen: {exc}") from exc
@@ -261,7 +286,14 @@ def build_diagen(context: Context) -> DiagenBuild:
         )
     try:
         kicad_text, svg, sidecar = _build_artifacts(
-            circuit, table, drawing, layout, netlist, schematic_text, board_root.name
+            circuit,
+            table,
+            drawing,
+            layout,
+            netlist,
+            schematic_text,
+            board_root.name,
+            _region_membership(config),
         )
     except (DiagenExportError, Exception) as exc:
         raise SchematicError(f"diagen export: {exc}") from exc
