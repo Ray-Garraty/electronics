@@ -11,8 +11,9 @@ from __future__ import annotations
 
 import itertools
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Protocol, cast
 
 from diagen.geom import Drawing
 from diagen.layout import Layout, Node
@@ -21,6 +22,7 @@ from diagen.symbols import Pin
 
 from harness.gates.connectivity import on_segment, transform_point
 from harness.gates.netlist import Netlist
+from harness.gates.schematic_geometry import junction_points
 from harness.stages.diagen_adapter import GRID_MM, ImportedSymbol, SymbolTable
 
 _NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "https://pcb-harness.invalid/diagen-kicad")
@@ -102,7 +104,13 @@ def _lib_symbols_block(source: str) -> str:
     end = _match_paren(source, start)
     if end < 0:
         raise DiagenExportError("source schematic has an unterminated lib_symbols block")
-    return source[start:end]
+    indent = start - (source.rfind("\n", 0, start) + 1)
+    lines = source[start:end].split("\n")
+    normalised = [lines[0]]
+    for line in lines[1:]:
+        remove = min(len(line) - len(line.lstrip(" ")), indent)
+        normalised.append(line[remove:])
+    return "\n".join(normalised)
 
 
 def _lib_symbol_names(block: str) -> set[str]:
@@ -208,34 +216,39 @@ def _wire_texts(drawing: Drawing) -> list[str]:
     return lines
 
 
-def _junctions(drawing: Drawing) -> list[tuple[int, int]]:
-    """Every point where two wire runs of one net meet on an interior point.
-
-    The router records degree >= 3 at unit-edge endpoints; a branch that joins
-    an existing wire in its interior is not counted there. KiCad needs a
-    junction at both, so recompute them from the merged segments.
-    """
-    junctions: set[tuple[int, int]] = set()
-    for segments in _segments(drawing).values():
-        degree: dict[tuple[int, int], int] = {}
-        for start, end in segments:
-            degree[start] = degree.get(start, 0) + 1
-            degree[end] = degree.get(end, 0) + 1
-        for point, count in degree.items():
-            if count >= 3:
-                junctions.add(point)
-    return sorted(junctions)
-
-
-def _junction_texts(drawing: Drawing) -> list[str]:
+def _stub_wire_texts(
+    stubs: list[tuple[tuple[float, float], tuple[float, float]]],
+) -> list[str]:
     lines: list[str] = []
-    for index, (x, y) in enumerate(_junctions(drawing)):
+    for index, (start, end) in enumerate(stubs):
+        identity = f"stub:{index}:{start[0]},{start[1]}:{end[0]},{end[1]}"
+        lines.append(
+            "\n".join(
+                [
+                    "  (wire",
+                    "    (pts",
+                    f"      (xy {_mm(start[0] / GRID_MM)} {_mm(start[1] / GRID_MM)})",
+                    f"      (xy {_mm(end[0] / GRID_MM)} {_mm(end[1] / GRID_MM)}))",
+                    "    (stroke",
+                    "      (width 0)",
+                    "      (type default))",
+                    f"    (uuid {_uuid(identity)}))",
+                ]
+            )
+        )
+    return lines
+
+
+def _junction_texts_at(points: Iterable[tuple[float, float]]) -> list[str]:
+    lines: list[str] = []
+    unique = sorted({(round(x, 4), round(y, 4)) for x, y in points})
+    for index, (x, y) in enumerate(unique):
         identity = f"junction:{index}:{x},{y}"
         lines.append(
             "\n".join(
                 [
                     "  (junction",
-                    f"    (at {_mm(x)} {_mm(y)})",
+                    f"    (at {_mm(x / GRID_MM)} {_mm(y / GRID_MM)})",
                     "    (diameter 0)",
                     "    (color 0 0 0 0)",
                     f"    (uuid {_uuid(identity)}))",
@@ -245,12 +258,47 @@ def _junction_texts(drawing: Drawing) -> list[str]:
     return lines
 
 
+def _fits_property(
+    text: str,
+    anchor: tuple[float, float],
+    justify: str,
+    wires: list[tuple[tuple[float, float], tuple[float, float]]],
+    bodies: list[tuple[float, float, float, float]],
+) -> bool:
+    box = _label_box(text, anchor, justify)
+    if any(_box_has_wire_start(box, start, end) for start, end in wires):
+        return False
+    return not any(_boxes_overlap(box, body) for body in bodies)
+
+
+def _box_has_wire_start(
+    box: tuple[float, float, float, float],
+    start: tuple[float, float],
+    end: tuple[float, float],
+) -> bool:
+    return _segment_enters_box(start, end, box)
+
+
+def _property_placement(
+    text: str,
+    anchor: tuple[float, float],
+    wires: list[tuple[tuple[float, float], tuple[float, float]]],
+    bodies: list[tuple[float, float, float, float]],
+) -> tuple[tuple[float, float], str]:
+    for justify in ("left", "right"):
+        if _fits_property(text, anchor, justify, wires, bodies):
+            return anchor, justify
+    return anchor, "left"
+
+
 def _symbol_text(
     entry: ImportedSymbol,
     inst: _PlacedInst,
     node: Node,
     project: str,
     path: str,
+    wires: list[tuple[tuple[float, float], tuple[float, float]]],
+    other_bodies: list[tuple[float, float, float, float]],
 ) -> str:
     desired = {
         canonical: _pin_point(entry, pin, inst, node)
@@ -281,13 +329,27 @@ def _symbol_text(
     ]
     for name in ("Reference", "Value", "Footprint", "Datasheet"):
         hidden = name in ("Footprint", "Datasheet")
-        lines += [
-            f"    (property {_quote(name)} {_quote(values[name])}",
-            f"      (at {_mm(px)} {_mm(py)} 0)",
+        if hidden:
+            origin, justify = (px, py), None
+        else:
+            chosen, justify = _property_placement(
+                values[name],
+                (px * GRID_MM, py * GRID_MM),
+                wires,
+                other_bodies,
+            )
+            origin = (chosen[0] / GRID_MM, chosen[1] / GRID_MM)
+        effects = [
             "      (effects",
             *(["        (hide yes)"] if hidden else []),
+            *([f"        (justify {justify})"] if justify else []),
             "        (font",
             "          (size 1.27 1.27))))",
+        ]
+        lines += [
+            f"    (property {_quote(name)} {_quote(values[name])}",
+            f"      (at {_mm(origin[0])} {_mm(origin[1])} 0)",
+            *effects,
         ]
     numbers = sorted({pin.number for pin in entry.pins.values()})
     for number in numbers:
@@ -416,26 +478,343 @@ def _augment_lib_symbols(
     return body + "\n" + "\n".join(additions) + ")", names
 
 
-def _label_texts(circuit: Circuit, layout: Layout, table: SymbolTable) -> list[str]:
-    lines: list[str] = []
-    seen: set[str] = set()
-    for component in circuit.components:
-        entry = table.symbols[component.id]
-        for canonical, net in component.pins.items():
-            if net in seen or _rail_kind(circuit, net) is not None:
+_LABEL_CHAR_WIDTH = 0.8
+_LABEL_ABOVE = 1.10
+_LABEL_BELOW = 0.71
+_TEXT_CHAR_WIDTH = 0.34
+_TEXT_LINE_HEIGHT = 0.85
+
+
+class _Transform(Protocol):
+    def pt(self, point: tuple[float, float]) -> tuple[float, float]: ...
+
+
+class _Inst(Protocol):
+    def moved(self, dx: int, dy: int) -> _Transform: ...
+
+
+class _Node(Protocol):
+    x: int
+    y: int
+
+
+def _body_box(entry: ImportedSymbol, inst: _Inst, node: _Node) -> tuple[float, float, float, float]:
+    placed = inst.moved(node.x, node.y)
+    body = entry.symbol.body
+    corners = [
+        placed.pt((body[0], body[1])),
+        placed.pt((body[0], body[3])),
+        placed.pt((body[2], body[1])),
+        placed.pt((body[2], body[3])),
+    ]
+    return (
+        min(point[0] for point in corners) * GRID_MM,
+        min(point[1] for point in corners) * GRID_MM,
+        max(point[0] for point in corners) * GRID_MM,
+        max(point[1] for point in corners) * GRID_MM,
+    )
+
+
+def _placed_body_boxes(
+    table: SymbolTable, layout: Layout
+) -> list[tuple[float, float, float, float]]:
+    boxes: list[tuple[float, float, float, float]] = []
+    for entry in table.symbols.values():
+        inst = cast(_Inst, layout.insts[entry.component_id])
+        node = cast(_Node, layout.node_of[entry.component_id])
+        boxes.append(_body_box(entry, inst, node))
+    return boxes
+
+
+def _text_boxes(drawing: Drawing) -> list[tuple[float, float, float, float]]:
+    from diagen.geom import Text, text_box
+
+    boxes: list[tuple[float, float, float, float]] = []
+    for prim in drawing.prims:
+        if not isinstance(prim, Text):
+            continue
+        box = text_box(prim)
+        boxes.append(
+            (
+                box[0] * GRID_MM,
+                box[1] * GRID_MM,
+                box[2] * GRID_MM,
+                box[3] * GRID_MM,
+            )
+        )
+    return boxes
+
+
+def _boxes_overlap(
+    left: tuple[float, float, float, float],
+    right: tuple[float, float, float, float],
+) -> bool:
+    return left[0] < right[2] and right[0] < left[2] and left[1] < right[3] and right[1] < left[3]
+
+
+def _segment_enters_box(
+    start: tuple[float, float],
+    end: tuple[float, float],
+    box: tuple[float, float, float, float],
+) -> bool:
+    x_min, y_min, x_max, y_max = box
+    epsilon = 0.001
+    x_min += epsilon
+    y_min += epsilon
+    x_max -= epsilon
+    y_max -= epsilon
+    (sx, sy), (ex, ey) = start, end
+    if sy == ey:
+        return y_min < sy < y_max and max(min(sx, ex), x_min) < min(max(sx, ex), x_max)
+    if sx == ex:
+        return x_min < sx < x_max and max(min(sy, ey), y_min) < min(max(sy, ey), y_max)
+    return False
+
+
+def _label_box(
+    net: str, point: tuple[float, float], justify: str
+) -> tuple[float, float, float, float]:
+    width = max(GRID_MM, len(net) * GRID_MM * _LABEL_CHAR_WIDTH)
+    x, y = point
+    low, high = y - _LABEL_ABOVE, y + _LABEL_BELOW
+    if justify == "right":
+        return (x - width, low, x, high)
+    return (x, low, x + width, high)
+
+
+def _label_conflicts(
+    box: tuple[float, float, float, float],
+    anchor: tuple[float, float],
+    segments: list[tuple[tuple[float, float], tuple[float, float]]],
+    obstacles: list[tuple[float, float, float, float]],
+    page: tuple[float, float],
+) -> bool:
+    if box[0] < 0 or box[1] < 0 or box[2] > page[0] or box[3] > page[1]:
+        return True
+    if any(_boxes_overlap(box, obstacle) for obstacle in obstacles):
+        return True
+    for start, end in segments:
+        if start == anchor or end == anchor:
+            continue
+        if _segment_enters_box(start, end, box):
+            return True
+    return False
+
+
+def _label_anchors(
+    segments: list[tuple[tuple[float, float], tuple[float, float]]],
+) -> list[tuple[tuple[float, float], int]]:
+    anchors: list[tuple[tuple[float, float], int]] = []
+    for index, (start, end) in enumerate(segments):
+        anchors.append((start, index))
+        anchors.append((end, index))
+        if start[0] == end[0]:
+            for fraction in (0.25, 0.5, 0.75):
+                y = start[1] + (end[1] - start[1]) * fraction
+                anchors.append(((start[0], round(y, 3)), index))
+    return anchors
+
+
+def _segment_crosses(
+    first: tuple[tuple[float, float], tuple[float, float]],
+    second: tuple[tuple[float, float], tuple[float, float]],
+) -> bool:
+    (ax, ay), (bx, by) = first
+    (cx, cy), (dx, dy) = second
+    if ay == by and cy == dy:
+        return ay == cy and max(min(ax, bx), min(cx, dx)) < min(max(ax, bx), max(cx, dx))
+    if ax == bx and cx == dx:
+        return ax == cx and max(min(ay, by), min(cy, dy)) < min(max(ay, by), max(cy, dy))
+    if ay == by and cx == dx:
+        return min(ax, bx) < cx < max(ax, bx) and min(cy, dy) < ay < max(cy, dy)
+    if ax == bx and cy == dy:
+        return min(ay, by) < cy < max(ay, by) and min(cx, dx) < ax < max(cx, dx)
+    return False
+
+
+def _stub_conflicts(
+    stub: tuple[tuple[float, float], tuple[float, float]],
+    obstacles: list[tuple[float, float, float, float]],
+    segments: list[tuple[tuple[float, float], tuple[float, float]]],
+    page: tuple[float, float],
+) -> bool:
+    (sx, sy), (ex, ey) = stub
+    if min(sx, ex) < 0 or min(sy, ey) < 0 or max(sx, ex) > page[0] or max(sy, ey) > page[1]:
+        return True
+    if any(_segment_enters_box(stub[0], stub[1], obstacle) for obstacle in obstacles):
+        return True
+    return any(_segment_crosses(stub, other) for other in segments if other != stub)
+
+
+def _direct_labels(
+    net: str,
+    segments: list[tuple[tuple[float, float], tuple[float, float]]],
+    all_segments: list[tuple[tuple[float, float], tuple[float, float]]],
+    obstacles: list[tuple[float, float, float, float]],
+    page: tuple[float, float],
+    placed_boxes: list[tuple[float, float, float, float]],
+) -> list[tuple[tuple[float, float], str]]:
+    chosen: list[tuple[tuple[float, float], str]] = []
+    for anchor, segment_index in _label_anchors(segments):
+        if len(chosen) == 2:
+            break
+        if any(point == anchor for point, _ in chosen):
+            continue
+        start, end = segments[segment_index]
+        if anchor not in (start, end):
+            justify_order = ("left", "right")
+        else:
+            away = "right" if anchor == end else "left"
+            justify_order = (away, "left" if away == "right" else "right")
+        for justify in justify_order:
+            box = _label_box(net, anchor, justify)
+            if _label_conflicts(box, anchor, all_segments, obstacles + placed_boxes, page):
                 continue
-            seen.add(net)
-            pin = entry.symbol.pins[canonical]
-            x, y = _pin_point(entry, pin, layout.insts[component.id], layout.node_of[component.id])
+            chosen.append((anchor, justify))
+            placed_boxes.append(box)
+            break
+    return chosen
+
+
+def _stub_labels(
+    net: str,
+    segments: list[tuple[tuple[float, float], tuple[float, float]]],
+    all_segments: list[tuple[tuple[float, float], tuple[float, float]]],
+    obstacles: list[tuple[float, float, float, float]],
+    page: tuple[float, float],
+    placed_boxes: list[tuple[float, float, float, float]],
+    chosen: list[tuple[tuple[float, float], str]],
+) -> list[tuple[tuple[float, float], tuple[float, float]]]:
+    stubs: list[tuple[tuple[float, float], tuple[float, float]]] = []
+    for base, segment_index in _label_anchors(segments):
+        if len(chosen) == 2:
+            break
+        if any(point == base for point, _ in chosen):
+            continue
+        start, end = segments[segment_index]
+        if base not in (start, end):
+            continue
+        directions = ((1, 0), (-1, 0)) if start[0] == end[0] else ((0, 1), (0, -1))
+        for length in (2.54, 3.81, 5.08):
+            placed = _stub_attempt(
+                net, base, directions, length, all_segments, obstacles, page, placed_boxes, chosen
+            )
+            if placed is not None:
+                stubs.append(placed)
+            if len(chosen) == 2:
+                break
+        if len(chosen) == 2:
+            break
+    return stubs
+
+
+def _stub_attempt(
+    net: str,
+    base: tuple[float, float],
+    directions: tuple[tuple[int, int], ...],
+    length: float,
+    all_segments: list[tuple[tuple[float, float], tuple[float, float]]],
+    obstacles: list[tuple[float, float, float, float]],
+    page: tuple[float, float],
+    placed_boxes: list[tuple[float, float, float, float]],
+    chosen: list[tuple[tuple[float, float], str]],
+) -> tuple[tuple[float, float], tuple[float, float]] | None:
+    for dx, dy in directions:
+        stub_end = (round(base[0] + dx * length, 3), round(base[1] + dy * length, 3))
+        stub = (base, stub_end)
+        if _stub_conflicts(stub, obstacles + placed_boxes, all_segments, page):
+            continue
+        if dx > 0:
+            justifies: tuple[str, ...] = ("left",)
+        elif dx < 0:
+            justifies = ("right",)
+        else:
+            justifies = ("left", "right")
+        for justify in justifies:
+            box = _label_box(net, stub_end, justify)
+            if _label_conflicts(
+                box, stub_end, [stub, *all_segments], obstacles + placed_boxes, page
+            ):
+                continue
+            chosen.append((stub_end, justify))
+            placed_boxes.append(box)
+            return stub
+    return None
+
+
+def _place_net_labels(
+    net: str,
+    segments: list[tuple[tuple[float, float], tuple[float, float]]],
+    all_segments: list[tuple[tuple[float, float], tuple[float, float]]],
+    obstacles: list[tuple[float, float, float, float]],
+    page: tuple[float, float],
+    placed_boxes: list[tuple[float, float, float, float]],
+) -> tuple[
+    list[tuple[tuple[float, float], str]],
+    list[tuple[tuple[float, float], tuple[float, float]]],
+]:
+    chosen = _direct_labels(net, segments, all_segments, obstacles, page, placed_boxes)
+    stubs = _stub_labels(net, segments, all_segments, obstacles, page, placed_boxes, chosen)
+    if len(chosen) != 2:
+        raise DiagenExportError(f"net '{net}': cannot place two collision-free labels")
+    return chosen, stubs
+
+
+def _label_texts(
+    circuit: Circuit, drawing: Drawing, table: SymbolTable, layout: Layout
+) -> tuple[
+    list[str],
+    list[tuple[tuple[float, float], tuple[float, float]]],
+    list[tuple[float, float]],
+]:
+    """Place two collision-free labels per fully wired signal net.
+
+    A label sits on a wire endpoint (or on a free stub) and extends away from
+    the run, so it names the net without crossing a wire, a symbol body or
+    another label.
+    """
+    segments_mm: dict[str, list[tuple[tuple[float, float], tuple[float, float]]]] = {}
+    all_segments: list[tuple[tuple[float, float], tuple[float, float]]] = []
+    for net, segments in drawing.wires.items():
+        converted = [
+            (
+                (segment[0][0] * GRID_MM, segment[0][1] * GRID_MM),
+                (segment[1][0] * GRID_MM, segment[1][1] * GRID_MM),
+            )
+            for segment in segments
+            if len(segment) == 2
+        ]
+        segments_mm[net] = converted
+        all_segments.extend(converted)
+
+    obstacles = _placed_body_boxes(table, layout) + _text_boxes(drawing)
+    page = (420.0, 297.0)
+    lines: list[str] = []
+    stub_segments: list[tuple[tuple[float, float], tuple[float, float]]] = []
+    stub_bases: list[tuple[float, float]] = []
+    placed_boxes: list[tuple[float, float, float, float]] = []
+    for net in sorted(drawing.wires):
+        if _rail_kind(circuit, net) is not None:
+            continue
+        chosen, stubs = _place_net_labels(
+            net, segments_mm[net], all_segments, obstacles, page, placed_boxes
+        )
+        for base, _ in stubs:
+            stub_bases.append(base)
+        stub_segments.extend(stubs)
+        for (x, y), justify in chosen:
+            identity = f"label:{net}:{round(x, 3)},{round(y, 3)}:{justify}"
             lines.append(
                 "\n".join(
                     [
-                        f"  (label {_quote(net)} (at {_mm(x)} {_mm(y)} 0)",
-                        "    (effects (font (size 1.27 1.27))))",
+                        f"  (label {_quote(net)}",
+                        f"    (at {_mm(x / GRID_MM)} {_mm(y / GRID_MM)} 0)",
+                        f"    (effects (font (size 1.27 1.27)) (justify {justify}))",
+                        f"    (uuid {_uuid(identity)}))",
                     ]
                 )
             )
-    return lines
+    return lines, stub_segments, stub_bases
 
 
 def _no_connect_texts(circuit: Circuit, layout: Layout, table: SymbolTable) -> list[str]:
@@ -482,6 +861,72 @@ def _check_wiring(circuit: Circuit, drawing: Drawing, layout: Layout, table: Sym
                 )
 
 
+def _flag_anchor(
+    row: float,
+    occupied: set[tuple[int, int]],
+    used: set[tuple[int, int]],
+    wires: list[tuple[tuple[float, float], tuple[float, float]]],
+    bodies: dict[str, tuple[float, float, float, float]],
+    page: tuple[float, float],
+) -> tuple[float, float]:
+    """A free grid point for a power symbol plus its PWR_FLAG.
+
+    The pair must share a coordinate so the flag drives the rail, but it must
+    not share a component pin: three coincident pins would demand a junction
+    dot at a point with no branching wire. Arguments and the result are in
+    diagen grid units; the page and body boxes are in millimetres.
+    """
+    y = int(row)
+    while y * GRID_MM < page[1] - 4 * GRID_MM:
+        x = 10
+        while x * GRID_MM < page[0] - 10 * GRID_MM:
+            key = (x, y)
+            mm = (x * GRID_MM, y * GRID_MM)
+            clear = key not in occupied and key not in used
+            if (
+                clear
+                and not any(on_segment(mm, start, end) for start, end in wires)
+                and not any(
+                    box[0] <= mm[0] <= box[2] and box[1] <= mm[1] <= box[3]
+                    for box in bodies.values()
+                )
+            ):
+                return (float(x), float(y))
+            x += 10
+        y += 10
+    raise DiagenExportError("no free grid point for power flag anchors on A3")
+
+
+def _flag_power_texts(
+    rail_first: dict[str, tuple[float, float]],
+    flag: str,
+    project: str,
+    path: str,
+    occupied: set[tuple[int, int]],
+    bodies: dict[str, tuple[float, float, float, float]],
+    wires: list[tuple[tuple[float, float], tuple[float, float]]],
+    start_index: int,
+) -> tuple[list[str], int]:
+    content_bottom = max(
+        [*(box[3] for box in bodies.values()), *(max(s[1], e[1]) for s, e in wires), 0.0]
+    )
+    row = int(content_bottom / GRID_MM) + 10
+    used: set[tuple[int, int]] = set()
+    texts: list[str] = []
+    index = start_index
+    for flag_index, net in enumerate(sorted(rail_first), 1):
+        anchor = _flag_anchor(row, occupied, used, wires, bodies, page=(420.0, 297.0))
+        used.add((round(anchor[0]), round(anchor[1])))
+        index += 1
+        texts.append(
+            _power_text(net, f"power:{net}", anchor, f"#PWR{index:03d}", project, path, "power")
+        )
+        texts.append(
+            _power_text("PWR_FLAG", flag, anchor, f"#FLG{flag_index}", project, path, "flag")
+        )
+    return texts, index
+
+
 def export_kicad(
     circuit: Circuit,
     table: SymbolTable,
@@ -509,9 +954,30 @@ def export_kicad(
     if flag is None:
         raise DiagenExportError("PWR_FLAG symbol is unavailable")
 
+    labels, stub_segments, _stub_bases = _label_texts(circuit, drawing, table, layout)
+    wire_segments = [
+        (
+            (segment[0][0] * GRID_MM, segment[0][1] * GRID_MM),
+            (segment[1][0] * GRID_MM, segment[1][1] * GRID_MM),
+        )
+        for segments in drawing.wires.values()
+        for segment in segments
+        if len(segment) == 2
+    ]
+    wire_segments.extend(stub_segments)
+    body_boxes = {
+        entry.component_id: _body_box(
+            entry,
+            cast(_Inst, layout.insts[entry.component_id]),
+            cast(_Node, layout.node_of[entry.component_id]),
+        )
+        for entry in table.symbols.values()
+    }
+
     symbols: list[str] = []
     for component in circuit.components:
         entry = table.symbols[component.id]
+        other_bodies = [box for key, box in body_boxes.items() if key != component.id]
         symbols.append(
             _symbol_text(
                 entry,
@@ -519,6 +985,8 @@ def export_kicad(
                 layout.node_of[component.id],
                 project,
                 path,
+                wire_segments,
+                other_bodies,
             )
         )
 
@@ -548,25 +1016,35 @@ def export_kicad(
                     "power",
                 )
             )
-    for index, net in enumerate(sorted(rail_first), 1):
-        power.append(
-            _power_text(
-                "PWR_FLAG",
-                flag,
-                rail_first[net],
-                f"#FLG{index}",
-                project,
-                path,
-                "flag",
+    occupied = {
+        (round(point[0]), round(point[1]))
+        for entry in table.symbols.values()
+        for point in (
+            _pin_point(
+                entry,
+                pin,
+                layout.insts[entry.component_id],
+                layout.node_of[entry.component_id],
             )
+            for pin in entry.symbol.pins.values()
         )
+    }
+    flag_texts, power_index = _flag_power_texts(
+        rail_first,
+        flag,
+        project,
+        path,
+        occupied,
+        body_boxes,
+        wire_segments,
+        power_index,
+    )
+    power.extend(flag_texts)
 
     no_connects = _no_connect_texts(circuit, layout, table)
-    wires = _wire_texts(drawing)
-    junctions = _junction_texts(drawing)
-    labels = _label_texts(circuit, layout, table)
+    wires = _wire_texts(drawing) + _stub_wire_texts(stub_segments)
 
-    body = [
+    header = [
         "(kicad_sch",
         "  (version 20250114)",
         '  (generator "diagen")',
@@ -582,15 +1060,15 @@ def export_kicad(
         '    (comment 4 ""))',
         "  " + lib_symbols.replace("\n", "\n  "),
     ]
-    body += junctions
-    body += no_connects
-    body += wires
-    body += labels
-    body += power
-    body += symbols
-    body.append(")")
+    content = no_connects + wires + labels + power + symbols
+
+    def assemble(junctions: list[str]) -> str:
+        return "\n".join(header + junctions + content + [")"]) + "\n"
+
+    required = junction_points(assemble([]))
+    junctions = _junction_texts_at(required)
     return KiCadExport(
-        text="\n".join(body) + "\n",
+        text=assemble(junctions),
         symbols=len(symbols) + len(power),
         wires=len(wires),
         junctions=len(junctions),

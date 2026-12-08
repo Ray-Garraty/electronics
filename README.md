@@ -139,7 +139,10 @@ and both the KiCad schematic and the SVG are exported from that same drawing in 
 run. The renderer, the KiCad exporter and the candidate layout driver
 (`pcb schematic relayout`) MUST satisfy the spec; a separate placement pass for the SVG
 is forbidden. The agent MUST read the generated SVG and sidecar as part of the stage,
-not defer inspection.
+not defer inspection. Before presenting the drawing, the agent MUST reconstruct every
+connection from the SVG itself and reconcile it with the canonical netlist; a drawing
+that omits any component pin or connection point is incomplete and MUST NOT be shown
+to the user for review.
 
 Artifacts: `design/schematic.kicad_sch` (committed), `design/schematic.svg`
 (generated), `design/schematic.json` (generated sidecar), `design/netlist.net`
@@ -893,7 +896,7 @@ warning.
 | G1 (Invariants) | schema + human | Supported `schema_version`; YAML schema-valid, Markdown matches, YAML hash approved | Revise proposals |
 | G2 (BOM & feasibility) | Human + stock + machine check | Parts RU-available, packages manufacturable, human-approved | Revise |
 | G-Lib (Library identity) | catalog + contract check | Every placed part is an approved catalog variant (symbol+footprint+pin_map) or declared `local`; the pair matches exactly and `pin_map` is a bijection | Fix placement, or declare local with a decision |
-| G3 (ERC & schematic approval) | `kicad-cli sch erc` + symbol-convention + wire-connectivity check + netlist checks + diagen report + human | 0 errors, 0 critical; symbols follow §6.8.1 (no rectangular capacitor; R/C pin numbers hidden); every pin wired to another component or explicitly marked NC; G1-approved netlist invariants pass; diagen report `OK` with no unrouted net and no unjustified warning; exported netlist equals the canonical netlist; schematic SVG and sidecar approved | Fix schematic |
+| G3 (ERC & schematic approval) | `kicad-cli sch erc` + symbol-convention + wire-connectivity check + netlist checks + diagen report + human | 0 errors, 0 critical; symbols follow §6.8.1 (no rectangular capacitor; R/C pin numbers hidden); every pin wired to another component or explicitly marked NC; G1-approved netlist invariants pass; diagen report `OK` with no unrouted net and no unjustified warning; exported netlist equals the canonical netlist; the rendered SVG's reconstructed pin-to-net partition equals the canonical netlist (no missing or extra connection); schematic SVG and sidecar approved | Fix schematic |
 | G4 (Simulation) | ngspice | Metrics in spec | Revise schematic (loop to G3) |
 | G-Parity (Schematic↔PCB) | netlist↔PCB comparison + pin_map | Pin-to-net partition and normalized net names equal; refs/pins complete; no undeclared pad connected | Fix layout or variant |
 | G5 (DRC & layout approval) | `kicad-cli pcb drc` + generated rules + effective-minima check + layout checks + human | 0 errors; effective minima >= derived; G1-approved layout invariants pass; constraints and design-source hashes match; layout SVG approved | Re-route |

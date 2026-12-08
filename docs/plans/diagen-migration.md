@@ -1,7 +1,7 @@
 # Diagen Layout Engine Replacement Plan
 
 Document type: implementation plan
-Status: active (DG0-DG7 done; DG8 next)
+Status: active (DG0-DG7 done; DG8 promoted, awaiting human G3 approval)
 Last updated: 2026-12-08
 Normative sources: `README.md` (Stage 3, G3, §6.8.1, §11);
 `docs/specs/schematic_generation.md` (§1-§11); `docs/code_style.md`;
@@ -827,7 +827,17 @@ round-trip passes. Do not hide a diagen warning.
 
 ### Phase DG8 - Acceptance and promotion (2 days)
 
-**Status.** Blocked by DG7.
+**Status.** Awaiting G3 approval 2026-12-08. The DG4/DG6 defects that blocked
+promotion were fixed in the exporter: two collision-free labels are placed per
+signal net (free stubs where a wire endpoint has no clear room), junctions are
+derived from the finished drawing so every degree >= 3 wire node gets a dot,
+property text is placed off wires and foreign bodies, and each rail gets a
+dedicated power-symbol/PWR_FLAG anchor so a flag never creates a three-pin
+junction at a branchless point. Promotion now produces a schematic with zero
+geometry findings and `kicad-cli sch erc` reports 0 errors (93 warnings, all
+covered by the existing justified-warning policy); two clean runs are
+byte-identical. The only remaining step is the human G3 approval against the
+hashes printed by `./pcb erc`.
 
 **Mission.** Promote the diagen schematic for `ph_orp_ise`, obtain G3, and
 close the migration. Schematizer was already removed in DG2.

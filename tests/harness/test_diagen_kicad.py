@@ -79,7 +79,10 @@ def test_export_structure_and_counts() -> None:
         for net in component.pins.values()
         if circuit.rail_kind(net) is not None
     )
-    assert len(symbols) == len(circuit.components) + rail_pins + len(circuit.rails)
+    # One power symbol per rail pin, plus one power symbol and one PWR_FLAG
+    # per rail on an isolated anchor (three coincident pins would demand a
+    # junction dot at a point with no branching wire).
+    assert len(symbols) == len(circuit.components) + rail_pins + 2 * len(circuit.rails)
     assert exported.symbols == len(symbols)
     assert exported.no_connects == len(circuit.no_connects)
     assert exported.junctions >= len(set(drawing.junctions))
@@ -142,6 +145,24 @@ def test_erc_has_no_errors(tmp_path: Path) -> None:
 
 def test_two_runs_are_byte_identical() -> None:
     assert _export() == _export()
+
+
+def test_exporting_its_own_output_is_idempotent() -> None:
+    circuit, table, drawing, layout, netlist, source = _board()
+    first = export_kicad(
+        circuit, table, drawing, layout, netlist, PROJECT, source, schematic_title(source)
+    ).text
+    second = export_kicad(
+        circuit,
+        table,
+        drawing,
+        layout,
+        netlist,
+        PROJECT,
+        first,
+        schematic_title(first),
+    ).text
+    assert first == second
 
 
 def test_a_signal_pin_without_a_wire_fails_closed() -> None:

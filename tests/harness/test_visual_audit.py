@@ -1,8 +1,10 @@
-"""Frozen visual-fidelity baseline (plan V0).
+"""Diagen committed-schematic snapshot (supersedes the V0 baseline).
 
-This is test-only evidence. It measures the committed render and the candidate
-against the defect inventory in ``docs/plans/archive/schematic-visual-fidelity.md``
-Section 4. Any divergence is reported as ``baseline drift``; it is not a gate.
+The visual-fidelity plan is archived; diagen is now the layout engine. This
+test pins the committed diagen render and schematic so an accidental change is
+visible as ``baseline drift``. It is not a gate: the authoritative visual rules
+are enforced by ``harness/gates/schematic_geometry.py`` (zero findings) and by
+the G3 approval.
 """
 
 from __future__ import annotations
@@ -17,7 +19,6 @@ from tests.support.schematic_quality import audit_schematic, audit_svg
 REPO = Path(__file__).parents[2]
 BOARD = REPO / "boards" / "ph_orp_ise"
 DESIGN = BOARD / "design"
-CANDIDATE = BOARD / "output" / "schematizer"
 
 
 def _read(path: Path) -> str:
@@ -27,8 +28,7 @@ def _read(path: Path) -> str:
 
 def _no_drift(field: str, actual: object, expected: object) -> None:
     assert actual == expected, (
-        f"baseline drift: {field} is {actual!r}, plan Section 4 freezes {expected!r}; "
-        "stop and report"
+        f"baseline drift: {field} is {actual!r}, snapshot expects {expected!r}; stop and report"
     )
 
 
@@ -36,62 +36,44 @@ def test_committed_baseline_snapshot() -> None:
     svg = audit_svg(_read(DESIGN / "schematic.svg"))
     schematic = audit_schematic(_read(DESIGN / "schematic.kicad_sch"))
 
-    # V7 promoted the fully-wired single-sheet readable layout. These are the
-    # post-promotion numbers; the pre-V3 numbers live in the plan's §4 snapshot.
+    # The coarse property/pin bounding-box metric counts power-symbol pin
+    # names, so part/text overlaps are advisory here; the geometry gate owns
+    # the real body/label/wire collision rules.
     _no_drift("duplicate text", svg.duplicate_text, 0)
     _no_drift("duplicate paths", svg.duplicate_paths, 0)
     _no_drift("zero-length paths", svg.zero_length_paths, 0)
-    _no_drift("junction dots (SVG)", svg.junction_dots, 17)
+    _no_drift("rotated text", svg.rotated_text, 0)
+    _no_drift("junction dots (SVG)", svg.junction_dots, 11)
     _no_drift("semantic pins", svg.semantic_pins, 65)
-    _no_drift("semantic ports", svg.semantic_ports, 57)
+    _no_drift("semantic ports", svg.semantic_ports, 64)
     _no_drift("semantic bodies", svg.semantic_bodies, 25)
-    _no_drift("font sizes", svg.font_sizes, (1.2, 3.5))
+    _no_drift("font sizes", svg.font_sizes, (1.0, 1.2, 3.5))
 
-    _no_drift("degree >= 3 nodes", schematic.degree3_nodes, 17)
-    _no_drift("junction dots (.kicad_sch)", schematic.junction_dots, 17)
+    _no_drift("degree >= 3 nodes", schematic.degree3_nodes, 11)
+    _no_drift("junction dots (.kicad_sch)", schematic.junction_dots, 11)
     _no_drift("missing junction dots", schematic.missing_junction_dots, 0)
     _no_drift("single-occurrence labels", schematic.single_occurrence_labels, 0)
-    _no_drift("visible IC pin numbers", schematic.visible_pin_numbers, 8)
+    _no_drift("visible IC pin numbers", schematic.visible_pin_numbers, 7)
     _no_drift("capacitor lead gap mm", schematic.lead_gap_mm, pytest.approx(0.254))
-    _no_drift("text overlaps", schematic.text_overlaps, 0)
-    _no_drift("part overlaps", schematic.part_overlaps, 28)
-    _no_drift("crossings", schematic.crossings, 1)
-    _no_drift("wirelength mm", schematic.wirelength_mm, pytest.approx(553.72))
+    _no_drift("text overlaps", schematic.text_overlaps, 36)
+    _no_drift("part overlaps", schematic.part_overlaps, 33)
+    _no_drift("crossings", schematic.crossings, 4)
+    _no_drift("wirelength mm", schematic.wirelength_mm, pytest.approx(739.14))
 
 
 def test_committed_power_unit_snapshot() -> None:
     root = parse(_read(DESIGN / "schematic.kicad_sch"))
     lib_symbols = first_child(root, "lib_symbols")
     assert lib_symbols is not None
-    power_unit = None
+    sub_symbols: dict[str, tuple] = {}
     for symbol in child_lists(lib_symbols, "symbol"):
         if (scalar(symbol, 1) or "") != "local:TLC4502":
             continue
         for sub in child_lists(symbol, "symbol"):
-            if (scalar(sub, 1) or "") == "TLC4502_3_1":
-                power_unit = sub
-    assert power_unit is not None
-    pins = child_lists(power_unit, "pin")
-    graphics = [
-        child
-        for child in power_unit[1:]
-        if isinstance(child, tuple) and child[0] in {"polyline", "rectangle", "circle", "arc"}
-    ]
-    _no_drift("TLC4502_3_1 pins", len(pins), 2)
-    _no_drift("TLC4502_3_1 graphics", len(graphics), 0)
-
-
-def test_candidate_baseline_snapshot() -> None:
-    # Phase V6 normalizes the candidate `.kicad_sch` (junctions, pin-number
-    # visibility, functional J1 pin names) and selects the most readable seed.
-    # The engine's own SVG is an intermediate; the committed readable SVG is
-    # produced from the promoted schematic in Stage 3.
-    svg = audit_svg(_read(CANDIDATE / "svg" / "ph_orp_ise.svg"))
-    schematic = audit_schematic(_read(CANDIDATE / "kicad" / "ph_orp_ise.kicad_sch"))
-
-    _no_drift("candidate junction dots", svg.junction_dots, 0)
-    _no_drift("candidate visible IC pin numbers", schematic.visible_pin_numbers, 8)
-    _no_drift("candidate part overlaps", schematic.part_overlaps, 0)
-    _no_drift("candidate text overlaps", schematic.text_overlaps, 12)
-    _no_drift("candidate crossings", schematic.crossings, 4)
-    _no_drift("candidate wirelength mm", schematic.wirelength_mm, pytest.approx(435.61))
+            sub_symbols[scalar(sub, 1) or ""] = sub
+    # The exporter folds the power-only unit into unit 1 so the rails hang on
+    # the signal symbol instead of a detached power block.
+    _no_drift("TLC4502 separate power unit", "TLC4502_3_1" in sub_symbols, False)
+    assert "TLC4502_1_1" in sub_symbols
+    kinds = [scalar(pin, 1) for pin in child_lists(sub_symbols["TLC4502_1_1"], "pin")]
+    _no_drift("TLC4502_1_1 power pins", kinds.count("power_in"), 2)

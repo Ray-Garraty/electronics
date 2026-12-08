@@ -324,6 +324,7 @@ def _raw_pin(node: Node, lib_id: str) -> _RawPin:
 def _raw_symbol(lib_symbol: Node, unit: int) -> _RawSymbol:
     lib_id = scalar(lib_symbol, 1) or ""
     prims: list[object] = []
+    graphics: list[object] = []
     pins: list[_RawPin] = []
     for sub in child_lists(lib_symbol, "symbol"):
         sub_unit = _sub_unit(scalar(sub, 1))
@@ -339,10 +340,10 @@ def _raw_symbol(lib_symbol: Node, unit: int) -> _RawSymbol:
                 if at is not None:
                     prims.append(_pin_lead(child, at, angle, length))
             else:
-                prims.extend(_graphic_prims(child))
-    body_boxes = [
-        prim_box(prim) for prim in prims if not isinstance(prim, Line) or len(prim.pts) > 2
-    ]
+                added = _graphic_prims(child)
+                prims.extend(added)
+                graphics.extend(added)
+    body_boxes = [prim_box(prim) for prim in graphics]
     if not body_boxes:
         body_boxes = [
             (pin.x / GRID_MM, -pin.y / GRID_MM, pin.x / GRID_MM, -pin.y / GRID_MM) for pin in pins

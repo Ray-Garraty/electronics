@@ -29,7 +29,11 @@ by code from those inputs, never typed coordinate by coordinate.
 5. **Inspection.** Render the SVG and review the visual checklist in Section 10.
 
 Prohibited: hand-typing coordinates instead of generating them; placing a ground or
-power symbol without a pin; presenting a schematic whose verification has not passed.
+power symbol without a pin; presenting a schematic whose verification has not passed;
+presenting an incomplete drawing. A drawing is complete only when every component pin
+and every connection point between components is shown and verifiable against the
+canonical netlist. The agent MUST read the generated SVG itself and reconcile every
+connection with the netlist before showing the drawing to the user.
 
 ## 2. Canvas, Grid and Style
 
@@ -224,7 +228,12 @@ tolerance and no prose override.
    and paths, zero-length paths, text collisions across all classes, the junction
    and crossing policy, pin-number visibility and lead contact, single-occurrence
    labels, value format, the semantic layer and the fixed A3 frame.
-7. Record the result as stage evidence. Any divergence is a hard error: fix the
+7. Reconstruct connectivity from the rendered SVG alone - wires and junction dots
+   for signal nets, power symbols for rail nets - and require the resulting
+   pin-to-net partition to equal the canonical netlist exactly: same nets, same
+   pins, no missing and no extra connection. A drawing that omits a single
+   connection point is incomplete and MUST NOT be presented for review.
+8. Record the result as stage evidence. Any divergence is a hard error: fix the
    netlist, the layout or the renderer and regenerate. A check that cannot run is
    `SKIPPED_WITH_RISK` only with an explicit human override in the decision log.
 

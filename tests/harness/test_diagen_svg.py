@@ -7,6 +7,7 @@ readable-SVG contract plus the A3 typography.
 
 from __future__ import annotations
 
+import itertools
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -68,7 +69,7 @@ def _semantics() -> tuple[
     circuit, table, _, layout, _, _, _ = _artifacts()  # type: ignore[misc]
     pins: list[SemanticPin] = []
     bodies: list[tuple[str, tuple[float, float, float, float]]] = []
-    ports: dict[str, tuple[float, float]] = {}
+    ports: list[SemanticPort] = []
     for component in circuit.components:  # type: ignore[attr-defined]
         entry = table.symbols[component.id]
         placed = layout.insts[component.id].moved(  # type: ignore[attr-defined]
@@ -102,9 +103,11 @@ def _semantics() -> tuple[
                 )
             )
             net = component.pins.get(canonical)
-            if net is not None and circuit.rail_kind(net) is not None:  # type: ignore[attr-defined]
-                ports.setdefault(net, point)
-    return pins, bodies, [SemanticPort(net, "rail", point) for net, point in ports.items()]
+            if net is not None:
+                ports.append(
+                    SemanticPort(net, circuit.rail_kind(net) or "net", point)  # type: ignore[attr-defined]
+                )
+    return pins, bodies, ports
 
 
 def _value_map() -> dict[str, str]:
@@ -225,3 +228,175 @@ def test_oversize_drawing_fails_the_a3_frame() -> None:
     )
     with pytest.raises(SchematicRenderError, match="does not fit"):
         render_diagen_svg(far, sidecar, PROJECT)
+
+
+_ATTR = re.compile(r'([\w:-]+)="([^"]*)"')
+_TOL = 0.01
+_RAIL_TOL_MM = 3.0
+
+
+def _svg_elements(svg: str, tag: str, css_class: str) -> list[dict[str, str]]:
+    elements: list[dict[str, str]] = []
+    for match in re.finditer(rf"<{tag}\b([^>]*)>", svg):
+        attributes = dict(_ATTR.findall(match.group(1)))
+        if css_class in (attributes.get("class") or "").split():
+            elements.append(attributes)
+    return elements
+
+
+def _on_segment(
+    point: tuple[float, float],
+    start: tuple[float, float],
+    end: tuple[float, float],
+) -> bool:
+    (x, y), (x1, y1), (x2, y2) = point, start, end
+    if abs(y1 - y2) <= _TOL:
+        return abs(y - y1) <= _TOL and min(x1, x2) - _TOL <= x <= max(x1, x2) + _TOL
+    if abs(x1 - x2) <= _TOL:
+        return abs(x - x1) <= _TOL and min(y1, y2) - _TOL <= y <= max(y1, y2) + _TOL
+    return False
+
+
+def _key(point: tuple[float, float]) -> tuple[float, float]:
+    return (round(point[0], 3), round(point[1], 3))
+
+
+class _UnionFind:
+    def __init__(self) -> None:
+        self._parent: dict[tuple[float, float], tuple[float, float]] = {}
+
+    def find(self, point: tuple[float, float]) -> tuple[float, float]:
+        key = _key(point)
+        self._parent.setdefault(key, key)
+        while self._parent[key] != key:
+            key = self._parent[key]
+        return key
+
+    def union(self, left: tuple[float, float], right: tuple[float, float]) -> None:
+        a, b = self.find(left), self.find(right)
+        if a != b:
+            self._parent[b] = a
+
+
+def _svg_graph(
+    svg: str,
+) -> tuple[
+    list[tuple[tuple[str, str], tuple[float, float]]],
+    dict[tuple[float, float], set[tuple[str, str]]],
+    dict[tuple[float, float], set[str]],
+    list[tuple[tuple[str, str], tuple[float, float]]],
+    list[tuple[str, tuple[float, float]]],
+]:
+    wires = [
+        (
+            (float(attributes["x1"]), float(attributes["y1"])),
+            (float(attributes["x2"]), float(attributes["y2"])),
+            attributes.get("data-net", ""),
+        )
+        for attributes in _svg_elements(svg, "line", "wire")
+    ]
+    pins = [
+        (
+            (attributes.get("data-ref", ""), attributes.get("data-pin", "")),
+            (float(attributes["cx"]), float(attributes["cy"])),
+        )
+        for attributes in _svg_elements(svg, "circle", "pin")
+    ]
+    dots = [
+        (float(attributes["cx"]), float(attributes["cy"]))
+        for attributes in _svg_elements(svg, "circle", "dot")
+    ]
+    ports = [
+        (attributes.get("data-net", ""), (float(attributes["cx"]), float(attributes["cy"])))
+        for attributes in _svg_elements(svg, "circle", "port")
+    ]
+
+    anchors = {_key(point) for start, end, _ in wires for point in (start, end)}
+    anchors |= {_key(point) for _, point in pins}
+    anchors |= {_key(point) for point in dots}
+
+    union = _UnionFind()
+    for start, end, _ in wires:
+        on_wire = [point for point in anchors if _on_segment(point, start, end)]
+        if abs(start[0] - end[0]) <= _TOL:
+            on_wire.sort(key=lambda point: point[1])
+        else:
+            on_wire.sort()
+        for left, right in itertools.pairwise(on_wire):
+            union.union(left, right)
+        union.union(start, end)
+
+    wired: dict[tuple[float, float], set[tuple[str, str]]] = {}
+    wired_nets: dict[tuple[float, float], set[str]] = {}
+    unwired: list[tuple[tuple[str, str], tuple[float, float]]] = []
+    for pin, point in pins:
+        if any(_on_segment(point, start, end) for start, end, _ in wires):
+            group = union.find(point)
+            wired.setdefault(group, set()).add(pin)
+        else:
+            unwired.append((pin, point))
+    for start, _end, net in wires:
+        wired_nets.setdefault(union.find(start), set()).add(net)
+    return pins, wired, wired_nets, unwired, ports
+
+
+def _unwired_problems(
+    unwired: list[tuple[tuple[str, str], tuple[float, float]]],
+    pin_net: dict[tuple[str, str], str],
+    rail_nets: set[str],
+    port_set: set[tuple[str, tuple[float, float]]],
+) -> list[str]:
+    problems: list[str] = []
+    for pin, point in sorted(unwired):
+        net = pin_net.get(pin)
+        if net is None:
+            problems.append(f"pin {pin} is not in the netlist")
+        elif net.lower().startswith("unconnected-"):
+            continue
+        elif net in rail_nets:
+            if (net, _key(point)) not in port_set:
+                problems.append(f"rail pin {pin} ({net}) has no visible connection point")
+        else:
+            problems.append(f"signal pin {pin} ({net}) is not on any wire")
+    return problems
+
+
+def _svg_connection_problems(
+    svg: str,
+    netlist: Netlist,
+    rail_kind: object,
+) -> list[str]:
+    """Reconstruct every SVG connection and compare it with the netlist SSOT."""
+    _pins, wired, wired_nets, unwired, ports = _svg_graph(svg)
+    pin_net = {(ref, str(pin)): name for name, nodes in netlist.nets.items() for ref, pin in nodes}
+    port_set = {(net, _key(point)) for net, point in ports}
+    expected = {
+        name: frozenset((ref, str(pin)) for ref, pin in nodes)
+        for name, nodes in netlist.nets.items()
+        if not name.lower().startswith("unconnected-")
+    }
+    rail_nets = {name for name in expected if rail_kind(name) is not None}
+    signal_expected = {name: pins for name, pins in expected.items() if name not in rail_nets}
+
+    problems: list[str] = []
+    matched: set[str] = set()
+    for group, pins_in_group in wired.items():
+        nets = wired_nets.get(group, set())
+        candidates = [
+            name
+            for name, pins_expected in signal_expected.items()
+            if pins_expected == pins_in_group
+        ]
+        if len(candidates) != 1:
+            problems.append(f"SVG group {sorted(pins_in_group)} matches {candidates or 'no net'}")
+            continue
+        name = candidates[0]
+        matched.add(name)
+        if nets != {name}:
+            problems.append(f"net {name} drawn with labels {sorted(nets)}")
+    problems.extend(
+        f"net {name} is incomplete: expected {sorted(signal_expected[name])}"
+        for name in sorted(set(signal_expected) - matched)
+    )
+    problems.extend(_unwired_problems(unwired, pin_net, rail_nets, port_set))
+    return problems

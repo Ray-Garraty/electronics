@@ -37,6 +37,7 @@ from harness.render.values import format_value
 from harness.resolve.context import Context
 from harness.stages.diagen_adapter import SymbolTable, build_diagen_circuit
 from harness.stages.diagen_kicad import DiagenExportError, export_kicad
+from harness.stages.symbol_units import merge_power_units
 
 CANDIDATE_DIR = Path("output") / "diagen"
 LAYOUT_CONFIG_PATH = Path("design") / "schematic_layout.yaml"
@@ -129,9 +130,8 @@ def _semantics(
 ]:
     pins: list[SemanticPin] = []
     bodies: list[tuple[str, tuple[float, float, float, float]]] = []
-    ports: dict[str, tuple[float, float]] = {}
+    ports: list[SemanticPort] = []
     rails = cast(_Railable, circuit)
-    kinds: dict[str, str] = {}
     for component in circuit.components:
         entry = table.symbols[component.id]
         symbol = cast(_Symbol, entry.symbol)
@@ -159,14 +159,18 @@ def _semantics(
             point = placed.pt((pin.x, pin.y))
             pins.append(
                 SemanticPin(
-                    entry.reference, imported.number, imported.number, entry.logical_type, point
+                    entry.reference,
+                    imported.number,
+                    imported.number,
+                    entry.logical_type,
+                    point,
+                    imported.name,
                 )
             )
             net = component.pins.get(canonical)
             if net is not None:
-                ports.setdefault(net, point)
-                kinds.setdefault(net, rails.rail_kind(net) or "net")
-    return pins, bodies, [SemanticPort(net, kinds[net], point) for net, point in ports.items()]
+                ports.append(SemanticPort(net, rails.rail_kind(net) or "net", point))
+    return pins, bodies, ports
 
 
 def _sidecar(
@@ -239,7 +243,9 @@ def build_diagen(context: Context) -> DiagenBuild:
     board_root = context.root
     try:
         netlist = parse_netlist(export_netlist(board_root).read_text(encoding="utf-8"))
-        schematic_text = (board_root / SCHEMATIC_PATH).read_text(encoding="utf-8")
+        schematic_text = merge_power_units(
+            (board_root / SCHEMATIC_PATH).read_text(encoding="utf-8")
+        )
     except (OSError, NetlistError) as exc:
         raise SchematicError(str(exc)) from exc
     try:
