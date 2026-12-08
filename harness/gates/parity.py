@@ -88,6 +88,8 @@ def _selected_variants(
             raise ParityError(str(exc)) from exc
         variants[row.ref] = variant
         pin_maps[row.ref] = dict(variant.pin_map)
+    for reference in sorted(local - set(pin_maps)):
+        pin_maps[reference] = {pin: pin for pin in netlist.components.get(reference, frozenset())}
     return variants, pin_maps
 
 

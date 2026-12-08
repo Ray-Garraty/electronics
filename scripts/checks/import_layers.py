@@ -13,6 +13,7 @@ _RANKS: dict[str, int] = {
     "resolve": 1,
     "render": 1,
     "gates": 2,
+    "layout": 3,
     "stages": 3,
     "cli": 4,
 }

@@ -8,7 +8,7 @@ privilege into exactly TWO scripts:
 | Script | Privilege | Who runs it | What it does |
 |---|---|---|---|
 | `system.sh` | **root (sudo)** | the operator | System packages: KiCad 9 (from `ppa:kicad/kicad-9.0-releases` on Ubuntu/Mint), ngspice, headless JDK 17+, `python3`/`pip`/`venv`/`pipx`, `jq`, `shellcheck` (pre-commit hook), `git`/`make`/`cmake`, `curl`/`unzip`, and the **build dependencies for `pcb2gcode`**. Also applies the Ubuntu 24.04 `libgerbv.pc` empty-`Version` workaround. |
-| `toolchain.sh` | **none (user-space)** | an agent OR the operator | Builds/downloads user-owned tools into `~/.local`: `pcb2gcode` (pinned, from source, with `--mcp`), the Freerouting jar + wrapper, Mike Farah's `yq`, and the KiCad MCP bridge via `uv` (isolated Python). Also materializes the locked harness dev Python environment. Ends with a `verify` phase that writes `DEPENDENCY_MATRIX.md`. |
+| `toolchain.sh` | **none (user-space)** | an agent OR the operator | Builds/downloads user-owned tools into `~/.local`: `pcb2gcode` (pinned, from source, with `--mcp`), the Freerouting jar + wrapper (plus a user-space Temurin JDK when the system JRE is older than the pinned jar requires), Mike Farah's `yq`, and the KiCad MCP bridge via `uv` (isolated Python). Also materializes the locked harness dev Python environment. Ends with a `verify` phase that writes `DEPENDENCY_MATRIX.md`. |
 
 `system.sh` refuses to run without root (informative error at the top).
 `toolchain.sh` never asks for sudo and refuses to run as root; if system deps
@@ -40,7 +40,7 @@ the native MCP server via `--mcp`) and installs it to `~/.local/bin`.
 toolchain.sh [MODE ...] [--skip-mcp] [-h|--help]
   dev          materialize the locked Python dev environment (.venv) via uv
   pcb2gcode    build pcb2gcode into $PREFIX
-  freerouting  download Freerouting jar + wrapper into $PREFIX
+  freerouting  download Freerouting jar + wrapper (and a matching user-space JDK if needed)
   yq           install Mike Farah's yq into $PREFIX/bin
   mcp          uv install kicad-mcp-pro on Python 3.13 (override MCP_PKG / MCP_PYTHON)
   verify       self-check + DEPENDENCY_MATRIX.md (exit 1 on a critical gap)
@@ -67,6 +67,7 @@ Env overrides:
 - `PREFIX` (default `~/.local`)
 - `PCB2GCODE_PIN` (default `v3.3.0`)
 - `FREEROUTING_PIN` (default `v2.6.0`)
+- `FREEROUTING_JAVA_MAJOR` (default `25`; a user-space Temurin JDK is provisioned when the system JRE is older)
 - `MCP_PKG` (default `kicad-mcp-pro`)
 - `MCP_PYTHON` (default `3.13`; `kicad-mcp-pro` requires ≥3.13, so `uv`
   provisions an isolated interpreter under `~/.local/share/uv`)

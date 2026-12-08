@@ -201,3 +201,35 @@ and the schematic. Consequences for the human gates:
   regenerated schematic passes ERC and the layout checks.
 - The agent does not self-approve any gate.
 
+
+## G2 re-approval after REQ-017
+
+The operator re-approved the BOM after the clamp reduction (REQ-017) changed
+`bom/selected.csv` and `bom/candidates.csv`.
+
+```yaml
+gate: G2
+approved: true
+date: 2026-12-08
+actor: operator
+rationale: "Operator re-approved the Stage 2 BOM after REQ-017: single on-hand BAT54 (D2, AIN0 upper clamp), all other selected parts unchanged."
+selected_sha256: 7558a4c1b80c8454c3c28f80b1ec99e8eae7c702f267dca98f15e08a5529474c
+candidates_sha256: 1f258acd12e76c2e2d89cfae54eeeee58a81c6dbfd43945a10c1ed543a6924e0
+```
+
+## G3 approval
+
+The operator approved the regenerated schematic after the REQ-017 clamp change
+and the unmirrored input connectors.
+
+```yaml
+gate: G3
+approved: true
+date: 2026-12-08
+actor: operator
+rationale: "Operator reviewed design/schematic.svg after REQ-017; ERC and the schematic geometry checks pass and the drawing reflects the single-D2 AIN0 clamp."
+schematic_sha256: 11eab17f85262cb86079062d009dfc58d2c0a0ded00185208b24e4bc861162ad
+netlist_sha256: 63587c0da2b9a2754ae578a964e8fc3c71d179306dd9900b9c65b094d907ddf0
+svg_sha256: f4e89fe1e05aa6e273b7401cf7e9b108e53c59ad77395cc0cb2b5441c9ab37c9
+schematic_json_sha256: 5bfd3030307e214b216ae478e8bf3edb1d32a96fa4a3bd1fe6428ed0febe391b
+```

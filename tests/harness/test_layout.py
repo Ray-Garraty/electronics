@@ -13,8 +13,13 @@ import pytest
 from harness.cli.main import main
 from harness.gates.invariants import render_board
 from harness.gates.layout_gate import REPORT_PATH, G5Error, check_g5
-from harness.gates.netlist import load_netlist
-from harness.gates.parity import ParityError, check_parity
+from harness.gates.netlist import Netlist, load_netlist
+from harness.gates.parity import (
+    ParityError,
+    _expected_partition,
+    _selected_variants,
+    check_parity,
+)
 from harness.gates.pcb import load_pcb
 from harness.gates.schematic import export_netlist
 from harness.resolve.context import Context, resolve_context
@@ -161,6 +166,34 @@ def test_parity_passes_on_fixture(tmp_path: Path) -> None:
     report = (root / BOARD / "reports" / "parity_report.md").read_text(encoding="utf-8")
     assert result.netlist_sha256 in report
     assert "| AIN0 | R4.2, U1.3 |" in report
+
+
+def test_parity_local_part_absent_from_bom_uses_identity_pin_map(tmp_path: Path) -> None:
+    board = tmp_path / "board"
+    _write(
+        board / "bom" / "selected.csv",
+        "ref,variant,block,vendor,sku,price_rub,stock,rationale\n"
+        "U1,synth_opamp,amp,chipdip,SKU1,100,10,low offset\n",
+    )
+    variant_src = FIXTURE / "lib" / "components" / "synth_opamp"
+    variant_dst = tmp_path / "lib" / "components" / "synth_opamp"
+    variant_dst.parent.mkdir(parents=True)
+    shutil.copytree(variant_src, variant_dst)
+    netlist = Netlist(
+        components={"NT1": frozenset({"1", "2"})},
+        nets={
+            "AGND": frozenset({("NT1", "1")}),
+            "DGND": frozenset({("NT1", "2")}),
+        },
+    )
+    variants, pin_maps = _selected_variants(tmp_path, board, ("NT1",), netlist)
+    assert "NT1" not in variants
+    assert pin_maps["NT1"] == {"1": "1", "2": "2"}
+    expected = _expected_partition(netlist, pin_maps)
+    assert expected == {
+        "AGND": {("NT1", "1")},
+        "DGND": {("NT1", "2")},
+    }
 
 
 def test_parity_requires_g3_approval(tmp_path: Path) -> None:

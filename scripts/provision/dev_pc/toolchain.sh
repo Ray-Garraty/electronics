@@ -13,7 +13,9 @@
 #                 from source into $PREFIX (~/.local). Not packaged on
 #                 Ubuntu/Mint, hence the local build.
 #    freerouting  download the pinned Freerouting jar + a `freerouting`
-#                 wrapper into $PREFIX (the autorouter; needs Java 17+).
+#                 wrapper into $PREFIX. The pinned jar needs Java 25; if the
+#                 system JRE is older, a user-space Temurin JDK is provisioned
+#                 under $PREFIX (no sudo).
 #    yq           install Mike Farah's yq into $PREFIX/bin if not on PATH.
 #    mcp          uv-install the KiCad MCP bridge (kicad-mcp-pro by default;
 #                 override with MCP_PKG=dsh-kicad). Uses an isolated Python
@@ -26,8 +28,8 @@
 #  pcb2gcode, Freerouting and yq downloads; pypi.org for the MCP bridge.
 #  The KiCad 9 PPA (system.sh) needs the Ubuntu archive.
 #
-#  Env overrides: PREFIX, PCB2GCODE_PIN, FREEROUTING_PIN, MCP_PKG, MCP_PYTHON,
-#                 PCB2GCODE_JOBS, PCB2GCODE_CXX_FLAGS_RELEASE
+#  Env overrides: PREFIX, PCB2GCODE_PIN, FREEROUTING_PIN, FREEROUTING_JAVA_MAJOR,
+#                 MCP_PKG, MCP_PYTHON, PCB2GCODE_JOBS, PCB2GCODE_CXX_FLAGS_RELEASE
 #
 #  Provisioning order on a fresh dev PC (two layers):
 #    1. sudo scripts/provision/dev_pc/system.sh     system deps (root)
@@ -51,6 +53,7 @@ export PATH="$BIN:$PATH"
 
 PCB2GCODE_PIN="${PCB2GCODE_PIN:-v3.3.0}"
 FREEROUTING_PIN="${FREEROUTING_PIN:-v2.6.0}"
+FREEROUTING_JAVA_MAJOR="${FREEROUTING_JAVA_MAJOR:-25}"
 MCP_PKG="${MCP_PKG:-kicad-mcp-pro}"
 MCP_PYTHON="${MCP_PYTHON:-3.13}"
 
@@ -58,6 +61,8 @@ PCB_SRC="$CACHE/pcb2gcode-src"
 PCB_BUILD="$CACHE/pcb2gcode-build"
 FR_DIR="$PREFIX/share/freerouting"
 FR_JAR="$FR_DIR/freerouting.jar"
+JDK_DIR="$PREFIX/share/temurin-${FREEROUTING_JAVA_MAJOR}"
+FR_JAVA=""
 UV=""
 
 die() {
@@ -101,8 +106,8 @@ Flags:
   --skip-mcp   do not install the MCP bridge
   -h, --help   this help
 
-Env overrides: PREFIX, PCB2GCODE_PIN, FREEROUTING_PIN, MCP_PKG, MCP_PYTHON,
-               PCB2GCODE_JOBS, PCB2GCODE_CXX_FLAGS_RELEASE
+Env overrides: PREFIX, PCB2GCODE_PIN, FREEROUTING_PIN, FREEROUTING_JAVA_MAJOR,
+               MCP_PKG, MCP_PYTHON, PCB2GCODE_JOBS, PCB2GCODE_CXX_FLAGS_RELEASE
 Exit status: 0 on completion, 1 on a failed phase, 2 on a bad invocation.
 EOF
 	exit 0
@@ -130,6 +135,41 @@ java_major() {
 	else
 		printf '%s\n' "$v" | cut -d. -f1
 	fi
+}
+
+adoptium_arch() {
+	case "$(uname -m)" in
+	x86_64 | amd64) echo x64 ;;
+	aarch64 | arm64) echo aarch64 ;;
+	*) die "unsupported arch for Temurin JDK: $(uname -m)" ;;
+	esac
+}
+
+ensure_freerouting_java() {
+	local required="$1"
+	local system_major
+	system_major="$(java_major)"
+	if ver_ge "${system_major:-0}" "$required"; then
+		FR_JAVA="$(command -v java)"
+		return 0
+	fi
+	if [ -x "$JDK_DIR/bin/java" ]; then
+		FR_JAVA="$JDK_DIR/bin/java"
+		return 0
+	fi
+	need curl
+	local arch tarball url
+	arch="$(adoptium_arch)"
+	url="https://api.adoptium.net/v3/binary/latest/${required}/ga/linux/${arch}/jdk/hotspot/normal/eclipse"
+	tarball="$CACHE/temurin-${required}.tar.gz"
+	mkdir -p "$CACHE" "$JDK_DIR"
+	echo "== system Java ${system_major} < ${required}; provisioning Temurin ${required} under ${JDK_DIR}"
+	curl -sSfL --max-time 600 "$url" -o "$tarball" ||
+		die "Temurin ${required} download failed (${url})"
+	tar -xzf "$tarball" -C "$JDK_DIR" --strip-components=1 ||
+		die "Temurin ${required} archive could not be extracted"
+	[ -x "$JDK_DIR/bin/java" ] || die "Temurin ${required} has no bin/java"
+	FR_JAVA="$JDK_DIR/bin/java"
 }
 
 # ── pcb2gcode ──────────────────────────────────────────────────────
@@ -177,11 +217,6 @@ cmd_pcb2gcode() {
 cmd_freerouting() {
 	echo "==== Freerouting ${FREEROUTING_PIN} (user-space) ===="
 	need java
-	local jm
-	jm="$(java_major)"
-	if ! ver_ge "${jm:-0}" 17; then
-		die "Freerouting needs Java 17+ (found '${jm}') — run FIRST (needs sudo): sudo scripts/provision/dev_pc/system.sh"
-	fi
 
 	if [ -s "$FR_JAR" ]; then
 		echo "== already present: $FR_JAR"
@@ -195,13 +230,17 @@ cmd_freerouting() {
 		[ -s "$FR_JAR" ] || die "downloaded Freerouting jar is empty"
 	fi
 
+	ensure_freerouting_java "$FREEROUTING_JAVA_MAJOR"
+
 	mkdir -p "$BIN"
 	cat >"$BIN/freerouting" <<EOF
 #!/usr/bin/env bash
-exec java -jar "$FR_JAR" "\$@"
+exec "$FR_JAVA" -jar "$FR_JAR" "\$@"
 EOF
 	chmod +x "$BIN/freerouting"
-	echo "OK: freerouting wrapper @ $BIN/freerouting (jar $FR_JAR, Java $jm)"
+	"$FR_JAVA" -version >/dev/null 2>&1 ||
+		die "provisioned Freerouting Java is not runnable: $FR_JAVA"
+	echo "OK: freerouting wrapper @ $BIN/freerouting (jar $FR_JAR, Java $FR_JAVA)"
 }
 
 # ── yq (Mike Farah) ────────────────────────────────────────────────
@@ -368,11 +407,15 @@ cmd_verify() {
 	command_check java "Java >= 17" 17 1
 	command_check pcb2gcode "pcb2gcode (built/cam)" "" 1
 
-	# Freerouting is a Java jar behind a wrapper: never execute it here (it may
-	# start the GUI). Check the artifacts instead.
-	if [ -x "$BIN/freerouting" ] && [ -s "$FR_JAR" ]; then
+	# Freerouting is a Java jar behind a wrapper. `-h` prints usage and exits
+	# without starting the GUI, so it validates the jar/Java pairing too.
+	if [ -x "$BIN/freerouting" ] && [ -s "$FR_JAR" ] && timeout 60 "$BIN/freerouting" -h >/dev/null 2>&1; then
 		row "freerouting" "Freerouting >= 1.9" "$BIN/freerouting" "jar ${FREEROUTING_PIN}" "PASS"
 		printf '  PASS  %-12s %s\n' "freerouting" "$BIN/freerouting (jar ${FREEROUTING_PIN})"
+	elif [ -x "$BIN/freerouting" ] && [ -s "$FR_JAR" ]; then
+		row "freerouting" "Freerouting >= 1.9" "$BIN/freerouting" "jar runs?" "FAIL"
+		printf '  FAIL  %-12s jar does not run (re-run: toolchain.sh freerouting)\n' "freerouting"
+		fail=1
 	else
 		row "freerouting" "Freerouting >= 1.9" "—" "—" "FAIL"
 		printf '  FAIL  %-12s not provisioned\n' "freerouting"

@@ -1,0 +1,20 @@
+* ph_orp_ise Stage 4 SPICE models.
+* Sources: TI SLOS221B (TLC4502), TI SBVS032K (REF3025),
+* UMW BAT54 / Diodes Inc DS11005 (BAT54). Parameters are the datasheet
+* values used by the board; the op-amp is an idealised behavioural model.
+
+* TLC4502 channel: unity-gain-stable CMOS op-amp, Avol = 1e6.
+* Pins: + - out.  The supply pins are not modelled; the board rails are
+* within the datasheet 4-6 V range and the DC operating points stay inside it.
+.subckt TLC4502_OP inp inn out
+E1 out 0 inp inn 1e6
+.ends TLC4502_OP
+
+* REF3025 2.5 V series reference. Pins: IN OUT GND.
+.subckt REF3025 in out gnd
+Vref out gnd DC 2.5
+.ends REF3025
+
+* BAT54 single Schottky, 30 V / 200 mA. Is/N chosen for the datasheet
+* forward drop (0.32 V at 1 mA); Cjo is the small-signal capacitance.
+.model BAT54 D(Is=1e-8 N=1.05 Rs=0.5 Cjo=10p)

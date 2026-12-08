@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import shutil
 import subprocess
 import sys
@@ -28,6 +29,11 @@ from harness.gates.machine import MACHINE_DIR, MachineError, check_g0, derive_fo
 from harness.gates.parity import ParityError
 from harness.gates.schematic import SchematicError
 from harness.gates.simulation import SimulationError
+from harness.layout.board import apply_placement, strip_routing, write_tracks
+from harness.layout.inspect import inspect_board
+from harness.layout.route import drc_counts, route_board
+from harness.layout.search import load_candidates, search_placements
+from harness.layout.tools import LayoutToolError
 from harness.resolve.board_create import BoardCreateError, create_board
 from harness.resolve.context import Context, ResolveError, format_context, resolve_context
 from harness.resolve.repo import RepoError, find_repo_root
@@ -144,6 +150,70 @@ def _build_parser() -> argparse.ArgumentParser:
     drc = commands.add_parser("drc", help="run G5 layout, DRC and approval")
     _add_board_option(drc)
     _add_reason_option(drc)
+
+    layout = commands.add_parser("layout", help="Stage 5 layout authoring automation")
+    layout_commands = layout.add_subparsers(dest="layout_command", required=True)
+    layout_route = layout_commands.add_parser(
+        "route", help="auto-route a routing-free copy of the board and promote it when clean"
+    )
+    _add_board_option(layout_route)
+    layout_route.add_argument(
+        "--passes", type=int, default=60, metavar="N", help="Freerouting passes (default: 60)"
+    )
+    layout_route.add_argument(
+        "--output", metavar="PATH", help="promote a clean route to this board (default: in place)"
+    )
+    layout_route.add_argument(
+        "--keep-work", action="store_true", help="keep the scratch directory after success"
+    )
+    layout_place = layout_commands.add_parser(
+        "place", help="move footprints and optionally strip the existing routing"
+    )
+    _add_board_option(layout_place)
+    layout_place.add_argument(
+        "--move",
+        action="append",
+        default=[],
+        metavar="REF:X,Y[,ROT]",
+        help="move footprint REF to X,Y in mm with optional rotation",
+    )
+    layout_place.add_argument(
+        "--strip-routing", action="store_true", help="remove all tracks and vias from the output"
+    )
+    layout_place.add_argument("--output", metavar="PATH", help="output board (default: in place)")
+    layout_search = layout_commands.add_parser(
+        "search", help="route each placement candidate and rank the results"
+    )
+    _add_board_option(layout_search)
+    layout_search.add_argument("candidates", metavar="JSON")
+    layout_search.add_argument(
+        "--passes", type=int, default=60, metavar="N", help="Freerouting passes (default: 60)"
+    )
+    layout_search.add_argument(
+        "--work-dir",
+        metavar="DIR",
+        help="scratch directory (default: design/reports/layout_search)",
+    )
+    layout_search.add_argument(
+        "--report", metavar="PATH", help="JSON report (default: design/reports/layout_search.json)"
+    )
+    layout_search.add_argument("--best", metavar="PATH", help="copy the best routed board here")
+    layout_tracks = layout_commands.add_parser(
+        "tracks", help="add track segments from a JSON list to the board"
+    )
+    _add_board_option(layout_tracks)
+    layout_tracks.add_argument("tracks", metavar="JSON")
+    layout_tracks.add_argument("--output", metavar="PATH", help="output board (default: in place)")
+    layout_inspect = layout_commands.add_parser(
+        "inspect", help="run DRC and print unconnected items with nearby copper"
+    )
+    _add_board_option(layout_inspect)
+    layout_inspect.add_argument(
+        "--radius", type=float, default=4.0, metavar="MM", help="nearby copper radius (default: 4)"
+    )
+    layout_inspect.add_argument(
+        "--board-file", metavar="PATH", help="inspect a candidate board instead of the active one"
+    )
 
     gerbers = commands.add_parser("gerbers", help="export fabrication layers and run G6")
     _add_board_option(gerbers)
@@ -700,6 +770,191 @@ def _drc(args: argparse.Namespace) -> int:
     return 0
 
 
+def _layout_board(root: Path, context: Context) -> Path:
+    return context.root / "design" / "board.kicad_pcb"
+
+
+def _parse_move(text: str) -> tuple[str, tuple[float, float, float]]:
+    reference, separator, payload = text.partition(":")
+    if not separator or not reference:
+        raise ValueError(f"'{text}' is not REF:X,Y[,ROT]")
+    parts = payload.split(",")
+    if len(parts) not in {2, 3}:
+        raise ValueError(f"'{text}' must have two or three numbers")
+    try:
+        values = [float(part) for part in parts]
+    except ValueError as exc:
+        raise ValueError(f"'{text}' has a non-numeric coordinate") from exc
+    rotation = values[2] if len(values) == 3 else 0.0
+    return reference, (values[0], values[1], rotation)
+
+
+def _layout_route(args: argparse.Namespace) -> int:
+    try:
+        root = _root()
+        context = resolve_context(root, board=cast(str | None, args.board))
+    except (RepoError, ResolveError) as exc:
+        return _fail(str(exc))
+    board = _layout_board(root, context)
+    work = context.root / "design" / "reports" / "layout_route"
+    routed = work / "routed.kicad_pcb"
+    try:
+        result = route_board(board, context.root, work, passes=args.passes, output_path=routed)
+        errors, warnings, unconnected = drc_counts(routed, context.root, work)
+    except LayoutToolError as exc:
+        return _fail(str(exc))
+    print(
+        f"route: unrouted={result.unrouted} routing_violations={result.violations} "
+        f"drc_errors={errors} drc_warnings={warnings} unconnected={unconnected}"
+    )
+    if errors or unconnected:
+        print(f"incomplete route kept at {routed}", file=sys.stderr)
+        return _fail("routed board is not clean; fix placement/routing and retry")
+    output = Path(args.output).resolve() if args.output else board
+    output.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(routed, output)
+    if not args.keep_work:
+        shutil.rmtree(work, ignore_errors=True)
+    print(f"PASS: layout route written to {output}")
+    return 0
+
+
+def _layout_place(args: argparse.Namespace) -> int:
+    try:
+        root = _root()
+        context = resolve_context(root, board=cast(str | None, args.board))
+    except (RepoError, ResolveError) as exc:
+        return _fail(str(exc))
+    try:
+        moves = dict(_parse_move(text) for text in args.move)
+    except ValueError as exc:
+        return _fail(str(exc))
+    if not moves and not args.strip_routing:
+        return _fail("nothing to do; pass --move and/or --strip-routing")
+    board = _layout_board(root, context)
+    output = Path(args.output).resolve() if args.output else board
+    try:
+        if args.strip_routing:
+            strip_routing(board, output)
+        elif output != board:
+            shutil.copy2(board, output)
+        moved = apply_placement(output, moves, output) if moves else 0
+    except LayoutToolError as exc:
+        return _fail(str(exc))
+    print(f"PASS: moved={moved} strip_routing={args.strip_routing} board={output}")
+    return 0
+
+
+def _layout_search(args: argparse.Namespace) -> int:
+    try:
+        root = _root()
+        context = resolve_context(root, board=cast(str | None, args.board))
+    except (RepoError, ResolveError) as exc:
+        return _fail(str(exc))
+    work = (
+        Path(args.work_dir).resolve()
+        if args.work_dir
+        else context.root / "design" / "reports" / "layout_search"
+    )
+    report = (
+        Path(args.report).resolve()
+        if args.report
+        else context.root / "design" / "reports" / "layout_search.json"
+    )
+    best = Path(args.best).resolve() if args.best else None
+    try:
+        candidates = load_candidates(Path(args.candidates))
+        results = search_placements(
+            context.root,
+            candidates,
+            passes=args.passes,
+            work_dir=work,
+            report_path=report,
+            best_path=best,
+        )
+    except LayoutToolError as exc:
+        return _fail(str(exc))
+    for result in sorted(results, key=lambda item: item.score):
+        print(
+            f"{result.candidate.name}: drc_errors={result.errors} "
+            f"unconnected={result.unconnected} unrouted={result.route.unrouted} "
+            f"routing_violations={result.route.violations} warnings={result.warnings}"
+        )
+    clean = [
+        result
+        for result in results
+        if result.errors == 0 and result.unconnected == 0 and result.route.unrouted == 0
+    ]
+    print(f"report={report}")
+    if best is not None:
+        print(f"best={best}")
+    if not clean:
+        return _fail("no placement candidate routed cleanly")
+    print(f"PASS: {len(clean)} clean candidate(s)")
+    return 0
+
+
+def _layout_tracks(args: argparse.Namespace) -> int:
+    try:
+        root = _root()
+        context = resolve_context(root, board=cast(str | None, args.board))
+    except (RepoError, ResolveError) as exc:
+        return _fail(str(exc))
+    try:
+        document = cast(object, json.loads(Path(args.tracks).read_text(encoding="utf-8")))
+    except (OSError, json.JSONDecodeError) as exc:
+        return _fail(f"{args.tracks} cannot be read as JSON: {exc}")
+    board = _layout_board(root, context)
+    output = Path(args.output).resolve() if args.output else board
+    try:
+        count = write_tracks(board, document, output)
+    except LayoutToolError as exc:
+        return _fail(str(exc))
+    print(f"PASS: tracks={count} board={output}")
+    return 0
+
+
+def _layout_inspect(args: argparse.Namespace) -> int:
+    try:
+        root = _root()
+        context = resolve_context(root, board=cast(str | None, args.board))
+    except (RepoError, ResolveError) as exc:
+        return _fail(str(exc))
+    try:
+        report = inspect_board(
+            context.root,
+            radius=args.radius,
+            board_file=Path(args.board_file) if args.board_file else None,
+        )
+    except LayoutToolError as exc:
+        return _fail(str(exc))
+    for severity_type, count in sorted(report.violations.items()):
+        print(f"{severity_type}: {count}")
+    print(f"unconnected: {len(report.unconnected)}")
+    for index, entry in enumerate(report.unconnected, start=1):
+        print(f"  [{index}]")
+        for item in entry.items:
+            print(f"    {item.description} @ ({item.position.x:g},{item.position.y:g})")
+            key = (round(item.position.x, 3), round(item.position.y, 3))
+            for nearby in report.nearby.get(key, ()):
+                print(
+                    f"      {nearby.kind} {nearby.net} {nearby.label} "
+                    f"@ ({nearby.position.x:g},{nearby.position.y:g})"
+                )
+    return 0
+
+
+def _layout(args: argparse.Namespace) -> int:
+    handlers = {
+        "route": _layout_route,
+        "place": _layout_place,
+        "search": _layout_search,
+        "tracks": _layout_tracks,
+        "inspect": _layout_inspect,
+    }
+    return handlers[cast(str, args.layout_command)](args)
+
+
 def _gerbers(args: argparse.Namespace) -> int:
     try:
         root = _root()
@@ -823,6 +1078,7 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "sim": _sim,
     "parity": _parity,
     "drc": _drc,
+    "layout": _layout,
     "gerbers": _gerbers,
     "gcode": _gcode,
     "handoff": _handoff,

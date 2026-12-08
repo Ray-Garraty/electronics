@@ -522,7 +522,7 @@ pipx/pip (Python), cargo (if needed), npm (only for MCP bridges).
 | G-code send | Universal GCode Sender | 2.x | operator-side |
 | Slicer-alt (fallback) | FlatCAM (legacy) | — | optional |
 | Language | Python | ≥ 3.11 | `python3 --version` |
-| Lang | Java (for Freerouting) | ≥ 17 | `java -version` |
+| Lang | Java (for Freerouting) | ≥ 17; `toolchain.sh` provisions a user-space JDK when the pinned jar needs a newer major | `java -version` |
 | CLI util | jq, yq, git, make | — | `which` |
 
 Agent obligation: before Stage 0, run `pcb check-deps`, which prints and writes
@@ -790,6 +790,9 @@ Rules:
 - The placed symbol and footprint MUST equal the selected variant's pair. Equal
   pin/pad number sets are not enough: SOT-23-5 and SC70-5 can be set-equal while their
   physical pin functions differ.
+- A part declared in `board.yaml: local_parts` has no catalog variant. Its symbol pin
+  identifiers map identically to its footprint pads (pin `n` → pad `n`); G-Parity uses
+  that identity mapping, and G-Lib requires the embedded symbol to exist.
 - The pin-function mapping is datasheet data. It is declared here once, cited to the
   datasheet, and approved with the BOM at G2; the harness never infers it.
 - `package_geometry` is the datasheet land-pattern data G2 checks. `pin_gap =

@@ -202,7 +202,7 @@ findings that express taste.
 | `ARCH-001` | `harness/` and `lib/` contain no board-specific tokens: no board id from `boards/*/`, no `boards/` path literal, no board-equality branch | ERROR | narrow stdlib checker (see §6.5) |
 | `ARCH-002` | Generated artifacts are never staged, including force-added files | ERROR | `git check-ignore` over the staged set |
 | `ARCH-003` | Writes are confined to `boards/<id>/` | runtime | harness test / stage gate, not the commit hook |
-| `ARCH-004` | Import direction is `cli → stages → gates → {resolve, render, schemas}` | ERROR | import-graph checker, written before the layers exist |
+| `ARCH-004` | Import direction is `cli → {stages, layout} → gates → {resolve, render, schemas}` | ERROR | import-graph checker, written before the layers exist |
 | `ARCH-005` | Machine constraints and generated rules are never hand-edited | ERROR | `ARCH-002` plus the gate hash rules (`README.md` §6.3) |
 | `ARCH-006` | Shell entry points are thin wrappers; business logic lives in importable, tested Python | ERROR | `scripts.checks.shell_wrappers` |
 
