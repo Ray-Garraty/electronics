@@ -486,27 +486,31 @@ _TEXT_CHAR_WIDTH = 0.34
 _TEXT_LINE_HEIGHT = 0.85
 
 
-class _Transform(Protocol):
-    def pt(self, point: tuple[float, float]) -> tuple[float, float]: ...
-
-
-class _Inst(Protocol):
-    def moved(self, dx: int, dy: int) -> _Transform: ...
-
-
-class _Node(Protocol):
-    x: int
-    y: int
-
-
-def _body_box(entry: ImportedSymbol, inst: _Inst, node: _Node) -> tuple[float, float, float, float]:
-    placed = inst.moved(node.x, node.y)
+def _body_box(
+    entry: ImportedSymbol, inst: _PlacedInst, node: Node
+) -> tuple[float, float, float, float]:
+    # The collision boxes must live in the same frame as the exported symbols
+    # (KiCad Y-down, node translation applied). ``inst.moved`` is the router's
+    # frame and differs from the export by the page offset and a Y flip, so a
+    # label placed "clear" there could still sit on a body in the .kicad_sch.
+    # Re-derive the placement exactly as the exporter does.
+    desired = {
+        canonical: _pin_point(entry, pin, inst, node)
+        for canonical, pin in entry.symbol.pins.items()
+    }
+    px, py, angle, mirror = _orientation(entry, desired)
     body = entry.symbol.body
     corners = [
-        placed.pt((body[0], body[1])),
-        placed.pt((body[0], body[3])),
-        placed.pt((body[2], body[1])),
-        placed.pt((body[2], body[3])),
+        (
+            px + transform_point(lx, -ly, angle, mirror)[0],
+            py + transform_point(lx, -ly, angle, mirror)[1],
+        )
+        for lx, ly in (
+            (body[0], body[1]),
+            (body[0], body[3]),
+            (body[2], body[1]),
+            (body[2], body[3]),
+        )
     ]
     return (
         min(point[0] for point in corners) * GRID_MM,
@@ -521,8 +525,8 @@ def _placed_body_boxes(
 ) -> list[tuple[float, float, float, float]]:
     boxes: list[tuple[float, float, float, float]] = []
     for entry in table.symbols.values():
-        inst = cast(_Inst, layout.insts[entry.component_id])
-        node = cast(_Node, layout.node_of[entry.component_id])
+        inst = cast(_PlacedInst, layout.insts[entry.component_id])
+        node = layout.node_of[entry.component_id]
         boxes.append(_body_box(entry, inst, node))
     return boxes
 
@@ -970,8 +974,8 @@ def export_kicad(
     body_boxes = {
         entry.component_id: _body_box(
             entry,
-            cast(_Inst, layout.insts[entry.component_id]),
-            cast(_Node, layout.node_of[entry.component_id]),
+            cast(_PlacedInst, layout.insts[entry.component_id]),
+            layout.node_of[entry.component_id],
         )
         for entry in table.symbols.values()
     }

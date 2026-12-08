@@ -6,7 +6,7 @@
 sheets:
   input: [J2, J3, R4]
   afe: [U1, R5, R6, C1, C2]
-  adc: [D1, D2, D3, D4, U3, C5, C6]
+  adc: [D2, U3, C5, C6]
   ref: [U2, C3, C4]
   vdiv: [R1, R2]
   vg: []
@@ -32,9 +32,10 @@ diagen:
     "+3V3": pos
     AGND: gnd
     DGND: gnd
-  # Horizontal flip so the BNC centre pin faces the series resistor, giving
-  # the reference's straight J2 -> R4 -> U1A pin 3 run instead of a loop.
-  hflip: [J2, J3]
+  # Connectors are not mirrored. With the reduced clamp (only D2) the flipped
+  # BNC routed the VG (shield) run and the VIN_ELEC label through the connector
+  # body; unflipped J2/J3 keep the input region clean under the G3 geometry gate.
+  hflip: []
   # Explicit input-side order: the connectors are sources (column 0), R4 is
   # their series element (column 1), so the BNC centre -> R4 -> U1A pin 3 run
   # stays straight and left-to-right.

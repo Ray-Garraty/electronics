@@ -101,12 +101,20 @@ decisions:
     topic: adc_clamp
     decision: "keep the on-hand BAT54 single Schottky clamp (D1-D4) instead of buying BAV199"
     rationale: "BAT54 is on hand and sits after R5/R6 = 1 kOhm on the low-impedance side, so its higher reverse leakage (~10-100 nA at the 1-3 V operating point) gives an error well below the 1 mV target. TS 2.12 already defers the exact clamp device to Stage 2."
+    superseded_by: REQ-017
   - id: REQ-016
     date: 2026-12-06
     actor: operator
     topic: reference_accuracy
     decision: "keep the on-hand REF3025A (0.2 %) rather than buying the 0.1 % REF3025E"
     rationale: "With the measured divider pair, VG = 1.244-1.256 V, inside the TS 1.240-1.260 V window. A tighter reference adds no required margin and needs a purchase; REF3025E remains a candidate alternative."
+  - id: REQ-017
+    date: 2026-12-08
+    actor: operator
+    topic: adc_clamp_topology
+    decision: "remove D1/D3/D4; keep only D2 as the AIN0 upper clamp, oriented anode-on-AIN0 / cathode-on-+3V3"
+    rationale: "D1/D3 (GND clamps) cannot conduct: U1 is single-supply and its output never goes below AGND, so they protect nothing. D4 (AIN1 upper clamp) only matters under a U1B fault; VG is a defined 1.25 V buffer in normal operation. D2 protects the routine long-duration case: with the electrode disconnected, U1A output sits near 5 V for hours and would drive AIN0 above the ADS1115 VDD+0.3 limit; R5 alone limits the current into the internal ESD diode but does not bound the voltage, so D2 holds AIN0 near 3.6 V and moves the current into a robust Schottky. This relaxes TS 2.10 for AIN1: under a single U1B fault AIN1 may exceed VDD+0.3 but stays current-limited by R6 within the ADS1115 +/-10 mA abs-max input current. Correcting the orientation also changes the bat54_umw pin_map to {1:3, 2:1} (symbol K -> pad 3 cathode, symbol A -> pad 1 anode) so the copper keeps the anode on AIN0 while the schematic pinfunctions now match the physical part."
+    supersedes: [REQ-015]
 ```
 
 ## Datasheet verification (pre-G2)
@@ -180,4 +188,16 @@ block with `gate: G8`, `approved: true`, `date`, `actor`, `rationale`,
 `board_sha256`, `constraints_sha256`, `isolation_sha256`, `drill_sha256`,
 `outline_sha256` and `runbook_sha256`. The command prints the expected hashes on
 the first run, before the approval exists.
+
+## Superseding change 2026-12-08: ADC clamp topology (REQ-017)
+
+REQ-017 removes D1/D3/D4 and keeps only D2 (AIN0 upper clamp, anode on AIN0).
+This changes `spec/ts.md` (2.10, 2.12), `bom/selected.csv`, `bom/candidates.csv`
+and the schematic. Consequences for the human gates:
+
+- The G2 BOM approval above is **stale** (the selected/candidates CSVs changed)
+  and must be re-approved by the operator with the new hashes.
+- G3 is still unapproved; it must be approved by the operator after the
+  regenerated schematic passes ERC and the layout checks.
+- The agent does not self-approve any gate.
 

@@ -5,7 +5,7 @@ voltage_reference,ref3025aidbzr,on-hand,on-hand,0,1,selected: TS 2.12 stock part
 voltage_reference,ref3025eaidbzr,not-purchased,n/a,0,0,higher-accuracy alternative (0.1 %)
 adc,ads1115idgsr,chipdip,9000555897,200,1,"selected: ChipDip 200 RUB/unit, in stock Moscow"
 adc,ads1115idgst,not-purchased,n/a,0,0,"same die, small-reel alternative"
-clamp,bat54_umw,on-hand,on-hand,0,1,"selected: 4x single BAT54, on hand (ChipDip SKU 9001106102)"
+clamp,bat54_umw,on-hand,on-hand,0,1,"selected: single BAT54 (D2, AIN0 upper clamp), on hand (ChipDip SKU 9001106102)"
 clamp,bav199,not-purchased,n/a,0,0,"alternative: lower-leakage dual series, one package per channel"
 clamp,bav99,not-purchased,n/a,0,0,alternative: higher-leakage dual series
 resistor_10k,rc0603fr0710kl,on-hand,on-hand,0,1,selected: 1 % from on-hand 0603 kit; R1/R2 paired to <=0.1 % ratio (REQ-014)

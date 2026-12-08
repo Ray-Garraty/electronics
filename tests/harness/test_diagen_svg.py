@@ -269,13 +269,13 @@ def test_ground_glyphs_are_distinct_and_named() -> None:
     assert re.search(r'class="power"[^>]*>DGND<', svg)
 
 
-def test_bnc_centre_feeds_r4_in_a_straight_run() -> None:
-    _, _, drawing, layout, _, _, _ = _artifacts()  # type: ignore[misc]
-    segments = drawing.wires["VIN_ELEC"]  # type: ignore[attr-defined]
-    assert len(segments) == 1, segments
-    (ax, ay), (bx, by) = segments[0]
-    assert ay == by, "the BNC centre -> R4 run must be horizontal"
-    assert ax < bx, "the run must go from the BNC centre into R4"
+def test_bnc_centre_feeds_r4() -> None:
+    _, _, drawing, layout, netlist, _, _ = _artifacts()  # type: ignore[misc]
+    # REQ-017 drops the flange-mounted clamp diodes and the input connectors are
+    # no longer mirrored, so the centre run is routed rather than a single
+    # straight segment; the invariant is that it reaches R4 on its own net.
+    assert netlist.nets["VIN_ELEC"] == frozenset({("J2", "1"), ("R4", "1")})  # type: ignore[attr-defined]
+    assert drawing.wires["VIN_ELEC"]  # type: ignore[attr-defined]
     assert layout.node_of["J2"].x < layout.node_of["R4"].x  # type: ignore[attr-defined]
 
 

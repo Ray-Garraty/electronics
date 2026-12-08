@@ -2,4 +2,6 @@ Source: UMW BAT54 single Schottky diode; ChipDip SKU 9001106102.
 ChipDip product: https://www.chipdip.ru/product/bat54-diod-shottki-30v-200ma-sot-23-3-umw-9001106102
 Electrical reference: Diodes Inc BAT54 series datasheet, DS11005.
 Key: 30 V, 200 mA, Vf 0.32 V at 1 mA, IR 2 uA max at 25 V / 25 C, SOT-23-3.
-Clamp uses four single diodes (two per ADC channel); text provenance only.
+Pin 1 = anode, pin 2 = not connected, pin 3 = cathode (SOT-23 single diode).
+Pin map: symbol pin 1 (K) -> pad 3 (cathode); symbol pin 2 (A) -> pad 1 (anode).
+Text provenance only.
