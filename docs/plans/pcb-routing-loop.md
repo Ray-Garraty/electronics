@@ -598,7 +598,13 @@ picking a "least bad" variant as success.
 
 ### Phase RL6 - CLI and stage integration (1 day)
 
-**Status.** Pending (depends RL5).
+**Status.** Done 2026-12-09: `pcb layout loop` exposes the loop with budget
+overrides (`--max-variants`, `--attempts`, `--max-attempts`, `--max-runtime-s`,
+`--passes`, spacing/grid), `--resume`, `--promote` and `--dry-run` (placement
+variants and evidence only). A non-clean run writes the report and exits
+non-zero; promotion happens only for a clean verdict and stays behind `--promote`.
+CLI tests cover the dry-run evidence and the budget overrides and assert the
+committed board is untouched.
 
 **Mission.** Expose the loop through the existing CLI and Stage 5 actions.
 

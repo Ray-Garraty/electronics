@@ -34,7 +34,15 @@ from harness.gates.simulation import SimulationError
 from harness.layout.board import apply_placement, strip_routing, write_tracks
 from harness.layout.inspect import inspect_board
 from harness.layout.loop import LoopError, run_loop
-from harness.layout.placement import PlacementError, load_spec
+from harness.layout.placement import (
+    PlacementError,
+    PlacementSpec,
+    generate_variants,
+    load_feet,
+    load_spec,
+    ranked_report,
+    search_moves,
+)
 from harness.layout.route import drc_counts, route_board
 from harness.layout.search import load_candidates, search_placements
 from harness.layout.single_layer import SingleLayerError
@@ -220,7 +228,8 @@ def _build_parser() -> argparse.ArgumentParser:
         "--board-file", metavar="PATH", help="inspect a candidate board instead of the active one"
     )
     layout_loop = layout_commands.add_parser(
-        "loop", help="closed-loop placement variant -> routing attempts search"
+        "loop",
+        help="closed-loop placement variant -> routing attempts search (explicit; never auto-promotes)",
     )
     _add_board_option(layout_loop)
     layout_loop.add_argument(
@@ -242,6 +251,14 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     layout_loop.add_argument(
         "--max-runtime-s", type=float, metavar="S", help="override loop.max_runtime_s"
+    )
+    layout_loop.add_argument(
+        "--max-attempts", type=int, metavar="N", help="override loop.max_attempts (global cap)"
+    )
+    layout_loop.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="generate placement variants and evidence only; do not route or promote",
     )
     layout_loop.add_argument(
         "--courtyard-clearance-mm",
@@ -987,6 +1004,53 @@ def _layout_inspect(args: argparse.Namespace) -> int:
     return 0
 
 
+def _layout_loop_dry_run(board_root: Path, board: Path, run_dir: Path, spec: PlacementSpec) -> int:
+    variants = generate_variants(
+        board_root, board, spec.loop.max_variants, spec.loop.seed_base, spec=spec
+    )
+    feet = load_feet(board)
+    run_dir.mkdir(parents=True, exist_ok=True)
+    (run_dir / "variants.json").write_text(
+        json.dumps(
+            [
+                {
+                    "name": candidate.name,
+                    "seed": candidate.seed,
+                    "hpwl": round(candidate.hpwl, 2),
+                    "crossings": candidate.crossings,
+                    "moves": {
+                        ref: [round(value, 3) for value in move]
+                        for ref, move in candidate.moves.items()
+                    },
+                }
+                for candidate in variants
+            ],
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (run_dir / "candidates.json").write_text(
+        json.dumps(search_moves(variants), indent=2) + "\n", encoding="utf-8"
+    )
+    (run_dir / "placement_report.json").write_text(
+        json.dumps(ranked_report(spec, feet, variants), indent=2) + "\n", encoding="utf-8"
+    )
+    print(
+        json.dumps(
+            {
+                "run_dir": str(run_dir),
+                "dry_run": True,
+                "variants": len(variants),
+                "clean": False,
+                "stopping_reason": "dry-run",
+            },
+            indent=2,
+        )
+    )
+    return 0
+
+
 def _layout_loop(args: argparse.Namespace) -> int:
     try:
         root = _root()
@@ -1011,6 +1075,7 @@ def _layout_loop(args: argparse.Namespace) -> int:
             max_variants=args.max_variants or spec.loop.max_variants,
             attempts_per_variant=args.attempts or spec.loop.attempts_per_variant,
             max_runtime_s=args.max_runtime_s or spec.loop.max_runtime_s,
+            max_attempts=args.max_attempts or spec.loop.max_attempts,
             passes=passes,
         )
         spec = replace(
@@ -1019,6 +1084,8 @@ def _layout_loop(args: argparse.Namespace) -> int:
             courtyard_clearance=args.courtyard_clearance_mm or spec.courtyard_clearance,
             grid=args.grid_mm or spec.grid,
         )
+        if args.dry_run:
+            return _layout_loop_dry_run(context.root, board, run_dir, spec)
         summary = run_loop(context.root, board, run_dir, spec=spec, resume=bool(args.resume))
     except (PlacementError, LoopError, SingleLayerError, LayoutToolError, ValueError) as exc:
         return _fail(str(exc))
