@@ -1,0 +1,226 @@
+from __future__ import annotations
+
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from harness.layout.placement import (
+    Anchor,
+    Foot,
+    Group,
+    LoopConfig,
+    MountingHole,
+    PlacementError,
+    PlacementSpec,
+    Ring,
+    Tie,
+    generate_variants,
+    load_feet,
+    load_spec,
+    place_variant,
+    ranked_report,
+    search_moves,
+    validate_placement,
+)
+
+REPO_ROOT = Path(__file__).parents[2]
+
+
+def _loop() -> LoopConfig:
+    return LoopConfig(
+        max_variants=1,
+        attempts_per_variant=1,
+        passes=(5,),
+        selections=("sequential",),
+        max_runtime_s=60.0,
+        threads=1,
+        seed_base=0,
+        allow_vias=False,
+        allow_bcu=False,
+        allow_jumpers=False,
+    )
+
+
+def _foot(ref: str, width: float, height: float, pads: int = 1, rotation: float = 0.0) -> Foot:
+    return Foot(
+        ref=ref,
+        width=width,
+        height=height,
+        rotation=rotation,
+        pads=tuple((f"N{index}", 0.0, 0.0) for index in range(pads)),
+        pad_x0=-width / 2,
+        pad_x1=width / 2,
+        pad_y0=-height / 2,
+        pad_y1=height / 2,
+    )
+
+
+def _feet() -> dict[str, Foot]:
+    return {
+        "A": _foot("A", 2.0, 2.0),
+        "R1": _foot("R1", 2.0, 2.0, pads=2),
+        "R2": _foot("R2", 2.0, 2.0, pads=2),
+        "R3": _foot("R3", 2.0, 2.0),
+        "T": _foot("T", 1.0, 1.0, pads=2),
+    }
+
+
+def _spec(
+    anchors: tuple[Anchor, ...] | None = None,
+    ring: Ring | None = None,
+) -> PlacementSpec:
+    return PlacementSpec(
+        board_size=(20.0, 20.0),
+        edge_clearance=0.5,
+        courtyard_clearance=0.3,
+        grid=1.0,
+        anchors=anchors if anchors is not None else (Anchor("A", "left", 0.5),),
+        holes=(MountingHole(5.0, 5.0, 1.0),),
+        zones={
+            "left": (1.0, 1.0, 9.0, 19.0),
+            "right": (11.0, 1.0, 19.0, 19.0),
+            "tieband": (9.0, 1.0, 11.0, 19.0),
+        },
+        groups=(
+            Group("g1", "left", ("R1", "R2")),
+            Group("g2", "right", ("R3",)),
+            Group("tie", "tieband", ("T",)),
+        ),
+        ring=ring if ring is not None else Ring("left", frozenset({"R1", "R2"}), 0.2),
+        tie=Tie("T", ("AGND", "DGND")),
+        loop=_loop(),
+    )
+
+
+def _placed() -> dict[str, tuple[float, float]]:
+    return {
+        "A": (1.5, 10.0),
+        "R1": (4.0, 10.0),
+        "R2": (7.0, 10.0),
+        "R3": (15.0, 10.0),
+        "T": (10.0, 10.0),
+    }
+
+
+def test_valid_placement_has_no_violations() -> None:
+    assert validate_placement(_spec(), _placed(), _feet()) == []
+
+
+def test_pad_edge_clearance_is_hard() -> None:
+    placed = dict(_placed())
+    placed["R3"] = (0.2, 10.0)
+    violations = validate_placement(_spec(), placed, _feet())
+    assert any("edge clearance" in item for item in violations)
+
+
+def test_zone_membership_is_hard() -> None:
+    placed = dict(_placed())
+    placed["R3"] = (5.0, 10.0)
+    violations = validate_placement(_spec(), placed, _feet())
+    assert any("outside zone 'right'" in item for item in violations)
+
+
+def test_courtyard_clearance_is_hard() -> None:
+    placed = dict(_placed())
+    placed["R2"] = (4.0, 10.0)
+    violations = validate_placement(_spec(), placed, _feet())
+    assert any("courtyard overlap" in item for item in violations)
+
+
+def test_mounting_hole_keepout_is_hard() -> None:
+    placed = dict(_placed())
+    placed["R1"] = (5.0, 5.0)
+    violations = validate_placement(_spec(), placed, _feet())
+    assert any("mounting-hole keepout" in item for item in violations)
+
+
+def test_ring_corridor_is_reserved() -> None:
+    placed = dict(_placed())
+    placed["R3"] = (4.0, 10.0)
+    violations = validate_placement(_spec(), placed, _feet())
+    assert any("outside ring allowed set" in item for item in violations)
+
+
+def test_single_tie_point_boundary_is_reserved() -> None:
+    placed = dict(_placed())
+    placed["R1"] = (10.0, 10.0)
+    violations = validate_placement(_spec(), placed, _feet())
+    assert any("single tie-point boundary" in item for item in violations)
+
+
+def test_missing_anchor_fails_closed() -> None:
+    feet = _feet()
+    del feet["A"]
+    with pytest.raises(PlacementError):
+        place_variant(_spec(), feet, seed=0, deterministic=True)
+
+
+def test_unsupported_anchor_edge_fails_closed() -> None:
+    spec = _spec(anchors=(Anchor("A", "top", 0.5),))
+    with pytest.raises(PlacementError):
+        place_variant(spec, _feet(), seed=0, deterministic=True)
+
+
+def test_place_variant_returns_none_when_infeasible() -> None:
+    spec = _spec()
+    spec = replace(
+        spec,
+        zones={
+            "left": (1.0, 1.0, 2.0, 2.0),
+            "right": (1.0, 1.0, 2.0, 2.0),
+            "tieband": (1.0, 1.0, 2.0, 2.0),
+        },
+    )
+    assert place_variant(spec, _feet(), seed=0, deterministic=True) is None
+
+
+def test_seeded_variant_is_reproducible() -> None:
+    first = place_variant(_spec(), _feet(), seed=3, deterministic=False)
+    second = place_variant(_spec(), _feet(), seed=3, deterministic=False)
+    assert first == second
+    assert first is not None
+
+
+def _real_board() -> tuple[Path, Path]:
+    specs = sorted((REPO_ROOT / "boards").glob("*/design/placement.yaml"))
+    if not specs:
+        pytest.skip("no committed placement spec")
+    root = specs[0].parents[1]
+    board = root / "design" / "board.kicad_pcb"
+    if not board.is_file():
+        pytest.skip("no committed board")
+    return root, board
+
+
+def test_committed_board_generates_hard_clean_variants() -> None:
+    root, board = _real_board()
+    spec = load_spec(root)
+    feet = load_feet(board)
+    variants = generate_variants(root, board, 8, 0)
+    assert len(variants) == 8
+    for candidate in variants:
+        placed = {ref: (move[0], move[1]) for ref, move in candidate.moves.items()}
+        assert validate_placement(spec, placed, feet) == [], candidate.name
+
+
+def test_ranked_report_and_search_moves_agree() -> None:
+    root, board = _real_board()
+    spec = load_spec(root)
+    feet = load_feet(board)
+    variants = generate_variants(root, board, 4, 0)
+    report = ranked_report(spec, feet, variants)
+    assert len(report) == len(variants)
+    scores = [item["score"] for item in report]
+    assert scores == sorted(scores)
+    moves = search_moves(variants)
+    assert set(moves) == {candidate.name for candidate in variants}
+    assert all(isinstance(value, list) for value in moves[variants[0].name].values())
+
+
+def test_infeasible_spec_fails_closed() -> None:
+    root, board = _real_board()
+    spec = load_spec(root)
+    infeasible = replace(spec, zones=dict.fromkeys(spec.zones, (0.0, 0.0, 0.5, 0.5)))
+    with pytest.raises(PlacementError):
+        generate_variants(root, board, 1, 0, spec=infeasible)

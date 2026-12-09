@@ -13,6 +13,11 @@ from harness.layout.tools import load_board, pcbnew, save_board
 Image = tuple[float, float, float, float]
 Move = tuple[float, float, float]
 
+COHESION_WEIGHT = 0.15
+DECOUPLING_WEIGHT = 0.10
+ORIENTATION_WEIGHT = 1.0
+AXIS_TOLERANCE_DEG = 1e-6
+
 
 class PlacementError(Exception):
     """The placement spec or board geometry cannot produce a hard-clean variant."""
@@ -107,6 +112,23 @@ class Candidate:
     moves: dict[str, Move]
     hpwl: float
     crossings: int
+
+
+@dataclass(frozen=True)
+class Score:
+    hpwl: float
+    cohesion: float
+    decoupling: float
+    orientation: float
+
+    @property
+    def total(self) -> float:
+        return (
+            self.hpwl
+            + COHESION_WEIGHT * self.cohesion
+            + DECOUPLING_WEIGHT * self.decoupling
+            + ORIENTATION_WEIGHT * self.orientation
+        )
 
 
 def _mapping(value: object, label: str) -> dict[str, Any]:
@@ -419,6 +441,59 @@ def _crossings(placed: dict[str, tuple[float, float]], feet: dict[str, Foot]) ->
     return count
 
 
+def _nets(foot: Foot) -> set[str]:
+    return {net for net, _, _ in foot.pads if net}
+
+
+def _is_ic(foot: Foot) -> bool:
+    return len(foot.pads) >= 4
+
+
+def _decoupling_for(
+    ref: str,
+    x: float,
+    y: float,
+    placed: dict[str, tuple[float, float]],
+    feet: dict[str, Foot],
+) -> float:
+    foot = feet[ref]
+    if len(foot.pads) != 2:
+        return 0.0
+    nets = _nets(foot)
+    best = math.inf
+    for other, (ox, oy) in placed.items():
+        if other == ref or not _is_ic(feet[other]) or not nets & _nets(feet[other]):
+            continue
+        best = min(best, math.hypot(x - ox, y - oy))
+    return 0.0 if best == math.inf else best
+
+
+def _decoupling(placed: dict[str, tuple[float, float]], feet: dict[str, Foot]) -> float:
+    total = 0.0
+    for ref, (x, y) in placed.items():
+        others = {other: point for other, point in placed.items() if other != ref}
+        total += _decoupling_for(ref, x, y, others, feet)
+    return total
+
+
+def _cohesion(spec: PlacementSpec, placed: dict[str, tuple[float, float]]) -> float:
+    total = 0.0
+    for group in spec.groups:
+        members = [placed[ref] for ref in group.refs if ref in placed]
+        if len(members) < 2:
+            continue
+        centre = (
+            sum(point[0] for point in members) / len(members),
+            sum(point[1] for point in members) / len(members),
+        )
+        total += sum(math.hypot(point[0] - centre[0], point[1] - centre[1]) for point in members)
+    return total
+
+
+def _orientation(feet: dict[str, Foot]) -> float:
+    return float(sum(1 for foot in feet.values() if abs(foot.rotation % 90.0) > AXIS_TOLERANCE_DEG))
+
+
 def _centroid(group: Group, placed: dict[str, tuple[float, float]]) -> tuple[float, float] | None:
     members = [placed[ref] for ref in group.refs if ref in placed]
     if not members:
@@ -548,17 +623,41 @@ def _validate_ring(
     ]
 
 
-def _validate(
+def _validate_tie(
     spec: PlacementSpec,
     placed: dict[str, tuple[float, float]],
     feet: dict[str, Foot],
     anchors: dict[str, Move],
 ) -> list[str]:
+    if spec.tie is None:
+        return []
+    group = spec.group_of().get(spec.tie.component)
+    if group is None:
+        return []
+    tie_zone = spec.zones[group.zone]
+    return [
+        f"{ref}: crosses single tie-point boundary"
+        for ref, (x, y) in placed.items()
+        if ref != spec.tie.component
+        and ref not in anchors
+        and _intersects(_image(x, y, feet[ref]), tie_zone)
+    ]
+
+
+def validate_placement(
+    spec: PlacementSpec,
+    placed: dict[str, tuple[float, float]],
+    feet: dict[str, Foot],
+    anchors: dict[str, Move] | None = None,
+) -> list[str]:
+    if anchors is None:
+        anchors = _anchors(spec, feet)
     return [
         *_validate_edges_and_zones(spec, placed, feet, anchors),
         *_validate_overlaps(spec, placed, feet),
         *_validate_holes(spec, placed, feet),
         *_validate_ring(spec, placed, feet, anchors),
+        *_validate_tie(spec, placed, feet, anchors),
     ]
 
 
@@ -604,7 +703,8 @@ def place_variant(
                 cost = _hpwl(trial, feet)
                 centre = _centroid(group, placed)
                 if centre is not None:
-                    cost += 0.15 * math.hypot(x - centre[0], y - centre[1])
+                    cost += COHESION_WEIGHT * math.hypot(x - centre[0], y - centre[1])
+                cost += DECOUPLING_WEIGHT * _decoupling_for(ref, x, y, placed, feet)
                 candidates.append((cost, x, y))
         if not candidates:
             return None
@@ -667,7 +767,7 @@ def generate_variants(
             continue
         placed = {ref: (value[0], value[1]) for ref, value in moves.items()}
         placed.update({ref: (value[0], value[1]) for ref, value in anchors.items()})
-        violations = _validate(spec, placed, feet, anchors)
+        violations = validate_placement(spec, placed, feet, anchors)
         if violations:
             continue
         variants.append(
@@ -684,15 +784,68 @@ def generate_variants(
     return variants
 
 
+def _placed_for(
+    spec: PlacementSpec, feet: dict[str, Foot], candidate: Candidate
+) -> dict[str, tuple[float, float]]:
+    placed = {ref: (move[0], move[1]) for ref, move in candidate.moves.items()}
+    placed.update({ref: (move[0], move[1]) for ref, move in _anchors(spec, feet).items()})
+    return placed
+
+
+def score_candidate(spec: PlacementSpec, feet: dict[str, Foot], candidate: Candidate) -> Score:
+    placed = _placed_for(spec, feet, candidate)
+    return Score(
+        hpwl=_hpwl(placed, feet),
+        cohesion=_cohesion(spec, placed),
+        decoupling=_decoupling(placed, feet),
+        orientation=_orientation(feet),
+    )
+
+
+def search_moves(candidates: list[Candidate]) -> dict[str, dict[str, list[float]]]:
+    return {
+        candidate.name: {ref: list(move) for ref, move in sorted(candidate.moves.items())}
+        for candidate in candidates
+    }
+
+
+def ranked_report(
+    spec: PlacementSpec, feet: dict[str, Foot], candidates: list[Candidate]
+) -> list[dict[str, object]]:
+    rows: list[dict[str, object]] = []
+    for candidate in candidates:
+        score = score_candidate(spec, feet, candidate)
+        rows.append(
+            {
+                "name": candidate.name,
+                "seed": candidate.seed,
+                "hpwl": round(score.hpwl, 3),
+                "crossings": candidate.crossings,
+                "cohesion": round(score.cohesion, 3),
+                "decoupling": round(score.decoupling, 3),
+                "orientation": score.orientation,
+                "score": round(score.total, 3),
+                "moves": {ref: list(move) for ref, move in sorted(candidate.moves.items())},
+            }
+        )
+    rows.sort(key=lambda row: (cast(float, row["score"]), cast(int, row["crossings"])))
+    return rows
+
+
 __all__ = [
     "Candidate",
     "Foot",
     "LoopConfig",
     "PlacementError",
     "PlacementSpec",
+    "Score",
     "generate_variants",
     "load_feet",
     "load_spec",
     "place_variant",
     "prepare_base",
+    "ranked_report",
+    "score_candidate",
+    "search_moves",
+    "validate_placement",
 ]

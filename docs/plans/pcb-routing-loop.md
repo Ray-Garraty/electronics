@@ -433,7 +433,15 @@ reference the machine constraints.
 
 ### Phase RL2 - Placement generator hardening (3 days)
 
-**Status.** Pending (depends RL1).
+**Status.** Done 2026-12-09: `harness/layout/placement.py` has public hard
+validation (outline/pad edge, anchors, courtyard, mounting-hole keepout, zone
+membership, ring corridor, single tie-point boundary), soft scoring (HPWL,
+crossing proxy, group cohesion, decoupling proximity, orientation preference),
+deterministic seeding, `ranked_report`/`search_moves` emission, and
+`tests/harness/test_placement.py` (positive/negative fixtures per hard rule,
+reproducibility, infeasible fail-closed, 8 hard-clean variants on the committed
+board). The tie corridor and analog/digital zones were made non-overlapping in
+the board placement spec so the tie reservation is real.
 
 **Mission.** Turn the pilot generator into a tested, board-agnostic module with
 hard validation and deterministic seeding.
