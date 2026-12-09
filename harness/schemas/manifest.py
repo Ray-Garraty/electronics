@@ -20,6 +20,7 @@ CAM_OVERRIDES_SCHEMA = "cam_overrides.schema.json"
 GCODE_DIALECT_SCHEMA = "gcode_dialect.schema.json"
 SCHEMATIC_LAYOUT_SCHEMA = "schematic_layout.schema.json"
 PLACEMENT_SCHEMA = "placement.schema.json"
+ROUTING_LOOP_SUMMARY_SCHEMA = "routing_loop_summary.schema.json"
 
 
 class ManifestError(Exception):

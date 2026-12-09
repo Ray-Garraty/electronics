@@ -501,8 +501,10 @@ truth: G5 verifies the effective minima against the derived machine constraints
 Generated and git-ignored (see `.gitignore`):
 - `spec/invariants.md` (rendered from `invariants.yaml` for the human gate);
 - renders: `design/*.svg`, PDFs, previews;
-- candidate layouts: `output/` (for example `output/diagen/`), review evidence
-  only, never a substitute for the committed schematic;
+- candidate layouts: `output/` (for example `output/diagen/`, `output/routing-loop/`),
+  review evidence only, never a substitute for the committed schematic; loop
+  candidates and per-attempt logs are generated evidence, only a promoted
+  `design/board.kicad_pcb` is committed source;
 - derived netlists, generated KiCad tables and machine rules:
   `design/netlist.net`, `design/sym-lib-table`, `design/fp-lib-table`,
   `design/machine_constraints.json`, `design/rules.kicad_dru`;

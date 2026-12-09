@@ -8,6 +8,17 @@ edge_clearance_mm: 0.5
 courtyard_clearance_mm: 0.3
 grid_mm: 1.0
 
+hard_rules:
+  - id: INV-017
+    source: TS §3.3
+    statement: Header ground is digital, separate from analog except at the star tie.
+  - id: INV-020
+    source: TS §2.5
+    statement: The driven guard ring encloses the high-impedance input node; the analog zone reserves its corridor.
+  - id: INV-021
+    source: TS §4.3
+    statement: Analog and digital ground are joined at exactly one copper tie point inside the tie zone.
+
 anchors:
   J2: { edge: left, position: 0.34 }
   J3: { edge: left, position: 0.72 }

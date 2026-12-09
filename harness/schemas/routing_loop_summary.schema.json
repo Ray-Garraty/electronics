@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pcb-harness.invalid/schemas/routing_loop_summary.schema.json",
+  "title": "Placement/routing loop run summary",
+  "description": "Generated, git-ignored evidence written by `pcb layout loop` as output/routing-loop/<run>/summary.json. Records the config hash, seed base, attempt counts, stopping reason and best attempt so a run is reproducible without committing candidates.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "clean",
+    "stopping_reason",
+    "variants_tried",
+    "attempts",
+    "config_sha256",
+    "seed_base",
+    "clean_board",
+    "best"
+  ],
+  "properties": {
+    "clean": { "type": "boolean" },
+    "stopping_reason": { "enum": ["clean", "runtime", "attempts"] },
+    "variants_tried": { "type": "integer", "minimum": 0 },
+    "attempts": { "type": "integer", "minimum": 0 },
+    "config_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "seed_base": { "type": "integer", "minimum": 0 },
+    "clean_board": { "type": ["string", "null"] },
+    "best": {
+      "anyOf": [
+        { "$ref": "#/$defs/attempt" },
+        { "type": "null" }
+      ]
+    }
+  },
+  "$defs": {
+    "attempt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "variant",
+        "attempt",
+        "config_sha256",
+        "passes",
+        "selection",
+        "threads",
+        "unconnected",
+        "track_width",
+        "tracks_on_bcu",
+        "vias",
+        "widened",
+        "relevant_violations",
+        "ignored_violations",
+        "clean",
+        "board",
+        "crossings",
+        "hpwl"
+      ],
+      "properties": {
+        "variant": { "type": "string", "minLength": 1 },
+        "attempt": { "type": "integer", "minimum": 0 },
+        "config_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "passes": { "type": "integer", "minimum": 1 },
+        "selection": { "type": "string", "minLength": 1 },
+        "threads": { "type": "integer", "minimum": 1 },
+        "unconnected": { "type": "integer", "minimum": 0 },
+        "track_width": { "type": "integer", "minimum": 0 },
+        "tracks_on_bcu": { "type": "integer", "minimum": 0 },
+        "vias": { "type": "integer", "minimum": 0 },
+        "widened": { "type": "integer", "minimum": 0 },
+        "relevant_violations": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "ignored_violations": { "type": "integer", "minimum": 0 },
+        "clean": { "type": "boolean" },
+        "board": { "type": "string", "minLength": 1 },
+        "crossings": { "type": "integer", "minimum": 0 },
+        "hpwl": { "type": "number", "minimum": 0 }
+      }
+    }
+  }
+}

@@ -16,6 +16,7 @@ from harness.schemas.manifest import (
     MANUFACTURING_MANIFEST_SCHEMA,
     PARSED_SCHEMA,
     PLACEMENT_SCHEMA,
+    ROUTING_LOOP_SUMMARY_SCHEMA,
     SCHEMATIC_LAYOUT_SCHEMA,
     VARIANT_SCHEMA,
     WORKSPACE_SCHEMA,
@@ -48,6 +49,7 @@ def test_registry_maps_workspace_and_board() -> None:
         ("lib/gcode/*.yaml", GCODE_DIALECT_SCHEMA),
         ("*/*/design/schematic_layout.yaml", SCHEMATIC_LAYOUT_SCHEMA),
         ("*/*/design/placement.yaml", PLACEMENT_SCHEMA),
+        ("*/*/output/routing-loop/*/summary.json", ROUTING_LOOP_SUMMARY_SCHEMA),
     }
 
 
@@ -65,8 +67,27 @@ def test_registered_schemas_are_valid() -> None:
         GCODE_DIALECT_SCHEMA,
         SCHEMATIC_LAYOUT_SCHEMA,
         PLACEMENT_SCHEMA,
+        ROUTING_LOOP_SUMMARY_SCHEMA,
     ):
         jsonschema.Draft202012Validator.check_schema(load_schema(name))
+
+
+def test_committed_placement_specs_validate() -> None:
+    specs = sorted((REPO_ROOT / "boards").glob("*/design/placement.yaml"))
+    assert specs, "no committed design/placement.yaml found"
+    for path in specs:
+        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+        assert validation_errors(document, PLACEMENT_SCHEMA) == [], path
+
+
+def test_placement_hard_rule_ids_resolve() -> None:
+    for spec in sorted((REPO_ROOT / "boards").glob("*/design/placement.yaml")):
+        root = spec.parents[1]
+        document = yaml.safe_load(spec.read_text(encoding="utf-8"))
+        invariants = yaml.safe_load((root / "spec" / "invariants.yaml").read_text(encoding="utf-8"))
+        known = {item["id"] for item in invariants["invariants"]}
+        cited = {rule["id"] for rule in document["hard_rules"]}
+        assert cited <= known, f"{spec}: unknown invariant ids {sorted(cited - known)}"
 
 
 def test_fixture_manifests_validate() -> None:

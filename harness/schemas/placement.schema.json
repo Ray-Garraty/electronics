@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://pcb-harness.invalid/schemas/placement.schema.json",
   "title": "PCB placement and routing-loop configuration",
-  "description": "Per-board design/placement.yaml: mechanical anchors, allowed regions, keepouts, grouping, guard-ring reservation and the bounded placement/routing loop budget consumed by the Stage 5 placement generator and routing loop.",
+  "description": "Per-board design/placement.yaml: mechanical anchors (fixed parts), allowed zones (variable parts), mounting-hole keepouts, grouping, guard-ring reservation, hard-rule citations and the bounded placement/routing loop budget consumed by the Stage 5 placement generator and routing loop.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -11,6 +11,7 @@
     "edge_clearance_mm",
     "courtyard_clearance_mm",
     "grid_mm",
+    "hard_rules",
     "anchors",
     "mounting_holes",
     "zones",
@@ -28,6 +29,20 @@
     "edge_clearance_mm": { "type": "number", "minimum": 0 },
     "courtyard_clearance_mm": { "type": "number", "minimum": 0 },
     "grid_mm": { "type": "number", "exclusiveMinimum": 0 },
+    "hard_rules": {
+      "type": "array",
+      "description": "Spec citations the placement hard constraints derive from. IDs match spec/invariants.yaml or spec/ts.md clauses; they are references, not a second copy of machine minima.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "source", "statement"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "source": { "type": "string", "minLength": 1 },
+          "statement": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
     "anchors": {
       "type": "object",
       "additionalProperties": {

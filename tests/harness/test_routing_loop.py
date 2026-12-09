@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import json
 import shutil
 from pathlib import Path
 
 from harness.layout.loop import run_loop
 from harness.layout.placement import Candidate
 from harness.layout.single_layer import AttemptConfig, AttemptResult
+from harness.schemas.manifest import ROUTING_LOOP_SUMMARY_SCHEMA, validation_errors
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "workspace"
 BOARD = Path("boards") / "synth_board"
@@ -34,6 +36,11 @@ loop:
   threads: 1
   seed_base: 0
 """
+
+
+def _assert_summary_schema(path: Path) -> None:
+    document = json.loads(path.read_text(encoding="utf-8"))
+    assert validation_errors(document, ROUTING_LOOP_SUMMARY_SCHEMA) == []
 
 
 def _workspace(tmp_path: Path) -> Path:
@@ -86,6 +93,7 @@ def test_loop_stops_on_clean_candidate(tmp_path: Path) -> None:
     assert summary.variants_tried == 1
     assert summary.clean_board is not None and summary.clean_board.is_file()
     assert len(calls) == 1
+    _assert_summary_schema(summary.run_dir / "summary.json")
 
 
 def test_loop_stops_on_attempt_budget(tmp_path: Path) -> None:
@@ -106,6 +114,7 @@ def test_loop_stops_on_attempt_budget(tmp_path: Path) -> None:
     assert summary.attempts == 2
     assert summary.best is not None
     assert len(calls) == 2
+    _assert_summary_schema(summary.run_dir / "summary.json")
 
 
 def test_loop_resume_skips_completed_attempts(tmp_path: Path) -> None:

@@ -392,7 +392,13 @@ self-approve jumpers.
 
 ### Phase RL1 - Spec, schema and README amendment (1 day)
 
-**Status.** Pending (depends RL0).
+**Status.** Done 2026-12-09: `design/placement.yaml` schema updated with a
+required `hard_rules` citation block (IDs resolve to `spec/invariants.yaml`),
+loop-summary schema added (`routing_loop_summary.schema.json` with config hash,
+seed base, attempts, stopping reason and best attempt), README Stage 5/§4.2 and
+the artifact classification carry the loop actions and git-ignored evidence
+class, and drift checks validate every committed placement spec and every run
+summary.
 
 **Mission.** Fix the contract before code: placement spec, loop config, artifact
 class and Stage 5 actions.

@@ -54,3 +54,7 @@ schema = "schematic_layout.schema.json"
 [[mapping]]
 pattern = "*/*/design/placement.yaml"
 schema = "placement.schema.json"
+
+[[mapping]]
+pattern = "*/*/output/routing-loop/*/summary.json"
+schema = "routing_loop_summary.schema.json"

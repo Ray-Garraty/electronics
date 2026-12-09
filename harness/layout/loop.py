@@ -38,6 +38,7 @@ class LoopSummary:
     variants_tried: int
     attempts: int
     config_sha256: str
+    seed_base: int
     clean_board: Path | None
     best: dict[str, object] | None
 
@@ -132,6 +133,7 @@ def _write_summary(run_dir: Path, summary: LoopSummary) -> None:
         "variants_tried": summary.variants_tried,
         "attempts": summary.attempts,
         "config_sha256": summary.config_sha256,
+        "seed_base": summary.seed_base,
         "clean_board": str(summary.clean_board) if summary.clean_board else None,
         "best": summary.best,
     }
@@ -229,6 +231,7 @@ def run_loop(
                         variants_tried=variants_tried,
                         attempts=attempts,
                         config_sha256=config_sha256,
+                        seed_base=loop.seed_base,
                         clean_board=clean_board,
                         best=record,
                     )
@@ -241,6 +244,7 @@ def run_loop(
         variants_tried=variants_tried,
         attempts=attempts,
         config_sha256=config_sha256,
+        seed_base=loop.seed_base,
         clean_board=None,
         best=best_record,
     )
