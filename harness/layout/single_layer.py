@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, cast
 
 from harness.layout.route import export_dsn, import_ses
 from harness.layout.tools import load_board, pcbnew, save_board
+from harness.layout.topology import snap_dangling_ends
 
 if TYPE_CHECKING:
     from harness.layout.verdict import AttemptVerdict
@@ -298,6 +299,7 @@ def run_attempt(
     import_ses(source_board, ses, routed)
     min_width = machine_min_width(board_root)
     widened = widen_tracks(routed, min_width)
+    snap_dangling_ends(routed, routed)
     audit = audit_single_layer(routed, min_width)
     root = repo_root if repo_root is not None else board_root.parents[1]
     try:

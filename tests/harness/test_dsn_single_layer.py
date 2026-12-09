@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import json
 import shutil
 from pathlib import Path
 
+from harness.layout.route import _effective
 from harness.layout.single_layer import (
     TRANSFORM_VERSION,
     audit_single_layer,
@@ -117,3 +119,40 @@ def test_audit_rejects_sub_width_tracks(tmp_path: Path) -> None:
 def test_audit_accepts_legal_single_layer_board() -> None:
     audit = audit_single_layer(FIXTURE_BOARD, 0.2)
     assert (audit.tracks_on_bcu, audit.vias, audit.sub_width) == (0, 0, 0)
+
+
+def _write_minima(root: Path, project_width: float) -> None:
+    design = root / "design"
+    design.mkdir(parents=True)
+    (design / "machine_constraints.json").write_text(
+        json.dumps(
+            {"derived": {"min_clearance_mm": 0.142, "min_width_mm": 0.2}},
+        ),
+        encoding="utf-8",
+    )
+    (design / "board.kicad_pro").write_text(
+        json.dumps(
+            {
+                "board": {
+                    "design_settings": {
+                        "rules": {"min_clearance": 0.15, "min_track_width": project_width}
+                    }
+                },
+                "net_settings": {"classes": [{"clearance": 0.15, "track_width": project_width}]},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+def test_dsn_width_follows_machine_minimum(tmp_path: Path) -> None:
+    _write_minima(tmp_path, project_width=0.2)
+    clearance, width = _effective(tmp_path)
+    assert width == 0.2
+    assert clearance == 0.15
+
+
+def test_project_minimum_never_lowers_machine_minimum(tmp_path: Path) -> None:
+    _write_minima(tmp_path, project_width=0.4)
+    _, width = _effective(tmp_path)
+    assert width == 0.4

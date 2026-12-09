@@ -141,7 +141,7 @@ def _net(node: Node, names: Mapping[str, str], label: str) -> str:
 def _rotate(local: Point, degrees: float) -> Point:
     if degrees == 0:
         return local
-    radians = math.radians(degrees)
+    radians = math.radians(-degrees)
     cosine = math.cos(radians)
     sine = math.sin(radians)
     return Point(

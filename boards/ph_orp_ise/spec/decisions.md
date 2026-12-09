@@ -307,3 +307,41 @@ mounting_holes: 4
 mounting_hole_diameter_mm: 3.0
 on_clean: promote_candidate_requires_G5
 ```
+
+## Two-sided primary routing decision
+
+The operator directed that time not be spent searching a planar route the design
+cannot hold: use the second copper side and transition vias as the primary routing
+mode, not only as a post-exhaustion escalation.
+
+```yaml
+gate: RL9
+approved: true
+date: 2026-12-09
+actor: operator
+decision: two_sided_primary
+rationale: "A single-sided route cannot hold on 42x32 with the 0.5 mm-pitch parts; the operator chose to make the two-layer route (B.Cu + wire-link vias) the primary loop mode. The guard-ring topology is authored on F.Cu; G5 stays human."
+supersedes: RL9.trigger_planar_budget_exhausted
+process: milled_two_sided
+back_copper: signal
+components: front_only
+via_realization: wire_link_soldered_both_sides
+max_vias: null
+via_objective: minimize
+on_clean: promote_candidate_requires_G5
+```
+
+## G5 two-sided layout approval
+
+The operator approved the routed two-sided layout and its rendered views.
+
+```yaml
+gate: G5
+approved: true
+date: 2026-12-09
+actor: operator
+rationale: "Operator approved the two-sided board_top.svg/board_bottom.svg after the routing loop produced a clean two-layer candidate with 1.2 mm / 0.4 mm wire-link vias, guard ring and single ground tie."
+board_sha256: 0b69f049b924c5215c3049e93a8e09ba99bd29d480446a5944a3578a196f5052
+svg_sha256: 06eeb73ce988ae9c90f16cb624986567b73f533e673468d73f41f0553c5d3853
+constraints_sha256: eaa2aea21714e02086d4d98023248944a5d0749129a4cb3b9da342ee36b8e75c
+```

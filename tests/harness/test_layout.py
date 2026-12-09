@@ -20,7 +20,7 @@ from harness.gates.parity import (
     _selected_variants,
     check_parity,
 )
-from harness.gates.pcb import load_pcb
+from harness.gates.pcb import load_pcb, parse_pcb
 from harness.gates.schematic import export_netlist
 from harness.resolve.context import Context, resolve_context
 from harness.stages.machine import derive_board
@@ -371,3 +371,19 @@ def test_cli_parity_and_drc_contract(
     drc_out = capsys.readouterr().out
     assert "PASS: G5 layout_invariants=2" in drc_out
     assert "svg_sha256=" in drc_out
+
+
+def test_parse_pcb_rotates_pads_in_kicad_y_down_frame() -> None:
+    text = """(kicad_pcb (version 20240108) (generator pcbnew)
+  (net 0 "")
+  (net 1 "A")
+  (footprint "local:X"
+    (layer "F.Cu")
+    (at 10 10 90)
+    (property "Reference" "U1")
+    (pad "1" smd rect (at -2 -1 90) (size 1 0.5) (layers "F.Cu") (net 1 "A"))
+  )
+)"""
+    pcb = parse_pcb(text)
+    pad = pcb.footprints[0].pads[0]
+    assert (round(pad.position.x, 3), round(pad.position.y, 3)) == (9.0, 12.0)

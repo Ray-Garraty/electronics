@@ -4,13 +4,33 @@ import json
 import shutil
 from pathlib import Path
 
-from harness.layout.loop import run_loop
+import pytest
+
+import harness.layout.loop as loop_module
+from harness.gates.pcb import Pcb
+from harness.layout.loop import LoopError, run_loop
 from harness.layout.placement import Candidate
+from harness.layout.preflight import (
+    PreflightFinding,
+    PreflightReport,
+    check_routing_preflight,
+)
 from harness.layout.single_layer import AttemptConfig, AttemptResult
 from harness.schemas.manifest import ROUTING_LOOP_SUMMARY_SCHEMA, validation_errors
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "workspace"
 BOARD = Path("boards") / "synth_board"
+
+
+@pytest.fixture(autouse=True)
+def _passing_preflight(monkeypatch: pytest.MonkeyPatch) -> None:
+    report = check_routing_preflight(
+        Pcb(footprints=(), segments=(), vias=(), zones=(), outline=()),
+        min_width_mm=0.2,
+        min_clearance_mm=0.14,
+    )
+    monkeypatch.setattr(loop_module, "preflight_board", lambda _root: report)
+
 
 PLACEMENT = """schema_version: 1
 board_size_mm: [20, 20]
@@ -394,7 +414,47 @@ def test_loop_is_deterministic_and_writes_evidence(tmp_path: Path) -> None:
         "variants.json",
         "candidates.json",
         "placement_report.json",
+        "preflight.json",
     ):
         assert (run_dir / name).is_file()
     assert isinstance(json.loads((run_dir / "candidates.json").read_text()), dict)
     assert isinstance(json.loads((run_dir / "placement_report.json").read_text()), list)
+
+
+def test_preflight_failure_stops_before_routing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _workspace(tmp_path)
+    board_root = root / BOARD
+    board = board_root / "design" / "board.kicad_pcb"
+    run_dir = tmp_path / "run"
+    finding = PreflightFinding(
+        reference="U1",
+        pads=("1", "2"),
+        nets=("A", "B"),
+        pitch_mm=0.5,
+        required_mm=0.685,
+        message="U1 pads 1/2 sit 0.500 mm apart",
+    )
+    failing = PreflightReport(
+        min_width_mm=0.4,
+        min_clearance_mm=0.142,
+        required_pitch_mm=0.685,
+        checked_footprints=1,
+        findings=(finding,),
+    )
+    monkeypatch.setattr(loop_module, "preflight_board", lambda _root: failing)
+
+    called = False
+
+    def runner(board_root: Path, source: Path, work: Path, config: AttemptConfig) -> AttemptResult:
+        nonlocal called
+        called = True
+        return _result(work, source, config, clean=True)
+
+    with pytest.raises(LoopError, match="routing preflight failed"):
+        run_loop(board_root, board, run_dir, variant_source=_variant, attempt_runner=runner)
+    assert called is False
+    document = json.loads((run_dir / "preflight.json").read_text(encoding="utf-8"))
+    assert document["passed"] is False
+    assert document["findings"][0]["reference"] == "U1"

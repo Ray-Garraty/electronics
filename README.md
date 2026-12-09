@@ -216,6 +216,20 @@ passes G-Parity, DRC and the layout invariants may be promoted to `design/board.
 the planar search never relaxes a gate, never switches layers silently, and never
 replaces the human G5 approval.
 
+Before any routing attempt the loop MUST run a routing preflight from the committed
+footprints and `design/machine_constraints.json`: for every footprint the minimum
+centre distance between pads of different nets (net-tie footprints excluded) must be at
+least `min_width_mm + 2·min_clearance_mm`. A violation is a component/process mismatch,
+not a routing failure: the loop MUST fail closed before Freerouting, name the offending
+reference and pad pitch in `output/routing-loop/<run>/preflight.json`, and leave the
+committed board untouched. `pcb layout preflight` runs the same check standalone.
+
+When `design/placement.yaml` declares a guard ring, the loop authors the closed ring on
+the `geometry_ring` invariant's ring net around its `around_net`, plus the star-tie
+copper, before routing, honoring the invariant gap. A placement where no
+clearance-clean ring fits is skipped and recorded in `output/routing-loop/<run>/topology.json`;
+the ring is never drawn through foreign copper to force a pass.
+
 If the planar budget is exhausted without a clean candidate, the loop MAY escalate to
 a declared two-copper-layer candidate under the board-owned escalation policy recorded
 in the decision log: it keeps the best planar placement, permits B.Cu routing and

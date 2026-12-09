@@ -62,17 +62,17 @@ loop:
   attempts_per_variant: 1
   passes: [20]
   selections: [sequential, prioritized]
-  max_runtime_s: 1800
+  max_runtime_s: 1200
   max_attempts: 40
   threads: 1
   seed_base: 0
-  allow_vias: false
-  allow_bcu: false
+  allow_vias: true
+  allow_bcu: true
   allow_jumpers: false
 
 escalation:
-  max_runtime_s: 1800
-  max_attempts: 40
+  max_runtime_s: 600
+  max_attempts: 20
   passes: [20]
   selections: [sequential, prioritized]
   report_vias_above: 8

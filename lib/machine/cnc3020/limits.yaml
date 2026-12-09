@@ -17,5 +17,5 @@ gcode_dialect: grbl_1_1
 require_height_map: true
 default_z_work: -0.12
 stock_xy_mm: [100, 70]
-min_annular_ring_mm: 0.6
-min_copper_width_mm: 0.4
+min_annular_ring_mm: 0.4
+min_copper_width_mm: 0.2

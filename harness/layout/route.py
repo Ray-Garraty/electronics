@@ -13,8 +13,6 @@ from harness.layout.tools import LayoutToolError, load_board, pcbnew, save_board
 
 FREEROUTING_TIMEOUT_SECONDS = 900
 _OUTCOME = re.compile(r"final score: [0-9.]+ \((\d+) unrouted and (\d+) violations\)")
-_DEFAULT_CLEARANCE_MM = 0.15
-_DEFAULT_WIDTH_MM = 0.4
 
 
 @dataclass(frozen=True)
@@ -114,16 +112,9 @@ def _project_minima(board_root: Path) -> tuple[float, float]:
 
 def _effective(board_root: Path) -> tuple[float, float]:
     constraints = _constraints(board_root)
-    clearance = max(
-        _derived_float(constraints, "min_clearance_mm"),
-        _project_minima(board_root)[0],
-        _DEFAULT_CLEARANCE_MM,
-    )
-    width = max(
-        _derived_float(constraints, "min_width_mm"),
-        _project_minima(board_root)[1],
-        _DEFAULT_WIDTH_MM,
-    )
+    project_clearance, project_width = _project_minima(board_root)
+    clearance = max(_derived_float(constraints, "min_clearance_mm"), project_clearance)
+    width = max(_derived_float(constraints, "min_width_mm"), project_width)
     return clearance, width
 
 

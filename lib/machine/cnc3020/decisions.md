@@ -27,9 +27,13 @@ max_cut_infeed_mm: 0.54
 max_spindle_rpm: 12000
 spindle_s_max: 1000
 gcode_dialect: grbl_1_1
-min_annular_ring_mm: 0.6
-min_copper_width_mm: 0.4
+min_annular_ring_mm: 0.4
+min_copper_width_mm: 0.2
 ```
+
+- 2026-12-09: operator lowered `min_copper_width_mm` from 0.4 to 0.2 so a
+  0.5 mm-pitch part (VSSOP-10) can fan out at the derived 0.142 mm clearance.
+  This is a process decision; G0/G5/G7 evidence must be regenerated.
 
 ## CAM and process
 
@@ -64,3 +68,5 @@ a project needs something else.
 - `z_work` derivation: the margin above copper and the target trace gap are not
   finalized; settle at Stage 0.
 - Board technical specification (TS): authored in a later session.
+
+- 2026-12-09: operator reduced `min_annular_ring_mm` from 0.6 to 0.4 and set the wire-link via to 1.2 mm diameter / 0.4 mm drill, so routing vias are smaller while keeping a 0.4 mm solder ring.

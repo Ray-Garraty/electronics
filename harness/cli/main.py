@@ -13,6 +13,7 @@ from typing import cast
 
 from harness.gates.bom import BomError
 from harness.gates.cam import CamError
+from harness.gates.constraints import ConstraintsError
 from harness.gates.datasheet import (
     RULE as DATASHEET_RULE,
 )
@@ -29,6 +30,7 @@ from harness.gates.ledger import MAX_REASONING_WORDS, LedgerError, result_hashes
 from harness.gates.ledger import record as record_ledger
 from harness.gates.machine import MACHINE_DIR, MachineError, check_g0, derive_for_profile
 from harness.gates.parity import ParityError
+from harness.gates.pcb import PcbError
 from harness.gates.schematic import SchematicError
 from harness.gates.simulation import SimulationError
 from harness.layout.board import apply_placement, strip_routing, write_tracks
@@ -43,6 +45,7 @@ from harness.layout.placement import (
     ranked_report,
     search_moves,
 )
+from harness.layout.preflight import preflight_board
 from harness.layout.route import drc_counts, route_board
 from harness.layout.search import load_candidates, search_placements
 from harness.layout.single_layer import SingleLayerError
@@ -274,6 +277,12 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="LIST",
         help="comma-separated Freerouting pass counts (override loop.passes)",
     )
+
+    layout_preflight = layout_commands.add_parser(
+        "preflight",
+        help="reject footprints whose pad pitch cannot be escaped by the machine minima",
+    )
+    _add_board_option(layout_preflight)
 
     gerbers = commands.add_parser("gerbers", help="export fabrication layers and run G6")
     _add_board_option(gerbers)
@@ -1004,6 +1013,28 @@ def _layout_inspect(args: argparse.Namespace) -> int:
     return 0
 
 
+def _layout_preflight(args: argparse.Namespace) -> int:
+    try:
+        root = _root()
+        context = resolve_context(root, board=cast(str | None, args.board))
+    except (RepoError, ResolveError) as exc:
+        return _fail(str(exc))
+    try:
+        report = preflight_board(context.root)
+    except (ConstraintsError, PcbError) as exc:
+        return _fail(str(exc))
+    print(
+        f"preflight: required_pitch={report.required_pitch_mm:g} mm "
+        f"checked_footprints={report.checked_footprints} findings={len(report.findings)}"
+    )
+    for finding in report.findings:
+        print(f"  {finding.message}")
+    if not report.passed:
+        return _fail("routing preflight found component/process mismatches; routing not started")
+    print("PASS: routing preflight")
+    return 0
+
+
 def _layout_loop_dry_run(board_root: Path, board: Path, run_dir: Path, spec: PlacementSpec) -> int:
     variants = generate_variants(
         board_root, board, spec.loop.max_variants, spec.loop.seed_base, spec=spec
@@ -1118,6 +1149,7 @@ def _layout(args: argparse.Namespace) -> int:
         "tracks": _layout_tracks,
         "inspect": _layout_inspect,
         "loop": _layout_loop,
+        "preflight": _layout_preflight,
     }
     return handlers[cast(str, args.layout_command)](args)
 

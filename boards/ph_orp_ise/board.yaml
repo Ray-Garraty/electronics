@@ -1,12 +1,12 @@
 id: "ph_orp_ise"
 machine: "cnc3020"
-process: "milled_single_sided"
+process: "milled_two_sided"
 material:
   substrate: FR-4
   thickness_mm: 1.5
   copper_um_per_side: 18
   sides: 2
-  back_copper: floating
+  back_copper: signal
   surface_finish: chemical_tin
 cam_overrides: {}
 human_gates: [G1, G2, G3, G5, G8]

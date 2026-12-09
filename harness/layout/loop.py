@@ -9,6 +9,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import cast
 
+from harness.gates.constraints import ConstraintsError, LoadedConstraints, load_constraints
+from harness.gates.invariants import Invariants, InvariantsError, load_invariants
 from harness.layout.board import apply_placement
 from harness.layout.placement import (
     Candidate,
@@ -22,7 +24,9 @@ from harness.layout.placement import (
     ranked_report,
     search_moves,
 )
+from harness.layout.preflight import preflight_board
 from harness.layout.single_layer import AttemptConfig, AttemptResult, run_attempt
+from harness.layout.topology import RingSpec, TopologyError, author_topology, guard_ring_spec
 
 VariantSource = Callable[[Path, Path, int, int], list[Candidate]]
 AttemptRunner = Callable[[Path, Path, Path, AttemptConfig], AttemptResult]
@@ -233,12 +237,29 @@ class _PlanarOutcome:
     best_placed: Path | None
 
 
+def _ring_context(
+    board_root: Path, spec: PlacementSpec
+) -> tuple[Invariants, LoadedConstraints, RingSpec] | None:
+    if spec.ring is None:
+        return None
+    try:
+        invariants = load_invariants(board_root)
+        constraints = load_constraints(board_root, board_root.name)
+    except (InvariantsError, ConstraintsError) as exc:
+        raise LoopError(f"guard-ring topology cannot start: {exc}") from exc
+    ring = guard_ring_spec(invariants)
+    if ring is None:
+        raise LoopError("placement.yaml declares a ring but invariants.yaml has no geometry_ring")
+    return (invariants, constraints, ring)
+
+
 def _search_planar(
     board_root: Path,
     variants: list[Candidate],
     base: Path,
     run_dir: Path,
     loop: LoopConfig,
+    spec: PlacementSpec,
     attempts_path: Path,
     config_sha256: str,
     completed: set[tuple[str, int]],
@@ -252,6 +273,8 @@ def _search_planar(
     attempts = 0
     variants_tried = 0
     stopping = "attempts"
+    topology_failures: list[dict[str, object]] = []
+    ring_context = _ring_context(board_root, spec)
     with attempts_path.open("a", encoding="utf-8") as ledger:
         for candidate in variants:
             variants_tried += 1
@@ -259,6 +282,29 @@ def _search_planar(
             variant_dir.mkdir(parents=True, exist_ok=True)
             placed = variant_dir / "placed.kicad_pcb"
             apply_placement(base, candidate.moves, placed)
+            routing_source = placed
+            if ring_context is not None:
+                invariants, constraints, _ring = ring_context
+                routing_source = variant_dir / "placed_ring.kicad_pcb"
+                try:
+                    tie_component = spec.tie.component if spec.tie is not None else None
+                    tie_nets = spec.tie.nets if spec.tie is not None else ()
+                    author_topology(
+                        placed,
+                        routing_source,
+                        invariants,
+                        constraints.min_width_mm,
+                        constraints.min_clearance_mm,
+                        spec.edge_clearance,
+                        tie_component,
+                        tie_nets,
+                    )
+                except TopologyError as exc:
+                    topology_failures.append({"variant": candidate.name, "reason": str(exc)})
+                    (run_dir / "topology.json").write_text(
+                        json.dumps(topology_failures, indent=2) + "\n", encoding="utf-8"
+                    )
+                    continue
             for attempt in range(loop.attempts_per_variant):
                 if time.monotonic() >= deadline:
                     stopping = "runtime"
@@ -272,9 +318,16 @@ def _search_planar(
                     return _PlanarOutcome(
                         None, stopping, variants_tried, attempts, best_record, best_placed
                     )
-                config = _schedule(loop.passes, loop.selections, loop.threads, attempt)
+                config = _schedule(
+                    loop.passes,
+                    loop.selections,
+                    loop.threads,
+                    attempt,
+                    allow_bcu=loop.allow_bcu,
+                    allow_vias=loop.allow_vias,
+                )
                 work = variant_dir / f"attempt_{attempt:02d}"
-                result = runner(board_root, placed, work, config)
+                result = runner(board_root, routing_source, work, config)
                 record = _record(result, candidate.name, attempt, config_sha256)
                 record["crossings"] = candidate.crossings
                 record["hpwl"] = round(candidate.hpwl, 2)
@@ -285,7 +338,7 @@ def _search_planar(
                 if best_score is None or score < best_score:
                     best_score = score
                     best_record = record
-                    best_placed = placed
+                    best_placed = routing_source
                 if result.clean:
                     clean_board = run_dir / "clean.kicad_pcb"
                     shutil.copy2(result.board, clean_board)
@@ -390,6 +443,13 @@ def run_loop(
     spec = spec if spec is not None else load_spec(board_root)
     loop = spec.loop
     run_dir.mkdir(parents=True, exist_ok=True)
+    preflight = preflight_board(board_root)
+    (run_dir / "preflight.json").write_text(
+        json.dumps(preflight.payload(), indent=2) + "\n", encoding="utf-8"
+    )
+    if not preflight.passed:
+        details = "; ".join(finding.message for finding in preflight.findings)
+        raise LoopError(f"routing preflight failed before routing: {details}")
     config_sha256 = _config_sha256(board_root, spec)
     attempts_path = run_dir / "attempts.jsonl"
     completed: set[tuple[str, int]] = set()
@@ -444,6 +504,7 @@ def run_loop(
         base,
         run_dir,
         loop,
+        spec,
         attempts_path,
         config_sha256,
         completed,
