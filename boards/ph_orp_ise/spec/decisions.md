@@ -253,3 +253,25 @@ attempts_per_variant: 15
 max_runtime_s: 1800
 on_exhaustion: stop_report_escalate
 ```
+
+## RL7 rerun decisions
+
+The operator reviewed the first real loop run (budget exhausted, not clean) and
+fixed the follow-up scope. This is a scope decision, not a gate approval.
+
+```yaml
+gate: RL7
+approved: true
+date: 2026-12-09
+actor: operator
+rationale: "G3 netlist drift was investigated: design/netlist.net was a stale generated file (extra D1/D3/D4 from the pre-REQ-017 clamp) while the schematic hash still matches G3; regenerating from the unchanged schematic reproduces the G3-approved canonical netlist, so no schematic change and no re-approval. The inert inner parameter sweep means the search must move through placement variants: 1 attempt per placement, roughly 40 variants, 30 minutes. Stay at 42x32. The agent authors the guard-ring and star-tie copper as a single-layer topology step."
+board_size_mm: [42, 32]
+max_variants: 40
+attempts_per_variant: 1
+passes: [20]
+max_attempts: 40
+max_runtime_s: 1800
+guard_ring_authoring: agent
+g3_netlist_drift: stale_derived_netlist_regenerated_no_reapproval
+on_exhaustion: stop_report_escalate
+```

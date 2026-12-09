@@ -632,7 +632,57 @@ promotes a non-clean candidate.
 
 ### Phase RL7 - Real run on `ph_orp_ise` (1 day)
 
-**Status.** Pending (depends RL6).
+**Status.** Done 2026-12-09 with a budget-exhaustion (not clean) outcome. Ran
+`pcb layout loop` at the RL0 budget (20 variants x 15 attempts, 300-attempt cap,
+1800 s). Stopped on wall-clock after 2 variants and 16 attempts; config
+`6550a38a...d50a4`, seed_base 0. Evidence: `boards/ph_orp_ise/output/routing-loop/rl7/`
+(`summary.json`, `attempts.jsonl`, `candidates.json`, `placement_report.json`).
+Best attempt `v0/attempt_01`: 6 unconnected, 0 track-width violations, 0 vias,
+0 B.Cu; copper blockers are single-layer clearance x53 and shorting_items x13.
+The G-Parity blocker was a stale derived netlist, not a schematic change:
+`design/netlist.net` still carried the pre-REQ-017 D1/D3/D4 clamps while the
+schematic hash matches G3. Regenerating it from the unchanged schematic
+reproduces the G3-approved canonical netlist (`63587c0d...`) and parity now
+passes; no re-approval was needed. G5 still rejects the guard ring (VOUT_A has no
+closed copper loop). Nothing was promoted; no process or gate changed.
+
+Rerun scope (operator, recorded in `spec/decisions.md`): keep 42x32; the agent
+authors the guard-ring/star-tie copper as a single-layer topology step; the inner
+sweep is inert, so the budget moves to placement coverage (1 attempt per variant,
+~40 variants, 30 min, passes `[20]`).
+
+#### Routing investigation (2026-12-09)
+
+With the stale netlist fixed (parity PASS), the remaining failure was isolated to
+the minimum track width. Evidence lives under the git-ignored
+`boards/ph_orp_ise/output/routing-loop/` tree; the sweeps below are reproducible
+with the loop/CLI and Freerouting v2.6.0.
+
+- Freerouting auto-necks to 150 um when a route is incomplete
+  (`Fallback auto-neckdown (neck_width_um=150.0)`). The first RL7 run therefore
+  only looked width-clean because `widen_tracks` raised those 150 um segments
+  afterwards; widening then created clearance x53 and shorting_items x13.
+- The inner parameter sweep is inert: variant v0 stayed at 6 unconnected across
+  passes 20..140 and both selection strategies.
+- Setting `FREEROUTING__ROUTER__NECK_WIDTH_UM=400` and
+  `FREEROUTING__ROUTER__AUTOMATIC_NECKDOWN=false` makes Freerouting emit only
+  0.4 mm tracks (0 sub-width), but it then leaves 9 unconnected on the best
+  placement.
+- Sweeping the 12 lowest-crossing placements (crossing proxy 34-40, 200 passes,
+  neck disabled): every variant left 9-12 unconnected with 0 sub-width tracks;
+  none reached zero.
+- With necking enabled the best variant (v157) reached 1 unconnected but 111
+  sub-width (0.15 mm) tracks; widening all of them produced 48 clearance and 32
+  shorting errors.
+
+Conclusion: on the 42x32 single-sided board at the 0.4 mm minimum track width,
+the existing fine-pitch parts (U3 VSSOP-10 at 0.5 mm pitch, U1 SOIC-8) and the
+dense analog/digital fanout make a gate-clean planar route infeasible with
+Freerouting: connectivity at 0.4 mm and zero sub-width tracks cannot hold at the
+same time, and the guard-ring topology adds further single-layer constraints.
+This is a process/design limit, not a search-budget limit. RL7 remains "not
+clean" and RL8 is blocked pending an operator decision (allow thinner tracks,
+move to two layers/vias, add jumpers, or change the fine-pitch footprints/board).
 
 **Mission.** Run the loop on `ph_orp_ise` at the operator-chosen size and
 produce evidence.
