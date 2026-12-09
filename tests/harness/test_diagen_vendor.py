@@ -1,6 +1,6 @@
 """Vendored diagen baseline: provenance, upstream examples and determinism.
 
-Covers DG1 of ``docs/plans/diagen-migration.md``: the vendor package imports
+Covers DG1 of ``docs/plans/archive/diagen-migration.md``: the vendor package imports
 from ``vendor/diagen``, upstream examples render completely, and the layout is
 byte-identical across consecutive runs because the wall-clock cutoff is gone.
 """

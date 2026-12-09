@@ -4,13 +4,15 @@
 - Date: 2026-12-07
 - Scope: Stage 3 schematic layout/routing, KiCad schematic export and SVG render
 - Related: `README.md` (Stage 3, G3, §6.8.1, §11);
-  `docs/specs/schematic_generation.md`; `docs/plans/diagen-migration.md`;
+  `docs/specs/schematic_generation.md`;
+  `docs/plans/archive/diagen-migration.md`;
   `docs/plans/archive/schematic-visual-fidelity.md`; diagen upstream
   `https://github.com/Chaoos-404/diagen` at commit `c59aa50`.
 
 This ADR owns the architecture decision. The implementation plan
-`docs/plans/diagen-migration.md` owns sequencing, phase cards and estimates; it
-does not restate the decision, alternatives or consequences recorded here.
+`docs/plans/archive/diagen-migration.md` owns sequencing, phase cards and
+estimates; it does not restate the decision, alternatives or consequences
+recorded here.
 
 ## Context
 
