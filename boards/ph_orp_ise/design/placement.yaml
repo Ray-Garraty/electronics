@@ -3,7 +3,7 @@ schema_version: 1
 # Stage 5 placement intent. Hard anchors are mechanical/interface parts only;
 # every other component is variable inside its group zone. Hard constraints cite
 # the TS clause or invariant they enforce; soft scoring never overrides them.
-board_size_mm: [42, 32]
+board_size_mm: [42, 22.0]
 edge_clearance_mm: 0.5
 courtyard_clearance_mm: 0.3
 grid_mm: 1.0
@@ -20,22 +20,22 @@ hard_rules:
     statement: Analog and digital ground are joined at exactly one copper tie point inside the tie zone.
 
 anchors:
-  J2: { edge: left, position: 0.34 }
-  J3: { edge: left, position: 0.72 }
-  J1: { edge: right, position: 0.5 }
+  J2: { edge: left, position: 0.2091 }
+  J3: { edge: left, position: 0.6864 }
+  J1: { edge: right, position: 0.3000 }
 
 mounting_holes:
   radius_mm: 2.0
   positions:
-    - [2.0, 2.0]
-    - [40.0, 2.0]
-    - [2.0, 30.0]
-    - [40.0, 30.0]
+    - [8.0, 2.0]
+    - [34.0, 2.0]
+    - [8.0, 20.0]
+    - [34.0, 20.0]
 
 zones:
-  analog: [10.0, 2.0, 22.8, 30.0]
-  digital: [25.2, 2.0, 38.0, 30.0]
-  tie: [22.8, 3.0, 25.2, 29.0]
+  analog: [10.0, 0.5, 22.8, 21.5]
+  digital: [25.2, 0.5, 38.0, 21.5]
+  tie: [22.8, 0.5, 25.2, 21.5]
 
 groups:
   analog:

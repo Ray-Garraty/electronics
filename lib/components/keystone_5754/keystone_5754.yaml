@@ -4,8 +4,7 @@ symbol: local:BANANA
 footprint: local:BANANA_4MM
 pin_map:
   1: 1
-mechanical_pads:
-- 2
+mechanical_pads: []
 datasheet: Keystone 5754
 package_geometry:
   mount: through_hole

@@ -345,3 +345,30 @@ board_sha256: 0b69f049b924c5215c3049e93a8e09ba99bd29d480446a5944a3578a196f5052
 svg_sha256: 06eeb73ce988ae9c90f16cb624986567b73f533e673468d73f41f0553c5d3853
 constraints_sha256: eaa2aea21714e02086d4d98023248944a5d0749129a4cb3b9da342ee36b8e75c
 ```
+
+## Layout revision 2026-12-09: banana footprint, board height, guard-ring entry
+
+Operator review of `design/board_top.svg`; these are design decisions, not gate
+approvals (G5 remains human and must be re-approved for the new board hash).
+
+```yaml
+decisions:
+  - id: LR-001
+    date: 2026-12-09
+    actor: operator
+    topic: banana_footprint
+    decision: "Remove pad 2 (the second hole) from J3; the Keystone 5754 banana is a single-pin jack."
+    rationale: "The second hole rendered like a second socket and was declared only as a mechanical pad; the operator determined the part is single-pin, so the footprint, catalog variant and silk/courtyard now describe one pad."
+  - id: LR-002
+    date: 2026-12-09
+    actor: operator
+    topic: bnc_orientation
+    decision: "Move J2 down so its center contact is on the same horizontal line as R4.1 (y=8.5 in the new frame), and move J3 down 1.46 mm so the BNC body clears it; shorten the board to 42 x 26.5 mm."
+    rationale: "The BNC center pad, R4.1 and the top edge are now aligned; the input trace is shortened and the ~6 mm empty strip above the BNC is removed. The driven guard ring is closed and driven by VOUT_A (INV-020), so VIN_ELEC still enters the ring through a B.Cu via instead of a literal straight line."
+  - id: LR-003
+    date: 2026-12-09
+    actor: operator
+    topic: registration_holes
+    decision: "Add four Ø3 NPTH corner mounting holes to the PCB/CAM at (2,2), (40,2), (2,24.5), (40,24.5)."
+    rationale: "TS §4.2 makes the four corner holes the flip/registration datums for two-sided milling; they existed only as placement keepouts and were missing from the manufacturing board."
+```

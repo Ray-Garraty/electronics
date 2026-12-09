@@ -1,0 +1,4 @@
+# Board-relative CAM overrides. The Ø3 registration holes are drilled with the
+# 3.0 mm corn endmill; keep the drill feed low so axial pressure does not
+# deform the board or shift it on the spoil board.
+drill_feed: 50

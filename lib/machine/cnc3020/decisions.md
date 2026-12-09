@@ -70,3 +70,11 @@ a project needs something else.
 - Board technical specification (TS): authored in a later session.
 
 - 2026-12-09: operator reduced `min_annular_ring_mm` from 0.6 to 0.4 and set the wire-link via to 1.2 mm diameter / 0.4 mm drill, so routing vias are smaller while keeping a 0.4 mm solder ring.
+
+- 2026-12-09: operator authorized a 3.0 mm drill entry for the four Ø3
+  mounting/registration holes, using the in-stock `corn_3.0` endmill as the
+  drilling tool. Drill feed for these holes must stay low (conservative
+  `cam_overrides.drill_feed`, target ≤50 mm/min) so the endmill's axial pressure
+  does not deflect the board or move it relative to the spoil board. The CAM
+  model currently has one global `drill_feed`; per-diameter feeds are a later
+  model change.
