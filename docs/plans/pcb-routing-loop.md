@@ -480,7 +480,14 @@ count.
 
 ### Phase RL3 - One-conductor DSN and min-width enforcement (2 days)
 
-**Status.** Pending (depends RL1).
+**Status.** Done 2026-12-09: `single_layer_dsn` is a tested pure transform
+(`TRANSFORM_VERSION`) that removes B.Cu layers/vias/padstack shapes and handles
+`(string_quote ")`; `widen_tracks` raises sub-minimum tracks then DRC re-checks
+clearance (README order), `audit_single_layer` reports remaining sub-width
+tracks plus B.Cu/via counts, and every attempt records `dsn_sha256`,
+`transform_version` and `sub_width` in `AttemptResult` and the loop summary.
+Tests cover transform/idempotence, hash/version, B.Cu/via rejection, sub-width
+detection and a legal board.
 
 **Mission.** Make single-layer routing real and tested, without vias or thin
 tracks.

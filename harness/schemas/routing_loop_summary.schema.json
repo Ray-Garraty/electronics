@@ -46,6 +46,9 @@
         "tracks_on_bcu",
         "vias",
         "widened",
+        "sub_width",
+        "dsn_sha256",
+        "transform_version",
         "relevant_violations",
         "ignored_violations",
         "clean",
@@ -65,6 +68,9 @@
         "tracks_on_bcu": { "type": "integer", "minimum": 0 },
         "vias": { "type": "integer", "minimum": 0 },
         "widened": { "type": "integer", "minimum": 0 },
+        "sub_width": { "type": "integer", "minimum": 0 },
+        "dsn_sha256": { "type": "string" },
+        "transform_version": { "type": "string", "minLength": 1 },
         "relevant_violations": {
           "type": "array",
           "items": { "type": "string" }

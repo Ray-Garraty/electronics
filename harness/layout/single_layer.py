@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import shutil
@@ -14,6 +15,7 @@ from harness.layout.tools import load_board, pcbnew, save_board
 
 SExpr = str | list["SExpr"]
 
+TRANSFORM_VERSION = "single-layer-dsn-v1"
 FREEROUTING_TIMEOUT_SECONDS = 1200
 _FINAL_SCORE = re.compile(r"(\d+)\s+unrouted\s+and\s+(\d+)\s+violations", re.IGNORECASE)
 _IGNORED_TYPES = frozenset(
@@ -47,6 +49,16 @@ class AttemptResult:
     log: Path
     board: Path
     widened: int = 0
+    sub_width: int = 0
+    dsn_sha256: str = ""
+    transform_version: str = TRANSFORM_VERSION
+
+
+@dataclass(frozen=True)
+class SingleLayerAudit:
+    tracks_on_bcu: int
+    vias: int
+    sub_width: int
 
 
 class _Quoted(str):
@@ -234,7 +246,11 @@ def _min_width(board_root: Path) -> float:
     return float(value)
 
 
-def _widen(board: Path, min_width: float) -> int:
+def dsn_sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def widen_tracks(board: Path, min_width: float) -> int:
     module = pcbnew()
     loaded = load_board(board)
     widened = 0
@@ -249,17 +265,21 @@ def _widen(board: Path, min_width: float) -> int:
     return widened
 
 
-def _count(board: Path) -> tuple[int, int]:
+def audit_single_layer(board: Path, min_width: float) -> SingleLayerAudit:
     module = pcbnew()
     loaded = load_board(board)
     tracks_on_bcu = 0
     vias = 0
+    sub_width = 0
     for track in loaded.GetTracks():
         if track.GetClass() == "PCB_VIA":
             vias += 1
-        elif track.GetLayer() == module.B_Cu:
+            continue
+        if track.GetLayer() == module.B_Cu:
             tracks_on_bcu += 1
-    return tracks_on_bcu, vias
+        if module.ToMM(track.GetWidth()) < min_width - 1e-9:
+            sub_width += 1
+    return SingleLayerAudit(tracks_on_bcu=tracks_on_bcu, vias=vias, sub_width=sub_width)
 
 
 def _types(items: tuple[DrcViolation, ...]) -> list[str]:
@@ -280,8 +300,11 @@ def run_attempt(
     _freerouting(single, ses, log, config)
     routed = work_dir / "routed.kicad_pcb"
     import_ses(source_board, ses, routed)
-    widened = _widen(routed, _min_width(board_root))
-    tracks_on_bcu, vias = _count(routed)
+    min_width = _min_width(board_root)
+    widened = widen_tracks(routed, min_width)
+    audit = audit_single_layer(routed, min_width)
+    tracks_on_bcu = audit.tracks_on_bcu
+    vias = audit.vias
     staging = work_dir / "eval"
     if staging.exists():
         shutil.rmtree(staging)
@@ -295,7 +318,13 @@ def run_attempt(
     warnings = tuple(_types(report.warnings))
     relevant = [kind for kind in (*errors, *warnings) if kind not in _IGNORED_TYPES]
     track_width = sum(1 for kind in relevant if kind == "track_width")
-    clean = report.unconnected == 0 and tracks_on_bcu == 0 and vias == 0 and not relevant
+    clean = (
+        report.unconnected == 0
+        and tracks_on_bcu == 0
+        and vias == 0
+        and audit.sub_width == 0
+        and not relevant
+    )
     return AttemptResult(
         config=config,
         unconnected=report.unconnected,
@@ -310,13 +339,21 @@ def run_attempt(
         log=log,
         board=routed,
         widened=widened,
+        sub_width=audit.sub_width,
+        dsn_sha256=dsn_sha256(single),
+        transform_version=TRANSFORM_VERSION,
     )
 
 
 __all__ = [
+    "TRANSFORM_VERSION",
     "AttemptConfig",
     "AttemptResult",
+    "SingleLayerAudit",
     "SingleLayerError",
+    "audit_single_layer",
+    "dsn_sha256",
     "run_attempt",
     "single_layer_dsn",
+    "widen_tracks",
 ]

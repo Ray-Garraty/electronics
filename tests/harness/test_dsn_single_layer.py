@@ -1,8 +1,26 @@
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
-from harness.layout.single_layer import single_layer_dsn
+from harness.layout.single_layer import (
+    TRANSFORM_VERSION,
+    audit_single_layer,
+    dsn_sha256,
+    single_layer_dsn,
+    widen_tracks,
+)
+from harness.layout.tools import load_board, pcbnew, save_board
+
+FIXTURE_BOARD = (
+    Path(__file__).parents[1]
+    / "fixtures"
+    / "workspace"
+    / "boards"
+    / "synth_board"
+    / "design"
+    / "board.kicad_pcb"
+)
 
 DSN = """(pcb board.dsn
   (parser
@@ -54,3 +72,48 @@ def test_single_layer_dsn_is_idempotent(tmp_path: Path) -> None:
     target.write_text(first, encoding="utf-8")
     second = single_layer_dsn(target, tmp_path / "second.dsn").read_text(encoding="utf-8")
     assert first == second
+
+
+def test_transform_version_and_hash_are_recorded(tmp_path: Path) -> None:
+    source = tmp_path / "board.dsn"
+    source.write_text(DSN, encoding="utf-8")
+    target = single_layer_dsn(source, tmp_path / "board_single.dsn")
+    digest = dsn_sha256(target)
+    assert len(digest) == 64 and int(digest, 16) >= 0
+    assert TRANSFORM_VERSION
+
+
+def test_audit_rejects_bcu_and_vias(tmp_path: Path) -> None:
+    board = tmp_path / "board.kicad_pcb"
+    shutil.copy2(FIXTURE_BOARD, board)
+    module = pcbnew()
+    loaded = load_board(board)
+    track = module.PCB_TRACK(loaded)
+    track.SetLayer(module.B_Cu)
+    track.SetWidth(module.FromMM(0.3))
+    track.SetStart(module.VECTOR2I_MM(10.0, 10.0))
+    track.SetEnd(module.VECTOR2I_MM(12.0, 10.0))
+    loaded.Add(track)
+    via = module.PCB_VIA(loaded)
+    via.SetPosition(module.VECTOR2I_MM(20.0, 20.0))
+    via.SetWidth(module.FromMM(1.0))
+    via.SetDrill(module.FromMM(0.5))
+    loaded.Add(via)
+    save_board(loaded, board)
+    audit = audit_single_layer(board, 0.2)
+    assert audit.tracks_on_bcu == 1
+    assert audit.vias == 1
+
+
+def test_audit_rejects_sub_width_tracks(tmp_path: Path) -> None:
+    board = tmp_path / "board.kicad_pcb"
+    shutil.copy2(FIXTURE_BOARD, board)
+    thin = audit_single_layer(board, 0.4)
+    assert thin.sub_width > 0
+    assert widen_tracks(board, 0.4) == thin.sub_width
+    assert audit_single_layer(board, 0.4).sub_width == 0
+
+
+def test_audit_accepts_legal_single_layer_board() -> None:
+    audit = audit_single_layer(FIXTURE_BOARD, 0.2)
+    assert (audit.tracks_on_bcu, audit.vias, audit.sub_width) == (0, 0, 0)
