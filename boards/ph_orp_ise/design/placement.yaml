@@ -63,6 +63,7 @@ loop:
   passes: [20, 50, 100]
   selections: [sequential, prioritized]
   max_runtime_s: 1800
+  max_attempts: 300
   threads: 1
   seed_base: 0
   allow_vias: false

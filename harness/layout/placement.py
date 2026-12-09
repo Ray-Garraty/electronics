@@ -69,6 +69,7 @@ class LoopConfig:
     allow_vias: bool
     allow_bcu: bool
     allow_jumpers: bool
+    max_attempts: int | None = None
 
 
 @dataclass(frozen=True)
@@ -254,6 +255,11 @@ def load_spec(board_root: Path) -> PlacementSpec:
         allow_vias=bool(loop_doc.get("allow_vias", False)),
         allow_bcu=bool(loop_doc.get("allow_bcu", False)),
         allow_jumpers=bool(loop_doc.get("allow_jumpers", False)),
+        max_attempts=(
+            _integer(loop_doc.get("max_attempts"), "loop.max_attempts")
+            if "max_attempts" in loop_doc
+            else None
+        ),
     )
     return PlacementSpec(
         board_size=(size[0], size[1]),

@@ -556,7 +556,15 @@ G5.
 
 ### Phase RL5 - Closed-loop orchestrator (3 days)
 
-**Status.** Pending (depends RL2, RL4).
+**Status.** Done 2026-12-09: `harness/layout/loop.py` runs the outer variant ->
+inner attempt state machine with a per-variant parameter sweep, a global
+`max_attempts` budget (default `max_variants * attempts_per_variant`) plus
+wall-clock and variant limits, stops on the first clean verdict, resumes from
+the attempt ledger without repeating work (reconstructing the best record), and
+writes `variants.json`, `candidates.json`, `placement_report.json`,
+`attempts.jsonl` and `summary.json`. Fake-runner tests cover success, outer
+retry, exhaustion with no fallback, the max-attempts budget, resume, determinism
+and the evidence tree.
 
 **Mission.** Implement the outer placement loop and inner 10–20 attempt loop
 with budget, resume and fail-closed behaviour.

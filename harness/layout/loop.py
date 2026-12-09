@@ -7,6 +7,7 @@ import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import cast
 
 from harness.layout.board import apply_placement
 from harness.layout.placement import (
@@ -14,8 +15,11 @@ from harness.layout.placement import (
     LoopConfig,
     PlacementSpec,
     generate_variants,
+    load_feet,
     load_spec,
     prepare_base,
+    ranked_report,
+    search_moves,
 )
 from harness.layout.single_layer import AttemptConfig, AttemptResult, run_attempt
 
@@ -69,16 +73,6 @@ def _relevant(result: AttemptResult) -> list[str]:
     )
 
 
-def _score(result: AttemptResult) -> tuple[int, int, int, int, int]:
-    return (
-        result.unconnected,
-        result.track_width,
-        len(_relevant(result)),
-        result.tracks_on_bcu,
-        result.vias,
-    )
-
-
 def _record(
     result: AttemptResult, variant: str, attempt: int, config_sha256: str
 ) -> dict[str, object]:
@@ -105,19 +99,38 @@ def _record(
     }
 
 
-def _load_completed(path: Path, config_sha256: str) -> set[tuple[str, int]]:
+def _record_score(record: dict[str, object]) -> tuple[int, int, int, int, int]:
+    violations = record.get("relevant_violations", [])
+    return (
+        int(cast(int, record["unconnected"])),
+        int(cast(int, record["track_width"])),
+        len(cast(list[object], violations)) if isinstance(violations, list) else 0,
+        int(cast(int, record["tracks_on_bcu"])),
+        int(cast(int, record["vias"])),
+    )
+
+
+def _load_completed(
+    path: Path, config_sha256: str
+) -> tuple[set[tuple[str, int]], dict[str, object] | None]:
     completed: set[tuple[str, int]] = set()
+    best_record: dict[str, object] | None = None
+    best_score: tuple[int, int, int, int, int] | None = None
     for line in path.read_text(encoding="utf-8").splitlines():
         if not line.strip():
             continue
-        record = json.loads(line)
+        record = cast(dict[str, object], json.loads(line))
         if record.get("config_sha256") != config_sha256:
             raise LoopError(
                 f"{path}: resume config hash {record.get('config_sha256')} does not match "
                 f"the current {config_sha256}"
             )
-        completed.add((str(record["variant"]), int(record["attempt"])))
-    return completed
+        completed.add((str(record["variant"]), int(cast(int, record["attempt"]))))
+        score = _record_score(record)
+        if best_score is None or score < best_score:
+            best_score = score
+            best_record = record
+    return completed, best_record
 
 
 def _source_for(spec: PlacementSpec, variant_source: VariantSource | None) -> VariantSource:
@@ -160,10 +173,13 @@ def run_loop(
     config_sha256 = _config_sha256(board_root, spec)
     attempts_path = run_dir / "attempts.jsonl"
     completed: set[tuple[str, int]] = set()
+    best_record: dict[str, object] | None = None
     if resume and attempts_path.is_file():
-        completed = _load_completed(attempts_path, config_sha256)
+        completed, best_record = _load_completed(attempts_path, config_sha256)
     else:
         attempts_path.write_text("", encoding="utf-8")
+    max_attempts = loop.max_attempts or loop.max_variants * loop.attempts_per_variant
+    best_score = _record_score(best_record) if best_record is not None else None
 
     source = _source_for(spec, variant_source)
     runner = attempt_runner or run_attempt
@@ -188,10 +204,15 @@ def run_loop(
         + "\n",
         encoding="utf-8",
     )
+    feet = load_feet(board_path)
+    (run_dir / "candidates.json").write_text(
+        json.dumps(search_moves(variants), indent=2) + "\n", encoding="utf-8"
+    )
+    (run_dir / "placement_report.json").write_text(
+        json.dumps(ranked_report(spec, feet, variants), indent=2) + "\n", encoding="utf-8"
+    )
     base = prepare_base(board_root, board_path, spec, run_dir / "base.kicad_pcb")
     deadline = time.monotonic() + loop.max_runtime_s
-    best: AttemptResult | None = None
-    best_record: dict[str, object] | None = None
     attempts = 0
     variants_tried = 0
     stopping = "attempts"
@@ -213,6 +234,10 @@ def run_loop(
                     break
                 if (candidate.name, attempt) in completed:
                     continue
+                if len(completed) + attempts >= max_attempts:
+                    stopping = "attempts"
+                    stopped = True
+                    break
                 config = _schedule(loop, attempt)
                 work = variant_dir / f"attempt_{attempt:02d}"
                 result = runner(board_root, placed, work, config)
@@ -222,8 +247,9 @@ def run_loop(
                 ledger.write(json.dumps(record) + "\n")
                 ledger.flush()
                 attempts += 1
-                if best is None or _score(result) < _score(best):
-                    best = result
+                score = _record_score(record)
+                if best_score is None or score < best_score:
+                    best_score = score
                     best_record = record
                 if result.clean:
                     clean_board = run_dir / "clean.kicad_pcb"

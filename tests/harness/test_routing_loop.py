@@ -43,11 +43,41 @@ def _assert_summary_schema(path: Path) -> None:
     assert validation_errors(document, ROUTING_LOOP_SUMMARY_SCHEMA) == []
 
 
-def _workspace(tmp_path: Path) -> Path:
+def _workspace(tmp_path: Path, placement: str = PLACEMENT) -> Path:
     root = tmp_path / "repo"
     shutil.copytree(FIXTURE, root)
-    (root / BOARD / "design" / "placement.yaml").write_text(PLACEMENT, encoding="utf-8")
+    (root / BOARD / "design" / "placement.yaml").write_text(placement, encoding="utf-8")
     return root
+
+
+def _placement(max_variants: int, attempts: int, max_attempts: int | None = None) -> str:
+    budget = "" if max_attempts is None else f"  max_attempts: {max_attempts}\n"
+    return (
+        "schema_version: 1\n"
+        "board_size_mm: [20, 20]\n"
+        "edge_clearance_mm: 0.5\n"
+        "courtyard_clearance_mm: 0.2\n"
+        "grid_mm: 1.0\n"
+        "anchors:\n"
+        "  J1: {edge: left, position: 0.5}\n"
+        "  U1: {edge: right, position: 0.5}\n"
+        "  R4: {edge: left, position: 0.8}\n"
+        "mounting_holes:\n"
+        "  radius_mm: 1.0\n"
+        "  positions: []\n"
+        "zones:\n"
+        "  all: [0.0, 0.0, 20.0, 20.0]\n"
+        "groups: {}\n"
+        "loop:\n"
+        f"  max_variants: {max_variants}\n"
+        f"  attempts_per_variant: {attempts}\n"
+        "  passes: [5]\n"
+        "  selections: [sequential]\n"
+        "  max_runtime_s: 300\n"
+        f"{budget}"
+        "  threads: 1\n"
+        "  seed_base: 0\n"
+    )
 
 
 def _variant(board_root: Path, board_path: Path, count: int, seed_base: int) -> list[Candidate]:
@@ -144,3 +174,104 @@ def test_loop_resume_skips_completed_attempts(tmp_path: Path) -> None:
     )
     assert second.attempts == 0
     assert second.stopping_reason == "attempts"
+    assert second.best is not None
+
+
+def test_outer_loop_retries_next_variant(tmp_path: Path) -> None:
+    root = _workspace(tmp_path, _placement(max_variants=2, attempts=1))
+    board_root = root / BOARD
+    board = board_root / "design" / "board.kicad_pcb"
+    seen: list[str] = []
+
+    def variants(board_root: Path, board_path: Path, count: int, seed_base: int) -> list[Candidate]:
+        return [
+            Candidate(name=f"v{index}", seed=index, moves={}, hpwl=0.0, crossings=0)
+            for index in range(2)
+        ]
+
+    def runner(board_root: Path, source: Path, work: Path, config: AttemptConfig) -> AttemptResult:
+        seen.append(work.parent.name)
+        return _result(work, source, config, clean=work.parent.name == "v1")
+
+    summary = run_loop(
+        board_root, board, tmp_path / "run", variant_source=variants, attempt_runner=runner
+    )
+    assert summary.clean is True
+    assert summary.variants_tried == 2
+    assert summary.attempts == 2
+    assert seen == ["v0", "v1"]
+
+
+def test_no_fallback_on_exhaustion(tmp_path: Path) -> None:
+    root = _workspace(tmp_path, _placement(max_variants=1, attempts=2))
+    board_root = root / BOARD
+    board = board_root / "design" / "board.kicad_pcb"
+
+    def runner(board_root: Path, source: Path, work: Path, config: AttemptConfig) -> AttemptResult:
+        return _result(work, source, config, clean=False)
+
+    summary = run_loop(
+        board_root, board, tmp_path / "run", variant_source=_variant, attempt_runner=runner
+    )
+    assert summary.clean is False
+    assert summary.clean_board is None
+    assert summary.stopping_reason == "attempts"
+    assert summary.best is not None
+
+
+def test_max_attempts_budget_stops_outer_loop(tmp_path: Path) -> None:
+    root = _workspace(tmp_path, _placement(max_variants=5, attempts=5, max_attempts=1))
+    board_root = root / BOARD
+    board = board_root / "design" / "board.kicad_pcb"
+    calls: list[int] = []
+
+    def variants(board_root: Path, board_path: Path, count: int, seed_base: int) -> list[Candidate]:
+        return [
+            Candidate(name=f"v{index}", seed=index, moves={}, hpwl=0.0, crossings=0)
+            for index in range(5)
+        ]
+
+    def runner(board_root: Path, source: Path, work: Path, config: AttemptConfig) -> AttemptResult:
+        calls.append(1)
+        return _result(work, source, config, clean=False)
+
+    summary = run_loop(
+        board_root, board, tmp_path / "run", variant_source=variants, attempt_runner=runner
+    )
+    assert summary.attempts == 1
+    assert len(calls) == 1
+    assert summary.stopping_reason == "attempts"
+
+
+def test_loop_is_deterministic_and_writes_evidence(tmp_path: Path) -> None:
+    root = _workspace(tmp_path, _placement(max_variants=2, attempts=2))
+    board_root = root / BOARD
+    board = board_root / "design" / "board.kicad_pcb"
+    run_dir = tmp_path / "run"
+
+    def variants(board_root: Path, board_path: Path, count: int, seed_base: int) -> list[Candidate]:
+        return [
+            Candidate(name=f"v{index}", seed=index, moves={}, hpwl=1.0, crossings=0)
+            for index in range(2)
+        ]
+
+    def runner(board_root: Path, source: Path, work: Path, config: AttemptConfig) -> AttemptResult:
+        return _result(work, source, config, clean=False)
+
+    first = run_loop(board_root, board, run_dir, variant_source=variants, attempt_runner=runner)
+    first_ledger = (run_dir / "attempts.jsonl").read_text(encoding="utf-8")
+    second = run_loop(board_root, board, run_dir, variant_source=variants, attempt_runner=runner)
+    second_ledger = (run_dir / "attempts.jsonl").read_text(encoding="utf-8")
+    assert first_ledger == second_ledger
+    assert first.attempts == second.attempts
+    assert first.stopping_reason == second.stopping_reason
+    for name in (
+        "summary.json",
+        "attempts.jsonl",
+        "variants.json",
+        "candidates.json",
+        "placement_report.json",
+    ):
+        assert (run_dir / name).is_file()
+    assert isinstance(json.loads((run_dir / "candidates.json").read_text()), dict)
+    assert isinstance(json.loads((run_dir / "placement_report.json").read_text()), list)
