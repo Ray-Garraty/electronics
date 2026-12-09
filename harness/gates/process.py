@@ -38,6 +38,17 @@ _PROCESSES: dict[str, Process] = {
         forbidden_layers=("F.Mask", "B.Mask", "F.SilkS", "B.SilkS"),
         bottom_side=False,
     ),
+    "milled_two_sided": Process(
+        id="milled_two_sided",
+        copper=(
+            ProcessLayer("copper_front", "F.Cu", "copper_front.gbr"),
+            ProcessLayer("copper_back", "B.Cu", "copper_back.gbr"),
+        ),
+        outline=ProcessLayer("outline", "Edge.Cuts", "outline.gbr"),
+        drill_filename="drill.drl",
+        forbidden_layers=("F.Mask", "B.Mask", "F.SilkS", "B.SilkS"),
+        bottom_side=True,
+    ),
 }
 
 

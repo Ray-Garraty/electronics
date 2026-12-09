@@ -7,7 +7,7 @@ import pytest
 
 from harness.layout.board import strip_routing
 from harness.layout.single_layer import AttemptConfig, run_attempt
-from harness.layout.verdict import AttemptVerdict, VerdictItem, evaluate_verdict
+from harness.layout.verdict import AttemptVerdict, VerdictItem, _width_item, evaluate_verdict
 
 REPO_ROOT = Path(__file__).parents[2]
 BAD_SES = Path(__file__).parents[1] / "fixtures" / "ses" / "single_layer_bad.ses"
@@ -63,6 +63,15 @@ def test_verdict_clean_requires_every_item() -> None:
     assert failing.reasons[0] == "netlist mismatch"
     assert failing.get("G-Parity") is not None
     assert failing.to_dict()[1]["items"] == ["pin U1.1 differs"]
+
+
+def test_width_item_relaxes_bcu_and_vias_for_escalation() -> None:
+    strict = _width_item(0, 2, 3, allow_bcu=False, allow_vias=False)
+    assert strict.passed is False
+    relaxed = _width_item(0, 2, 3, allow_bcu=True, allow_vias=True)
+    assert relaxed.passed is True
+    sub_width = _width_item(1, 0, 0, allow_bcu=True, allow_vias=True)
+    assert sub_width.passed is False
 
 
 def test_evaluate_verdict_is_itemised_and_deterministic(tmp_path: Path) -> None:

@@ -50,8 +50,23 @@ def _workspace(tmp_path: Path, placement: str = PLACEMENT) -> Path:
     return root
 
 
-def _placement(max_variants: int, attempts: int, max_attempts: int | None = None) -> str:
+def _placement(
+    max_variants: int,
+    attempts: int,
+    max_attempts: int | None = None,
+    escalation: bool = False,
+) -> str:
     budget = "" if max_attempts is None else f"  max_attempts: {max_attempts}\n"
+    escalation_block = (
+        "escalation:\n"
+        "  max_runtime_s: 300\n"
+        "  max_attempts: 3\n"
+        "  passes: [5]\n"
+        "  selections: [sequential]\n"
+        "  report_vias_above: 1\n"
+        if escalation
+        else ""
+    )
     return (
         "schema_version: 1\n"
         "board_size_mm: [20, 20]\n"
@@ -77,6 +92,7 @@ def _placement(max_variants: int, attempts: int, max_attempts: int | None = None
         f"{budget}"
         "  threads: 1\n"
         "  seed_base: 0\n"
+        f"{escalation_block}"
     )
 
 
@@ -84,7 +100,15 @@ def _variant(board_root: Path, board_path: Path, count: int, seed_base: int) -> 
     return [Candidate(name="v0", seed=seed_base, moves={}, hpwl=0.0, crossings=0)]
 
 
-def _result(work_dir: Path, source: Path, config: AttemptConfig, clean: bool) -> AttemptResult:
+def _result(
+    work_dir: Path,
+    source: Path,
+    config: AttemptConfig,
+    clean: bool,
+    *,
+    vias: int = 0,
+    tracks_on_bcu: int = 0,
+) -> AttemptResult:
     work_dir.mkdir(parents=True, exist_ok=True)
     board = work_dir / "routed.kicad_pcb"
     shutil.copy2(source, board)
@@ -94,8 +118,8 @@ def _result(work_dir: Path, source: Path, config: AttemptConfig, clean: bool) ->
         errors=(),
         warnings=(),
         track_width=0,
-        tracks_on_bcu=0,
-        vias=0,
+        tracks_on_bcu=tracks_on_bcu,
+        vias=vias,
         clean=clean,
         dsn=work_dir / "board_single.dsn",
         ses=work_dir / "board.ses",
@@ -241,6 +265,105 @@ def test_max_attempts_budget_stops_outer_loop(tmp_path: Path) -> None:
     assert summary.attempts == 1
     assert len(calls) == 1
     assert summary.stopping_reason == "attempts"
+
+
+def test_escalation_promotes_clean_two_sided_candidate(tmp_path: Path) -> None:
+    root = _workspace(tmp_path, _placement(max_variants=1, attempts=1, escalation=True))
+    board_root = root / BOARD
+    board = board_root / "design" / "board.kicad_pcb"
+    allow_flags: list[bool] = []
+
+    def runner(board_root: Path, source: Path, work: Path, config: AttemptConfig) -> AttemptResult:
+        allow_flags.append(config.allow_bcu)
+        if config.allow_bcu:
+            return _result(work, source, config, clean=True, vias=1, tracks_on_bcu=1)
+        return _result(work, source, config, clean=False)
+
+    summary = run_loop(
+        board_root, board, tmp_path / "run", variant_source=_variant, attempt_runner=runner
+    )
+    assert summary.clean is True
+    assert summary.stopping_reason == "escalated_clean"
+    assert summary.escalated is True
+    assert summary.escalation_attempts == 1
+    assert summary.attempts == 2
+    assert summary.clean_board is not None and summary.clean_board.is_file()
+    assert allow_flags == [False, True]
+    escalation = json.loads(
+        (tmp_path / "run" / "escalation" / "summary.json").read_text(encoding="utf-8")
+    )
+    assert escalation["clean"] is True
+    assert escalation["via_warning"] is None
+    _assert_summary_schema(tmp_path / "run" / "summary.json")
+
+
+def test_escalation_minimizes_via_count(tmp_path: Path) -> None:
+    root = _workspace(tmp_path, _placement(max_variants=1, attempts=1, escalation=True))
+    board_root = root / BOARD
+    board = board_root / "design" / "board.kicad_pcb"
+    plan = [(3, 3), (2, 2), (4, 4)]
+    index = 0
+
+    def runner(board_root: Path, source: Path, work: Path, config: AttemptConfig) -> AttemptResult:
+        nonlocal index
+        if config.allow_bcu:
+            vias, tracks = plan[index]
+            index += 1
+            return _result(work, source, config, clean=True, vias=vias, tracks_on_bcu=tracks)
+        return _result(work, source, config, clean=False)
+
+    summary = run_loop(
+        board_root, board, tmp_path / "run", variant_source=_variant, attempt_runner=runner
+    )
+    assert summary.clean is True
+    assert summary.escalation_attempts == 3
+    assert summary.best is not None
+    assert summary.best["vias"] == 2
+    _assert_summary_schema(tmp_path / "run" / "summary.json")
+
+
+def test_escalation_stops_without_clean(tmp_path: Path) -> None:
+    root = _workspace(tmp_path, _placement(max_variants=1, attempts=1, escalation=True))
+    board_root = root / BOARD
+    board = board_root / "design" / "board.kicad_pcb"
+
+    def runner(board_root: Path, source: Path, work: Path, config: AttemptConfig) -> AttemptResult:
+        return _result(
+            work,
+            source,
+            config,
+            clean=False,
+            vias=2 if config.allow_bcu else 0,
+            tracks_on_bcu=2 if config.allow_bcu else 0,
+        )
+
+    summary = run_loop(
+        board_root, board, tmp_path / "run", variant_source=_variant, attempt_runner=runner
+    )
+    assert summary.clean is False
+    assert summary.escalated is True
+    assert summary.escalation_attempts == 3
+    assert summary.stopping_reason == "escalation_attempts"
+    assert summary.clean_board is None
+    _assert_summary_schema(tmp_path / "run" / "summary.json")
+
+
+def test_escalation_reports_via_threshold(tmp_path: Path) -> None:
+    root = _workspace(tmp_path, _placement(max_variants=1, attempts=1, escalation=True))
+    board_root = root / BOARD
+    board = board_root / "design" / "board.kicad_pcb"
+
+    def runner(board_root: Path, source: Path, work: Path, config: AttemptConfig) -> AttemptResult:
+        if config.allow_bcu:
+            return _result(work, source, config, clean=True, vias=5, tracks_on_bcu=5)
+        return _result(work, source, config, clean=False)
+
+    run_loop(board_root, board, tmp_path / "run", variant_source=_variant, attempt_runner=runner)
+    escalation = json.loads(
+        (tmp_path / "run" / "escalation" / "summary.json").read_text(encoding="utf-8")
+    )
+    assert escalation["via_warning"] is not None
+    assert "5 vias" in escalation["via_warning"]
 
 
 def test_loop_is_deterministic_and_writes_evidence(tmp_path: Path) -> None:

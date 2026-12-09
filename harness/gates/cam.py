@@ -44,6 +44,7 @@ TEMPLATE_FILENAME = "millproject.template"
 GCODE_DIR = Path("gcode")
 MILLPROJECT_PATH = GCODE_DIR / "millproject"
 ISOLATION_PATH = GCODE_DIR / "isolation.nc"
+ISOLATION_BACK_PATH = GCODE_DIR / "isolation_back.nc"
 DRILL_PATH = GCODE_DIR / "drill.nc"
 OUTLINE_PATH = GCODE_DIR / "outline.nc"
 REPORT_PATH = GCODE_DIR / "cam_report.md"
@@ -70,6 +71,7 @@ class G6Source:
     copper_front: Path
     outline: Path
     drill: Path
+    copper_back: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -91,6 +93,8 @@ class G7Result:
     board_xy_mm: tuple[float, float]
     report_path: Path
     approval: Decision
+    isolation_back_path: Path | None = None
+    isolation_back: GcodeLint | None = None
 
 
 def _sha256_file(path: Path) -> str:
@@ -194,8 +198,12 @@ def _load_g6(board_root: Path, board_sha: str, constraints_sha: str) -> G6Source
         )
     layers = _layers(board_root, document)
     drill = _file_entry(board_root, document, "drill")
+    front = layers.get("copper") or layers.get("copper_front")
+    if front is None or "outline" not in layers:
+        raise CamError(f"{GATE}: manufacturing manifest lacks front copper or outline")
     return G6Source(
-        copper_front=layers["copper"],
+        copper_front=front,
+        copper_back=layers.get("copper_back"),
         outline=layers["outline"],
         drill=drill,
     )
@@ -219,8 +227,8 @@ def _layers(board_root: Path, document: dict[str, object]) -> dict[str, Path]:
         if _sha256_file(board_root / path) != digest:
             raise CamError(f"{GATE}: '{file}' was modified after G6; re-run pcb gerbers")
         layers[function] = path
-    if "copper" not in layers or "outline" not in layers:
-        raise CamError(f"{GATE}: manufacturing manifest lacks copper or outline layer")
+    if not ({"copper", "copper_front"} & set(layers)) or "outline" not in layers:
+        raise CamError(f"{GATE}: manufacturing manifest lacks front copper or outline layer")
     return layers
 
 
@@ -303,7 +311,7 @@ def _render_millproject(
 def _pcb2gcode_command(
     board_root: Path, millproject: Path, source: G6Source, staging: Path, dialect: Dialect
 ) -> list[str]:
-    return [
+    command = [
         _tool(),
         "--config",
         str(millproject),
@@ -323,6 +331,16 @@ def _pcb2gcode_command(
         "--outline-output",
         "outline.nc",
     ]
+    if source.copper_back is not None:
+        command.extend(
+            [
+                "--back",
+                str(board_root / source.copper_back),
+                "--back-output",
+                "isolation_back.nc",
+            ]
+        )
+    return command
 
 
 def _pcb2gcode_version() -> str:
@@ -364,11 +382,14 @@ def _run_pcb2gcode(board_root: Path, millproject: Path, source: G6Source, dialec
         if result.returncode != 0:
             detail = result.stderr.strip() or result.stdout.strip() or "unknown error"
             raise CamError(f"{GATE}: pcb2gcode failed: {detail}")
-        for name, target in (
+        expected = [
             ("isolation.nc", ISOLATION_PATH),
             ("drill.nc", DRILL_PATH),
             ("outline.nc", OUTLINE_PATH),
-        ):
+        ]
+        if source.copper_back is not None:
+            expected.insert(1, ("isolation_back.nc", ISOLATION_BACK_PATH))
+        for name, target in expected:
             produced = staging / name
             if not produced.is_file():
                 raise CamError(f"{GATE}: pcb2gcode did not produce {name}")
@@ -378,8 +399,13 @@ def _run_pcb2gcode(board_root: Path, millproject: Path, source: G6Source, dialec
 
 
 def _lint(
-    board_root: Path, limits: Limits, constraints: LoadedConstraints, dialect: Dialect
-) -> tuple[GcodeLint, GcodeLint, GcodeLint]:
+    board_root: Path,
+    limits: Limits,
+    constraints: LoadedConstraints,
+    dialect: Dialect,
+    *,
+    with_back: bool,
+) -> tuple[GcodeLint, GcodeLint | None, GcodeLint, GcodeLint]:
     gcode_limits = GcodeLimits(
         max_z_cut_mm=limits.max_z_cut,
         z_safe_mm=limits.safe_z,
@@ -388,32 +414,34 @@ def _lint(
         max_feed_z_mm_min=limits.max_feed_z,
         max_spindle_rpm=limits.max_spindle_rpm,
     )
-    expectations = (
-        (
-            ISOLATION_PATH,
-            GcodeExpectation(
-                kind="isolation",
-                depth_mm=constraints.z_work_mm,
-                diameter_mm=constraints.min_clearance_mm,
+    isolation_expectation = GcodeExpectation(
+        kind="isolation",
+        depth_mm=constraints.z_work_mm,
+        diameter_mm=constraints.min_clearance_mm,
+    )
+    expectations = [(ISOLATION_PATH, isolation_expectation)]
+    if with_back:
+        expectations.append((ISOLATION_BACK_PATH, isolation_expectation))
+    expectations.extend(
+        [
+            (
+                OUTLINE_PATH,
+                GcodeExpectation(
+                    kind="outline",
+                    depth_mm=limits.max_z_cut,
+                    diameter_mm=constraints.outline_effective_diameter_mm,
+                    max_stepdown_mm=limits.max_cut_infeed_mm,
+                ),
             ),
-        ),
-        (
-            OUTLINE_PATH,
-            GcodeExpectation(
-                kind="outline",
-                depth_mm=limits.max_z_cut,
-                diameter_mm=constraints.outline_effective_diameter_mm,
-                max_stepdown_mm=limits.max_cut_infeed_mm,
+            (
+                DRILL_PATH,
+                GcodeExpectation(
+                    kind="drill",
+                    depth_mm=limits.max_z_cut,
+                    drill_diameters_mm=constraints.drill_diameters_mm,
+                ),
             ),
-        ),
-        (
-            DRILL_PATH,
-            GcodeExpectation(
-                kind="drill",
-                depth_mm=limits.max_z_cut,
-                drill_diameters_mm=constraints.drill_diameters_mm,
-            ),
-        ),
+        ]
     )
     results: list[GcodeLint] = []
     for path, expected in expectations:
@@ -425,14 +453,24 @@ def _lint(
             results.append(lint_gcode(text, gcode_limits, expected, dialect))
         except GcodeError as exc:
             raise CamError(str(exc)) from exc
-    return results[0], results[1], results[2]
+    if with_back:
+        return results[0], results[1], results[2], results[3]
+    return results[0], None, results[1], results[2]
 
 
-def _board_xy(isolation: GcodeLint, drill: GcodeLint, outline: GcodeLint) -> tuple[float, float]:
-    min_x = min(item.min_x_mm for item in (isolation, drill, outline))
-    max_x = max(item.max_x_mm for item in (isolation, drill, outline))
-    min_y = min(item.min_y_mm for item in (isolation, drill, outline))
-    max_y = max(item.max_y_mm for item in (isolation, drill, outline))
+def _board_xy(
+    isolation: GcodeLint,
+    drill: GcodeLint,
+    outline: GcodeLint,
+    isolation_back: GcodeLint | None = None,
+) -> tuple[float, float]:
+    lints = [isolation, drill, outline]
+    if isolation_back is not None:
+        lints.append(isolation_back)
+    min_x = min(item.min_x_mm for item in lints)
+    max_x = max(item.max_x_mm for item in lints)
+    min_y = min(item.min_y_mm for item in lints)
+    max_y = max(item.max_y_mm for item in lints)
     return (max_x - min_x, max_y - min_y)
 
 
@@ -461,6 +499,7 @@ def _write_report(
     millproject: Path,
     dialect: Dialect,
     isolation: GcodeLint,
+    isolation_back: GcodeLint | None,
     drill: GcodeLint,
     outline: GcodeLint,
 ) -> Path:
@@ -487,11 +526,11 @@ def _write_report(
         "| file | sha256 | min_z_mm | max_feed_mm_min | moves |",
         "|---|---|---|---|---|",
     ]
-    for name, lint in (
-        ("gcode/isolation.nc", isolation),
-        ("gcode/drill.nc", drill),
-        ("gcode/outline.nc", outline),
-    ):
+    rows = [("gcode/isolation.nc", isolation)]
+    if isolation_back is not None:
+        rows.append(("gcode/isolation_back.nc", isolation_back))
+    rows.extend([("gcode/drill.nc", drill), ("gcode/outline.nc", outline)])
+    for name, lint in rows:
         digest = _sha256_file(board_root / name)
         lines.append(
             f"| {name} | {digest} | {lint.min_z_mm:g} | {lint.max_feed_mm_min:g} | {lint.moves} |"
@@ -527,8 +566,10 @@ def check_g7(repo_root: Path, board_root: Path, board_id: str, machine: str) -> 
     millproject = _render_millproject(repo_root, machine, board_root, constraints, limits, settings)
     _run_pcb2gcode(board_root, millproject, source, dialect)
     _check_corner_radius(constraints)
-    isolation, outline, drill = _lint(board_root, limits, constraints, dialect)
-    board_xy = _board_xy(isolation, drill, outline)
+    isolation, isolation_back, outline, drill = _lint(
+        board_root, limits, constraints, dialect, with_back=source.copper_back is not None
+    )
+    board_xy = _board_xy(isolation, drill, outline, isolation_back)
     _check_stock(board_xy, constraints)
     report = _write_report(
         board_root,
@@ -538,6 +579,7 @@ def check_g7(repo_root: Path, board_root: Path, board_id: str, machine: str) -> 
         millproject,
         dialect,
         isolation,
+        isolation_back,
         drill,
         outline,
     )
@@ -547,9 +589,13 @@ def check_g7(repo_root: Path, board_root: Path, board_id: str, machine: str) -> 
         millproject_path=millproject,
         millproject_sha256=_sha256_file(millproject),
         isolation_path=board_root / ISOLATION_PATH,
+        isolation_back_path=(
+            board_root / ISOLATION_BACK_PATH if source.copper_back is not None else None
+        ),
         drill_path=board_root / DRILL_PATH,
         outline_path=board_root / OUTLINE_PATH,
         isolation=isolation,
+        isolation_back=isolation_back,
         drill=drill,
         outline=outline,
         dialect_id=dialect.dialect,
@@ -566,6 +612,7 @@ __all__ = [
     "DRILL_PATH",
     "GATE",
     "GCODE_DIR",
+    "ISOLATION_BACK_PATH",
     "ISOLATION_PATH",
     "MILLPROJECT_PATH",
     "OUTLINE_PATH",

@@ -17,12 +17,23 @@
   ],
   "properties": {
     "clean": { "type": "boolean" },
-    "stopping_reason": { "enum": ["clean", "runtime", "attempts"] },
+    "stopping_reason": {
+      "enum": [
+        "clean",
+        "runtime",
+        "attempts",
+        "escalated_clean",
+        "escalation_attempts",
+        "escalation_runtime"
+      ]
+    },
     "variants_tried": { "type": "integer", "minimum": 0 },
     "attempts": { "type": "integer", "minimum": 0 },
     "config_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "seed_base": { "type": "integer", "minimum": 0 },
     "clean_board": { "type": ["string", "null"] },
+    "escalated": { "type": "boolean" },
+    "escalation_attempts": { "type": "integer", "minimum": 0 },
     "best": {
       "anyOf": [
         { "$ref": "#/$defs/attempt" },

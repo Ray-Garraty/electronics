@@ -73,6 +73,15 @@ class LoopConfig:
 
 
 @dataclass(frozen=True)
+class EscalationConfig:
+    max_runtime_s: float
+    max_attempts: int
+    passes: tuple[int, ...]
+    selections: tuple[str, ...]
+    report_vias_above: int
+
+
+@dataclass(frozen=True)
 class PlacementSpec:
     board_size: tuple[float, float]
     edge_clearance: float
@@ -85,6 +94,7 @@ class PlacementSpec:
     ring: Ring | None
     tie: Tie | None
     loop: LoopConfig
+    escalation: EscalationConfig | None = None
 
     def group_of(self) -> dict[str, Group]:
         return {ref: group for group in self.groups for ref in group.refs}
@@ -261,6 +271,24 @@ def load_spec(board_root: Path) -> PlacementSpec:
             else None
         ),
     )
+    escalation = None
+    if "escalation" in document:
+        escalation_doc = _mapping(document.get("escalation"), "escalation")
+        escalation_passes = escalation_doc.get("passes")
+        if not isinstance(escalation_passes, list):
+            raise PlacementError("design/placement.yaml: 'escalation.passes' must be a list")
+        escalation = EscalationConfig(
+            max_runtime_s=_number(escalation_doc.get("max_runtime_s"), "escalation.max_runtime_s"),
+            max_attempts=_integer(escalation_doc.get("max_attempts"), "escalation.max_attempts"),
+            passes=tuple(
+                _integer(item, "escalation.passes[]")
+                for item in cast(list[object], escalation_passes)
+            ),
+            selections=_strings(escalation_doc.get("selections"), "escalation.selections"),
+            report_vias_above=_integer(
+                escalation_doc.get("report_vias_above"), "escalation.report_vias_above"
+            ),
+        )
     return PlacementSpec(
         board_size=(size[0], size[1]),
         edge_clearance=_number(document.get("edge_clearance_mm"), "edge_clearance_mm"),
@@ -275,6 +303,7 @@ def load_spec(board_root: Path) -> PlacementSpec:
         ring=ring,
         tie=tie,
         loop=loop,
+        escalation=escalation,
     )
 
 
@@ -840,6 +869,7 @@ def ranked_report(
 
 __all__ = [
     "Candidate",
+    "EscalationConfig",
     "Foot",
     "LoopConfig",
     "PlacementError",

@@ -419,10 +419,10 @@ def _load_constraints(board_root: Path, board_id: str) -> LoadedConstraints:
 
 
 def _check_material(process: Process, material: Material) -> None:
-    if material.back_copper == "ground_plane" and not process.bottom_side:
+    if material.back_copper in {"ground_plane", "signal"} and not process.bottom_side:
         raise FabricationError(
-            f"{GATE}: material.back_copper=ground_plane requires a process with bottom "
-            f"copper; '{process.id}' exports only the top side"
+            f"{GATE}: material.back_copper={material.back_copper} requires a process with "
+            f"bottom copper; '{process.id}' exports only the top side"
         )
 
 

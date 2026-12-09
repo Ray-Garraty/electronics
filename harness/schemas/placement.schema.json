@@ -157,6 +157,33 @@
         "allow_bcu": { "type": "boolean" },
         "allow_jumpers": { "type": "boolean" }
       }
+    },
+    "escalation": {
+      "type": "object",
+      "description": "Two-copper-layer escalation policy used only after the planar loop budget is exhausted. G5 stays human.",
+      "additionalProperties": false,
+      "required": [
+        "max_runtime_s",
+        "max_attempts",
+        "passes",
+        "selections",
+        "report_vias_above"
+      ],
+      "properties": {
+        "max_runtime_s": { "type": "number", "exclusiveMinimum": 0 },
+        "max_attempts": { "type": "integer", "minimum": 1 },
+        "passes": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 1 },
+          "minItems": 1
+        },
+        "selections": {
+          "type": "array",
+          "items": { "enum": ["sequential", "prioritized"] },
+          "minItems": 1
+        },
+        "report_vias_above": { "type": "integer", "minimum": 0 }
+      }
     }
   }
 }

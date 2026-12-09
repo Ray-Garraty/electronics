@@ -1,7 +1,7 @@
 # PCB Placement/Routing Closed-Loop Plan
 
 Document type: implementation plan
-Status: draft (pilot evidence collected; RL0 operator decisions pending)
+Status: draft (pilot evidence collected; RL0 scope superseded by RL9 two-sided escalation)
 Last updated: 2026-12-09
 Normative sources: `README.md` (Stage 5, G-Lib, G-Parity, G5, §4.2, §6.3);
 `AGENTS.md`; `docs/code_style.md`. On conflict, `README.md` wins and this plan
@@ -41,8 +41,10 @@ should be given **one card**, not the whole repository.
 - **No gate relaxation.** Gates keep their current meaning. The loop does not
   get a waiver because it is "close". A single unconnected item or a single
   sub-minimum track is a failure.
-- **No silent fallback.** If the budget is exhausted, stop and escalate. Never
-  switch to two layers, vias, thinner tracks or jumpers on the agent's own
+- **Declared escalation, no silent fallback.** If the planar budget is exhausted,
+  stop and escalate. The only permitted escalation is the board-owned RL9
+  two-sided policy (B.Cu routing, wire-link vias, minimize vias). Never thinner
+  tracks, never jumpers, never an undeclared process change on the agent's own
   authority.
 - **No hand edits.** DSN/SES edits are deterministic programmatic
   post-processing owned by the generator, not manual patching.
@@ -112,7 +114,8 @@ Out of scope:
 
 - changing the TS, BOM, netlist, stackup, machining process or approval model;
 - adding jumper/link components (decision pending in RL0);
-- two-layer routing, vias or back-copper routing;
+- undeclared two-layer routing, vias or back-copper routing (RL9 defines the only
+  permitted escalation);
 - drawing the guard ring as copper (topology step; see RL2/RL7);
 - replacing KiCad, Freerouting or `pcb2gcode`;
 - expensive machine-learning placement;

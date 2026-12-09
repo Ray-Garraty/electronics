@@ -33,6 +33,7 @@ class G8Result:
     drill_sha256: str
     outline_sha256: str
     approval: Decision
+    isolation_back_sha256: str | None = None
 
 
 def _sha256_file(path: Path) -> str:
@@ -94,7 +95,9 @@ def _assembly_bom(board_root: Path) -> tuple[str, tuple[tuple[str, str, int, str
 
 
 def _toolpath_bounds(g7: G7Result) -> tuple[tuple[float, float], tuple[float, float]]:
-    lints = (g7.isolation, g7.drill, g7.outline)
+    lints = [g7.isolation, g7.drill, g7.outline]
+    if g7.isolation_back is not None:
+        lints.append(g7.isolation_back)
     x_bounds = (
         min(item.min_x_mm for item in lints),
         max(item.max_x_mm for item in lints),
@@ -134,7 +137,7 @@ def _runbook_data(
     assembly_bom_path: str,
     assembly_items: tuple[tuple[str, str, int, str], ...],
 ) -> RunbookData:
-    files = (
+    files: list[RunbookFile] = [
         RunbookFile(
             order=1,
             path=_relative(board_root, g7.isolation_path),
@@ -145,29 +148,47 @@ def _runbook_data(
             feed_mm_min=g7.settings.mill_feed_mm_min,
             spindle_rpm=g7.settings.spindle_rpm,
             sha256=_sha256_file(g7.isolation_path),
-        ),
-        RunbookFile(
-            order=2,
-            path=_relative(board_root, g7.drill_path),
-            operation="drill",
-            tool="drill bits",
-            diameters_mm=constraints.drill_diameters_mm,
-            depth_mm=limits.max_z_cut,
-            feed_mm_min=g7.settings.drill_feed_mm_min,
-            spindle_rpm=g7.settings.spindle_rpm,
-            sha256=_sha256_file(g7.drill_path),
-        ),
-        RunbookFile(
-            order=3,
-            path=_relative(board_root, g7.outline_path),
-            operation="outline",
-            tool="outline endmill",
-            diameters_mm=(constraints.outline_effective_diameter_mm,),
-            depth_mm=limits.max_z_cut,
-            feed_mm_min=g7.settings.cut_feed_mm_min,
-            spindle_rpm=g7.settings.spindle_rpm,
-            sha256=_sha256_file(g7.outline_path),
-        ),
+        )
+    ]
+    if g7.isolation_back_path is not None:
+        files.append(
+            RunbookFile(
+                order=2,
+                path=_relative(board_root, g7.isolation_back_path),
+                operation="isolation_back",
+                tool="isolation V-bit",
+                diameters_mm=(constraints.isolation_effective_diameter_mm,),
+                depth_mm=constraints.z_work_mm,
+                feed_mm_min=g7.settings.mill_feed_mm_min,
+                spindle_rpm=g7.settings.spindle_rpm,
+                sha256=_sha256_file(g7.isolation_back_path),
+            )
+        )
+    files.extend(
+        [
+            RunbookFile(
+                order=len(files) + 1,
+                path=_relative(board_root, g7.drill_path),
+                operation="drill",
+                tool="drill bits",
+                diameters_mm=constraints.drill_diameters_mm,
+                depth_mm=limits.max_z_cut,
+                feed_mm_min=g7.settings.drill_feed_mm_min,
+                spindle_rpm=g7.settings.spindle_rpm,
+                sha256=_sha256_file(g7.drill_path),
+            ),
+            RunbookFile(
+                order=len(files) + 2,
+                path=_relative(board_root, g7.outline_path),
+                operation="outline",
+                tool="outline endmill",
+                diameters_mm=(constraints.outline_effective_diameter_mm,),
+                depth_mm=limits.max_z_cut,
+                feed_mm_min=g7.settings.cut_feed_mm_min,
+                spindle_rpm=g7.settings.spindle_rpm,
+                sha256=_sha256_file(g7.outline_path),
+            ),
+        ]
     )
     x_bounds, y_bounds = _toolpath_bounds(g7)
     return RunbookData(
@@ -194,7 +215,7 @@ def _runbook_data(
         max_feed_z_mm_min=limits.max_feed_z,
         require_height_map=limits.require_height_map,
         gcode_dialect=limits.gcode_dialect,
-        files=files,
+        files=tuple(files),
         assembly_bom_path=assembly_bom_path,
         assembly_items=assembly_items,
     )
@@ -239,28 +260,29 @@ def check_g8(
     drill_sha = _sha256_file(g7.drill_path)
     outline_sha = _sha256_file(g7.outline_path)
     runbook_sha = _sha256_file(runbook)
+    hashes: dict[str, str] = {
+        "board_sha256": g7.board_sha256,
+        "constraints_sha256": constraints.constraints_sha256,
+        "isolation_sha256": isolation_sha,
+        "drill_sha256": drill_sha,
+        "outline_sha256": outline_sha,
+        "runbook_sha256": runbook_sha,
+    }
+    labels = {
+        "board_sha256": "design/board.kicad_pcb hash",
+        "constraints_sha256": "derived machine constraints hash",
+        "isolation_sha256": "gcode/isolation.nc hash",
+        "drill_sha256": "gcode/drill.nc hash",
+        "outline_sha256": "gcode/outline.nc hash",
+        "runbook_sha256": "gcode/runbook.md hash",
+    }
+    isolation_back_sha: str | None = None
+    if g7.isolation_back_path is not None:
+        isolation_back_sha = _sha256_file(g7.isolation_back_path)
+        hashes["isolation_back_sha256"] = isolation_back_sha
+        labels["isolation_back_sha256"] = "gcode/isolation_back.nc hash"
     try:
-        approval = require_approval(
-            board_root,
-            "G8",
-            {
-                "board_sha256": g7.board_sha256,
-                "constraints_sha256": constraints.constraints_sha256,
-                "isolation_sha256": isolation_sha,
-                "drill_sha256": drill_sha,
-                "outline_sha256": outline_sha,
-                "runbook_sha256": runbook_sha,
-            },
-            GATE,
-            labels={
-                "board_sha256": "design/board.kicad_pcb hash",
-                "constraints_sha256": "derived machine constraints hash",
-                "isolation_sha256": "gcode/isolation.nc hash",
-                "drill_sha256": "gcode/drill.nc hash",
-                "outline_sha256": "gcode/outline.nc hash",
-                "runbook_sha256": "gcode/runbook.md hash",
-            },
-        )
+        approval = require_approval(board_root, "G8", hashes, GATE, labels=labels)
     except DecisionError as exc:
         raise HandoffError(str(exc)) from exc
     return G8Result(
@@ -273,6 +295,7 @@ def check_g8(
         drill_sha256=drill_sha,
         outline_sha256=outline_sha,
         approval=approval,
+        isolation_back_sha256=isolation_back_sha,
     )
 
 

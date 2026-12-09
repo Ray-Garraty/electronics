@@ -213,8 +213,16 @@ track below `machine_constraints.min_width_mm` is widened and re-checked; a clea
 short or remaining sub-width track rejects the attempt. Candidates and per-attempt logs
 are generated evidence under `output/routing-loop/` (git-ignored). Only a candidate that
 passes G-Parity, DRC and the layout invariants may be promoted to `design/board.kicad_pcb`;
-the loop never relaxes a gate, never falls back to two layers, and never replaces the
-human G5 approval.
+the planar search never relaxes a gate, never switches layers silently, and never
+replaces the human G5 approval.
+
+If the planar budget is exhausted without a clean candidate, the loop MAY escalate to
+a declared two-copper-layer candidate under the board-owned escalation policy recorded
+in the decision log: it keeps the best planar placement, permits B.Cu routing and
+wire-link vias (all components stay on the front side), and minimizes the via count;
+there is no fixed via cap, the bound is time/attempts. The escalated candidate is a new
+process (`milled_two_sided`, `material.back_copper: signal`) and must pass the same
+G-Parity, DRC, layout invariants and human G5 before promotion.
 
 Artifacts: `design/board.kicad_pcb` (committed), `design/board_top.svg` (generated,
 approval artifact), `design/board_bottom.svg` only if the process has bottom-side
@@ -388,7 +396,7 @@ material:
   thickness_mm: 1.5
   copper_um_per_side: 18        # 18 default; 35 allowed
   sides: 2
-  back_copper: floating         # floating | removed | absent | ground_plane
+  back_copper: floating         # floating | removed | absent | ground_plane | signal
   surface_finish: chemical_tin  # chemical_tin | bare_copper
 cam_overrides: {}
 human_gates: [G1, G2, G3, G5, G8]   # gates that require a human signature on this board
@@ -398,13 +406,18 @@ local_parts: []                 # refs with board-local symbol/footprint; ration
 `material` is explicit, not defaulted in code. The default stock for this workspace is
 FR-4, 1.5 mm, 18 µm copper per side, two copper sides; 35 µm is allowed when a board
 declares it. `back_copper: floating` means the second side is left physically present
-and electrically unconnected; it is not a verified GND plane. `back_copper:
-ground_plane` requires a process that exports bottom copper, so it fails G6 under
-`milled_single_sided`. `surface_finish` is a hand step recorded in the runbook, not
-part of the CAM output.
+and electrically unconnected; it is not a verified GND plane. `back_copper: signal`
+means the second side is patterned with routing (all components stay on the front side)
+and is neither a shield nor tied to AGND; it requires a process that exports bottom
+copper, such as `milled_two_sided`. `back_copper: ground_plane` requires a process that
+exports bottom copper, so it fails G6 under `milled_single_sided`. `surface_finish` is a
+hand step recorded in the runbook, not part of the CAM output.
 
 `process` selects the required fabrication layer set. The reference value,
-`milled_single_sided`, requires copper, outline and drill, and forbids mask/silk.
+`milled_single_sided`, requires top copper, outline and drill, and forbids mask/silk.
+`milled_two_sided` adds bottom copper and is the declared escalation process; a
+two-sided board must declare `material.back_copper: signal` and provide declared
+flip/registration datums for the two-sided CAM.
 
 Reproducibility is the git commit: a board and the `lib/` catalog it was built from
 are committed together, and `reports/gates.jsonl` records that commit. There is no

@@ -69,3 +69,10 @@ loop:
   allow_vias: false
   allow_bcu: false
   allow_jumpers: false
+
+escalation:
+  max_runtime_s: 1800
+  max_attempts: 40
+  passes: [20]
+  selections: [sequential, prioritized]
+  report_vias_above: 8

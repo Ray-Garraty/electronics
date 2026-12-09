@@ -220,6 +220,26 @@ def test_g7_passes_and_writes_artifacts(tmp_path: Path) -> None:
     assert result.dialect_sha256 in report
 
 
+def test_g7_two_sided_exports_back_isolation(tmp_path: Path) -> None:
+    root = _workspace(tmp_path)
+    manifest = root / BOARD / "board.yaml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8")
+        .replace("process: milled_single_sided", "process: milled_two_sided")
+        .replace("back_copper: floating", "back_copper: signal"),
+        encoding="utf-8",
+    )
+    _ready(root)
+    check_g6(root / BOARD, "synth_board", "milled_two_sided")
+    result = check_g7(root, root / BOARD, "synth_board", "synth_mill")
+    assert result.isolation_back is not None
+    assert result.isolation_back_path is not None
+    assert result.isolation_back_path.is_file()
+    assert result.isolation_back.min_z_mm == pytest.approx(-0.12)
+    report = (root / BOARD / REPORT_PATH).read_text(encoding="utf-8")
+    assert "gcode/isolation_back.nc" in report
+
+
 def test_g7_requires_g6_outputs(tmp_path: Path) -> None:
     root = _workspace(tmp_path)
     _ready(root)

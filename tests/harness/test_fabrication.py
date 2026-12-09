@@ -336,6 +336,51 @@ def test_process_definitions_forbid_mask_and_silk() -> None:
     }
 
 
+def test_two_sided_process_exports_bottom_copper() -> None:
+    process = get_process("milled_two_sided")
+    assert process.bottom_side is True
+    assert {layer.kicad_layer for layer in process.fabrication_layers()} == {
+        "F.Cu",
+        "B.Cu",
+        "Edge.Cuts",
+    }
+
+
+def test_g6_rejects_signal_on_single_sided(tmp_path: Path) -> None:
+    root = _workspace(tmp_path)
+    manifest = root / BOARD / "board.yaml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(
+            "back_copper: floating", "back_copper: signal"
+        ),
+        encoding="utf-8",
+    )
+    _ready(root)
+    with pytest.raises(FabricationError, match="signal"):
+        check_g6(root / BOARD, "synth_board", "milled_single_sided")
+
+
+def test_g6_exports_two_sided_layers(tmp_path: Path) -> None:
+    root = _workspace(tmp_path)
+    manifest = root / BOARD / "board.yaml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(
+            "back_copper: floating", "back_copper: signal"
+        ),
+        encoding="utf-8",
+    )
+    _ready(root)
+    result = check_g6(root / BOARD, "synth_board", "milled_two_sided")
+    assert result.process.id == "milled_two_sided"
+    assert [item.layer.filename for item in result.layers] == [
+        "copper_front.gbr",
+        "copper_back.gbr",
+        "outline.gbr",
+    ]
+    present = {path.name for path in (root / GERBERS).iterdir()}
+    assert "copper_back.gbr" in present
+
+
 def test_parse_pcb_reads_footprint_value(tmp_path: Path) -> None:
     root = _workspace(tmp_path)
     pcb = parse_pcb((root / PCB).read_text(encoding="utf-8"))

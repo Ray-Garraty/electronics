@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 SExpr = str | list["SExpr"]
 
 TRANSFORM_VERSION = "single-layer-dsn-v1"
+TWO_LAYER_TRANSFORM_VERSION = "two-layer-dsn-v1"
 FREEROUTING_TIMEOUT_SECONDS = 1200
 _FINAL_SCORE = re.compile(r"(\d+)\s+unrouted\s+and\s+(\d+)\s+violations", re.IGNORECASE)
 
@@ -32,6 +33,8 @@ class AttemptConfig:
     passes: int
     selection: str
     threads: int
+    allow_bcu: bool = False
+    allow_vias: bool = False
 
 
 @dataclass(frozen=True)
@@ -282,10 +285,15 @@ def run_attempt(
 
     work_dir.mkdir(parents=True, exist_ok=True)
     dsn = export_dsn(source_board, work_dir / "board.dsn", board_root)
-    single = single_layer_dsn(dsn, work_dir / "board_single.dsn")
+    if config.allow_bcu:
+        routing_dsn = dsn
+        transform_version = TWO_LAYER_TRANSFORM_VERSION
+    else:
+        routing_dsn = single_layer_dsn(dsn, work_dir / "board_single.dsn")
+        transform_version = TRANSFORM_VERSION
     ses = work_dir / "board.ses"
     log = work_dir / "freerouting.log"
-    (router or _freerouting)(single, ses, log, config)
+    (router or _freerouting)(routing_dsn, ses, log, config)
     routed = work_dir / "routed.kicad_pcb"
     import_ses(source_board, ses, routed)
     min_width = machine_min_width(board_root)
@@ -293,7 +301,14 @@ def run_attempt(
     audit = audit_single_layer(routed, min_width)
     root = repo_root if repo_root is not None else board_root.parents[1]
     try:
-        verdict = evaluate_verdict(root, board_root, routed, local_parts)
+        verdict = evaluate_verdict(
+            root,
+            board_root,
+            routed,
+            local_parts,
+            allow_bcu=config.allow_bcu,
+            allow_vias=config.allow_vias,
+        )
     except VerdictError as exc:
         raise SingleLayerError(str(exc)) from exc
     return AttemptResult(
@@ -305,20 +320,21 @@ def run_attempt(
         tracks_on_bcu=audit.tracks_on_bcu,
         vias=audit.vias,
         clean=verdict.clean,
-        dsn=single,
+        dsn=routing_dsn,
         ses=ses,
         log=log,
         board=routed,
         widened=widened,
         sub_width=audit.sub_width,
-        dsn_sha256=dsn_sha256(single),
-        transform_version=TRANSFORM_VERSION,
+        dsn_sha256=dsn_sha256(routing_dsn),
+        transform_version=transform_version,
         verdict=verdict,
     )
 
 
 __all__ = [
     "TRANSFORM_VERSION",
+    "TWO_LAYER_TRANSFORM_VERSION",
     "AttemptConfig",
     "AttemptResult",
     "SingleLayerAudit",

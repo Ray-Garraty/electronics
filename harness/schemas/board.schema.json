@@ -48,7 +48,7 @@
         },
         "back_copper": {
           "type": "string",
-          "enum": ["floating", "removed", "absent", "ground_plane"]
+          "enum": ["floating", "removed", "absent", "ground_plane", "signal"]
         },
         "surface_finish": {
           "type": "string",

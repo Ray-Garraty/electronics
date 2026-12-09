@@ -275,3 +275,35 @@ guard_ring_authoring: agent
 g3_netlist_drift: stale_derived_netlist_regenerated_no_reapproval
 on_exhaustion: stop_report_escalate
 ```
+
+## RL9 two-sided escalation decisions
+
+The operator approved automatic escalation from the planar (single-sided) search
+to a two-copper-layer candidate when the planar budget is exhausted. This
+supersedes the RL0 `jumper_policy: planar_only_escalate`; it is a scope decision,
+not a gate approval — G5 stays human.
+
+```yaml
+gate: RL9
+approved: true
+date: 2026-12-09
+actor: operator
+rationale: "The planar search is bounded and evidence-backed but may leave a few nets unrouted on 42x32. Escalation keeps the best planar placement and permits B.Cu routing plus wire-link vias, minimizing via count with no fixed via cap. Components stay on the front; the back carries only traces. G5 remains human; promotion is never automatic."
+supersedes: RL0.jumper_policy
+trigger: planar_budget_exhausted
+process: milled_two_sided
+back_copper: signal
+bcu_keepout: none
+components: front_only
+via_realization: wire_link_soldered_both_sides
+max_vias: null
+via_objective: minimize
+report_vias_above: 8
+escalation_max_runtime_s: 1800
+escalation_max_attempts: 40
+planar_shield: retain_on_planar
+registration_datums: mounting_holes
+mounting_holes: 4
+mounting_hole_diameter_mm: 3.0
+on_clean: promote_candidate_requires_G5
+```

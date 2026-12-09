@@ -10,7 +10,7 @@ import yaml
 from harness.schemas.manifest import BOARD_SCHEMA, ManifestError, validate_document
 
 GATE = "G0"
-_BACK_COPPER = frozenset({"floating", "removed", "absent", "ground_plane"})
+_BACK_COPPER = frozenset({"floating", "removed", "absent", "ground_plane", "signal"})
 _FINISHES = frozenset({"chemical_tin", "bare_copper"})
 _COPPER_UM = frozenset({18, 35})
 
@@ -97,7 +97,7 @@ def material_from_mapping(value: object, label: str) -> Material:
     if material.sides == 2 and material.back_copper == "absent":
         raise MaterialError(
             f"{GATE}: {label} has two copper sides but back_copper=absent; declare floating, "
-            "removed or ground_plane"
+            "removed, ground_plane or signal"
         )
     return material
 

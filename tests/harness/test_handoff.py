@@ -21,6 +21,7 @@ from harness.gates.invariants import render_board
 from harness.gates.layout_gate import G5Error, check_g5
 from harness.gates.netlist import load_netlist
 from harness.gates.schematic import export_netlist
+from harness.render.handoff import RunbookData, RunbookFile, render_runbook
 from harness.resolve.context import Context, resolve_context
 from harness.stages.machine import derive_board
 
@@ -226,6 +227,80 @@ def test_runbook_has_required_sections(tmp_path: Path) -> None:
     assert "Back copper: floating" in text
     assert "Surface finish: chemical_tin" in text
     assert "### Surface finish" in text
+
+
+def test_runbook_two_sided_adds_flip_and_back_hash() -> None:
+    files = (
+        RunbookFile(
+            1,
+            "gcode/isolation.nc",
+            "isolation",
+            "isolation V-bit",
+            (0.1,),
+            -0.12,
+            350.0,
+            12000,
+            "a" * 64,
+        ),
+        RunbookFile(
+            2,
+            "gcode/isolation_back.nc",
+            "isolation_back",
+            "isolation V-bit",
+            (0.1,),
+            -0.12,
+            350.0,
+            12000,
+            "b" * 64,
+        ),
+        RunbookFile(
+            3, "gcode/drill.nc", "drill", "drill bits", (0.8,), -1.9, 200.0, 12000, "c" * 64
+        ),
+        RunbookFile(
+            4,
+            "gcode/outline.nc",
+            "outline",
+            "outline endmill",
+            (2.0,),
+            -1.9,
+            350.0,
+            12000,
+            "d" * 64,
+        ),
+    )
+    data = RunbookData(
+        board_id="synth_board",
+        process="milled_two_sided",
+        machine="synth_mill",
+        board_sha256="e" * 64,
+        constraints_sha256="f" * 64,
+        material_substrate="FR-4",
+        material_thickness_mm=1.5,
+        copper_um_per_side=18,
+        material_sides=2,
+        back_copper="signal",
+        surface_finish="chemical_tin",
+        stock_xy_mm=(100.0, 70.0),
+        toolpath_x_mm=(0.0, 20.0),
+        toolpath_y_mm=(0.0, 20.0),
+        z_work_mm=-0.12,
+        z_safe_mm=3.0,
+        z_change_mm=25.0,
+        max_z_cut_mm=-1.6,
+        spindle_rpm=12000,
+        max_feed_xy_mm_min=350.0,
+        max_feed_z_mm_min=200.0,
+        require_height_map=True,
+        gcode_dialect="grbl_1_1",
+        files=files,
+        assembly_bom_path="fabrication/bom_assembly.csv",
+        assembly_items=(),
+    )
+    text = render_runbook(data)
+    assert "gcode/isolation_back.nc" in text
+    assert "## 4a. Flip and registration" in text
+    assert "registration datums" in text
+    assert f'isolation_back_sha256: "{"b" * 64}"' in text
 
 
 def test_g8_requires_postmortem(tmp_path: Path) -> None:

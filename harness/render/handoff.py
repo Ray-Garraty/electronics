@@ -88,6 +88,10 @@ def _back_copper_text(value: str) -> str:
         return "removed before milling; verify no foil remains around holes"
     if value == "ground_plane":
         return "used as a GND plane; verify the connection and hole clearances"
+    if value == "signal":
+        return (
+            "patterned with routing (components on the front only); not a shield, not tied to GND"
+        )
     if value == "absent":
         return "absent (single-sided stock)"
     return value
@@ -139,6 +143,11 @@ def _confirm_block(data: RunbookData, files: tuple[RunbookFile, ...]) -> list[st
         f'board_sha256: "{data.board_sha256}"',
         f'constraints_sha256: "{data.constraints_sha256}"',
         f'isolation_sha256: "{by_path["gcode/isolation.nc"]}"',
+        *(
+            [f'isolation_back_sha256: "{by_path["gcode/isolation_back.nc"]}"']
+            if "gcode/isolation_back.nc" in by_path
+            else []
+        ),
         f'drill_sha256: "{by_path["gcode/drill.nc"]}"',
         f'outline_sha256: "{by_path["gcode/outline.nc"]}"',
         'runbook_sha256: "<printed by pcb handoff>"',
@@ -202,11 +211,36 @@ def render_runbook(data: RunbookData) -> str:
         "",
         *_file_rows(data.files),
         "",
-        "1. Run `gcode/isolation.nc` first.",
-        "2. Change to each drill diameter listed for `gcode/drill.nc`, re-zero Z, and run it.",
-        "3. Run `gcode/outline.nc` last so the board stays attached while milling.",
-        "4. On every tool change raise to the tool-change Z, swap the bit, re-zero Z, then resume.",
+        *(
+            [
+                "1. Run `gcode/isolation.nc` on the front side.",
+                "2. Flip the stock using the four corner mounting holes as registration datums "
+                "and run `gcode/isolation_back.nc`.",
+                "3. Change to each drill diameter listed for `gcode/drill.nc`, re-zero Z, and run it.",
+                "4. Run `gcode/outline.nc` last so the board stays attached while milling.",
+                "5. On every tool change raise to the tool-change Z, swap the bit, re-zero Z, then resume.",
+            ]
+            if data.back_copper == "signal"
+            else [
+                "1. Run `gcode/isolation.nc` first.",
+                "2. Change to each drill diameter listed for `gcode/drill.nc`, re-zero Z, and run it.",
+                "3. Run `gcode/outline.nc` last so the board stays attached while milling.",
+                "4. On every tool change raise to the tool-change Z, swap the bit, re-zero Z, then resume.",
+            ]
+        ),
         "",
+        *(
+            [
+                "## 4a. Flip and registration",
+                "",
+                "1. Remove the front tool, raise Z to safe Z, and stop the spindle.",
+                "2. Flip the stock using the four corner mounting holes as registration datums.",
+                "3. Re-probe the back copper surface and apply the height map before the back cut.",
+                "",
+            ]
+            if data.back_copper == "signal"
+            else []
+        ),
         "## 5. Run",
         "",
         "1. Stream each file to completion in the order above.",
