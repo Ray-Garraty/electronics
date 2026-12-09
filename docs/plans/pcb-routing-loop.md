@@ -520,7 +520,14 @@ requires it. Do not widen tracks without re-checking clearance.
 
 ### Phase RL4 - Attempt evaluation against gates (2 days)
 
-**Status.** Pending (depends RL3).
+**Status.** Done 2026-12-09: `harness/layout/verdict.py` assembles an itemised
+`AttemptVerdict` from the existing gate code (G-Parity, DRC error/unconnected +
+locations via `inspect_board`, min-width/B.Cu/via via `audit_single_layer`,
+layout invariants via `check_layout_invariants`); `run_attempt` now returns that
+verdict and records `verdict_reasons` in the loop summary, and the router step is
+injectable for tests. Tests cover clean-only-when-all-pass, itemised
+determinism on the committed board, and a fake router with a saved bad-SES
+fixture.
 
 **Mission.** One attempt returns a structured verdict that matches what G5 will
 later say.

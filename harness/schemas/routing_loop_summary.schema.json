@@ -51,6 +51,7 @@
         "transform_version",
         "relevant_violations",
         "ignored_violations",
+        "verdict_reasons",
         "clean",
         "board",
         "crossings",
@@ -76,6 +77,10 @@
           "items": { "type": "string" }
         },
         "ignored_violations": { "type": "integer", "minimum": 0 },
+        "verdict_reasons": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
         "clean": { "type": "boolean" },
         "board": { "type": "string", "minLength": 1 },
         "crossings": { "type": "integer", "minimum": 0 },

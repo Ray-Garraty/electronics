@@ -99,6 +99,7 @@ def _record(
         "transform_version": result.transform_version,
         "relevant_violations": _relevant(result),
         "ignored_violations": len(result.errors) + len(result.warnings) - len(_relevant(result)),
+        "verdict_reasons": list(result.verdict.reasons) if result.verdict else [],
         "clean": result.clean,
         "board": str(result.board),
     }

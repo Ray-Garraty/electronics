@@ -5,22 +5,22 @@ import json
 import re
 import shutil
 import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
-from harness.gates.drc import DrcError, DrcViolation, run_drc
 from harness.layout.route import export_dsn, import_ses
 from harness.layout.tools import load_board, pcbnew, save_board
+
+if TYPE_CHECKING:
+    from harness.layout.verdict import AttemptVerdict
 
 SExpr = str | list["SExpr"]
 
 TRANSFORM_VERSION = "single-layer-dsn-v1"
 FREEROUTING_TIMEOUT_SECONDS = 1200
 _FINAL_SCORE = re.compile(r"(\d+)\s+unrouted\s+and\s+(\d+)\s+violations", re.IGNORECASE)
-_IGNORED_TYPES = frozenset(
-    {"lib_footprint_issues", "silk_overlap", "silk_over_copper", "silk_edge_clearance"}
-)
 
 
 class SingleLayerError(Exception):
@@ -52,6 +52,7 @@ class AttemptResult:
     sub_width: int = 0
     dsn_sha256: str = ""
     transform_version: str = TRANSFORM_VERSION
+    verdict: AttemptVerdict | None = None
 
 
 @dataclass(frozen=True)
@@ -212,22 +213,7 @@ def _freerouting(dsn: Path, ses: Path, log: Path, config: AttemptConfig) -> None
         raise SingleLayerError(f"freerouting produced no SES (exit {completed.returncode}): {tail}")
 
 
-def _copy_project(board_root: Path, staging: Path) -> None:
-    projects = sorted((board_root / "design").glob("*.kicad_pro"))
-    if len(projects) != 1:
-        raise SingleLayerError(
-            f"{board_root / 'design'} must contain exactly one .kicad_pro; found {len(projects)}"
-        )
-    design = staging / "design"
-    design.mkdir(parents=True)
-    shutil.copy2(projects[0], design / "board.kicad_pro")
-    rules = board_root / "design" / "rules.kicad_dru"
-    if not rules.is_file():
-        raise SingleLayerError(f"{rules} is missing; run pcb machine derive")
-    shutil.copy2(rules, design / "rules.kicad_dru")
-
-
-def _min_width(board_root: Path) -> float:
+def machine_min_width(board_root: Path) -> float:
     path = board_root / "design" / "machine_constraints.json"
     try:
         raw = cast(object, json.loads(path.read_text(encoding="utf-8")))
@@ -282,58 +268,43 @@ def audit_single_layer(board: Path, min_width: float) -> SingleLayerAudit:
     return SingleLayerAudit(tracks_on_bcu=tracks_on_bcu, vias=vias, sub_width=sub_width)
 
 
-def _types(items: tuple[DrcViolation, ...]) -> list[str]:
-    return [item.type for item in items]
-
-
 def run_attempt(
     board_root: Path,
     source_board: Path,
     work_dir: Path,
     config: AttemptConfig,
+    *,
+    repo_root: Path | None = None,
+    local_parts: tuple[str, ...] | None = None,
+    router: Callable[[Path, Path, Path, AttemptConfig], None] | None = None,
 ) -> AttemptResult:
+    from harness.layout.verdict import VerdictError, evaluate_verdict
+
     work_dir.mkdir(parents=True, exist_ok=True)
     dsn = export_dsn(source_board, work_dir / "board.dsn", board_root)
     single = single_layer_dsn(dsn, work_dir / "board_single.dsn")
     ses = work_dir / "board.ses"
     log = work_dir / "freerouting.log"
-    _freerouting(single, ses, log, config)
+    (router or _freerouting)(single, ses, log, config)
     routed = work_dir / "routed.kicad_pcb"
     import_ses(source_board, ses, routed)
-    min_width = _min_width(board_root)
+    min_width = machine_min_width(board_root)
     widened = widen_tracks(routed, min_width)
     audit = audit_single_layer(routed, min_width)
-    tracks_on_bcu = audit.tracks_on_bcu
-    vias = audit.vias
-    staging = work_dir / "eval"
-    if staging.exists():
-        shutil.rmtree(staging)
-    _copy_project(board_root, staging)
-    shutil.copy2(routed, staging / "design" / "board.kicad_pcb")
+    root = repo_root if repo_root is not None else board_root.parents[1]
     try:
-        report = run_drc(staging)
-    except DrcError as exc:
+        verdict = evaluate_verdict(root, board_root, routed, local_parts)
+    except VerdictError as exc:
         raise SingleLayerError(str(exc)) from exc
-    errors = tuple(_types(report.errors))
-    warnings = tuple(_types(report.warnings))
-    relevant = [kind for kind in (*errors, *warnings) if kind not in _IGNORED_TYPES]
-    track_width = sum(1 for kind in relevant if kind == "track_width")
-    clean = (
-        report.unconnected == 0
-        and tracks_on_bcu == 0
-        and vias == 0
-        and audit.sub_width == 0
-        and not relevant
-    )
     return AttemptResult(
         config=config,
-        unconnected=report.unconnected,
-        errors=errors,
-        warnings=warnings,
-        track_width=track_width,
-        tracks_on_bcu=tracks_on_bcu,
-        vias=vias,
-        clean=clean,
+        unconnected=verdict.unconnected,
+        errors=verdict.errors,
+        warnings=verdict.warnings,
+        track_width=verdict.track_width,
+        tracks_on_bcu=audit.tracks_on_bcu,
+        vias=audit.vias,
+        clean=verdict.clean,
         dsn=single,
         ses=ses,
         log=log,
@@ -342,6 +313,7 @@ def run_attempt(
         sub_width=audit.sub_width,
         dsn_sha256=dsn_sha256(single),
         transform_version=TRANSFORM_VERSION,
+        verdict=verdict,
     )
 
 
@@ -353,6 +325,7 @@ __all__ = [
     "SingleLayerError",
     "audit_single_layer",
     "dsn_sha256",
+    "machine_min_width",
     "run_attempt",
     "single_layer_dsn",
     "widen_tracks",

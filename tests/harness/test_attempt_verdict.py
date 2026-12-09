@@ -1,0 +1,91 @@
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+
+import pytest
+
+from harness.layout.board import strip_routing
+from harness.layout.single_layer import AttemptConfig, run_attempt
+from harness.layout.verdict import AttemptVerdict, VerdictItem, evaluate_verdict
+
+REPO_ROOT = Path(__file__).parents[2]
+BAD_SES = Path(__file__).parents[1] / "fixtures" / "ses" / "single_layer_bad.ses"
+GATES = {"DRC", "min-width", "G-Parity", "layout-invariants"}
+
+
+def _board() -> Path:
+    specs = sorted((REPO_ROOT / "boards").glob("*/design/placement.yaml"))
+    if not specs:
+        pytest.skip("no committed placement spec")
+    root = specs[0].parents[1]
+    board = root / "design" / "board.kicad_pcb"
+    for required in (
+        board,
+        root / "design" / "netlist.net",
+        root / "design" / "machine_constraints.json",
+        root / "design" / "rules.kicad_dru",
+    ):
+        if not required.is_file():
+            pytest.skip(f"missing {required}")
+    return board
+
+
+def _fake_router(ses: Path):
+    def route(dsn: Path, output: Path, log: Path, config: AttemptConfig) -> None:
+        shutil.copy2(ses, output)
+        log.write_text("fake router\n", encoding="utf-8")
+
+    return route
+
+
+def _stripped(tmp_path: Path) -> Path:
+    target = tmp_path / "stripped.kicad_pcb"
+    strip_routing(_board(), target)
+    return target
+
+
+def test_verdict_clean_requires_every_item() -> None:
+    passing = AttemptVerdict(
+        items=(
+            VerdictItem("DRC", True, "ok"),
+            VerdictItem("min-width", True, "ok"),
+        )
+    )
+    failing = AttemptVerdict(
+        items=(
+            VerdictItem("DRC", True, "ok"),
+            VerdictItem("G-Parity", False, "netlist mismatch", ("pin U1.1 differs",)),
+        )
+    )
+    assert passing.clean is True
+    assert failing.clean is False
+    assert failing.reasons[0] == "netlist mismatch"
+    assert failing.get("G-Parity") is not None
+    assert failing.to_dict()[1]["items"] == ["pin U1.1 differs"]
+
+
+def test_evaluate_verdict_is_itemised_and_deterministic(tmp_path: Path) -> None:
+    board_root = _board().parents[1]
+    routed = _stripped(tmp_path)
+    first = evaluate_verdict(REPO_ROOT, board_root, routed)
+    second = evaluate_verdict(REPO_ROOT, board_root, routed)
+    assert {item.gate for item in first.items} == GATES
+    assert first.to_dict() == second.to_dict()
+
+
+def test_run_attempt_with_fake_router_records_bad_verdict(tmp_path: Path) -> None:
+    board_root = _board().parents[1]
+    result = run_attempt(
+        board_root,
+        _stripped(tmp_path),
+        tmp_path / "work",
+        AttemptConfig(passes=10, selection="sequential", threads=1),
+        router=_fake_router(BAD_SES),
+    )
+    assert result.verdict is not None
+    assert result.clean is False
+    assert result.clean == result.verdict.clean
+    assert result.unconnected > 0
+    assert {item.gate for item in result.verdict.items} == GATES
+    assert result.verdict.reasons
