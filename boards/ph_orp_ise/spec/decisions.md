@@ -233,3 +233,23 @@ netlist_sha256: 63587c0da2b9a2754ae578a964e8fc3c71d179306dd9900b9c65b094d907ddf0
 svg_sha256: f4e89fe1e05aa6e273b7401cf7e9b108e53c59ad77395cc0cb2b5441c9ab37c9
 schematic_json_sha256: 5bfd3030307e214b216ae478e8bf3edb1d32a96fa4a3bd1fe6428ed0febe391b
 ```
+
+## RL0 placement/routing-loop decisions
+
+The operator fixed the closed-loop scope for the Stage 5 placement/routing pilot
+(`docs/plans/pcb-routing-loop.md`). This is a scope decision, not a gate
+approval.
+
+```yaml
+gate: RL0
+approved: true
+date: 2026-12-09
+actor: operator
+rationale: "Planar-only first: the loop searches a strictly single-layer route and stops for an operator decision before adding jumpers. Budget 20 placement variants x 15 routing attempts, about 30 minutes. On budget exhaustion: stop, report the best candidate and blocking nets, escalate; no silent two-layer/via/thin-track fallback."
+board_size_mm: [42, 32]
+jumper_policy: planar_only_escalate
+max_variants: 20
+attempts_per_variant: 15
+max_runtime_s: 1800
+on_exhaustion: stop_report_escalate
+```

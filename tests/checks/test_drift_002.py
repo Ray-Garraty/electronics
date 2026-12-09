@@ -20,6 +20,7 @@ CONSTANTS = {
     "cam_overrides": manifest.CAM_OVERRIDES_SCHEMA,
     "gcode_dialect": manifest.GCODE_DIALECT_SCHEMA,
     "schematic_layout": manifest.SCHEMATIC_LAYOUT_SCHEMA,
+    "placement": manifest.PLACEMENT_SCHEMA,
 }
 
 

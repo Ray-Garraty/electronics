@@ -50,3 +50,7 @@ schema = "cam_overrides.schema.json"
 [[mapping]]
 pattern = "*/*/design/schematic_layout.yaml"
 schema = "schematic_layout.schema.json"
+
+[[mapping]]
+pattern = "*/*/design/placement.yaml"
+schema = "placement.schema.json"

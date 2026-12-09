@@ -1,0 +1,322 @@
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+from typing import cast
+
+from harness.gates.drc import DrcError, DrcViolation, run_drc
+from harness.layout.route import export_dsn, import_ses
+from harness.layout.tools import load_board, pcbnew, save_board
+
+SExpr = str | list["SExpr"]
+
+FREEROUTING_TIMEOUT_SECONDS = 1200
+_FINAL_SCORE = re.compile(r"(\d+)\s+unrouted\s+and\s+(\d+)\s+violations", re.IGNORECASE)
+_IGNORED_TYPES = frozenset(
+    {"lib_footprint_issues", "silk_overlap", "silk_over_copper", "silk_edge_clearance"}
+)
+
+
+class SingleLayerError(Exception):
+    """A one-conductor DSN or routing attempt cannot be produced."""
+
+
+@dataclass(frozen=True)
+class AttemptConfig:
+    passes: int
+    selection: str
+    threads: int
+
+
+@dataclass(frozen=True)
+class AttemptResult:
+    config: AttemptConfig
+    unconnected: int
+    errors: tuple[str, ...]
+    warnings: tuple[str, ...]
+    track_width: int
+    tracks_on_bcu: int
+    vias: int
+    clean: bool
+    dsn: Path
+    ses: Path
+    log: Path
+    board: Path
+    widened: int = 0
+
+
+class _Quoted(str):
+    pass
+
+
+def _tokenize(text: str) -> list[str]:
+    tokens: list[str] = []
+    index = 0
+    length = len(text)
+    while index < length:
+        char = text[index]
+        if char.isspace():
+            index += 1
+        elif char in "()":
+            tokens.append(char)
+            index += 1
+        elif char == '"':
+            cursor = index + 1
+            buffer: list[str] = []
+            while cursor < length and text[cursor] != '"':
+                if text[cursor] == "\\" and cursor + 1 < length:
+                    buffer.append(text[cursor + 1])
+                    cursor += 2
+                else:
+                    buffer.append(text[cursor])
+                    cursor += 1
+            tokens.append(_Quoted("".join(buffer)))
+            index = cursor + 1
+        else:
+            cursor = index
+            while cursor < length and not text[cursor].isspace() and text[cursor] not in '()"':
+                cursor += 1
+            tokens.append(text[index:cursor])
+            index = cursor
+    return tokens
+
+
+def _parse(tokens: list[str]) -> SExpr:
+    position = 0
+
+    def read() -> SExpr:
+        nonlocal position
+        symbol = tokens[position]
+        position += 1
+        if symbol == "(":
+            items: list[SExpr] = []
+            while tokens[position] != ")":
+                items.append(read())
+            position += 1
+            return items
+        return symbol
+
+    return read()
+
+
+def _emit(node: SExpr) -> str:
+    if isinstance(node, list):
+        return "(" + " ".join(_emit(child) for child in node) + ")"
+    if isinstance(node, _Quoted):
+        return '"' + str(node).replace('"', '\\"') + '"'
+    return str(node)
+
+
+def _uses_layer(node: SExpr, layer: str) -> bool:
+    if not isinstance(node, list):
+        return False
+    return any(isinstance(child, list) and len(child) > 1 and child[1] == layer for child in node)
+
+
+def _strip_bcu(tree: list[SExpr]) -> None:
+    for node in tree:
+        if not isinstance(node, list) or not node:
+            continue
+        if node[0] == "structure":
+            node[1:] = [
+                child
+                for child in node[1:]
+                if not (
+                    isinstance(child, list)
+                    and child
+                    and child[0] == "layer"
+                    and len(child) > 1
+                    and child[1] == "B.Cu"
+                )
+                and not (isinstance(child, list) and child and child[0] == "via")
+            ]
+        elif node[0] == "library":
+            for child in node[1:]:
+                if isinstance(child, list) and child and child[0] == "padstack":
+                    child[1:] = [
+                        item
+                        for item in child[1:]
+                        if not (
+                            isinstance(item, list)
+                            and item
+                            and item[0] == "shape"
+                            and _uses_layer(item, "B.Cu")
+                        )
+                    ]
+
+
+def single_layer_dsn(source: Path, target: Path) -> Path:
+    text = source.read_text(encoding="utf-8")
+    text = re.sub(r'\(string_quote\s+"\)', "", text)
+    tree = _parse(_tokenize(text))
+    if not isinstance(tree, list):
+        raise SingleLayerError(f"{source}: DSN root is not a list")
+    _strip_bcu(tree)
+    output = _emit(tree)
+    if "B.Cu" in output:
+        raise SingleLayerError(f"{source}: B.Cu survived the single-layer transform")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(output + "\n", encoding="utf-8")
+    return target
+
+
+def _freerouting(dsn: Path, ses: Path, log: Path, config: AttemptConfig) -> None:
+    binary = shutil.which("freerouting")
+    if binary is None:
+        raise SingleLayerError(
+            "freerouting is missing; run bash scripts/provision/dev_pc/toolchain.sh freerouting"
+        )
+    command = [
+        binary,
+        "-de",
+        str(dsn),
+        "-do",
+        str(ses),
+        "-mp",
+        str(config.passes),
+        "-is",
+        config.selection,
+        "-mt",
+        str(config.threads),
+    ]
+    try:
+        completed = subprocess.run(  # noqa: S603  # argv is explicit; tool path is provisioned
+            command,
+            cwd=dsn.parent,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=FREEROUTING_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise SingleLayerError(f"freerouting exceeded {FREEROUTING_TIMEOUT_SECONDS} s") from exc
+    log.write_text(completed.stdout + completed.stderr, encoding="utf-8")
+    if not ses.is_file():
+        tail = (completed.stderr or completed.stdout).strip()[-400:]
+        raise SingleLayerError(f"freerouting produced no SES (exit {completed.returncode}): {tail}")
+
+
+def _copy_project(board_root: Path, staging: Path) -> None:
+    projects = sorted((board_root / "design").glob("*.kicad_pro"))
+    if len(projects) != 1:
+        raise SingleLayerError(
+            f"{board_root / 'design'} must contain exactly one .kicad_pro; found {len(projects)}"
+        )
+    design = staging / "design"
+    design.mkdir(parents=True)
+    shutil.copy2(projects[0], design / "board.kicad_pro")
+    rules = board_root / "design" / "rules.kicad_dru"
+    if not rules.is_file():
+        raise SingleLayerError(f"{rules} is missing; run pcb machine derive")
+    shutil.copy2(rules, design / "rules.kicad_dru")
+
+
+def _min_width(board_root: Path) -> float:
+    path = board_root / "design" / "machine_constraints.json"
+    try:
+        raw = cast(object, json.loads(path.read_text(encoding="utf-8")))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise SingleLayerError(f"{path} cannot be read: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise SingleLayerError(f"{path} must contain an object")
+    document = cast(dict[str, object], raw)
+    derived = document.get("derived")
+    if not isinstance(derived, dict):
+        raise SingleLayerError(f"{path} has no derived block")
+    derived_document = cast(dict[str, object], derived)
+    value = derived_document.get("min_width_mm")
+    if not isinstance(value, int | float) or isinstance(value, bool):
+        raise SingleLayerError(f"{path} derived.min_width_mm must be a number")
+    return float(value)
+
+
+def _widen(board: Path, min_width: float) -> int:
+    module = pcbnew()
+    loaded = load_board(board)
+    widened = 0
+    for track in loaded.GetTracks():
+        if track.GetClass() == "PCB_VIA":
+            continue
+        if module.ToMM(track.GetWidth()) < min_width:
+            track.SetWidth(module.FromMM(min_width))
+            widened += 1
+    if widened:
+        save_board(loaded, board)
+    return widened
+
+
+def _count(board: Path) -> tuple[int, int]:
+    module = pcbnew()
+    loaded = load_board(board)
+    tracks_on_bcu = 0
+    vias = 0
+    for track in loaded.GetTracks():
+        if track.GetClass() == "PCB_VIA":
+            vias += 1
+        elif track.GetLayer() == module.B_Cu:
+            tracks_on_bcu += 1
+    return tracks_on_bcu, vias
+
+
+def _types(items: tuple[DrcViolation, ...]) -> list[str]:
+    return [item.type for item in items]
+
+
+def run_attempt(
+    board_root: Path,
+    source_board: Path,
+    work_dir: Path,
+    config: AttemptConfig,
+) -> AttemptResult:
+    work_dir.mkdir(parents=True, exist_ok=True)
+    dsn = export_dsn(source_board, work_dir / "board.dsn", board_root)
+    single = single_layer_dsn(dsn, work_dir / "board_single.dsn")
+    ses = work_dir / "board.ses"
+    log = work_dir / "freerouting.log"
+    _freerouting(single, ses, log, config)
+    routed = work_dir / "routed.kicad_pcb"
+    import_ses(source_board, ses, routed)
+    widened = _widen(routed, _min_width(board_root))
+    tracks_on_bcu, vias = _count(routed)
+    staging = work_dir / "eval"
+    if staging.exists():
+        shutil.rmtree(staging)
+    _copy_project(board_root, staging)
+    shutil.copy2(routed, staging / "design" / "board.kicad_pcb")
+    try:
+        report = run_drc(staging)
+    except DrcError as exc:
+        raise SingleLayerError(str(exc)) from exc
+    errors = tuple(_types(report.errors))
+    warnings = tuple(_types(report.warnings))
+    relevant = [kind for kind in (*errors, *warnings) if kind not in _IGNORED_TYPES]
+    track_width = sum(1 for kind in relevant if kind == "track_width")
+    clean = report.unconnected == 0 and tracks_on_bcu == 0 and vias == 0 and not relevant
+    return AttemptResult(
+        config=config,
+        unconnected=report.unconnected,
+        errors=errors,
+        warnings=warnings,
+        track_width=track_width,
+        tracks_on_bcu=tracks_on_bcu,
+        vias=vias,
+        clean=clean,
+        dsn=single,
+        ses=ses,
+        log=log,
+        board=routed,
+        widened=widened,
+    )
+
+
+__all__ = [
+    "AttemptConfig",
+    "AttemptResult",
+    "SingleLayerError",
+    "run_attempt",
+    "single_layer_dsn",
+]

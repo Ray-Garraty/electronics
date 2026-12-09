@@ -1,0 +1,59 @@
+schema_version: 1
+
+# Stage 5 placement intent. Hard anchors are mechanical/interface parts only;
+# every other component is variable inside its group zone. Hard constraints cite
+# the TS clause or invariant they enforce; soft scoring never overrides them.
+board_size_mm: [42, 32]
+edge_clearance_mm: 0.5
+courtyard_clearance_mm: 0.3
+grid_mm: 1.0
+
+anchors:
+  J2: { edge: left, position: 0.34 }
+  J3: { edge: left, position: 0.72 }
+  J1: { edge: right, position: 0.5 }
+
+mounting_holes:
+  radius_mm: 2.0
+  positions:
+    - [2.0, 2.0]
+    - [40.0, 2.0]
+    - [2.0, 30.0]
+    - [40.0, 30.0]
+
+zones:
+  analog: [10.0, 2.0, 24.2, 30.0]
+  digital: [26.2, 2.0, 38.0, 30.0]
+  tie: [21.2, 3.0, 29.2, 29.0]
+
+groups:
+  analog:
+    zone: analog
+    refs: [U1, U2, R1, R2, R4, R5, R6, C1, C2, C3, C4]
+  digital:
+    zone: digital
+    refs: [U3, D2, R3, R7, C5, C6]
+  tie:
+    zone: tie
+    refs: [NT1]
+
+ring:
+  zone: analog
+  allowed_refs: [U1, U2, R1, R2, R4, R5, R6, C1, C2, C3, C4]
+  gap_mm: 0.2
+
+tie:
+  component: NT1
+  nets: [AGND, DGND]
+
+loop:
+  max_variants: 20
+  attempts_per_variant: 15
+  passes: [20, 50, 100]
+  selections: [sequential, prioritized]
+  max_runtime_s: 1800
+  threads: 1
+  seed_base: 0
+  allow_vias: false
+  allow_bcu: false
+  allow_jumpers: false

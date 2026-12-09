@@ -6,6 +6,8 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
+from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from typing import cast
 
@@ -31,8 +33,11 @@ from harness.gates.schematic import SchematicError
 from harness.gates.simulation import SimulationError
 from harness.layout.board import apply_placement, strip_routing, write_tracks
 from harness.layout.inspect import inspect_board
+from harness.layout.loop import LoopError, run_loop
+from harness.layout.placement import PlacementError, load_spec
 from harness.layout.route import drc_counts, route_board
 from harness.layout.search import load_candidates, search_placements
+from harness.layout.single_layer import SingleLayerError
 from harness.layout.tools import LayoutToolError
 from harness.resolve.board_create import BoardCreateError, create_board
 from harness.resolve.context import Context, ResolveError, format_context, resolve_context
@@ -213,6 +218,44 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     layout_inspect.add_argument(
         "--board-file", metavar="PATH", help="inspect a candidate board instead of the active one"
+    )
+    layout_loop = layout_commands.add_parser(
+        "loop", help="closed-loop placement variant -> routing attempts search"
+    )
+    _add_board_option(layout_loop)
+    layout_loop.add_argument(
+        "--run-dir",
+        metavar="DIR",
+        help="evidence directory (default: <board>/output/routing-loop/<run>)",
+    )
+    layout_loop.add_argument(
+        "--resume", action="store_true", help="continue an interrupted run from its attempt ledger"
+    )
+    layout_loop.add_argument(
+        "--promote", action="store_true", help="copy a clean routed board to design/board.kicad_pcb"
+    )
+    layout_loop.add_argument(
+        "--max-variants", type=int, metavar="N", help="override loop.max_variants"
+    )
+    layout_loop.add_argument(
+        "--attempts", type=int, metavar="N", help="override loop.attempts_per_variant"
+    )
+    layout_loop.add_argument(
+        "--max-runtime-s", type=float, metavar="S", help="override loop.max_runtime_s"
+    )
+    layout_loop.add_argument(
+        "--courtyard-clearance-mm",
+        type=float,
+        metavar="MM",
+        help="override placement courtyard clearance (trial spacing)",
+    )
+    layout_loop.add_argument(
+        "--grid-mm", type=float, metavar="MM", help="override placement grid spacing"
+    )
+    layout_loop.add_argument(
+        "--passes",
+        metavar="LIST",
+        help="comma-separated Freerouting pass counts (override loop.passes)",
     )
 
     gerbers = commands.add_parser("gerbers", help="export fabrication layers and run G6")
@@ -944,6 +987,62 @@ def _layout_inspect(args: argparse.Namespace) -> int:
     return 0
 
 
+def _layout_loop(args: argparse.Namespace) -> int:
+    try:
+        root = _root()
+        context = resolve_context(root, board=cast(str | None, args.board))
+    except (RepoError, ResolveError) as exc:
+        return _fail(str(exc))
+    board = _layout_board(root, context)
+    run_dir = (
+        Path(args.run_dir).resolve()
+        if args.run_dir
+        else context.root / "output" / "routing-loop" / datetime.now().strftime("%Y%m%d-%H%M%S")
+    )
+    try:
+        spec = load_spec(context.root)
+        passes = (
+            tuple(int(value) for value in args.passes.split(","))
+            if args.passes
+            else spec.loop.passes
+        )
+        loop = replace(
+            spec.loop,
+            max_variants=args.max_variants or spec.loop.max_variants,
+            attempts_per_variant=args.attempts or spec.loop.attempts_per_variant,
+            max_runtime_s=args.max_runtime_s or spec.loop.max_runtime_s,
+            passes=passes,
+        )
+        spec = replace(
+            spec,
+            loop=loop,
+            courtyard_clearance=args.courtyard_clearance_mm or spec.courtyard_clearance,
+            grid=args.grid_mm or spec.grid,
+        )
+        summary = run_loop(context.root, board, run_dir, spec=spec, resume=bool(args.resume))
+    except (PlacementError, LoopError, SingleLayerError, LayoutToolError, ValueError) as exc:
+        return _fail(str(exc))
+    print(
+        json.dumps(
+            {
+                "run_dir": str(summary.run_dir),
+                "clean": summary.clean,
+                "stopping_reason": summary.stopping_reason,
+                "variants_tried": summary.variants_tried,
+                "attempts": summary.attempts,
+                "best": summary.best,
+            },
+            indent=2,
+        )
+    )
+    if not summary.clean or summary.clean_board is None:
+        return _fail("routing loop found no clean single-layer route; see summary.json")
+    if args.promote:
+        shutil.copy2(summary.clean_board, board)
+        print(f"promoted {summary.clean_board} -> {board}; run pcb drc for G5")
+    return 0
+
+
 def _layout(args: argparse.Namespace) -> int:
     handlers = {
         "route": _layout_route,
@@ -951,6 +1050,7 @@ def _layout(args: argparse.Namespace) -> int:
         "search": _layout_search,
         "tracks": _layout_tracks,
         "inspect": _layout_inspect,
+        "loop": _layout_loop,
     }
     return handlers[cast(str, args.layout_command)](args)
 

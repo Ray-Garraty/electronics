@@ -15,6 +15,7 @@ from harness.schemas.manifest import (
     LIMITS_SCHEMA,
     MANUFACTURING_MANIFEST_SCHEMA,
     PARSED_SCHEMA,
+    PLACEMENT_SCHEMA,
     SCHEMATIC_LAYOUT_SCHEMA,
     VARIANT_SCHEMA,
     WORKSPACE_SCHEMA,
@@ -46,6 +47,7 @@ def test_registry_maps_workspace_and_board() -> None:
         ("*/*/cam/overrides.yaml", CAM_OVERRIDES_SCHEMA),
         ("lib/gcode/*.yaml", GCODE_DIALECT_SCHEMA),
         ("*/*/design/schematic_layout.yaml", SCHEMATIC_LAYOUT_SCHEMA),
+        ("*/*/design/placement.yaml", PLACEMENT_SCHEMA),
     }
 
 
@@ -62,6 +64,7 @@ def test_registered_schemas_are_valid() -> None:
         CAM_OVERRIDES_SCHEMA,
         GCODE_DIALECT_SCHEMA,
         SCHEMATIC_LAYOUT_SCHEMA,
+        PLACEMENT_SCHEMA,
     ):
         jsonschema.Draft202012Validator.check_schema(load_schema(name))
 

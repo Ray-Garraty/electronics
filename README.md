@@ -204,6 +204,18 @@ analog/digital polygons, shielding footprint. Regenerate `design/netlist.net` fr
 G3-approved schematic, then run the schematic↔PCB parity check: simulation validates
 the schematic; G-Parity is the only evidence that the board implements it.
 
+Placement and routing MAY be searched with `pcb layout loop`. It reads the board-owned
+`design/placement.yaml` (mechanical anchors, zones, keepouts, grouping, guard-ring
+corridor and a bounded budget), generates deterministic placement variants, and runs a
+bounded number of single-conductor routing attempts per variant. For a
+`milled_single_sided` board an attempt is F.Cu only: no vias, no B.Cu copper, and any
+track below `machine_constraints.min_width_mm` is widened and re-checked; a clearance,
+short or remaining sub-width track rejects the attempt. Candidates and per-attempt logs
+are generated evidence under `output/routing-loop/` (git-ignored). Only a candidate that
+passes G-Parity, DRC and the layout invariants may be promoted to `design/board.kicad_pcb`;
+the loop never relaxes a gate, never falls back to two layers, and never replaces the
+human G5 approval.
+
 Artifacts: `design/board.kicad_pcb` (committed), `design/board_top.svg` (generated,
 approval artifact), `design/board_bottom.svg` only if the process has bottom-side
 features (generated), `reports/parity_report.md` (committed, with netlist and PCB
@@ -470,7 +482,8 @@ Committed (source of truth):
 - `bom/candidates.csv`, `selected.csv`, `sourcing_notes.md`;
 - `design/*.kicad_sch`, `*.kicad_pcb`, `*.kicad_pro` (hand-drawn design intent, not
   renders), plus `design/schematic_layout.yaml` (candidate block grouping and symbol
-  substitutions; the committed schematic stays flat); `design/machine_constraints.json`
+  substitutions; the committed schematic stays flat) and `design/placement.yaml`
+  (Stage 5 placement and routing-loop intent); `design/machine_constraints.json`
   and `design/rules.kicad_dru` are generated, not source;
 - `sim/testbench.sp`, `sim/models/`, `sim/verdict.md`; `cam/*.yaml` board overrides;
 - `reports/erc_report.md`, `reports/drc_report.md`, `reports/parity_report.md`,

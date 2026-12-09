@@ -1,0 +1,146 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pcb-harness.invalid/schemas/placement.schema.json",
+  "title": "PCB placement and routing-loop configuration",
+  "description": "Per-board design/placement.yaml: mechanical anchors, allowed regions, keepouts, grouping, guard-ring reservation and the bounded placement/routing loop budget consumed by the Stage 5 placement generator and routing loop.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "board_size_mm",
+    "edge_clearance_mm",
+    "courtyard_clearance_mm",
+    "grid_mm",
+    "anchors",
+    "mounting_holes",
+    "zones",
+    "groups",
+    "loop"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "board_size_mm": {
+      "type": "array",
+      "items": { "type": "number", "exclusiveMinimum": 0 },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "edge_clearance_mm": { "type": "number", "minimum": 0 },
+    "courtyard_clearance_mm": { "type": "number", "minimum": 0 },
+    "grid_mm": { "type": "number", "exclusiveMinimum": 0 },
+    "anchors": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["edge", "position"],
+        "properties": {
+          "edge": { "enum": ["left", "right"] },
+          "position": { "type": "number", "minimum": 0, "maximum": 1 }
+        }
+      }
+    },
+    "mounting_holes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["radius_mm", "positions"],
+      "properties": {
+        "radius_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "positions": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": { "type": "number" },
+            "minItems": 2,
+            "maxItems": 2
+          }
+        }
+      }
+    },
+    "zones": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": { "type": "number" },
+        "minItems": 4,
+        "maxItems": 4
+      }
+    },
+    "groups": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["zone", "refs"],
+        "properties": {
+          "zone": { "type": "string", "minLength": 1 },
+          "refs": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "uniqueItems": true
+          }
+        }
+      }
+    },
+    "ring": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["zone", "allowed_refs"],
+      "properties": {
+        "zone": { "type": "string", "minLength": 1 },
+        "allowed_refs": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "uniqueItems": true
+        },
+        "gap_mm": { "type": "number", "minimum": 0 }
+      }
+    },
+    "tie": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["component", "nets"],
+      "properties": {
+        "component": { "type": "string", "minLength": 1 },
+        "nets": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "minItems": 2,
+          "uniqueItems": true
+        }
+      }
+    },
+    "loop": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "max_variants",
+        "attempts_per_variant",
+        "passes",
+        "selections",
+        "max_runtime_s",
+        "threads"
+      ],
+      "properties": {
+        "max_variants": { "type": "integer", "minimum": 1 },
+        "attempts_per_variant": { "type": "integer", "minimum": 1 },
+        "passes": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 1 },
+          "minItems": 1
+        },
+        "selections": {
+          "type": "array",
+          "items": { "enum": ["sequential", "prioritized"] },
+          "minItems": 1
+        },
+        "max_runtime_s": { "type": "number", "exclusiveMinimum": 0 },
+        "threads": { "type": "integer", "minimum": 1 },
+        "seed_base": { "type": "integer", "minimum": 0 },
+        "allow_vias": { "type": "boolean" },
+        "allow_bcu": { "type": "boolean" },
+        "allow_jumpers": { "type": "boolean" }
+      }
+    }
+  }
+}
