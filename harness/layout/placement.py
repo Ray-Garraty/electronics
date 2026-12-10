@@ -82,6 +82,13 @@ class EscalationConfig:
 
 
 @dataclass(frozen=True)
+class OrientationSearch:
+    refs: tuple[str, ...]
+    step_deg: float
+    objective: str = "vias_then_length"
+
+
+@dataclass(frozen=True)
 class PlacementSpec:
     board_size: tuple[float, float]
     edge_clearance: float
@@ -97,6 +104,7 @@ class PlacementSpec:
     escalation: EscalationConfig | None = None
     fixed: tuple[tuple[str, Move], ...] = ()
     orientations: tuple[tuple[str, float], ...] = ()
+    orientation_search: OrientationSearch | None = None
 
     def group_of(self) -> dict[str, Group]:
         return {ref: group for group in self.groups for ref in group.refs}
@@ -228,6 +236,27 @@ def _orientations_spec(document: dict[str, object]) -> tuple[tuple[str, float], 
     return tuple(sorted(items))
 
 
+def _orientation_search_spec(document: dict[str, object]) -> OrientationSearch | None:
+    if "orientation_search" not in document:
+        return None
+    search_doc = _mapping(document.get("orientation_search"), "orientation_search")
+    step = _number(search_doc.get("step_deg"), "orientation_search.step_deg")
+    if abs(step - 90.0) > 1e-6 and abs(step - 180.0) > 1e-6:
+        raise PlacementError(
+            "design/placement.yaml: 'orientation_search.step_deg' must be 90 or 180"
+        )
+    objective = _string(
+        search_doc.get("objective", "vias_then_length"), "orientation_search.objective"
+    )
+    if objective not in {"vias_then_length", "length_then_vias"}:
+        raise PlacementError(
+            "design/placement.yaml: 'orientation_search.objective' must be "
+            "'vias_then_length' or 'length_then_vias'"
+        )
+    refs = _strings(search_doc.get("refs"), "orientation_search.refs")
+    return OrientationSearch(refs=refs, step_deg=step, objective=objective)
+
+
 def load_spec(board_root: Path) -> PlacementSpec:
     path = board_root / "design" / "placement.yaml"
     try:
@@ -337,6 +366,7 @@ def load_spec(board_root: Path) -> PlacementSpec:
                 escalation_doc.get("report_vias_above"), "escalation.report_vias_above"
             ),
         )
+    orientation_search = _orientation_search_spec(document)
     return PlacementSpec(
         board_size=(size[0], size[1]),
         edge_clearance=_number(document.get("edge_clearance_mm"), "edge_clearance_mm"),
@@ -354,6 +384,7 @@ def load_spec(board_root: Path) -> PlacementSpec:
         escalation=escalation,
         fixed=fixed,
         orientations=orientations,
+        orientation_search=orientation_search,
     )
 
 
@@ -947,6 +978,7 @@ __all__ = [
     "EscalationConfig",
     "Foot",
     "LoopConfig",
+    "OrientationSearch",
     "PlacementError",
     "PlacementSpec",
     "Score",

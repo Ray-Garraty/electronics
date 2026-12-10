@@ -56,6 +56,7 @@ class AttemptResult:
     sub_width: int = 0
     dsn_sha256: str = ""
     transform_version: str = TRANSFORM_VERSION
+    track_length_mm: float = 0.0
     verdict: AttemptVerdict | None = None
 
 
@@ -64,6 +65,7 @@ class SingleLayerAudit:
     tracks_on_bcu: int
     vias: int
     sub_width: int
+    track_length_mm: float
 
 
 class _Quoted(str):
@@ -261,15 +263,22 @@ def audit_single_layer(board: Path, min_width: float) -> SingleLayerAudit:
     tracks_on_bcu = 0
     vias = 0
     sub_width = 0
+    track_length_mm = 0.0
     for track in loaded.GetTracks():
         if track.GetClass() == "PCB_VIA":
             vias += 1
             continue
+        track_length_mm += module.ToMM(track.GetLength())
         if track.GetLayer() == module.B_Cu:
             tracks_on_bcu += 1
         if module.ToMM(track.GetWidth()) < min_width - 1e-9:
             sub_width += 1
-    return SingleLayerAudit(tracks_on_bcu=tracks_on_bcu, vias=vias, sub_width=sub_width)
+    return SingleLayerAudit(
+        tracks_on_bcu=tracks_on_bcu,
+        vias=vias,
+        sub_width=sub_width,
+        track_length_mm=track_length_mm,
+    )
 
 
 def run_attempt(
@@ -330,6 +339,7 @@ def run_attempt(
         sub_width=audit.sub_width,
         dsn_sha256=dsn_sha256(routing_dsn),
         transform_version=transform_version,
+        track_length_mm=audit.track_length_mm,
         verdict=verdict,
     )
 

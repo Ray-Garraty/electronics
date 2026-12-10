@@ -70,6 +70,14 @@ orientations:
   R6: 90
   R7: 0
 
+# Exhaustive footprint-orientation search for the two main ICs. Placement is
+# held fixed; `pcb layout orient-exhaustive` routes all 4x4 combinations and
+# ranks the clean candidates by fewest vias, then shortest copper length.
+orientation_search:
+  refs: [U1, U3]
+  step_deg: 90
+  objective: vias_then_length
+
 loop:
   max_variants: 40
   attempts_per_variant: 1

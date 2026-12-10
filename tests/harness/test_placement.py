@@ -11,6 +11,7 @@ from harness.layout.placement import (
     Group,
     LoopConfig,
     MountingHole,
+    OrientationSearch,
     PlacementError,
     PlacementSpec,
     Ring,
@@ -231,3 +232,45 @@ def test_infeasible_spec_fails_closed() -> None:
     infeasible = replace(spec, zones=dict.fromkeys(spec.zones, (0.0, 0.0, 0.5, 0.5)))
     with pytest.raises(PlacementError):
         generate_variants(root, board, 1, 0, spec=infeasible)
+
+
+def _write_placement(path: Path, orientation_search: str = "") -> None:
+    (path / "design").mkdir(parents=True)
+    (path / "design" / "placement.yaml").write_text(
+        "schema_version: 1\n"
+        "board_size_mm: [20, 20]\n"
+        "edge_clearance_mm: 0.5\n"
+        "courtyard_clearance_mm: 0.2\n"
+        "grid_mm: 1.0\n"
+        "hard_rules: []\n"
+        "anchors: {}\n"
+        "mounting_holes: {radius_mm: 1.0, positions: []}\n"
+        "zones: {all: [0, 0, 20, 20]}\n"
+        "groups: {}\n"
+        f"{orientation_search}"
+        "loop:\n"
+        "  max_variants: 1\n"
+        "  attempts_per_variant: 1\n"
+        "  passes: [5]\n"
+        "  selections: [sequential]\n"
+        "  max_runtime_s: 60\n"
+        "  threads: 1\n",
+        encoding="utf-8",
+    )
+
+
+def test_load_spec_reads_orientation_search(tmp_path: Path) -> None:
+    _write_placement(
+        tmp_path,
+        "orientation_search: {refs: [U1, U3], step_deg: 90, objective: vias_then_length}\n",
+    )
+    spec = load_spec(tmp_path)
+    assert spec.orientation_search == OrientationSearch(
+        refs=("U1", "U3"), step_deg=90.0, objective="vias_then_length"
+    )
+
+
+def test_load_spec_rejects_bad_orientation_step(tmp_path: Path) -> None:
+    _write_placement(tmp_path, "orientation_search: {refs: [U1], step_deg: 45}\n")
+    with pytest.raises(PlacementError):
+        load_spec(tmp_path)

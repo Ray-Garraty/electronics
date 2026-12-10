@@ -158,6 +158,37 @@
         "allow_jumpers": { "type": "boolean" }
       }
     },
+    "fixed": {
+      "type": "object",
+      "description": "Operator-pinned parts: ref -> [x, y] or [x, y, rotation_deg]. The search never moves them.",
+      "additionalProperties": {
+        "type": "array",
+        "items": { "type": "number" },
+        "minItems": 2,
+        "maxItems": 3
+      }
+    },
+    "orientations": {
+      "type": "object",
+      "description": "Accepted footprint rotations (SSOT) in multiples of 90 deg for parts the placement search keeps fixed in orientation.",
+      "additionalProperties": { "type": "number", "multipleOf": 90 }
+    },
+    "orientation_search": {
+      "type": "object",
+      "description": "Exhaustive footprint-orientation search for the listed refs, consumed by `pcb layout orient-exhaustive`. Placement is held fixed; only absolute rotations in step_deg increments vary.",
+      "additionalProperties": false,
+      "required": ["refs", "step_deg"],
+      "properties": {
+        "refs": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "step_deg": { "enum": [90, 180] },
+        "objective": { "enum": ["vias_then_length", "length_then_vias"] }
+      }
+    },
     "escalation": {
       "type": "object",
       "description": "Two-copper-layer escalation policy used only after the planar loop budget is exhausted. G5 stays human.",

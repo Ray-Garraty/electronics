@@ -238,6 +238,22 @@ there is no fixed via cap, the bound is time/attempts. The escalated candidate i
 process (`milled_two_sided`, `material.back_copper: signal`) and must pass the same
 G-Parity, DRC, layout invariants and human G5 before promotion.
 
+`pcb layout orient-exhaustive` holds placement fixed and brute-forces the absolute
+footprint orientation of the refs listed in
+`design/placement.yaml:orientation_search` (or passed with `--refs`) in `step_deg`
+steps (90° gives four orientations per part). Every combination is routed with the
+same deterministic single-threaded Freerouting configuration and the clean
+candidates are ranked by the declared objective (default: fewest vias, then
+shortest total copper length). Rotating a footprint is electrically neutral —
+pad numbers keep their nets — so parity is unaffected; a candidate that overlaps
+neighbours or fails DRC/invariants is recorded and rejected, and an unclean
+candidate is never selected. Combinations MAY be fanned out to `--workers N`
+independent Freerouting processes (2–3 on a 4-core host); each worker keeps the
+same single-threaded routing config so per-combination routes stay reproducible.
+All candidates and the best board are generated evidence under
+`output/orientation-exhaustive/` (git-ignored); the command never promotes a board
+and adopting a result is a normal re-route plus the human G5.
+
 For visual review of routing quality, `pcb layout render` exports labeled top and
 bottom SVG+PNG views — copper plus the matching silkscreen, so component designators
 (R1, C1, U1, ...) are readable — into `output/renders/`. These are review artifacts

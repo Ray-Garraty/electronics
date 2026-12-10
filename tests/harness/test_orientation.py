@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import pytest
 
 from harness.layout.orientation import (
@@ -9,6 +11,8 @@ from harness.layout.orientation import (
     RouteScore,
     alternate_rotation,
     coordinate_descent,
+    enumerate_rotations,
+    exhaustive_search,
     flippables,
     is_flippable,
 )
@@ -131,3 +135,99 @@ def test_invalid_budget_fails_closed() -> None:
             lambda rotations, label: RouteScore(6, 0, True),
             Budget(-1, 100.0),
         )
+
+
+def test_enumerate_rotations_starts_at_base_and_wraps() -> None:
+    assert enumerate_rotations(90.0, 90.0) == (90.0, 180.0, 270.0, 0.0)
+    assert enumerate_rotations(0.0, 180.0) == (0.0, 180.0)
+    assert enumerate_rotations(270.0, 90.0) == (270.0, 0.0, 90.0, 180.0)
+
+
+def test_enumerate_rotations_rejects_bad_step() -> None:
+    with pytest.raises(OrientationError):
+        enumerate_rotations(0.0, 0.0)
+    with pytest.raises(OrientationError):
+        enumerate_rotations(0.0, 70.0)
+
+
+def _constant_route(
+    score: RouteScore,
+) -> tuple[list[str], Callable[[dict[str, float], str], RouteScore]]:
+    calls: list[str] = []
+
+    def route(rotations: dict[str, float], label: str) -> RouteScore:
+        calls.append(label)
+        return score
+
+    return calls, route
+
+
+def test_exhaustive_visits_every_90_degree_combination() -> None:
+    parts = (_part("U1", 90.0, ("A", "B")), _part("U3", 0.0, ("C", "D")))
+    calls, route = _constant_route(RouteScore(vias=2, tracks_on_bcu=0, clean=True, length_mm=9.0))
+    result = exhaustive_search(parts, route, Budget(64, 100.0), step_deg=90.0)
+    assert len(calls) == 16
+    assert result.routes_used == 16
+    assert result.stopping_reason == "exhausted"
+    assert result.candidates[0].rotations == {"U1": 90.0, "U3": 0.0}
+    assert {candidate.rotations["U1"] for candidate in result.candidates} == {
+        0.0,
+        90.0,
+        180.0,
+        270.0,
+    }
+    assert {candidate.rotations["U3"] for candidate in result.candidates} == {
+        0.0,
+        90.0,
+        180.0,
+        270.0,
+    }
+
+
+def test_exhaustive_prefers_fewer_vias_then_shorter() -> None:
+    parts = (_part("U1", 0.0, ("A", "B")),)
+
+    def route(rotations: dict[str, float], label: str) -> RouteScore:
+        if rotations["U1"] == 90.0:
+            return RouteScore(vias=1, tracks_on_bcu=0, clean=True, length_mm=50.0)
+        if rotations["U1"] == 180.0:
+            return RouteScore(vias=1, tracks_on_bcu=0, clean=True, length_mm=100.0)
+        return RouteScore(vias=3, tracks_on_bcu=0, clean=True, length_mm=10.0)
+
+    result = exhaustive_search(
+        parts, route, Budget(10, 100.0), step_deg=90.0, objective="vias_then_length"
+    )
+    assert result.best is not None
+    assert result.best.rotations["U1"] == 90.0
+
+
+def test_exhaustive_can_prefer_shorter_over_fewer_vias() -> None:
+    parts = (_part("U1", 0.0, ("A", "B")),)
+
+    def route(rotations: dict[str, float], label: str) -> RouteScore:
+        if rotations["U1"] == 90.0:
+            return RouteScore(vias=1, tracks_on_bcu=0, clean=True, length_mm=50.0)
+        return RouteScore(vias=3, tracks_on_bcu=0, clean=True, length_mm=10.0)
+
+    result = exhaustive_search(
+        parts, route, Budget(10, 100.0), step_deg=90.0, objective="length_then_vias"
+    )
+    assert result.best is not None
+    assert result.best.rotations["U1"] == 0.0
+
+
+def test_exhaustive_never_selects_unclean_candidate() -> None:
+    parts = (_part("U1", 0.0, ("A", "B")),)
+    _calls, route = _constant_route(RouteScore(vias=0, tracks_on_bcu=0, clean=False))
+    result = exhaustive_search(parts, route, Budget(10, 100.0), step_deg=90.0)
+    assert result.best is None
+    assert result.stopping_reason == "no_clean"
+
+
+def test_exhaustive_respects_route_budget() -> None:
+    parts = (_part("U1", 0.0, ("A", "B")), _part("U3", 0.0, ("C", "D")))
+    calls, route = _constant_route(RouteScore(vias=2, tracks_on_bcu=0, clean=True))
+    result = exhaustive_search(parts, route, Budget(3, 100.0), step_deg=90.0)
+    assert result.routes_used == 3
+    assert result.stopping_reason == "routes"
+    assert len(calls) == len(result.candidates) == 3

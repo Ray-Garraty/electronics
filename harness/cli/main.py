@@ -47,7 +47,9 @@ from harness.layout.orientation import (
     Budget as OrientationBudget,
 )
 from harness.layout.orientation import (
+    OrientationCandidate,
     OrientationError,
+    exhaustive_board,
     optimize_board,
 )
 from harness.layout.placement import (
@@ -404,6 +406,72 @@ def _build_parser() -> argparse.ArgumentParser:
         "--selection", help="Freerouting selection (default from placement.yaml)"
     )
     layout_orient.add_argument(
+        "--threads", type=int, help="Freerouting threads (default from placement.yaml)"
+    )
+
+    layout_orient_exhaustive = layout_commands.add_parser(
+        "orient-exhaustive",
+        help="brute-force 90 deg footprint orientations and route every combination "
+        "(never auto-promotes)",
+    )
+    _add_board_option(layout_orient_exhaustive)
+    layout_orient_exhaustive.add_argument(
+        "--board-file", metavar="PATH", help="source board (default design/board.kicad_pcb)"
+    )
+    layout_orient_exhaustive.add_argument(
+        "--refs",
+        metavar="U1,U3",
+        help="comma-separated refs to rotate (default: placement.yaml orientation_search)",
+    )
+    layout_orient_exhaustive.add_argument(
+        "--step-deg",
+        type=float,
+        metavar="DEG",
+        help="rotation step in degrees (default: placement.yaml orientation_search, else 90)",
+    )
+    layout_orient_exhaustive.add_argument(
+        "--objective",
+        choices=("vias_then_length", "length_then_vias"),
+        help="candidate ranking (default: placement.yaml orientation_search)",
+    )
+    layout_orient_exhaustive.add_argument(
+        "--output",
+        metavar="PATH",
+        help="best candidate board (default <board>/output/orientation-exhaustive/best.kicad_pcb)",
+    )
+    layout_orient_exhaustive.add_argument(
+        "--report",
+        metavar="PATH",
+        help="JSON report (default <board>/output/orientation-exhaustive/report.json)",
+    )
+    layout_orient_exhaustive.add_argument(
+        "--max-routes",
+        type=int,
+        default=0,
+        metavar="N",
+        help="routing budget (default 0 = every combination)",
+    )
+    layout_orient_exhaustive.add_argument(
+        "--max-runtime-s",
+        type=float,
+        default=1800.0,
+        metavar="S",
+        help="runtime budget (default 1800)",
+    )
+    layout_orient_exhaustive.add_argument(
+        "--workers",
+        type=int,
+        default=1,
+        metavar="N",
+        help="parallel Freerouting instances (default 1; use 2-3 on a 4-core host)",
+    )
+    layout_orient_exhaustive.add_argument(
+        "--passes", type=int, help="Freerouting passes (default from placement.yaml)"
+    )
+    layout_orient_exhaustive.add_argument(
+        "--selection", help="Freerouting selection (default from placement.yaml)"
+    )
+    layout_orient_exhaustive.add_argument(
         "--threads", type=int, help="Freerouting threads (default from placement.yaml)"
     )
 
@@ -1431,6 +1499,119 @@ def _layout_orient(args: argparse.Namespace) -> int:
     return 0
 
 
+def _orientation_payload(candidate: OrientationCandidate | None) -> dict[str, object] | None:
+    if candidate is None:
+        return None
+    score = candidate.score
+    return {
+        "label": candidate.label,
+        "rotations": {ref: candidate.rotations[ref] % 360.0 for ref in sorted(candidate.rotations)},
+        "vias": score.vias,
+        "tracks_on_bcu": score.tracks_on_bcu,
+        "length_mm": round(score.length_mm, 3),
+        "clean": score.clean,
+        "board": str(score.board) if score.board is not None else None,
+    }
+
+
+def _layout_orient_exhaustive(args: argparse.Namespace) -> int:
+    try:
+        root = _root()
+        context = resolve_context(root, board=cast(str | None, args.board))
+    except (RepoError, ResolveError) as exc:
+        return _fail(str(exc))
+    try:
+        spec = load_spec(context.root)
+    except PlacementError as exc:
+        return _fail(str(exc))
+    search = spec.orientation_search
+    refs = (
+        tuple(item.strip() for item in cast(str, args.refs).split(",") if item.strip())
+        if args.refs
+        else (search.refs if search is not None else ())
+    )
+    if not refs:
+        return _fail(
+            "orient-exhaustive needs --refs or design/placement.yaml orientation_search.refs"
+        )
+    step = (
+        cast(float, args.step_deg)
+        if args.step_deg is not None
+        else (search.step_deg if search is not None else 90.0)
+    )
+    objective = (
+        cast(str, args.objective)
+        if args.objective is not None
+        else (search.objective if search is not None else "vias_then_length")
+    )
+    config = AttemptConfig(
+        passes=cast(int, args.passes) if args.passes is not None else spec.loop.passes[0],
+        selection=cast(str, args.selection) or spec.loop.selections[0],
+        threads=cast(int, args.threads) if args.threads is not None else spec.loop.threads,
+        allow_bcu=spec.loop.allow_bcu,
+        allow_vias=spec.loop.allow_vias,
+    )
+    board = context.root / "design" / "board.kicad_pcb"
+    source = Path(args.board_file).resolve() if args.board_file else board
+    work = context.root / "output" / "orientation-exhaustive"
+    output = Path(args.output).resolve() if args.output else work / "best.kicad_pcb"
+    report_path = Path(args.report).resolve() if args.report else work / "report.json"
+    combinations = len(range(0, 360, int(step))) ** len(refs) if step > 0 else 0
+    requested = cast(int, args.max_routes)
+    budget = OrientationBudget(
+        max_routes=requested if requested > 0 else combinations,
+        max_runtime_s=cast(float, args.max_runtime_s),
+    )
+    try:
+        result = exhaustive_board(
+            context.root,
+            source,
+            refs,
+            work,
+            config,
+            budget,
+            step_deg=step,
+            objective=objective,
+            workers=cast(int, args.workers),
+            repo_root=root,
+        )
+    except (OrientationError, LayoutToolError) as exc:
+        return _fail(str(exc))
+    payload = {
+        "objective": objective,
+        "step_deg": step,
+        "refs": list(refs),
+        "workers": cast(int, args.workers),
+        "routes_used": result.routes_used,
+        "stopping_reason": result.stopping_reason,
+        "best": _orientation_payload(result.best),
+        "candidates": [_orientation_payload(candidate) for candidate in result.candidates],
+    }
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    report_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    if result.best is not None and result.best.score.board is not None:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(result.best.score.board, output)
+    print(
+        f"orient-exhaustive: routes={result.routes_used} stopped={result.stopping_reason} "
+        f"objective={objective} workers={cast(int, args.workers)}"
+    )
+    if result.best is None:
+        print("no clean candidate; nothing selected")
+    else:
+        best = result.best
+        print(
+            f"best: vias={best.score.vias} length_mm={best.score.length_mm:.3f} "
+            f"bcu={best.score.tracks_on_bcu}"
+        )
+        print("orientations:  # add/update under design/placement.yaml")
+        for ref in sorted(best.rotations):
+            print(f"  {ref}: {best.rotations[ref] % 360.0:g}")
+        print(f"candidate board: {output}")
+    print(f"report: {report_path}")
+    return 0
+
+
 def _layout(args: argparse.Namespace) -> int:
     handlers = {
         "route": _layout_route,
@@ -1443,6 +1624,7 @@ def _layout(args: argparse.Namespace) -> int:
         "free-space": _layout_free_space,
         "render": _layout_render,
         "orient": _layout_orient,
+        "orient-exhaustive": _layout_orient_exhaustive,
     }
     return handlers[cast(str, args.layout_command)](args)
 

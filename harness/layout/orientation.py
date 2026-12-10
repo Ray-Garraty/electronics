@@ -19,16 +19,21 @@ without KiCad or freerouting. The board adapters at the bottom need ``pcbnew``.
 
 from __future__ import annotations
 
+import itertools
+import multiprocessing
 import shutil
 import time
 from collections.abc import Callable, Iterable
+from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, wait
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from harness.layout.board import strip_routing
 from harness.layout.single_layer import AttemptConfig, AttemptResult, run_attempt
 from harness.layout.tools import load_board, save_board
 
 PASSIVE_PREFIXES = frozenset({"R", "C"})
+OBJECTIVES = ("vias_then_length", "length_then_vias")
 
 
 class OrientationError(Exception):
@@ -48,6 +53,7 @@ class RouteScore:
     tracks_on_bcu: int
     clean: bool
     board: Path | None = None
+    length_mm: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -77,6 +83,31 @@ class OrientationResult:
     best_board: Path | None = field(default=None)
 
 
+@dataclass(frozen=True)
+class OrientationCandidate:
+    label: str
+    rotations: dict[str, float]
+    score: RouteScore
+
+
+@dataclass(frozen=True)
+class ExhaustiveResult:
+    candidates: tuple[OrientationCandidate, ...]
+    best: OrientationCandidate | None
+    routes_used: int
+    stopping_reason: str
+
+
+@dataclass(frozen=True)
+class RouteContext:
+    board_root: Path
+    base: Path
+    project: Path
+    work_root: Path
+    config: AttemptConfig
+    repo_root: Path | None = None
+
+
 RouteFn = Callable[[dict[str, float], str], RouteScore]
 
 
@@ -99,6 +130,271 @@ def alternate_rotation(rotation: float) -> float:
 
 def _safe_label(label: str) -> str:
     return "".join(char if char.isalnum() or char in "-_." else "_" for char in label)
+
+
+def enumerate_rotations(base: float, step_deg: float) -> tuple[float, ...]:
+    """Absolute angles for one part, starting at its current rotation."""
+    if step_deg <= 0:
+        raise OrientationError("orientation step must be positive")
+    count = round(360.0 / step_deg)
+    if count < 1 or abs(360.0 / step_deg - count) > 1e-9:
+        raise OrientationError("orientation step must divide 360 exactly")
+    return tuple((base + index * step_deg) % 360.0 for index in range(count))
+
+
+def score_key(score: RouteScore, objective: str) -> tuple[float, float, float, float]:
+    """Lexicographic selection key; every clean candidate beats every unclean one."""
+    if objective not in OBJECTIVES:
+        raise OrientationError(f"unknown objective '{objective}'")
+    if not score.clean:
+        return (1.0, float("inf"), float("inf"), float("inf"))
+    if objective == "vias_then_length":
+        return (0.0, float(score.vias), score.length_mm, float(score.tracks_on_bcu))
+    return (0.0, score.length_mm, float(score.vias), float(score.tracks_on_bcu))
+
+
+def exhaustive_search(
+    parts: tuple[Part, ...],
+    route: RouteFn,
+    budget: Budget,
+    *,
+    step_deg: float = 90.0,
+    objective: str = "vias_then_length",
+    clock: Callable[[], float] = time.monotonic,
+) -> ExhaustiveResult:
+    """Route every absolute orientation combination and keep the best clean one."""
+    if not parts:
+        raise OrientationError("orientation search needs at least one part")
+    if objective not in OBJECTIVES:
+        raise OrientationError(f"unknown objective '{objective}'")
+    if budget.max_routes < 0 or budget.max_runtime_s <= 0:
+        raise OrientationError("orientation budget must be non-negative")
+    combinations = _combinations(parts, step_deg)
+    total = len(combinations)
+    start = clock()
+    candidates: list[OrientationCandidate] = []
+    best: OrientationCandidate | None = None
+    best_key: tuple[float, float, float, float] | None = None
+    routes = 0
+    stopping = "exhausted"
+    for rotations, label in combinations:
+        if routes >= budget.max_routes:
+            stopping = "routes"
+            break
+        if clock() - start >= budget.max_runtime_s:
+            stopping = "runtime"
+            break
+        score = route(dict(rotations), label)
+        candidate = OrientationCandidate(label=label, rotations=rotations, score=score)
+        candidates.append(candidate)
+        routes += 1
+        key = score_key(score, objective)
+        if score.clean and (best_key is None or key < best_key):
+            best = candidate
+            best_key = key
+    if best is None and routes >= total:
+        stopping = "no_clean"
+    return ExhaustiveResult(
+        candidates=tuple(candidates),
+        best=best,
+        routes_used=routes,
+        stopping_reason=stopping,
+    )
+
+
+def _combinations(
+    parts: tuple[Part, ...], step_deg: float
+) -> tuple[tuple[dict[str, float], str], ...]:
+    axes = [enumerate_rotations(part.rotation, step_deg) for part in parts]
+    combinations: list[tuple[dict[str, float], str]] = []
+    for combination in itertools.product(*axes):
+        rotations = {part.ref: angle for part, angle in zip(parts, combination, strict=True)}
+        label = "__".join(
+            f"{part.ref}_{angle:g}" for part, angle in zip(parts, combination, strict=True)
+        )
+        combinations.append((rotations, label))
+    return tuple(combinations)
+
+
+def _routing_context(board_root: Path, source_board: Path, work_root: Path) -> tuple[Path, Path]:
+    projects = sorted((board_root / "design").glob("*.kicad_pro"))
+    if len(projects) != 1:
+        raise OrientationError(
+            f"{board_root / 'design'} must contain exactly one .kicad_pro for routing"
+        )
+    base = work_root / "unrouted_base.kicad_pcb"
+    strip_routing(source_board, base)
+    return projects[0], base
+
+
+def _route_from_context(
+    context: RouteContext, rotations: dict[str, float], label: str
+) -> RouteScore:
+    work = context.work_root / _safe_label(label)
+    board = work / "candidate.kicad_pcb"
+    apply_rotations(context.base, rotations, board)
+    shutil.copy2(context.project, work / "candidate.kicad_pro")
+    result = run_attempt(
+        context.board_root, board, work / "route", context.config, repo_root=context.repo_root
+    )
+    return RouteScore(
+        vias=result.vias,
+        tracks_on_bcu=result.tracks_on_bcu,
+        clean=result.clean,
+        board=result.board,
+        length_mm=result.track_length_mm,
+    )
+
+
+def _prefer(
+    index: int,
+    key: tuple[float, float, float, float],
+    best_index: int | None,
+    best_key: tuple[float, float, float, float] | None,
+) -> bool:
+    if best_key is None:
+        return True
+    if key != best_key:
+        return key < best_key
+    return best_index is None or index < best_index
+
+
+def _validate_search(parts: tuple[Part, ...], budget: Budget, objective: str, workers: int) -> None:
+    if not parts:
+        raise OrientationError("orientation search needs at least one part")
+    if objective not in OBJECTIVES:
+        raise OrientationError(f"unknown objective '{objective}'")
+    if budget.max_routes < 0 or budget.max_runtime_s <= 0:
+        raise OrientationError("orientation budget must be non-negative")
+    if workers < 1:
+        raise OrientationError("orientation workers must be >= 1")
+
+
+def _submit_batch(
+    pool: ProcessPoolExecutor,
+    context: RouteContext,
+    combinations: tuple[tuple[dict[str, float], str], ...],
+    pending: dict[Future[RouteScore], int],
+    submitted: int,
+    limit: int,
+    workers: int,
+    budget: Budget,
+    start: float,
+    clock: Callable[[], float],
+) -> tuple[int, bool]:
+    runtime_hit = False
+    while submitted < limit and len(pending) < workers:
+        if clock() - start >= budget.max_runtime_s:
+            runtime_hit = True
+            break
+        rotations, label = combinations[submitted]
+        pending[pool.submit(_route_from_context, context, rotations, label)] = submitted
+        submitted += 1
+    return submitted, runtime_hit
+
+
+def _collect_done(
+    done: set[Future[RouteScore]],
+    pending: dict[Future[RouteScore], int],
+    scores: list[RouteScore | None],
+    objective: str,
+    best_index: int | None,
+    best_key: tuple[float, float, float, float] | None,
+) -> tuple[int, int | None, tuple[float, float, float, float] | None]:
+    completed = 0
+    for future in done:
+        index = pending.pop(future)
+        score = future.result()
+        scores[index] = score
+        completed += 1
+        key = score_key(score, objective)
+        if score.clean and _prefer(index, key, best_index, best_key):
+            best_index = index
+            best_key = key
+    return completed, best_index, best_key
+
+
+def _finish_parallel(
+    combinations: tuple[tuple[dict[str, float], str], ...],
+    scores: list[RouteScore | None],
+    best_index: int | None,
+    completed: int,
+    submitted: int,
+    stopping: str,
+) -> ExhaustiveResult:
+    candidates = tuple(
+        OrientationCandidate(
+            label=combinations[index][1], rotations=combinations[index][0], score=score
+        )
+        for index, score in enumerate(scores)
+        if score is not None
+    )
+    best = None
+    if best_index is not None:
+        score = scores[best_index]
+        if score is not None:
+            rotations, label = combinations[best_index]
+            best = OrientationCandidate(label=label, rotations=rotations, score=score)
+    if stopping == "exhausted" and submitted < len(combinations):
+        stopping = "routes"
+    if best is None and completed >= len(combinations):
+        stopping = "no_clean"
+    return ExhaustiveResult(
+        candidates=candidates,
+        best=best,
+        routes_used=completed,
+        stopping_reason=stopping,
+    )
+
+
+def _parallel_search(
+    parts: tuple[Part, ...],
+    context: RouteContext,
+    budget: Budget,
+    workers: int,
+    *,
+    step_deg: float = 90.0,
+    objective: str = "vias_then_length",
+    clock: Callable[[], float] = time.monotonic,
+) -> ExhaustiveResult:
+    """Evaluate combinations in worker processes; scoring stays in this process."""
+    _validate_search(parts, budget, objective, workers)
+    combinations = _combinations(parts, step_deg)
+    limit = min(len(combinations), budget.max_routes)
+    start = clock()
+    scores: list[RouteScore | None] = [None] * limit
+    pending: dict[Future[RouteScore], int] = {}
+    best_index: int | None = None
+    best_key: tuple[float, float, float, float] | None = None
+    submitted = 0
+    completed = 0
+    stopping = "exhausted"
+    with ProcessPoolExecutor(
+        max_workers=workers, mp_context=multiprocessing.get_context("spawn")
+    ) as pool:
+        while submitted < limit or pending:
+            submitted, runtime_hit = _submit_batch(
+                pool,
+                context,
+                combinations,
+                pending,
+                submitted,
+                limit,
+                workers,
+                budget,
+                start,
+                clock,
+            )
+            if runtime_hit:
+                stopping = "runtime"
+            if not pending:
+                break
+            done, _ = wait(pending, return_when=FIRST_COMPLETED)
+            count, best_index, best_key = _collect_done(
+                done, pending, scores, objective, best_index, best_key
+            )
+            completed += count
+    return _finish_parallel(combinations, scores, best_index, completed, submitted, stopping)
 
 
 def coordinate_descent(
@@ -210,17 +506,12 @@ def make_route_fn(
     repo_root: Path | None = None,
 ) -> RouteFn:
     """Return a route callback that applies rotations, routes and scores the board."""
-    projects = sorted((board_root / "design").glob("*.kicad_pro"))
-    if len(projects) != 1:
-        raise OrientationError(
-            f"{board_root / 'design'} must contain exactly one .kicad_pro for routing"
-        )
-    project = projects[0]
+    project, base = _routing_context(board_root, source_board, work_root)
 
     def route(rotations: dict[str, float], label: str) -> RouteScore:
         work = work_root / _safe_label(label)
         board = work / "candidate.kicad_pcb"
-        apply_rotations(source_board, rotations, board)
+        apply_rotations(base, rotations, board)
         shutil.copy2(project, work / "candidate.kicad_pro")
         result = runner(board_root, board, work / "route", config, repo_root=repo_root)
         return RouteScore(
@@ -228,6 +519,7 @@ def make_route_fn(
             tracks_on_bcu=result.tracks_on_bcu,
             clean=result.clean,
             board=result.board,
+            length_mm=result.track_length_mm,
         )
 
     return route
@@ -257,19 +549,77 @@ def optimize_board(
     return coordinate_descent(parts, rotations, baseline, route, budget)
 
 
+def selected_parts(board_path: Path, refs: Iterable[str]) -> tuple[Part, ...]:
+    """Return the named footprints in the requested order (fail closed if missing)."""
+    available = {part.ref: part for part in parts_from_board(board_path)}
+    missing = [ref for ref in refs if ref not in available]
+    if missing:
+        raise OrientationError(f"board has no footprint(s): {', '.join(missing)}")
+    return tuple(available[ref] for ref in refs)
+
+
+def exhaustive_board(
+    board_root: Path,
+    source_board: Path,
+    refs: tuple[str, ...],
+    work_root: Path,
+    config: AttemptConfig,
+    budget: Budget,
+    *,
+    step_deg: float = 90.0,
+    objective: str = "vias_then_length",
+    workers: int = 1,
+    runner: Callable[..., AttemptResult] = run_attempt,
+    repo_root: Path | None = None,
+) -> ExhaustiveResult:
+    """Run the exhaustive orientation search for the named refs on a board.
+
+    ``workers > 1`` routes combinations in separate Freerouting processes; each
+    process keeps the injected routing config (use one Freerouting thread per
+    process for determinism). The injected ``runner`` is only used when
+    ``workers == 1``.
+    """
+    parts = selected_parts(source_board, refs)
+    if workers > 1:
+        project, base = _routing_context(board_root, source_board, work_root)
+        context = RouteContext(
+            board_root=board_root,
+            base=base,
+            project=project,
+            work_root=work_root,
+            config=config,
+            repo_root=repo_root,
+        )
+        return _parallel_search(
+            parts, context, budget, workers, step_deg=step_deg, objective=objective
+        )
+    route = make_route_fn(
+        board_root, source_board, work_root, config, runner=runner, repo_root=repo_root
+    )
+    return exhaustive_search(parts, route, budget, step_deg=step_deg, objective=objective)
+
+
 __all__ = [
     "Budget",
     "Decision",
+    "ExhaustiveResult",
+    "OrientationCandidate",
     "OrientationError",
     "OrientationResult",
     "Part",
+    "RouteContext",
     "RouteScore",
     "alternate_rotation",
     "apply_rotations",
     "coordinate_descent",
+    "enumerate_rotations",
+    "exhaustive_board",
+    "exhaustive_search",
     "flippables",
     "is_flippable",
     "make_route_fn",
     "optimize_board",
     "parts_from_board",
+    "score_key",
+    "selected_parts",
 ]
