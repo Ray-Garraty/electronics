@@ -28,5 +28,5 @@ header,amphenol_68000105,not-purchased,n/a,0,0,alternative 5-pin 2.54 mm
 bnc,hoyutec_hyr_0142ar,chipdip,21560,240,1,"selected: HYR-0142AR right-angle PCB BNC, in stock Moscow (21560)"
 bnc,amphenol_112116,on-hand,on-hand,0,1,alternative: on-hand 50 ohm PCB BNC (different hole pattern)
 bnc,te_1_1337482_0,not-purchased,n/a,0,0,alternative 50 ohm PCB BNC
-banana,keystone_5754,on-hand,on-hand,0,1,selected: 4 mm PCB jack
-banana,cal_test_ct2240,not-purchased,n/a,0,0,alternative 4 mm PCB jack
+banana,keystone_5754,on-hand,on-hand,0,1,"panel-mounted (enclosure), not a board BOM item; board has a solder pad"
+banana,cal_test_ct2240,not-purchased,n/a,0,0,"panel-mount alternative; not purchased"

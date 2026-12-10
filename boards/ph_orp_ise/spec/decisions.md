@@ -417,3 +417,18 @@ decisions:
     decision: "Commit the HYR-0142AR vendor PDF into lib/components/hoyutec_hyr_0142ar/datasheets/ (HYR-0142AR.pdf, DOC061768213)."
     rationale: "Operator asked to keep the actual datasheet in the component database, not only the text provenance. This supersedes the earlier 'PDFs are not committed' convention for this part; the TI op-amp/ADC/reference PDFs stay text-only. TS 4.3 now cites REQ-018 for the accepted non-PTFE HYR-0142AR."
 ```
+
+## Layout revision 2026-12-10: panel-mounted banana jack
+
+Operator review of the banana connector. Decisions only; G2/G3/G5 remain human
+gates and must be re-approved after the board/BOM change.
+
+```yaml
+decisions:
+  - id: LR-006
+    date: 2026-12-10
+    actor: operator
+    topic: banana_mounting
+    decision: "The 4 mm banana jack J3 is mounted on the enclosure panel, not on the board. A wire runs from the panel jack to the board; the board carries only a round solder pad for that wire (hole Ø1.0 mm, pad Ø2.2 mm, annular ring 0.6 mm as on J1). The panel jack is not a board BOM item."
+    rationale: "A PCB-mount banana jack is the wrong mechanical solution for the enclosure. The board only needs a wire terminal on VG, so J3 becomes a board-local pad (like the NT1 net tie) rather than a purchased board component."
+```

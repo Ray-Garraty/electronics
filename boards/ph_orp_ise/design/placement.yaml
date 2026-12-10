@@ -50,7 +50,7 @@ groups:
 
 ring:
   zone: analog
-  allowed_refs: [U1, U2, R1, R2, R4, R5, R6, C1, C2, C3, C4]
+  allowed_refs: [U1, U2, R1, R2, R4, R5, R6, C1, C2, C3, C4, J3]
   gap_mm: 0.2
 
 tie:

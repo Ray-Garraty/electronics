@@ -50,3 +50,7 @@ Stage 2 selection for ph_orp_ise.
 - The selected connector variants use custom millable footprints so the
   through-hole annular ring meets the CNC3020 0.4 mm limit; the exact mechanical
   fit is verified at Stage 5.
+- J3 is not a board BOM item: the 4 mm banana jack is panel-mounted on the
+  enclosure and wired to the board. The board carries only a round solder pad
+  (hole Ø1.0 mm, pad Ø2.2 mm, annular ring 0.6 mm as on J1) on VG and is listed
+  in `board.yaml` `local_parts` instead of `selected.csv`.
