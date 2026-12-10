@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pcb-harness.invalid/checks/single_ground_tie.target.schema.json",
+  "title": "single_ground_tie target",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["net", "from", "to"],
+  "properties": {
+    "net": {
+      "type": "string",
+      "minLength": 1
+    },
+    "from": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ref", "pin"],
+      "properties": {
+        "ref": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9]*$"
+        },
+        "pin": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "to": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ref", "pin"],
+      "properties": {
+        "ref": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9]*$"
+        },
+        "pin": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}

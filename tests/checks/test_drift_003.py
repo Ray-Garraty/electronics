@@ -13,6 +13,7 @@ EXPECTED = {
     "net_membership",
     "component_on_net",
     "single_tie_point",
+    "single_ground_tie",
     "geometry_ring",
     "net_isolation",
 }

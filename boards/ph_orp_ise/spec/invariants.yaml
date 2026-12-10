@@ -105,21 +105,11 @@ invariants:
 
   - id: INV-007
     ts_clause: "TS §2.3"
-    statement: "VG has no conductive path to analog ground; the only reference is the U1B buffer."
+    statement: "VG has no conductive path to ground; the only reference is the U1B buffer."
     phase: netlist
     check: net_isolation
     target:
-      nets: [VG, AGND]
-    params:
-      min_gap_mm: 0
-
-  - id: INV-008
-    ts_clause: "TS §2.3"
-    statement: "VG has no conductive path to digital ground; the only reference is the U1B buffer."
-    phase: netlist
-    check: net_isolation
-    target:
-      nets: [VG, DGND]
+      nets: [VG, GND]
     params:
       min_gap_mm: 0
 
@@ -155,11 +145,11 @@ invariants:
 
   - id: INV-011
     ts_clause: "TS §2.12"
-    statement: "ADS1115 ADDR is tied to analog ground for I2C address 0x48."
+    statement: "ADS1115 ADDR is tied to ground for I2C address 0x48."
     phase: netlist
     check: net_membership
     target:
-      net: AGND
+      net: GND
     params:
       includes:
         - { ref: U3, pin: "1" }
@@ -202,11 +192,11 @@ invariants:
 
   - id: INV-014
     ts_clause: "TS §2.12"
-    statement: "Analog ground carries U1, U2 and U3 ground pins, the divider bottom and the unused ADC inputs."
+    statement: "Ground carries U1, U2 and U3 ground pins, the divider bottom and the unused ADC inputs."
     phase: netlist
     check: net_membership
     target:
-      net: AGND
+      net: GND
     params:
       includes:
         - { ref: U1, pin: "4" }
@@ -251,18 +241,15 @@ invariants:
 
   - id: INV-017
     ts_clause: "TS §3.3"
-    statement: "Header ground is digital ground, separate from the analog ground except at the star tie."
+    statement: "Header ground is on the common ground net; the single star-tie trace is enforced by INV-021."
     phase: netlist
     check: net_membership
     target:
-      net: DGND
+      net: GND
     params:
       includes:
         - { ref: J1, pin: "3" }
-      excludes:
-        - { ref: U1, pin: "4" }
-        - { ref: U2, pin: "3" }
-        - { ref: U3, pin: "3" }
+      excludes: []
       allow_extra: true
 
   - id: INV-018
@@ -303,11 +290,12 @@ invariants:
 
   - id: INV-021
     ts_clause: "TS §4.3"
-    statement: "Analog and digital ground are joined at exactly one copper tie point."
+    statement: "The header digital return joins the analog ground on the common GND net through exactly one copper trace."
     phase: layout
-    check: single_tie_point
+    check: single_ground_tie
     target:
-      groups: [AGND, DGND]
-      near: null
+      net: GND
+      from: { ref: J1, pin: "3" }
+      to: { ref: U1, pin: "4" }
     params:
       count: 1

@@ -13,7 +13,7 @@ sheets:
   # I2C pull-ups sit between the ADC and the connector, as in the reference,
   # not past the connector on the far right.
   pullups: [R3, R7]
-  io: [J1, NT1]
+  io: [J1]
 
 diagen:
   # Functional floorplan in signal order: each region becomes a contiguous band
@@ -30,8 +30,7 @@ diagen:
   rails:
     "+5V": pos
     "+3V3": pos
-    AGND: gnd
-    DGND: gnd
+    GND: gnd
   # Connectors are not mirrored. With the reduced clamp (only D2) the flipped
   # BNC routed the VG (shield) run and the VIN_ELEC label through the connector
   # body; unflipped J2/J3 keep the input region clean under the G3 geometry gate.
@@ -63,4 +62,3 @@ symbol_substitutions:
   local:ADS1115: Analog_ADC:ADS1115IDGS
   local:REF3025: Reference_Voltage:REF3025
   local:CONN_1X05: local:CONN_1X05_J1
-  local:NET_TIE: Device:NetTie_2

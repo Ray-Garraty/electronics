@@ -457,6 +457,97 @@ def _check_single_tie_point(invariant: Invariant, pcb: Pcb) -> None:
         )
 
 
+def _copper_items_with_context(
+    pcb: Pcb, net: str
+) -> list[tuple[Pad | Segment | Via | Zone, str | None, str | None]]:
+    items: list[tuple[Pad | Segment | Via | Zone, str | None, str | None]] = [
+        (pad, footprint.reference, pad.number)
+        for footprint in pcb.footprints
+        for pad in footprint.pads
+        if pad.net == net
+    ]
+    items.extend((segment, None, None) for segment in pcb.segments if segment.net == net)
+    items.extend((via, None, None) for via in pcb.vias if via.net == net)
+    items.extend((zone, None, None) for zone in pcb.zones if zone.net == net)
+    return items
+
+
+def _pad_node(
+    items: list[tuple[Pad | Segment | Via | Zone, str | None, str | None]],
+    selector: object,
+    label: str,
+    invariant: Invariant,
+) -> int:
+    record = _mapping(selector, f"invariant {invariant.id} {label}")
+    reference = record.get("ref")
+    pin = record.get("pin")
+    if not isinstance(reference, str) or not isinstance(pin, str):
+        raise LayoutError(f"{GATE}: invariant {invariant.id} {label} needs string ref/pin")
+    for index, (item, ref, number) in enumerate(items):
+        if isinstance(item, Pad) and ref == reference and number == pin:
+            return index
+    raise LayoutError(
+        f"{GATE}: invariant {invariant.id} {label} pad {reference}.{pin} is not on the net"
+    )
+
+
+def _edge_disjoint_paths(adjacency: list[list[int]], source: int, sink: int) -> int:
+    capacity: dict[tuple[int, int], int] = {}
+    for node, neighbours in enumerate(adjacency):
+        for neighbour in neighbours:
+            capacity[(node, neighbour)] = 1
+    flow = 0
+    while True:
+        previous: dict[int, int | None] = {source: None}
+        queue = [source]
+        while queue and sink not in previous:
+            node = queue.pop(0)
+            for neighbour in adjacency[node]:
+                if neighbour not in previous and capacity.get((node, neighbour), 0) > 0:
+                    previous[neighbour] = node
+                    queue.append(neighbour)
+        if sink not in previous:
+            return flow
+        node = sink
+        while previous[node] is not None:
+            parent = cast(int, previous[node])
+            capacity[(parent, node)] -= 1
+            capacity[(node, parent)] = capacity.get((node, parent), 0) + 1
+            node = parent
+        flow += 1
+
+
+def _check_single_ground_tie(invariant: Invariant, pcb: Pcb) -> None:
+    net = invariant.target.get("net")
+    count = invariant.params.get("count")
+    if not isinstance(net, str):
+        raise LayoutError(f"{GATE}: invariant {invariant.id} net must be a string")
+    if not isinstance(count, int) or isinstance(count, bool) or count < 1:
+        raise LayoutError(f"{GATE}: invariant {invariant.id} count must be an integer >= 1")
+    items = _copper_items_with_context(pcb, net)
+    if not items:
+        raise LayoutError(
+            f"{GATE}: invariant {invariant.id} names net '{net}', but the PCB has no copper on it"
+        )
+    source = _pad_node(items, invariant.target.get("from"), "from", invariant)
+    sink = _pad_node(items, invariant.target.get("to"), "to", invariant)
+    if source == sink:
+        raise LayoutError(f"{GATE}: invariant {invariant.id} from and to must differ")
+    adjacency: list[list[int]] = [[] for _ in items]
+    for first in range(len(items)):
+        for second in range(first + 1, len(items)):
+            if _touching(items[first][0], items[second][0]):
+                adjacency[first].append(second)
+                adjacency[second].append(first)
+    paths = _edge_disjoint_paths(adjacency, source, sink)
+    if paths != count:
+        raise LayoutError(
+            f"{GATE}: invariant {invariant.id} expected {count} copper trace(s) between "
+            f"'{net}' {invariant.target.get('from')} and {invariant.target.get('to')}, "
+            f"found {paths}"
+        )
+
+
 def _segment_graph(
     segments: list[Segment],
 ) -> tuple[list[Point], dict[int, list[tuple[int, int]]]]:
@@ -578,6 +669,7 @@ def _check_geometry_ring(invariant: Invariant, pcb: Pcb) -> None:
 
 _LAYOUT_CHECKS = {
     "single_tie_point": _check_single_tie_point,
+    "single_ground_tie": _check_single_ground_tie,
     "geometry_ring": _check_geometry_ring,
 }
 

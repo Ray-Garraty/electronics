@@ -432,3 +432,37 @@ decisions:
     decision: "The 4 mm banana jack J3 is mounted on the enclosure panel, not on the board. A wire runs from the panel jack to the board; the board carries only a round solder pad for that wire (hole Ø1.0 mm, pad Ø2.2 mm, annular ring 0.6 mm as on J1). The panel jack is not a board BOM item."
     rationale: "A PCB-mount banana jack is the wrong mechanical solution for the enclosure. The board only needs a wire terminal on VG, so J3 becomes a board-local pad (like the NT1 net tie) rather than a purchased board component."
 ```
+
+## Ground topology 2026-12-10: remove NT1, one star-tie trace
+
+Operator-directed change: remove the NT1 net-tie component and replace it with a
+single copper trace joining the analog and digital ground. The two former nets
+AGND and DGND are merged into one net `GND`; the analog and digital copper
+islands are still joined at exactly one trace at the star point (TS §4.3). This
+is a design change, not a gate approval.
+
+```yaml
+decisions:
+  - id: LR-007
+    date: 2026-12-10
+    actor: operator
+    topic: ground_tie
+    decision: "Remove NT1 (net-tie component); merge AGND and DGND into one net GND and join the analog/digital copper islands with exactly one PCB trace at the star point."
+    rationale: "The operator wants the star tie realized as a plain copper trace instead of a net-tie component. A bare trace cannot legally bridge two KiCad nets, so the nets are unified; the single-trace star point is preserved (one trace only, never more than one)."
+    supersedes: []
+```
+
+Consequences:
+
+- `spec/ts.md` §4.3 now states one common `GND` net joined by a single trace.
+- `spec/invariants.yaml`: INV-007/011/014/017 reference `GND`; the separate
+  INV-008 (VG vs DGND) is removed as redundant; INV-021 now checks that `GND` is
+  a single connected copper island (the single-trace star tie is authored in
+  layout).
+- `design/schematic.kicad_sch` drops NT1 and exports `GND`; `design/netlist.net`,
+  `design/schematic.svg` and `design/schematic.json` are regenerated.
+- `design/placement.yaml` and `design/schematic_layout.yaml` no longer declare a
+  tie component or the AGND/DGND rails.
+- G1, G3 and G5 approvals are stale (invariants, schematic/netlist and board
+  hashes change) and must be re-approved by the operator; the agent does not
+  self-approve gates.

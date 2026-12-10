@@ -17,7 +17,7 @@ hard_rules:
     statement: The driven guard ring encloses the high-impedance input node; the analog zone reserves its corridor.
   - id: INV-021
     source: TS §4.3
-    statement: Analog and digital ground are joined at exactly one copper tie point inside the tie zone.
+    statement: The analog and digital ground share one net joined by exactly one copper trace at the star point.
 
 anchors:
   J2: { edge: left, position: 0.2091 }
@@ -44,18 +44,11 @@ groups:
   digital:
     zone: digital
     refs: [U3, D2, R3, R7, C5, C6]
-  tie:
-    zone: tie
-    refs: [NT1]
 
 ring:
   zone: analog
   allowed_refs: [U1, U2, R1, R2, R4, R5, R6, C1, C2, C3, C4, J3]
   gap_mm: 0.2
-
-tie:
-  component: NT1
-  nets: [AGND, DGND]
 
 loop:
   max_variants: 40

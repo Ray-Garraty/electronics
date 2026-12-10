@@ -19,6 +19,11 @@ target_schema = "schemas/single_tie_point.target.schema.json"
 params_schema = "schemas/single_tie_point.params.schema.json"
 
 [[check]]
+name = "single_ground_tie"
+target_schema = "schemas/single_ground_tie.target.schema.json"
+params_schema = "schemas/single_ground_tie.params.schema.json"
+
+[[check]]
 name = "geometry_ring"
 target_schema = "schemas/geometry_ring.target.schema.json"
 params_schema = "schemas/geometry_ring.params.schema.json"
