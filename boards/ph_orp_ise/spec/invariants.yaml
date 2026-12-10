@@ -276,18 +276,6 @@ invariants:
       required_refs: [R4, J2]
       exact: false
 
-  - id: INV-020
-    ts_clause: "TS §2.5"
-    statement: "A driven guard ring on the U1A output encloses the high-impedance input node."
-    phase: layout
-    check: geometry_ring
-    target:
-      around_net: VIN_BUF
-      ring_net: VOUT_A
-      closure: true
-    params:
-      gap_mm: 0.2
-
   - id: INV-021
     ts_clause: "TS §4.3"
     statement: "The header digital return joins the analog ground on the common GND net through exactly one copper trace."

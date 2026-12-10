@@ -12,9 +12,6 @@ hard_rules:
   - id: INV-017
     source: TS §3.3
     statement: Header ground is digital, separate from analog except at the star tie.
-  - id: INV-020
-    source: TS §2.5
-    statement: The driven guard ring encloses the high-impedance input node; the analog zone reserves its corridor.
   - id: INV-021
     source: TS §4.3
     statement: The analog and digital ground share one net joined by exactly one copper trace at the star point.
@@ -50,15 +47,28 @@ zones:
 groups:
   analog:
     zone: analog
-    refs: [U1, U2, R1, R2, R4, R5, R6, C1, C2, C3, C4]
+    refs: [U1, U2, R1, R2, R4, R6, C1, C2, C3, C4]
   digital:
     zone: digital
-    refs: [U3, D2, R3, R7, C5, C6]
+    refs: [U3, D2, R3, R5, R7, C5, C6]
 
-ring:
-  zone: analog
-  allowed_refs: [U1, U2, R1, R2, R4, R5, R6, C1, C2, C3, C4, J3]
-  gap_mm: 0.2
+# Accepted orientation for symmetric two-pin passives (produced by
+# `pcb layout orient`). 180 deg is electrically neutral; it only changes which
+# pad end each net approaches.
+orientations:
+  C1: 180
+  C2: 180
+  C3: 0
+  C4: 0
+  C5: 270
+  C6: 180
+  R1: 180
+  R2: 180
+  R3: 270
+  R4: 0
+  R5: 0
+  R6: 90
+  R7: 0
 
 loop:
   max_variants: 40

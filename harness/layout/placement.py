@@ -96,6 +96,7 @@ class PlacementSpec:
     loop: LoopConfig
     escalation: EscalationConfig | None = None
     fixed: tuple[tuple[str, Move], ...] = ()
+    orientations: tuple[tuple[str, float], ...] = ()
 
     def group_of(self) -> dict[str, Group]:
         return {ref: group for group in self.groups for ref in group.refs}
@@ -212,6 +213,21 @@ def _fixed_spec(document: dict[str, object]) -> tuple[tuple[str, Move], ...]:
     return tuple(fixed)
 
 
+def _orientations_spec(document: dict[str, object]) -> tuple[tuple[str, float], ...]:
+    if "orientations" not in document:
+        return ()
+    orientation_doc = _mapping(document.get("orientations"), "orientations")
+    items: list[tuple[str, float]] = []
+    for ref, value in orientation_doc.items():
+        angle = _number(value, f"orientations.{ref}")
+        if abs(angle % 90.0) > 1e-6:
+            raise PlacementError(
+                f"design/placement.yaml: 'orientations.{ref}' must be a multiple of 90"
+            )
+        items.append((str(ref), angle % 360.0))
+    return tuple(sorted(items))
+
+
 def load_spec(board_root: Path) -> PlacementSpec:
     path = board_root / "design" / "placement.yaml"
     try:
@@ -278,6 +294,7 @@ def load_spec(board_root: Path) -> PlacementSpec:
             nets=_strings(tie_doc.get("nets"), "tie.nets"),
         )
     fixed = _fixed_spec(document)
+    orientations = _orientations_spec(document)
     loop_doc = _mapping(document.get("loop"), "loop")
     passes = loop_doc.get("passes")
     if not isinstance(passes, list):
@@ -336,6 +353,7 @@ def load_spec(board_root: Path) -> PlacementSpec:
         loop=loop,
         escalation=escalation,
         fixed=fixed,
+        orientations=orientations,
     )
 
 
@@ -796,8 +814,11 @@ def place_variant(
         top = candidates[:6]
         _, x, y = top[0] if deterministic else rng.choice(top)
         placed[ref] = (x, y)
+    orient = dict(spec.orientations)
     moves = {
-        ref: (x, y, feet[ref].rotation) for ref, (x, y) in placed.items() if ref not in anchors
+        ref: (x, y, orient.get(ref, feet[ref].rotation))
+        for ref, (x, y) in placed.items()
+        if ref not in anchors
     }
     return moves
 
@@ -828,6 +849,11 @@ def prepare_base(
         if footprint is None:
             raise PlacementError(f"anchor '{ref}' is not on the board")
         footprint.SetPosition(module.VECTOR2I_MM(x, y))
+        footprint.SetOrientationDegrees(rotation)
+    for ref, rotation in spec.orientations:
+        footprint = board.FindFootprintByReference(ref)
+        if footprint is None:
+            raise PlacementError(f"orientation '{ref}' is not on the board")
         footprint.SetOrientationDegrees(rotation)
     save_board(board, output)
     return output

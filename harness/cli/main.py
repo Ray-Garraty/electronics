@@ -43,6 +43,13 @@ from harness.layout.freespace import (
 )
 from harness.layout.inspect import inspect_board
 from harness.layout.loop import LoopError, run_loop
+from harness.layout.orientation import (
+    Budget as OrientationBudget,
+)
+from harness.layout.orientation import (
+    OrientationError,
+    optimize_board,
+)
 from harness.layout.placement import (
     PlacementError,
     PlacementSpec,
@@ -55,7 +62,7 @@ from harness.layout.placement import (
 from harness.layout.preflight import preflight_board
 from harness.layout.route import drc_counts, route_board
 from harness.layout.search import load_candidates, search_placements
-from harness.layout.single_layer import SingleLayerError
+from harness.layout.single_layer import AttemptConfig, SingleLayerError
 from harness.layout.tools import LayoutToolError
 from harness.layout.views import view_specs
 from harness.render.layout_views import (
@@ -365,6 +372,39 @@ def _build_parser() -> argparse.ArgumentParser:
         default=SILK_COLOR,
         metavar="#RRGGBB",
         help=f"silkscreen color for labels and frames (default: {SILK_COLOR})",
+    )
+
+    layout_orient = layout_commands.add_parser(
+        "orient",
+        help="flip two-pin passives 180 deg route-by-route to cut vias (never auto-promotes)",
+    )
+    _add_board_option(layout_orient)
+    layout_orient.add_argument(
+        "--board-file", metavar="PATH", help="source board (default design/board.kicad_pcb)"
+    )
+    layout_orient.add_argument(
+        "--output",
+        metavar="PATH",
+        help="candidate board (default <board>/output/orientation/candidate.kicad_pcb)",
+    )
+    layout_orient.add_argument(
+        "--max-routes", type=int, default=40, metavar="N", help="routing budget (default 40)"
+    )
+    layout_orient.add_argument(
+        "--max-runtime-s",
+        type=float,
+        default=1200.0,
+        metavar="S",
+        help="runtime budget (default 1200)",
+    )
+    layout_orient.add_argument(
+        "--passes", type=int, help="Freerouting passes (default from placement.yaml)"
+    )
+    layout_orient.add_argument(
+        "--selection", help="Freerouting selection (default from placement.yaml)"
+    )
+    layout_orient.add_argument(
+        "--threads", type=int, help="Freerouting threads (default from placement.yaml)"
     )
 
     gerbers = commands.add_parser("gerbers", help="export fabrication layers and run G6")
@@ -1320,6 +1360,77 @@ def _layout_render(args: argparse.Namespace) -> int:
     return 0
 
 
+def _layout_orient(args: argparse.Namespace) -> int:
+    try:
+        root = _root()
+        context = resolve_context(root, board=cast(str | None, args.board))
+    except (RepoError, ResolveError) as exc:
+        return _fail(str(exc))
+    try:
+        spec = load_spec(context.root)
+    except PlacementError as exc:
+        return _fail(str(exc))
+    config = AttemptConfig(
+        passes=cast(int, args.passes) if args.passes is not None else spec.loop.passes[0],
+        selection=cast(str, args.selection) or spec.loop.selections[0],
+        threads=cast(int, args.threads) if args.threads is not None else spec.loop.threads,
+        allow_bcu=spec.loop.allow_bcu,
+        allow_vias=spec.loop.allow_vias,
+    )
+    board = context.root / "design" / "board.kicad_pcb"
+    source = Path(args.board_file).resolve() if args.board_file else board
+    work = context.root / "output" / "orientation"
+    output = Path(args.output).resolve() if args.output else work / "candidate.kicad_pcb"
+    budget = OrientationBudget(
+        max_routes=cast(int, args.max_routes), max_runtime_s=cast(float, args.max_runtime_s)
+    )
+    try:
+        result = optimize_board(context.root, source, work, config, budget, repo_root=root)
+    except (OrientationError, LayoutToolError) as exc:
+        return _fail(str(exc))
+    report = {
+        "baseline_vias": result.baseline_vias,
+        "best_vias": result.best_vias,
+        "routes_used": result.routes_used,
+        "stopping_reason": result.stopping_reason,
+        "rotations": {ref: result.rotations[ref] % 360.0 for ref in sorted(result.rotations)},
+        "decisions": [
+            {
+                "ref": item.ref,
+                "from_rotation": item.from_rotation,
+                "to_rotation": item.to_rotation,
+                "accepted": item.accepted,
+                "vias": item.vias,
+                "clean": item.clean,
+            }
+            for item in result.decisions
+        ],
+    }
+    work.mkdir(parents=True, exist_ok=True)
+    (work / "orientation_report.json").write_text(
+        json.dumps(report, indent=2) + "\n", encoding="utf-8"
+    )
+    if result.best_board is not None:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(result.best_board, output)
+    print(
+        f"orient: baseline_vias={result.baseline_vias} best_vias={result.best_vias} "
+        f"routes={result.routes_used} stopped={result.stopping_reason}"
+    )
+    changed = [item for item in result.decisions if item.accepted]
+    if changed:
+        print(
+            "accepted flips: " + ", ".join(f"{item.ref}->{item.to_rotation:g}" for item in changed)
+        )
+    print("orientations:  # paste under design/placement.yaml")
+    for ref in sorted(result.rotations):
+        print(f"  {ref}: {result.rotations[ref] % 360.0:g}")
+    if result.best_board is not None:
+        print(f"candidate board: {output}")
+    print(f"report: {work / 'orientation_report.json'}")
+    return 0
+
+
 def _layout(args: argparse.Namespace) -> int:
     handlers = {
         "route": _layout_route,
@@ -1331,6 +1442,7 @@ def _layout(args: argparse.Namespace) -> int:
         "preflight": _layout_preflight,
         "free-space": _layout_free_space,
         "render": _layout_render,
+        "orient": _layout_orient,
     }
     return handlers[cast(str, args.layout_command)](args)
 

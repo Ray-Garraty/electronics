@@ -182,6 +182,13 @@ def test_seeded_variant_is_reproducible() -> None:
     assert first is not None
 
 
+def test_place_variant_honours_orientations() -> None:
+    spec = replace(_spec(), orientations=(("R1", 180.0),))
+    moves = place_variant(spec, _feet(), seed=0, deterministic=True)
+    assert moves is not None
+    assert moves["R1"][2] == 180.0
+
+
 def _real_board() -> tuple[Path, Path]:
     specs = sorted((REPO_ROOT / "boards").glob("*/design/placement.yaml"))
     if not specs:

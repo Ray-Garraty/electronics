@@ -466,3 +466,60 @@ Consequences:
 - G1, G3 and G5 approvals are stale (invariants, schematic/netlist and board
   hashes change) and must be re-approved by the operator; the agent does not
   self-approve gates.
+
+## Layout revision 2026-12-10: guard ring removed
+
+Operator decision after a measured risk/reward comparison. The driven guard
+ring around the high-impedance input node is removed to cut the number of
+hand-soldered wire-link vias; the resulting high-Z leakage increase is accepted
+pending bench verification.
+
+```yaml
+decisions:
+  - id: REQ-019
+    date: 2026-12-10
+    actor: operator
+    topic: guard_ring_removal
+    decision: "Do not route the driven guard ring around the high-impedance input node. Accept the higher leakage risk, make cleaning and selective conformal coating mandatory, and verify high-Z leakage on the bench."
+    rationale: "Controlled experiment on the accepted placement (accept4/v7) with one freerouting configuration: with the guard ring 17 vias and DRC clean; without it 9 vias and 0 unconnected. The ring itself carries no vias; it traps ~8 nets in its corridor and forces them onto B.Cu. Halving the wire-link count removes 8 drilled holes and 16 solder joints. The acceptance noise test shorts the input and cannot see high-Z leakage, so the reduced leakage margin is reclassified as a bench-verified risk (REQ-018/REQ-019)."
+    supersedes: []
+```
+
+Consequences:
+
+- `spec/ts.md` §2.5/§4.3/§2.12 no longer require the driven guard; the high-Z
+  leakage target is verified on the bench instead of by layout.
+- `spec/invariants.yaml`: INV-020 is retired (the id is not reused); the analog
+  zone no longer reserves a guard-ring corridor.
+- `design/placement.yaml`: the `ring:` block and the INV-020 hard rule are removed.
+- Re-routing must reproduce a DRC-clean board; the G1 (invariant set) and G5
+  (board hash) approvals are stale and must be re-approved by the operator. The
+  agent does not self-approve gates.
+
+## G1/G5 re-approval 2026-12-10: guard-ring-free 4-via topology
+
+The operator accepted the guard-ring-free layout (REQ-019) after reviewing the
+rendered top/bottom views. This re-approves the invariant set (INV-020 retired)
+and the new routed board. Recorded at the operator's instruction; the agent did
+not self-approve.
+
+```yaml
+gate: G1
+approved: true
+date: 2026-12-10
+actor: operator
+rationale: "Operator accepted the guard-ring-free topology (REQ-019); INV-020 is retired and the remaining invariants (single GND star tie, mounting-hole clearance) are unchanged."
+invariants_sha256: 5c9b5f71b1a066dc29edd617e2360e49aca5a3e5f1a59b25c6b4753cea233a8a
+invariants_md_sha256: 5facd4da73c4b1ed242d808e9b169166acf32a50e910e582367b65cbe26ad135
+```
+
+```yaml
+gate: G5
+approved: true
+date: 2026-12-10
+actor: operator
+rationale: "Operator accepted the guard-ring-free two-sided layout: 4 wire-link vias, 0 DRC errors, 0 unconnected, single ground tie, at 0.5 mm edge clearance; R5 between U1 and D2/U3, R2/R7 horizontal in the C4/R1 row, circuit shifted toward the bottom edge, passives oriented by `pcb layout orient`."
+board_sha256: de6665adc3eff07e6be142f0cfaeb0d366de64f475218461bc0a83e9f66b0992
+svg_sha256: 3c3ce550352c7d458ef260521bdcd6a38114e17f6fad0c4307ef7f8ccbc2aa4e
+constraints_sha256: 8e3ecb580174837bc2142c23d907eb68c3eab837f32224705eb9a07aa262212f
+```
