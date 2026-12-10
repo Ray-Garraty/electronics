@@ -3193,7 +3193,7 @@
         (justify left)
         (font
           (size 1.27 1.27))))
-    (property "Footprint" "local:BNC_5PIN"
+    (property "Footprint" "local:BNC_HYR_0142AR"
       (at 7.62 30.48 0)
       (effects
         (hide yes)

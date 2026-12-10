@@ -158,11 +158,11 @@ Record the human approval as a fenced `yaml` block with `gate: G1`,
 ```yaml
 gate: G1
 approved: true
-date: 2026-12-06
+date: 2026-12-10
 actor: operator
-rationale: "Operator reviewed the 21-invariant checklist in spec/invariants.md and approved it, including J1 pin order 5V/3V3/DGND/SDA/SCL and AIN2/AIN3 tied to AGND."
-invariants_sha256: 1ea9cabc5fe406db4b779d2397017ce70186aa9befe94ac894ffb75315932a87
-invariants_md_sha256: bcd9e6153ac97e09c539fcc7e695a005e30dbdb42729f52abdd07b033e358fd8
+rationale: "Operator re-approved the invariant checklist after the NT1 removal (single GND, one star tie per INV-021) and added INV-022: no component courtyard may overlap a mounting hole, a hard layout invariant checked at G5."
+invariants_sha256: f37af8360459e4dbd6745b5bb111a19fa7cab1ec270c8e006d1048c75d401282
+invariants_md_sha256: efd9ca99801341329e2dd93736d1321187da45e89d26a569c8f05789ecdb6c74
 ```
 
 ## G2 approval
@@ -225,13 +225,13 @@ and the unmirrored input connectors.
 ```yaml
 gate: G3
 approved: true
-date: 2026-12-08
+date: 2026-12-10
 actor: operator
-rationale: "Operator reviewed design/schematic.svg after REQ-017; ERC and the schematic geometry checks pass and the drawing reflects the single-D2 AIN0 clamp."
-schematic_sha256: 11eab17f85262cb86079062d009dfc58d2c0a0ded00185208b24e4bc861162ad
-netlist_sha256: 63587c0da2b9a2754ae578a964e8fc3c71d179306dd9900b9c65b094d907ddf0
-svg_sha256: f4e89fe1e05aa6e273b7401cf7e9b108e53c59ad77395cc0cb2b5441c9ab37c9
-schematic_json_sha256: 5bfd3030307e214b216ae478e8bf3edb1d32a96fa4a3bd1fe6428ed0febe391b
+rationale: "Operator re-approved the schematic after the NT1 removal (single GND) and the J2 footprint alignment to the approved hoyutec_hyr_0142ar variant (local:BNC_HYR_0142AR); ERC, schematic geometry and GLib checks pass and the drawing reflects the single-D2 AIN0 clamp."
+schematic_sha256: 3ca0d7a976b10b4071fc81526c8f3fb07e983659b68e25e696f6b6926d4633fc
+netlist_sha256: a5dbd896027eac90e5a464a8778ef64b7150e277c603d03839d7d689581f6414
+svg_sha256: 3f162af1fee00806723ce7eaee160a8a7cdd1b1135f8b30f301e155c79f3d21c
+schematic_json_sha256: c78edc467d1468e5d8cc7bcdd9f881d055629a645db5a14207e58a01fd49ac0d
 ```
 
 ## RL0 placement/routing-loop decisions
@@ -338,12 +338,12 @@ The operator approved the routed two-sided layout and its rendered views.
 ```yaml
 gate: G5
 approved: true
-date: 2026-12-09
+date: 2026-12-10
 actor: operator
-rationale: "Operator approved the two-sided board_top.svg/board_bottom.svg after the routing loop produced a clean two-layer candidate with 1.2 mm / 0.4 mm wire-link vias, guard ring and single ground tie."
-board_sha256: 0b69f049b924c5215c3049e93a8e09ba99bd29d480446a5944a3578a196f5052
-svg_sha256: 06eeb73ce988ae9c90f16cb624986567b73f533e673468d73f41f0553c5d3853
-constraints_sha256: eaa2aea21714e02086d4d98023248944a5d0749129a4cb3b9da342ee36b8e75c
+rationale: "Operator approved the two-sided board after the routing loop produced a clean two-layer candidate with the fixed mechanical layout (J1 centered, J2 clear of mounting holes, J3 near R6), the I2C pull-up R3 between D2 and J1, R6 rotated 90 deg, plus guard ring, single ground tie and INV-022 mounting-hole clearance."
+board_sha256: 9d26c03d52a9760c728b0ce67d52344432a885d5ded9473a6c619e94fa04e590
+svg_sha256: 8cd4cf17e1d9afc420661990894370d83e676fafb072e659f0cb8fb5278398f8
+constraints_sha256: 8e3ecb580174837bc2142c23d907eb68c3eab837f32224705eb9a07aa262212f
 ```
 
 ## Layout revision 2026-12-09: banana footprint, board height, guard-ring entry

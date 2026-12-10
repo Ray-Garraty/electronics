@@ -299,3 +299,12 @@ invariants:
       to: { ref: U1, pin: "4" }
     params:
       count: 1
+
+  - id: INV-022
+    ts_clause: "TS §4.1"
+    statement: "No component courtyard overlaps a mounting hole; the mechanical holes are kept free of parts under every placement."
+    phase: layout
+    check: mounting_hole_clearance
+    target: {}
+    params:
+      min_clearance_mm: 0.0

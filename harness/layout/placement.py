@@ -95,6 +95,7 @@ class PlacementSpec:
     tie: Tie | None
     loop: LoopConfig
     escalation: EscalationConfig | None = None
+    fixed: tuple[tuple[str, Move], ...] = ()
 
     def group_of(self) -> dict[str, Group]:
         return {ref: group for group in self.groups for ref in group.refs}
@@ -114,6 +115,8 @@ class Foot:
     pad_x1: float
     pad_y0: float
     pad_y1: float
+    center_x: float = 0.0
+    center_y: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -182,6 +185,33 @@ def _strings(value: object, label: str) -> tuple[str, ...]:
     return tuple(_string(item, f"{label}[]") for item in cast(list[object], value))
 
 
+def _fixed_spec(document: dict[str, object]) -> tuple[tuple[str, Move], ...]:
+    if "fixed" not in document:
+        return ()
+    fixed: list[tuple[str, Move]] = []
+    fixed_doc = _mapping(document.get("fixed"), "fixed")
+    for ref, entry in fixed_doc.items():
+        values = cast(list[object], entry)
+        if len(values) not in {2, 3} or not all(
+            isinstance(item, int | float) and not isinstance(item, bool) for item in values
+        ):
+            raise PlacementError(
+                f"design/placement.yaml: 'fixed.{ref}' must be [x, y] or [x, y, rotation]"
+            )
+        rotation = float(cast(int | float, values[2])) if len(values) == 3 else 0.0
+        fixed.append(
+            (
+                ref,
+                (
+                    float(cast(int | float, values[0])),
+                    float(cast(int | float, values[1])),
+                    rotation,
+                ),
+            )
+        )
+    return tuple(fixed)
+
+
 def load_spec(board_root: Path) -> PlacementSpec:
     path = board_root / "design" / "placement.yaml"
     try:
@@ -247,6 +277,7 @@ def load_spec(board_root: Path) -> PlacementSpec:
             component=_string(tie_doc.get("component"), "tie.component"),
             nets=_strings(tie_doc.get("nets"), "tie.nets"),
         )
+    fixed = _fixed_spec(document)
     loop_doc = _mapping(document.get("loop"), "loop")
     passes = loop_doc.get("passes")
     if not isinstance(passes, list):
@@ -304,6 +335,7 @@ def load_spec(board_root: Path) -> PlacementSpec:
         tie=tie,
         loop=loop,
         escalation=escalation,
+        fixed=fixed,
     )
 
 
@@ -346,6 +378,8 @@ def load_feet(board_path: Path) -> dict[str, Foot]:
             pad_x1=pad_x1,
             pad_y0=pad_y0,
             pad_y1=pad_y1,
+            center_x=module.ToMM(box.GetCenter().x - position.x),
+            center_y=module.ToMM(box.GetCenter().y - position.y),
         )
     return feet
 
@@ -370,6 +404,12 @@ def _anchors(spec: PlacementSpec, feet: dict[str, Foot]) -> dict[str, Move]:
     return out
 
 
+def _pinned(spec: PlacementSpec, feet: dict[str, Foot]) -> dict[str, Move]:
+    pinned = dict(_anchors(spec, feet))
+    pinned.update(spec.fixed)
+    return pinned
+
+
 def _rect_circle_gap(image: Image, centre: MountingHole) -> float:
     x0, y0, x1, y1 = image
     dx = max(x0 - centre.x, 0.0, centre.x - x1)
@@ -387,7 +427,12 @@ def _intersects(first: Image, second: Image) -> bool:
 
 
 def _image(x: float, y: float, foot: Foot) -> Image:
-    return (x - foot.width / 2, y - foot.height / 2, x + foot.width / 2, y + foot.height / 2)
+    return (
+        x + foot.center_x - foot.width / 2,
+        y + foot.center_y - foot.height / 2,
+        x + foot.center_x + foot.width / 2,
+        y + foot.center_y + foot.height / 2,
+    )
 
 
 def _net_points(
@@ -686,7 +731,7 @@ def validate_placement(
     anchors: dict[str, Move] | None = None,
 ) -> list[str]:
     if anchors is None:
-        anchors = _anchors(spec, feet)
+        anchors = _pinned(spec, feet)
     return [
         *_validate_edges_and_zones(spec, placed, feet, anchors),
         *_validate_overlaps(spec, placed, feet),
@@ -713,7 +758,7 @@ def place_variant(
     seed: int,
     deterministic: bool,
 ) -> dict[str, Move] | None:
-    anchors = _anchors(spec, feet)
+    anchors = _pinned(spec, feet)
     group_of = spec.group_of()
     placed: dict[str, tuple[float, float]] = {ref: (x, y) for ref, (x, y, _) in anchors.items()}
     order = sorted(
@@ -729,8 +774,12 @@ def place_variant(
         zone = spec.zones[group.zone]
         foot = feet[ref]
         candidates: list[tuple[float, float, float]] = []
-        for x in _positions(zone[0], zone[2], foot.width / 2, spec.grid):
-            for y in _positions(zone[1], zone[3], foot.height / 2, spec.grid):
+        for x in _positions(
+            zone[0] - foot.center_x, zone[2] - foot.center_x, foot.width / 2, spec.grid
+        ):
+            for y in _positions(
+                zone[1] - foot.center_y, zone[3] - foot.center_y, foot.height / 2, spec.grid
+            ):
                 if not _fits(ref, x, y, zone, placed, feet, spec.courtyard_clearance, spec.holes):
                     continue
                 trial = dict(placed)
@@ -774,7 +823,7 @@ def prepare_base(
     shape.SetWidth(module.FromMM(0.1))
     board.Add(shape)
     feet = load_feet(board_path)
-    for ref, (x, y, rotation) in _anchors(spec, feet).items():
+    for ref, (x, y, rotation) in _pinned(spec, feet).items():
         footprint = board.FindFootprintByReference(ref)
         if footprint is None:
             raise PlacementError(f"anchor '{ref}' is not on the board")
@@ -793,7 +842,7 @@ def generate_variants(
 ) -> list[Candidate]:
     spec = spec if spec is not None else load_spec(board_root)
     feet = load_feet(board_path)
-    anchors = _anchors(spec, feet)
+    anchors = _pinned(spec, feet)
     variants: list[Candidate] = []
     for index in range(count):
         seed = seed_base + index
@@ -823,7 +872,7 @@ def _placed_for(
     spec: PlacementSpec, feet: dict[str, Foot], candidate: Candidate
 ) -> dict[str, tuple[float, float]]:
     placed = {ref: (move[0], move[1]) for ref, move in candidate.moves.items()}
-    placed.update({ref: (move[0], move[1]) for ref, move in _anchors(spec, feet).items()})
+    placed.update({ref: (move[0], move[1]) for ref, move in _pinned(spec, feet).items()})
     return placed
 
 

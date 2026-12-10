@@ -32,3 +32,8 @@ params_schema = "schemas/geometry_ring.params.schema.json"
 name = "net_isolation"
 target_schema = "schemas/net_isolation.target.schema.json"
 params_schema = "schemas/net_isolation.params.schema.json"
+
+[[check]]
+name = "mounting_hole_clearance"
+target_schema = "schemas/mounting_hole_clearance.target.schema.json"
+params_schema = "schemas/mounting_hole_clearance.params.schema.json"

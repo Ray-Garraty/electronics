@@ -16,6 +16,7 @@ EXPECTED = {
     "single_ground_tie",
     "geometry_ring",
     "net_isolation",
+    "mounting_hole_clearance",
 }
 
 

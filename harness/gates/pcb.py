@@ -46,6 +46,7 @@ class Footprint:
     position: Point
     pads: tuple[Pad, ...]
     value: str = ""
+    bbox: tuple[float, float, float, float] | None = None
 
 
 @dataclass(frozen=True)
@@ -198,6 +199,47 @@ def _pad(node: Node, origin: Point, angle: float, names: Mapping[str, str]) -> P
     )
 
 
+def _footprint_bbox(
+    node: Node, origin: Point, angle: float, pads: tuple[Pad, ...]
+) -> tuple[float, float, float, float] | None:
+    points: list[Point] = []
+    for kind in ("fp_rect", "fp_line"):
+        for graphic in child_lists(node, kind):
+            layer = child_value(graphic, "layer") or ""
+            if not layer.endswith("CrtYd"):
+                continue
+            start = first_child(graphic, "start")
+            end = first_child(graphic, "end")
+            if start is None or end is None:
+                continue
+            box_start = _xy(start, f"{kind}.start")
+            box_end = _xy(end, f"{kind}.end")
+            corners = (
+                (box_start.x, box_start.y),
+                (box_end.x, box_start.y),
+                (box_start.x, box_end.y),
+                (box_end.x, box_end.y),
+            )
+            for corner in corners:
+                rotated = _rotate(Point(corner[0], corner[1]), angle)
+                points.append(Point(origin.x + rotated.x, origin.y + rotated.y))
+    if not points:
+        for pad in pads:
+            points.extend(
+                (
+                    Point(pad.position.x - pad.size[0] / 2, pad.position.y - pad.size[1] / 2),
+                    Point(pad.position.x + pad.size[0] / 2, pad.position.y - pad.size[1] / 2),
+                    Point(pad.position.x - pad.size[0] / 2, pad.position.y + pad.size[1] / 2),
+                    Point(pad.position.x + pad.size[0] / 2, pad.position.y + pad.size[1] / 2),
+                )
+            )
+    if not points:
+        return None
+    xs = [point.x for point in points]
+    ys = [point.y for point in points]
+    return (min(xs), min(ys), max(xs), max(ys))
+
+
 def _footprints(root: Node, names: Mapping[str, str]) -> tuple[Footprint, ...]:
     footprints: list[Footprint] = []
     for node in child_lists(root, "footprint"):
@@ -213,6 +255,7 @@ def _footprints(root: Node, names: Mapping[str, str]) -> tuple[Footprint, ...]:
                 position=origin,
                 pads=pads,
                 value=_property(node, "Value"),
+                bbox=_footprint_bbox(node, origin, angle, pads),
             )
         )
     return tuple(footprints)

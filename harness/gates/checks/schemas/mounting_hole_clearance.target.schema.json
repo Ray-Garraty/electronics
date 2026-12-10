@@ -1,0 +1,8 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pcb-harness.invalid/checks/mounting_hole_clearance.target.schema.json",
+  "title": "mounting_hole_clearance target",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {}
+}

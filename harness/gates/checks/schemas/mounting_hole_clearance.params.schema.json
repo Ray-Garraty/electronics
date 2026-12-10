@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pcb-harness.invalid/checks/mounting_hole_clearance.params.schema.json",
+  "title": "mounting_hole_clearance params",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["min_clearance_mm"],
+  "properties": {
+    "min_clearance_mm": {
+      "type": "number",
+      "minimum": 0
+    }
+  }
+}

@@ -667,10 +667,61 @@ def _check_geometry_ring(invariant: Invariant, pcb: Pcb) -> None:
     )
 
 
+def _mounting_holes(pcb: Pcb) -> list[tuple[Point, float]]:
+    holes: list[tuple[Point, float]] = []
+    for footprint in pcb.footprints:
+        if footprint.value != "MountingHole" and not footprint.reference.startswith("#H"):
+            continue
+        holes.extend((pad.position, max(pad.size) / 2.0) for pad in footprint.pads)
+    return holes
+
+
+def _rect_circle_gap(bbox: tuple[float, float, float, float], centre: Point) -> float:
+    x0, y0, x1, y1 = bbox
+    dx = max(x0 - centre.x, 0.0, centre.x - x1)
+    dy = max(y0 - centre.y, 0.0, centre.y - y1)
+    return math.hypot(dx, dy)
+
+
+def _check_mounting_hole_clearance(invariant: Invariant, pcb: Pcb) -> None:
+    raw = invariant.params.get("min_clearance_mm", 0.0)
+    min_clearance = _number(raw, f"invariant {invariant.id} min_clearance_mm")
+    holes = _mounting_holes(pcb)
+    if not holes:
+        raise LayoutError(f"{GATE}: invariant {invariant.id} found no mounting-hole footprints")
+    hole_refs = {
+        footprint.reference
+        for footprint in pcb.footprints
+        if footprint.value == "MountingHole" or footprint.reference.startswith("#H")
+    }
+    violations: list[str] = []
+    for footprint in pcb.footprints:
+        if footprint.reference in hole_refs:
+            continue
+        if footprint.bbox is None:
+            raise LayoutError(
+                f"{GATE}: invariant {invariant.id} cannot measure footprint "
+                f"'{footprint.reference}' (no courtyard or pads)"
+            )
+        for centre, radius in holes:
+            gap = _rect_circle_gap(footprint.bbox, centre)
+            if gap + _EPSILON < radius + min_clearance:
+                violations.append(
+                    f"{footprint.reference} at ({footprint.position.x:g},{footprint.position.y:g})"
+                )
+                break
+    if violations:
+        raise LayoutError(
+            f"{GATE}: invariant {invariant.id} found component(s) overlapping a "
+            f"mounting hole: {', '.join(sorted(violations))}"
+        )
+
+
 _LAYOUT_CHECKS = {
     "single_tie_point": _check_single_tie_point,
     "single_ground_tie": _check_single_ground_tie,
     "geometry_ring": _check_geometry_ring,
+    "mounting_hole_clearance": _check_mounting_hole_clearance,
 }
 
 
