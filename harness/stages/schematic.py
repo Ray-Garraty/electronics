@@ -262,11 +262,20 @@ def _build_artifacts(
     return kicad_text, svg, sidecar
 
 
-def build_diagen(context: Context) -> DiagenBuild:
-    """Run the adapter, layout, KiCad exporter and SVG renderer once."""
+def build_diagen(context: Context, netlist_path: Path | None = None) -> DiagenBuild:
+    """Run the adapter, layout, KiCad exporter and SVG renderer once.
+
+    With ``netlist_path`` the circuit topology is read from that file instead of
+    being exported from the committed schematic. The generated schematic must
+    still round-trip to the same netlist, so the caller keeps the schematic as the
+    committed source of truth while editing on a plain netlist.
+    """
     board_root = context.root
     try:
-        netlist = parse_netlist(export_netlist(board_root).read_text(encoding="utf-8"))
+        if netlist_path is None:
+            netlist = parse_netlist(export_netlist(board_root).read_text(encoding="utf-8"))
+        else:
+            netlist = parse_netlist(Path(netlist_path).read_text(encoding="utf-8"))
         schematic_text = merge_power_units(
             (board_root / SCHEMATIC_PATH).read_text(encoding="utf-8")
         )
@@ -365,17 +374,21 @@ def check_board(repo_root: Path, context: Context) -> G3Result:
     return check_g3(repo_root, context, evidence)
 
 
-def relayout_board(context: Context, output_dir: Path | None = None) -> None:
+def relayout_board(
+    context: Context,
+    output_dir: Path | None = None,
+    netlist_path: Path | None = None,
+) -> None:
     """Write verified diagen candidate evidence under ``output/diagen/``."""
     output = output_dir if output_dir is not None else context.root / CANDIDATE_DIR
-    build = build_diagen(context)
+    build = build_diagen(context, netlist_path)
     _verify_round_trip(build, context.root)
     _write_candidate(build, output)
 
 
-def render_board(context: Context) -> SchematicRender:
+def render_board(context: Context, netlist_path: Path | None = None) -> SchematicRender:
     """Render the approved SVG and sidecar from the resolved diagen drawing."""
-    build = build_diagen(context)
+    build = build_diagen(context, netlist_path)
     svg_path = context.root / "design" / "schematic.svg"
     sidecar_path = context.root / SIDECAR_PATH
     svg_path.parent.mkdir(parents=True, exist_ok=True)
@@ -389,9 +402,9 @@ def render_board(context: Context) -> SchematicRender:
     )
 
 
-def promote_board(context: Context) -> None:
+def promote_board(context: Context, netlist_path: Path | None = None) -> None:
     """Replace the committed schematic with the verified diagen export."""
-    build = build_diagen(context)
+    build = build_diagen(context, netlist_path)
     _verify_round_trip(build, context.root)
     schematic_path = context.root / SCHEMATIC_PATH
     schematic_path.parent.mkdir(parents=True, exist_ok=True)

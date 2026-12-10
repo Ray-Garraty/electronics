@@ -88,6 +88,14 @@ def _add_board_option(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--board", metavar="ID", help="board id override")
 
 
+def _add_netlist_option(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--netlist",
+        metavar="PATH",
+        help="read the circuit topology from PATH instead of the committed schematic",
+    )
+
+
 def _add_reason_option(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--reason",
@@ -156,10 +164,12 @@ def _build_parser() -> argparse.ArgumentParser:
         "svg", help="export the netlist and render design/schematic.svg + design/schematic.json"
     )
     _add_board_option(schematic_svg)
+    _add_netlist_option(schematic_svg)
     schematic_relayout = schematic_commands.add_parser(
         "relayout", help="generate a candidate diagen layout under output/"
     )
     _add_board_option(schematic_relayout)
+    _add_netlist_option(schematic_relayout)
     schematic_relayout.add_argument(
         "--out", metavar="DIR", help="output directory (default: <board>/output/diagen)"
     )
@@ -168,6 +178,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="regenerate the flat layout and replace design/schematic.kicad_sch",
     )
     _add_board_option(schematic_promote)
+    _add_netlist_option(schematic_promote)
 
     sim = commands.add_parser("sim", help="run the Stage 4 ngspice G4 gate")
     _add_board_option(sim)
@@ -765,7 +776,9 @@ def _schematic_svg(args: argparse.Namespace) -> int:
     except ResolveError as exc:
         return _fail(str(exc))
     try:
-        result = render_schematic_board(context)
+        result = render_schematic_board(
+            context, Path(cast(str, args.netlist)) if args.netlist else None
+        )
     except SchematicError as exc:
         return _fail(str(exc))
     print(format_context(context, root))
@@ -788,7 +801,11 @@ def _schematic_relayout(args: argparse.Namespace) -> int:
         return _fail(str(exc))
     output = Path(cast(str, args.out)) if args.out else context.root / "output" / "diagen"
     try:
-        relayout_schematic_board(context, output)
+        relayout_schematic_board(
+            context,
+            output,
+            Path(cast(str, args.netlist)) if args.netlist else None,
+        )
     except SchematicError as exc:
         return _fail(str(exc))
     print(format_context(context, root))
@@ -805,7 +822,7 @@ def _schematic_promote(args: argparse.Namespace) -> int:
     except ResolveError as exc:
         return _fail(str(exc))
     try:
-        promote_schematic_board(context)
+        promote_schematic_board(context, Path(cast(str, args.netlist)) if args.netlist else None)
         rendered = render_schematic_board(context)
     except SchematicError as exc:
         return _fail(str(exc))
