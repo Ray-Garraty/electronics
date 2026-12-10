@@ -237,7 +237,7 @@ schematic_json_sha256: 5bfd3030307e214b216ae478e8bf3edb1d32a96fa4a3bd1fe6428ed0f
 ## RL0 placement/routing-loop decisions
 
 The operator fixed the closed-loop scope for the Stage 5 placement/routing pilot
-(`docs/plans/pcb-routing-loop.md`). This is a scope decision, not a gate
+(`docs/plans/archive/pcb-routing-loop.md`). This is a scope decision, not a gate
 approval.
 
 ```yaml
