@@ -57,6 +57,13 @@ from harness.layout.route import drc_counts, route_board
 from harness.layout.search import load_candidates, search_placements
 from harness.layout.single_layer import SingleLayerError
 from harness.layout.tools import LayoutToolError
+from harness.layout.views import view_specs
+from harness.render.layout_views import (
+    DEFAULT_SCALE,
+    SILK_COLOR,
+    LayoutRenderError,
+    render_layout_views,
+)
 from harness.resolve.board_create import BoardCreateError, create_board
 from harness.resolve.context import Context, ResolveError, format_context, resolve_context
 from harness.resolve.repo import RepoError, find_repo_root
@@ -326,6 +333,28 @@ def _build_parser() -> argparse.ArgumentParser:
         "--board-file", metavar="PATH", help="board file (default: design/board.kicad_pcb)"
     )
     layout_free.add_argument("--json", action="store_true", help="emit JSON")
+
+    layout_render = layout_commands.add_parser(
+        "render",
+        help="export labeled SVG+PNG review views of the routed board into output/renders/",
+    )
+    _add_board_option(layout_render)
+    layout_render.add_argument(
+        "--output-dir", metavar="DIR", help="output directory (default: <board>/output/renders)"
+    )
+    layout_render.add_argument(
+        "--scale",
+        type=float,
+        default=DEFAULT_SCALE,
+        metavar="N",
+        help=f"PNG scale factor (default: {DEFAULT_SCALE:g})",
+    )
+    layout_render.add_argument(
+        "--silk-color",
+        default=SILK_COLOR,
+        metavar="#RRGGBB",
+        help=f"silkscreen color for labels and frames (default: {SILK_COLOR})",
+    )
 
     gerbers = commands.add_parser("gerbers", help="export fabrication layers and run G6")
     _add_board_option(gerbers)
@@ -1251,6 +1280,29 @@ def _layout_free_space(args: argparse.Namespace) -> int:
     return 0
 
 
+def _layout_render(args: argparse.Namespace) -> int:
+    try:
+        root = _root()
+        context = resolve_context(root, board=cast(str | None, args.board))
+    except (RepoError, ResolveError) as exc:
+        return _fail(str(exc))
+    output_dir = Path(args.output_dir).resolve() if args.output_dir else None
+    try:
+        views = render_layout_views(
+            context.root,
+            view_specs(context.process),
+            output_dir=output_dir,
+            scale=args.scale,
+            silk_color=args.silk_color,
+        )
+    except LayoutRenderError as exc:
+        return _fail(str(exc))
+    for view in views:
+        print(f"{view.side}: svg={view.svg} png={view.png}")
+    print(f"PASS: rendered {len(views)} layout view(s)")
+    return 0
+
+
 def _layout(args: argparse.Namespace) -> int:
     handlers = {
         "route": _layout_route,
@@ -1261,6 +1313,7 @@ def _layout(args: argparse.Namespace) -> int:
         "loop": _layout_loop,
         "preflight": _layout_preflight,
         "free-space": _layout_free_space,
+        "render": _layout_render,
     }
     return handlers[cast(str, args.layout_command)](args)
 

@@ -238,6 +238,11 @@ there is no fixed via cap, the bound is time/attempts. The escalated candidate i
 process (`milled_two_sided`, `material.back_copper: signal`) and must pass the same
 G-Parity, DRC, layout invariants and human G5 before promotion.
 
+For visual review of routing quality, `pcb layout render` exports labeled top and
+bottom SVG+PNG views — copper plus the matching silkscreen, so component designators
+(R1, C1, U1, ...) are readable — into `output/renders/`. These are review artifacts
+only; they are not gate evidence and never replace the approval SVGs in `design/`.
+
 Artifacts: `design/board.kicad_pcb` (committed), `design/board_top.svg` (generated,
 approval artifact), `design/board_bottom.svg` only if the process has bottom-side
 features (generated), `reports/parity_report.md` (committed, with netlist and PCB
