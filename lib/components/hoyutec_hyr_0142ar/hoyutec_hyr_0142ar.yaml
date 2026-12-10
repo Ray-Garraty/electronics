@@ -1,0 +1,18 @@
+id: hoyutec_hyr_0142ar
+package: BNC 50ohm right-angle PCB jack
+symbol: local:BNC
+footprint: local:BNC_HYR_0142AR
+pin_map:
+  1: 1
+  2: 2
+mechanical_pads: []
+datasheet: HOYUTEC HYR-0142AR (ChipDip 21560)
+package_geometry:
+  mount: through_hole
+  pin_pitch_mm: 2.54
+  pad_width_mm: 1.5
+  pad_diameter_mm: 2.6
+  drill_diameter_mm: 1.8
+  envelope_mm:
+  - 12.5
+  - 14.7

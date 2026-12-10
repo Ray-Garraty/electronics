@@ -17,5 +17,5 @@ C5,y5v_0805_100n,cap_100n,on-hand,on-hand,0,1,U3 decoupling; 0805 Y5V on hand
 C6,y5v_0805_1u,cap_1u,on-hand,on-hand,0,1,U3 decoupling; 0805 Y5V on hand
 D2,bat54_umw,clamp,on-hand,on-hand,0,1,upper clamp AIN0 to +3V3 (anode AIN0); on hand
 J1,connfly_ds1023_1x05,header,on-hand,on-hand,0,1,5-pin interface header; on hand
-J2,amphenol_112116,bnc,on-hand,on-hand,0,1,BNC electrode input; on hand
+J2,hoyutec_hyr_0142ar,bnc,chipdip,21560,240,1,"BNC electrode input; HYR-0142AR right-angle PCB jack, in stock Moscow"
 J3,keystone_5754,banana,on-hand,on-hand,0,1,4 mm reference jack; on hand

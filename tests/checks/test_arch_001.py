@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from scripts.checks.arch_001 import check_source
+from scripts.checks.arch_001 import check_source, main
 
 FIXTURES = Path(__file__).parent / "fixtures" / "arch_001"
 BOARD_IDS = {"ph_orp"}
@@ -31,3 +31,9 @@ def test_rejects_board_equality_branch() -> None:
 
 def test_accepts_generic_code() -> None:
     assert check_source("harness/generic.py", _read("good_generic.py.txt"), BOARD_IDS) == []
+
+
+def test_skips_binary_artifact(tmp_path: Path) -> None:
+    binary = tmp_path / "datasheet.pdf"
+    binary.write_bytes(b"%PDF-1.5\n\xe2\x00binary payload")
+    assert main([str(binary)]) == 0

@@ -1,0 +1,18 @@
+- id: connector
+  raw: BNC 50 ohm right-angle PCB jack
+  source: HOYUTEC HYR-0142AR (ChipDip 21560)
+- id: electrical_holes
+  raw: 2 x 0.7 mm at 2.54 mm pitch
+  source: HYR-0142AR drawing DOC061768213
+- id: mounting_holes
+  raw: 2 x 1.8 mm at 10.16 mm pitch, rows 5.08 mm apart
+  source: HYR-0142AR drawing DOC061768213
+- id: signal_pin
+  raw: centre 0.7 mm hole on the barrel axis; second 0.7 mm hole and both 1.8 mm posts are shell
+  source: HYR-0142AR drawing DOC061768213
+- id: mount
+  raw: through-hole, right angle; the barrel overhangs the board edge
+  source: HYR-0142AR drawing DOC061768213
+- id: insulator
+  raw: not stated in the datasheet; PTFE is not documented
+  source: HYR-0142AR drawing DOC061768213

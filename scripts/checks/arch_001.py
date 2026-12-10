@@ -106,7 +106,11 @@ def main(argv: list[str] | None = None) -> int:
         path = Path(name)
         if not path.is_file():
             continue
-        findings.extend(check_source(name, path.read_text(encoding="utf-8"), board_ids))
+        try:
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue
+        findings.extend(check_source(name, text, board_ids))
     return report(findings)
 
 

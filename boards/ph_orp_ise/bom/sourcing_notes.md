@@ -36,9 +36,17 @@ Stage 2 selection for ph_orp_ise.
   returned 403, required JavaScript/captcha, or reported the part as not
   supplied, so live market prices and stock could not be captured without
   inventing data.
-- Datasheet provenance is a committed text record (`datasheets/datasheet.txt`)
-  with source, URL, PDF hash where available, and key parameters. The PDFs are
-  deliberately not committed, per the operator decision.
-- The selected connector variants use custom millable footprints (larger pads)
-  so the through-hole annular ring meets the CNC3020 0.6 mm limit; the exact
-  mechanical fit is verified at Stage 5.
+- Datasheet provenance: each selected variant keeps a committed text record
+  (`datasheets/datasheet.txt`) with source, URL, PDF hash and key parameters.
+  For J2/HYR-0142AR the operator asked to also commit the vendor PDF
+  (`lib/components/hoyutec_hyr_0142ar/datasheets/HYR-0142AR.pdf`, DOC061768213);
+  the earlier "PDFs are not committed" convention now applies only to the parts
+  whose PDFs were verified from /tmp (REQ-019).
+- J2 is the ChipDip HOYUTEC HYR-0142AR (21560, 240 RUB/unit, in stock Moscow,
+  `stock=1` as the conservative lower bound): 2 x 0.7 mm electrical holes at
+  2.54 mm and 2 x 1.8 mm mounting posts at 10.16 mm, rows 5.08 mm apart. The
+  amphenol_112116 stays as an on-hand alternative with a different hole pattern.
+  The 1.8 mm drill was added to the CNC3020 inventory (MA-001).
+- The selected connector variants use custom millable footprints so the
+  through-hole annular ring meets the CNC3020 0.4 mm limit; the exact mechanical
+  fit is verified at Stage 5.

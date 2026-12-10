@@ -372,3 +372,48 @@ decisions:
     decision: "Add four Ø3 NPTH corner mounting holes to the PCB/CAM at (2,2), (40,2), (2,24.5), (40,24.5)."
     rationale: "TS §4.2 makes the four corner holes the flip/registration datums for two-sided milling; they existed only as placement keepouts and were missing from the manufacturing board."
 ```
+
+## Layout revision 2026-12-10: HYR-0142AR BNC, corner holes, J3 move
+
+Operator review of the placement preview. Decisions only; G2/G3/G5 remain human
+gates and must be re-approved after the BOM/schematic/board hashes change.
+
+```yaml
+decisions:
+  - id: LR-004
+    date: 2026-12-10
+    actor: operator
+    topic: registration_holes
+    decision: "Move the four Ø3 NPTH mounting holes to the board corners at (2,2), (40,2), (2,20), (40,20); design/placement.yaml mounting_holes now matches."
+    rationale: "The committed board had them inboard at (8,2)/(34,2)/(8,20)/(34,20); the operator wants the four datums at the corners of the 42x22 board. A 2 mm inset leaves a 0.5 mm wall to the straight edges; the rounded corner made by the outline tool must be checked at CAM."
+  - id: LR-005
+    date: 2026-12-10
+    actor: operator
+    topic: bnc_replacement
+    decision: "Replace the on-hand Amphenol 112116 with Hoyutec HYR-0142AR (ChipDip 21560) right-angle PCB BNC: 2x Ø0.7 electrical holes at 2.54, 2x Ø1.8 mounting holes at 10.16, rows 5.08 apart; signal = Ø0.7 on the barrel axis, second Ø0.7 + both Ø1.8 tied to VG. Barrel overhangs the left edge; on 42x22 just enough room remains only after moving J3 to (24.5,16)."
+    rationale: "Operator chose this PCB-mount BNC; the body (~12.5x14.7) fills the left analog zone, so the banana J3 (VG, buffered low-Z) moves out of the analog zone. Keep the board at 42x22 with the connector front overhanging."
+  - id: REQ-018
+    date: 2026-12-10
+    actor: operator
+    topic: bnc_insulator
+    decision: "Accept HYR-0142AR although its datasheet does not state a PTFE insulator; verify high-Z leakage on the bench instead of enforcing TS 4.3 PTFE."
+    rationale: "The datasheet gives no insulator material, so TS 4.3 'PTFE for low leakage' cannot be proven on paper. The operator accepts the part and adds a bench leakage/characterization check; this is a deliberate relaxation of TS 4.3 pending measurement."
+  - id: MA-001
+    date: 2026-12-10
+    actor: operator
+    topic: machine_drill
+    decision: "Add a Ø1.8 mm drill to lib/machine/cnc3020/inventory.yaml for the BNC mounting holes."
+    rationale: "The CNC3020 drill set had 0.3-1.2 and 3.0 mm only; the HYR-0142AR mounting posts need Ø1.8."
+```
+
+## Datasheet storage 2026-12-10
+
+```yaml
+decisions:
+  - id: REQ-019
+    date: 2026-12-10
+    actor: operator
+    topic: datasheet_storage
+    decision: "Commit the HYR-0142AR vendor PDF into lib/components/hoyutec_hyr_0142ar/datasheets/ (HYR-0142AR.pdf, DOC061768213)."
+    rationale: "Operator asked to keep the actual datasheet in the component database, not only the text provenance. This supersedes the earlier 'PDFs are not committed' convention for this part; the TI op-amp/ADC/reference PDFs stay text-only. TS 4.3 now cites REQ-018 for the accepted non-PTFE HYR-0142AR."
+```

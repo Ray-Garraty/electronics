@@ -1,0 +1,16 @@
+Source: ChipDip HOYUTEC HYR-0142AR (GB-142AR) (BNC-7044) datasheet, DOC061768213.
+URL: https://static.chipdip.ru/lib/768/DOC061768213.pdf
+SHA256: 9f6982e2f2a8ce071cd1d6118e4ac09df8f24612b4f8704c6537eff930adab83
+PDF: HYR-0142AR.pdf (committed in this directory).
+
+Key mechanical data (mm), from the drawing:
+- Right-angle PCB BNC jack, 50 ohm.
+- 2 x 0.7 electrical holes at 2.54 pitch (one row).
+- 2 x 1.8 mounting posts at 10.16 pitch (second row).
+- Row-to-row distance 5.08.
+- Signal = the 0.7 hole on the barrel axis; the other 0.7 hole and both 1.8 posts are shell.
+- Body about 12.5 x 14.7; barrel 9.6, thread 1/2-28UNEF, overall length 34.5 +/- 0.7.
+
+Electrical (ChipDip listing): 500 V, 6 GHz.
+Insulator material: not stated in the datasheet; PTFE is not documented (see board
+decision REQ-018, bench leakage verification).

@@ -25,7 +25,8 @@ cap_1u,cc0805krx7r7bb105,not-purchased,n/a,0,0,X7R 0805 alternative (better stab
 cap_1u,cc0603krx7r7bb105,not-purchased,n/a,0,0,X7R 0603 alternative
 header,connfly_ds1023_1x05,on-hand,on-hand,0,1,selected: 5-pin 2.54 mm
 header,amphenol_68000105,not-purchased,n/a,0,0,alternative 5-pin 2.54 mm
-bnc,amphenol_112116,on-hand,on-hand,0,1,selected: 50 ohm PCB BNC
+bnc,hoyutec_hyr_0142ar,chipdip,21560,240,1,"selected: HYR-0142AR right-angle PCB BNC, in stock Moscow (21560)"
+bnc,amphenol_112116,on-hand,on-hand,0,1,alternative: on-hand 50 ohm PCB BNC (different hole pattern)
 bnc,te_1_1337482_0,not-purchased,n/a,0,0,alternative 50 ohm PCB BNC
 banana,keystone_5754,on-hand,on-hand,0,1,selected: 4 mm PCB jack
 banana,cal_test_ct2240,not-purchased,n/a,0,0,alternative 4 mm PCB jack
