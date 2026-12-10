@@ -132,8 +132,15 @@ The privilege split is strict and part of the contract:
 
 - Keep the repository the source of truth: put evidence in the stage artifacts,
   not in chat.
-- Do not hand-edit generated artifacts (Gerbers, G-code, reports, matrices);
-  regenerate them from their inputs.
+- Do not hand-edit auto-generated artifacts — PCB placement and routing
+  (`design/board.kicad_pcb`), schematic SVG, Gerbers, G-code, reports, matrices —
+  with an editor or with an inline script. Change the inputs/SSOT and regenerate;
+  if the generator cannot express the change, extend the generator first
+  (spec → tests → code), do not patch its output.
+- An improvised inline `python -c`/heredoc script needed more than once is a
+  repository tool, not a throwaway: promote it under `harness/` or `scripts/`
+  with tests, so later sessions reuse it instead of re-inventing it. One-off
+  investigation may stay inline; reused logic must be committed.
 - Keep run logs and captures out of the repo, or under a git-ignored path.
 - Staged files must pass the commit gate (`scripts/checks/run.sh`, also
   `make check`), which enforces the policy in `docs/code_style.md`. The gate is

@@ -34,6 +34,13 @@ from harness.gates.pcb import PcbError
 from harness.gates.schematic import SchematicError
 from harness.gates.simulation import SimulationError
 from harness.layout.board import apply_placement, strip_routing, write_tracks
+from harness.layout.freespace import (
+    FreeSpaceError,
+    board_free_spaces,
+    parse_bounds,
+    parse_point,
+    parse_size,
+)
 from harness.layout.inspect import inspect_board
 from harness.layout.loop import LoopError, run_loop
 from harness.layout.placement import (
@@ -283,6 +290,42 @@ def _build_parser() -> argparse.ArgumentParser:
         help="reject footprints whose pad pitch cannot be escaped by the machine minima",
     )
     _add_board_option(layout_preflight)
+
+    layout_free = layout_commands.add_parser(
+        "free-space",
+        help="find empty placement rectangles using footprint bounding boxes",
+    )
+    _add_board_option(layout_free)
+    layout_free.add_argument(
+        "--size", required=True, metavar="WxH", help="footprint envelope in mm, e.g. 6.35x6.35"
+    )
+    layout_free.add_argument(
+        "--clearance",
+        type=float,
+        metavar="MM",
+        help="obstacle clearance (default: placement courtyard_clearance)",
+    )
+    layout_free.add_argument(
+        "--step", type=float, default=1.0, metavar="MM", help="grid step (default: 1.0)"
+    )
+    layout_free.add_argument(
+        "--near", metavar="X,Y", help="sort candidates by distance to this point"
+    )
+    layout_free.add_argument(
+        "--ignore",
+        action="append",
+        default=[],
+        metavar="REF",
+        help="ignore this footprint as an obstacle (repeatable)",
+    )
+    layout_free.add_argument(
+        "--bounds", metavar="X0,Y0,X1,Y1", help="search bounds (default: placement board_size)"
+    )
+    layout_free.add_argument("--limit", type=int, metavar="N", help="print at most N candidates")
+    layout_free.add_argument(
+        "--board-file", metavar="PATH", help="board file (default: design/board.kicad_pcb)"
+    )
+    layout_free.add_argument("--json", action="store_true", help="emit JSON")
 
     gerbers = commands.add_parser("gerbers", help="export fabrication layers and run G6")
     _add_board_option(gerbers)
@@ -1141,6 +1184,73 @@ def _layout_loop(args: argparse.Namespace) -> int:
     return 0
 
 
+def _layout_free_space(args: argparse.Namespace) -> int:
+    try:
+        root = _root()
+        context = resolve_context(root, board=cast(str | None, args.board))
+    except (RepoError, ResolveError) as exc:
+        return _fail(str(exc))
+    try:
+        spec = load_spec(context.root)
+        width, height = parse_size(cast(str, args.size))
+        near = parse_point(cast(str, args.near)) if args.near else None
+        bounds = (
+            parse_bounds(cast(str, args.bounds))
+            if args.bounds
+            else (0.0, 0.0, spec.board_size[0], spec.board_size[1])
+        )
+        clearance = (
+            cast(float, args.clearance) if args.clearance is not None else spec.courtyard_clearance
+        )
+        board = (
+            Path(cast(str, args.board_file)).resolve()
+            if args.board_file
+            else _layout_board(root, context)
+        )
+        report = board_free_spaces(
+            board,
+            width=width,
+            height=height,
+            clearance=clearance,
+            step=cast(float, args.step),
+            bounds=bounds,
+            edge_clearance=spec.edge_clearance,
+            near=near,
+            ignore=frozenset(cast(list[str], args.ignore)),
+            limit=cast(int | None, args.limit),
+        )
+    except (FreeSpaceError, PlacementError, ValueError) as exc:
+        return _fail(str(exc))
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "bounds": list(report.bounds),
+                    "width": report.width,
+                    "height": report.height,
+                    "clearance": report.clearance,
+                    "step": report.step,
+                    "candidates": [
+                        {"x": item.x, "y": item.y, "distance": round(item.distance, 6)}
+                        for item in report.candidates
+                    ],
+                },
+                indent=2,
+            )
+        )
+    else:
+        print(
+            f"free-space: bounds={report.bounds} size={report.width:g}x{report.height:g} "
+            f"clearance={report.clearance:g} step={report.step:g} "
+            f"candidates={len(report.candidates)}"
+        )
+        for item in report.candidates:
+            print(f"  ({item.x:g},{item.y:g}) dist={item.distance:.3g}")
+    if not report.candidates:
+        return _fail("no free placement found")
+    return 0
+
+
 def _layout(args: argparse.Namespace) -> int:
     handlers = {
         "route": _layout_route,
@@ -1150,6 +1260,7 @@ def _layout(args: argparse.Namespace) -> int:
         "inspect": _layout_inspect,
         "loop": _layout_loop,
         "preflight": _layout_preflight,
+        "free-space": _layout_free_space,
     }
     return handlers[cast(str, args.layout_command)](args)
 
