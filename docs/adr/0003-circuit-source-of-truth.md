@@ -3,13 +3,13 @@
 - Status: Accepted for implementation (C0 operator decisions recorded 2026-12-11)
 - Date: 2026-12-11
 - Scope: Stage 3 schematic capture, canonical netlist, SVG/sidecar generation
-- Related: `docs/plans/canonical-circuit-source.md` (sequencing, phase cards,
+- Related: `docs/plans/archive/canonical-circuit-source.md` (sequencing, phase cards,
   estimates); `README.md` (Stage 3, §4.2, §6.7, §6.8, G-Lib, G3, G-Parity);
   `docs/specs/schematic_generation.md`; `docs/adr/0002-diagen-layout-engine.md`;
   `boards/ph_orp_ise/spec/decisions.md` decisions C0-001..C0-005.
 
 This ADR owns the architecture decision (the SSOT flip and its drift policy). The
-plan `docs/plans/canonical-circuit-source.md` owns sequencing and estimates; it does
+plan `docs/plans/archive/canonical-circuit-source.md` owns sequencing and estimates; it does
 not restate the decision here.
 
 ## Context

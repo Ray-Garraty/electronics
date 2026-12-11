@@ -132,7 +132,12 @@ membership, explicit no-connects and rails); it is the only machine source of
 topology. Generate the KiCad schematic (`design/schematic.kicad_sch`) and canonical
 netlist from it with `pcb circuit promote`. The schematic is a generated consumer,
 committed so G3 can diff it and humans can open it; `pcb circuit check` regenerates
-and compares the schematic and netlist and fails on any divergence. Shared block
+and compares the schematic and netlist and fails on any divergence. Topology edits
+go through `pcb circuit ref add|remove` and `pcb circuit net merge|split|rename`
+(with `--dry-run`); they regenerate the consumers, run `pcb circuit check`, and
+report the refdes/net updates still required in `design/placement.yaml`,
+`design/schematic_layout.yaml`, `board.yaml` and the BOM. Never edit
+`design/schematic.kicad_sch` or the netlist by hand. Shared block
 content is merged into the single flat sheet; the
 committed schematic has no child sheet references. Symbol definitions are snapshotted
 into the schematic's `lib_symbols`. Export the netlist for

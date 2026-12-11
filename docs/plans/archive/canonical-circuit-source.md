@@ -1,7 +1,7 @@
 # Canonical Circuit Source Plan (`design/circuit.yaml`)
 
 Document type: implementation plan
-Status: draft (C0 decisions recorded; C1 contract/schema/ADR, C2 model/loader, C3 generation, C4 drift gate and C5 ph_orp_ise migration landed; G3 re-approved)
+Status: draft (C0 decisions recorded; C1 contract/schema/ADR, C2 model/loader, C3 generation, C4 drift gate, C5 ph_orp_ise migration and C6 edit commands landed; C7 gates re-run and passed; G3 re-approved at C5)
 Last updated: 2026-12-10
 Normative sources: `README.md` (Stage 3, Stage 5, G-Lib, G3, G-Parity, §4.1,
 §4.2, §6.7, §6.8); `AGENTS.md`; `docs/code_style.md`;
@@ -641,7 +641,13 @@ the BOM/placement; fail closed if a ref cannot be resolved.
 
 ### Phase C7 - Acceptance and rollout (0.5 day)
 
-**Status.** Pending.
+**Status.** Done: G-Lib/G3, G-Parity, G5 DRC and G1 invariants were re-run on the
+migrated `ph_orp_ise` and pass on the current artifacts (board and schematic
+unchanged since C5). The C5 G3 approval already covers the current schematic hash
+and the G5 approval the unchanged board; no new approval was self-issued. The
+run corrected the stale `reports/parity_report.md` schematic hash and appended the
+gate PASS ledger entries. README Stage 3 now names `pcb circuit ref|net` as the
+edit surface and forbids hand-editing the schematic/netlist.
 
 **Mission.** Close the pilot through the unchanged gates and approvals.
 

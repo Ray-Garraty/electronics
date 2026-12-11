@@ -526,7 +526,7 @@ constraints_sha256: 8e3ecb580174837bc2142c23d907eb68c3eab837f32224705eb9a07aa262
 
 ## C0 decision 2026-12-11: canonical circuit source (`design/circuit.yaml`)
 
-Operator decisions for Phase C0 of `docs/plans/canonical-circuit-source.md` §6.3,
+Operator decisions for Phase C0 of `docs/plans/archive/canonical-circuit-source.md` §6.3,
 recorded before any SSOT-flip code. These are architecture decisions, not gate
 approvals; G1/G3 re-approval happens after the C5 migration.
 
@@ -537,7 +537,7 @@ decisions:
     actor: operator
     topic: circuit_ssot_flip
     decision: "design/circuit.yaml becomes the authored topology source; design/schematic.kicad_sch becomes a generated consumer."
-    rationale: "Operator confirmed the SSOT flip from docs/plans/canonical-circuit-source.md §6.3; README Stage 3 and docs/specs/schematic_generation.md §1 are amended accordingly."
+    rationale: "Operator confirmed the SSOT flip from docs/plans/archive/canonical-circuit-source.md §6.3; README Stage 3 and docs/specs/schematic_generation.md §1 are amended accordingly."
   - id: C0-002
     date: 2026-12-11
     actor: operator
@@ -567,7 +567,7 @@ decisions:
 ## C5 migration 2026-12-11: canonical circuit source
 
 Migrated `ph_orp_ise` to `design/circuit.yaml` (Phase C5 of
-`docs/plans/canonical-circuit-source.md`). Evidence:
+`docs/plans/archive/canonical-circuit-source.md`). Evidence:
 
 - `design/circuit.yaml` reproduces the canonical topology exactly: 20 parts,
   13 connected nets, identical component/pin partition and net names. The
@@ -595,3 +595,27 @@ netlist_sha256: a5dbd896027eac90e5a464a8778ef64b7150e277c603d03839d7d689581f6414
 svg_sha256: d80e3d055bf865e095c07829cdf675d1622ce380b19c205eae0d7383e7a6a26e
 schematic_json_sha256: fca0375142e0762a0239001015a536fb25bcc571ad0d035598afc84a26e247c9
 ```
+
+## C7 acceptance 2026-12-11: canonical circuit source rollout
+
+Acceptance run for Phase C7 of `docs/plans/archive/canonical-circuit-source.md`. This is
+gate evidence, not a new approval: the C5 G3 approval and the G5 approval already
+cover the current artifacts, which are unchanged since C5 except for the
+report-only C7 gate re-runs.
+
+- G1 invariants: PASS (approved 2026-12-10; `invariants_sha256=5c9b5f71…`,
+  `invariants_md_sha256=5facd4da…`).
+- G-Lib and G3: PASS (approved 2026-12-11; G3 `schematic_sha256=9d32ce10…`,
+  `netlist_sha256=a5dbd896…`, `svg_sha256=d80e3d05…`,
+  `schematic_json_sha256=fca03751…`).
+- G-Parity: PASS (`board_sha256=de6665ad…`, `netlist_sha256=a5dbd896…`); the run
+  refreshed `reports/parity_report.md`, whose schematic hash was stale from the
+  C5 regeneration.
+- G5 layout/DRC: PASS (approved 2026-12-10; `board_sha256=de6665ad…`,
+  `constraints_sha256=8e3ecb58…`, `svg_sha256=3c3ce550…`).
+- `pcb circuit check`: PASS (20 parts, 13 nets; committed schematic, netlist, SVG
+  and sidecar reproducible from `design/circuit.yaml`).
+
+The edit surface is `design/circuit.yaml` through `pcb circuit ref add|remove`
+and `pcb circuit net merge|split|rename`; `design/schematic.kicad_sch` and
+`design/netlist.net` are generated and must not be hand-edited.
