@@ -178,7 +178,7 @@ a fixture test (see §10).
 | `STY-003` | Public code is strictly typed; no inferred `Any` at module boundaries | ERROR | `pyright` strict on `harness/` and `scripts/` |
 | `STY-004` | Shell is formatted | ERROR | `shfmt -d` |
 | `STY-005` | Shell passes static analysis | ERROR | `shellcheck` |
-| `STY-006` | Paths are lowercase `snake_case` with no spaces (`README.md` §4) | ERROR | runner path check |
+| `STY-006` | Paths are lowercase `snake_case` with no spaces (`AGENTS.md`, Repo shape) | ERROR | runner path check |
 | `STY-007` | Library code does not print; CLI layer may | ERROR | `ruff` (`T20`) with a CLI-only exemption |
 | `STY-008` | Function complexity stays under the configured ceiling | ERROR | `ruff` (`C901`), threshold in `pyproject.toml` |
 | `SEC-001` | No `shell=True`, `eval`, `exec`, or unsafe subprocess construction | ERROR | `ruff` (`S`) |
