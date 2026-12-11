@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import math
 import random
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, cast
 
 import yaml
 
+from harness.layout.orientation import Part, is_flippable
 from harness.layout.tools import load_board, pcbnew, save_board
 
 Image = tuple[float, float, float, float]
@@ -482,9 +484,15 @@ def _target_orientations(spec: PlacementSpec) -> dict[str, float]:
     return targets
 
 
-def oriented_feet(spec: PlacementSpec, feet: dict[str, Foot]) -> dict[str, Foot]:
+def oriented_feet(
+    spec: PlacementSpec,
+    feet: dict[str, Foot],
+    rotations: Mapping[str, float] | None = None,
+) -> dict[str, Foot]:
     """Return feet transformed to the orientation the board will actually use."""
     targets = _target_orientations(spec)
+    if rotations is not None:
+        targets.update(rotations)
     return {
         ref: foot.rotated(targets[ref] - foot.rotation) if ref in targets else foot
         for ref, foot in feet.items()
@@ -832,8 +840,9 @@ def validate_placement(
     placed: dict[str, tuple[float, float]],
     feet: dict[str, Foot],
     anchors: dict[str, Move] | None = None,
+    rotations: Mapping[str, float] | None = None,
 ) -> list[str]:
-    feet = oriented_feet(spec, feet)
+    feet = oriented_feet(spec, feet, rotations)
     if anchors is None:
         anchors = _pinned(spec, feet)
     return [
@@ -854,6 +863,16 @@ def _positions(low: float, high: float, half: float, grid: float) -> list[float]
         values.append(round(value, 3))
         value += grid
     return values
+
+
+def _flippable(foot: Foot) -> bool:
+    return is_flippable(
+        Part(
+            ref=foot.ref,
+            rotation=foot.rotation,
+            pad_nets=tuple(net for net, _, _ in foot.pads),
+        )
+    )
 
 
 def place_variant(
@@ -878,36 +897,44 @@ def place_variant(
             raise PlacementError(f"component '{ref}' is not assigned to a placement group")
         zone = spec.zones[group.zone]
         foot = feet[ref]
-        candidates: list[tuple[float, float, float]] = []
-        for x in _positions(
-            zone[0] - foot.center_x, zone[2] - foot.center_x, foot.width / 2, spec.grid
-        ):
-            for y in _positions(
-                zone[1] - foot.center_y, zone[3] - foot.center_y, foot.height / 2, spec.grid
+        deltas = (0.0, 180.0) if _flippable(foot) else (0.0,)
+        candidates: list[tuple[float, float, float, float]] = []
+        for delta in deltas:
+            trial_foot = foot if delta == 0.0 else foot.rotated(delta)
+            trial_feet = dict(feet)
+            trial_feet[ref] = trial_foot
+            for x in _positions(
+                zone[0] - trial_foot.center_x,
+                zone[2] - trial_foot.center_x,
+                trial_foot.width / 2,
+                spec.grid,
             ):
-                if not _fits(ref, x, y, zone, placed, feet, spec.courtyard_clearance, spec.holes):
-                    continue
-                trial = dict(placed)
-                trial[ref] = (x, y)
-                cost = _hpwl(trial, feet)
-                centre = _centroid(group, placed)
-                if centre is not None:
-                    cost += COHESION_WEIGHT * math.hypot(x - centre[0], y - centre[1])
-                cost += DECOUPLING_WEIGHT * _decoupling_for(ref, x, y, placed, feet)
-                candidates.append((cost, x, y))
+                for y in _positions(
+                    zone[1] - trial_foot.center_y,
+                    zone[3] - trial_foot.center_y,
+                    trial_foot.height / 2,
+                    spec.grid,
+                ):
+                    if not _fits(
+                        ref, x, y, zone, placed, trial_feet, spec.courtyard_clearance, spec.holes
+                    ):
+                        continue
+                    trial = dict(placed)
+                    trial[ref] = (x, y)
+                    cost = _hpwl(trial, trial_feet)
+                    centre = _centroid(group, placed)
+                    if centre is not None:
+                        cost += COHESION_WEIGHT * math.hypot(x - centre[0], y - centre[1])
+                    cost += DECOUPLING_WEIGHT * _decoupling_for(ref, x, y, placed, trial_feet)
+                    candidates.append((cost, x, y, delta))
         if not candidates:
             return None
         candidates.sort(key=lambda item: item[0])
         top = candidates[:6]
-        _, x, y = top[0] if deterministic else rng.choice(top)
+        _, x, y, delta = top[0] if deterministic else rng.choice(top)
         placed[ref] = (x, y)
-    orient = dict(spec.orientations)
-    moves = {
-        ref: (x, y, orient.get(ref, feet[ref].rotation))
-        for ref, (x, y) in placed.items()
-        if ref not in anchors
-    }
-    return moves
+        feet[ref] = foot if delta == 0.0 else foot.rotated(delta)
+    return {ref: (x, y, feet[ref].rotation) for ref, (x, y) in placed.items() if ref not in anchors}
 
 
 def prepare_base(
@@ -962,9 +989,11 @@ def generate_variants(
         moves = place_variant(spec, feet, seed, deterministic=index == 0)
         if moves is None:
             continue
+        rotations = {ref: move[2] for ref, move in moves.items()}
+        candidate_feet = oriented_feet(spec, feet, rotations)
         placed = {ref: (value[0], value[1]) for ref, value in moves.items()}
         placed.update({ref: (value[0], value[1]) for ref, value in anchors.items()})
-        violations = validate_placement(spec, placed, feet, anchors)
+        violations = validate_placement(spec, placed, candidate_feet, anchors, rotations)
         if violations:
             continue
         variants.append(
@@ -972,8 +1001,8 @@ def generate_variants(
                 name=f"v{index}",
                 seed=seed,
                 moves=moves,
-                hpwl=_hpwl(placed, feet),
-                crossings=_crossings(placed, feet),
+                hpwl=_hpwl(placed, candidate_feet),
+                crossings=_crossings(placed, candidate_feet),
             )
         )
     if not variants:
@@ -990,7 +1019,8 @@ def _placed_for(
 
 
 def score_candidate(spec: PlacementSpec, feet: dict[str, Foot], candidate: Candidate) -> Score:
-    feet = oriented_feet(spec, feet)
+    rotations = {ref: move[2] for ref, move in candidate.moves.items()}
+    feet = oriented_feet(spec, feet, rotations)
     placed = _placed_for(spec, feet, candidate)
     return Score(
         hpwl=_hpwl(placed, feet),

@@ -277,6 +277,82 @@ def test_validate_placement_uses_oriented_footprint_geometry() -> None:
     assert violations == []
 
 
+def test_validate_placement_honours_candidate_rotations() -> None:
+    violations = validate_placement(
+        _narrow_spec(None),
+        {"R1": (1.5, 2.5)},
+        {"R1": _asymmetric_foot()},
+        rotations={"R1": 90.0},
+    )
+    assert violations == []
+
+
+def _flip_spec() -> PlacementSpec:
+    return PlacementSpec(
+        board_size=(20.0, 20.0),
+        edge_clearance=0.5,
+        courtyard_clearance=0.3,
+        grid=1.0,
+        anchors=(),
+        holes=(),
+        zones={"all": (0.0, 0.0, 20.0, 20.0)},
+        groups=(Group("g", "all", ("R1",)),),
+        ring=None,
+        tie=None,
+        loop=_loop(),
+    )
+
+
+def _flip_feet() -> dict[str, Foot]:
+    return {
+        "A": Foot("A", 1.0, 1.0, 0.0, (("N1", 0.0, 0.0),), -0.5, 0.5, -0.5, 0.5),
+        "B": Foot("B", 1.0, 1.0, 0.0, (("N2", 0.0, 0.0),), -0.5, 0.5, -0.5, 0.5),
+        "R1": Foot(
+            "R1",
+            4.0,
+            1.0,
+            0.0,
+            (("N1", -2.0, 0.0), ("N2", 2.0, 0.0)),
+            -2.5,
+            2.5,
+            -0.5,
+            0.5,
+        ),
+    }
+
+
+def test_place_variant_flips_symmetric_two_pin_to_shorten_nets() -> None:
+    spec = replace(
+        _flip_spec(),
+        fixed=(("A", (19.0, 10.0, 0.0)), ("B", (1.0, 10.0, 0.0))),
+    )
+    moves = place_variant(spec, _flip_feet(), seed=0, deterministic=True)
+    assert moves is not None
+    assert moves["R1"][2] == 180.0
+
+
+def test_place_variant_does_not_flip_non_flippable_part() -> None:
+    feet = _flip_feet()
+    feet["R1"] = Foot(
+        "R1",
+        4.0,
+        1.0,
+        0.0,
+        (("N1", -2.0, 0.0), ("N1", 2.0, 0.0)),
+        -2.5,
+        2.5,
+        -0.5,
+        0.5,
+    )
+    spec = replace(
+        _flip_spec(),
+        fixed=(("A", (19.0, 10.0, 0.0)), ("B", (1.0, 10.0, 0.0))),
+    )
+    moves = place_variant(spec, feet, seed=0, deterministic=True)
+    assert moves is not None
+    assert moves["R1"][2] == 0.0
+
+
 def _real_board() -> tuple[Path, Path]:
     specs = sorted((REPO_ROOT / "boards").glob("*/design/placement.yaml"))
     if not specs:
