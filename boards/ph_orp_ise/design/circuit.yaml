@@ -1,0 +1,160 @@
+schema_version: 1
+title: 'ph_orp_ise: AFE for electrochemical electrodes'
+parts:
+  C1: y5v_0805_100n
+  C2: y5v_0805_1u
+  C3: y5v_0805_100n
+  C4: y5v_0805_1u
+  C5: y5v_0805_100n
+  C6: y5v_0805_1u
+  D2: bat54_umw
+  J1: connfly_ds1023_1x05
+  J2: hoyutec_hyr_0142ar
+  J3:
+    local: true
+    value: BANANA
+    symbol: local:BANANA
+    footprint: local:BANANA_4MM
+  R1: rc0603fr0710kl
+  R2: rc0603fr0710kl
+  R3: rc0603fr074k7l
+  R4: rc0603fr071ml
+  R5: rc0603fr071kl
+  R6: rc0603fr071kl
+  R7: rc0603fr074k7l
+  U1: tlc4502cdr
+  U2: ref3025aidbzr
+  U3: ads1115idgsr
+nets:
+  +3V3:
+  - ref: C5
+    pin: '1'
+  - ref: C6
+    pin: '1'
+  - ref: D2
+    pin: '1'
+  - ref: J1
+    pin: '2'
+  - ref: R3
+    pin: '1'
+  - ref: R7
+    pin: '1'
+  - ref: U3
+    pin: '8'
+  +5V:
+  - ref: C1
+    pin: '1'
+  - ref: C2
+    pin: '1'
+  - ref: C3
+    pin: '1'
+  - ref: C4
+    pin: '1'
+  - ref: J1
+    pin: '1'
+  - ref: U1
+    pin: '8'
+  - ref: U2
+    pin: '1'
+  AIN0:
+  - ref: D2
+    pin: '2'
+  - ref: R5
+    pin: '2'
+  - ref: U3
+    pin: '4'
+  AIN1:
+  - ref: R6
+    pin: '2'
+  - ref: U3
+    pin: '5'
+  SCL:
+  - ref: J1
+    pin: '5'
+  - ref: R7
+    pin: '2'
+  - ref: U3
+    pin: '10'
+  SDA:
+  - ref: J1
+    pin: '4'
+  - ref: R3
+    pin: '2'
+  - ref: U3
+    pin: '9'
+  VG:
+  - ref: J2
+    pin: '2'
+  - ref: J3
+    pin: '1'
+  - ref: R6
+    pin: '1'
+  - ref: U1
+    pin: '6'
+  - ref: U1
+    pin: '7'
+  VG_REF:
+  - ref: R1
+    pin: '2'
+  - ref: R2
+    pin: '1'
+  - ref: U1
+    pin: '5'
+  VIN_BUF:
+  - ref: R4
+    pin: '2'
+  - ref: U1
+    pin: '3'
+  VIN_ELEC:
+  - ref: J2
+    pin: '1'
+  - ref: R4
+    pin: '1'
+  VOUT_A:
+  - ref: R5
+    pin: '1'
+  - ref: U1
+    pin: '1'
+  - ref: U1
+    pin: '2'
+  VREF_2V5:
+  - ref: R1
+    pin: '1'
+  - ref: U2
+    pin: '2'
+  GND:
+  - ref: C1
+    pin: '2'
+  - ref: C2
+    pin: '2'
+  - ref: C3
+    pin: '2'
+  - ref: C4
+    pin: '2'
+  - ref: C5
+    pin: '2'
+  - ref: C6
+    pin: '2'
+  - ref: J1
+    pin: '3'
+  - ref: R2
+    pin: '2'
+  - ref: U1
+    pin: '4'
+  - ref: U2
+    pin: '3'
+  - ref: U3
+    pin: '1'
+  - ref: U3
+    pin: '3'
+  - ref: U3
+    pin: '6'
+  - ref: U3
+    pin: '7'
+no_connect:
+- ref: U3
+  pin: '2'
+rails:
+  +5V: pos
+  +3V3: pos
+  GND: gnd

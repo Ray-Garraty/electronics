@@ -20,9 +20,10 @@ from diagen.geom import Drawing
 from harness.gates.connectivity import check_wire_connectivity
 from harness.gates.netlist import Netlist, parse_netlist
 from harness.gates.schematic import schematic_title
+from harness.gates.schematic_geometry import check_schematic_geometry
 from harness.gates.sexpr import child_lists, child_value, first_child, parse
 from harness.stages.diagen_adapter import SymbolTable, build_diagen_circuit
-from harness.stages.diagen_kicad import DiagenExportError, export_kicad
+from harness.stages.diagen_kicad import DiagenExportError, _power_symbol_def, export_kicad
 
 REPO = Path(__file__).parents[2]
 DESIGN = REPO / "boards" / "ph_orp_ise" / "design"
@@ -185,3 +186,15 @@ def test_a_signal_pin_without_a_wire_fails_closed() -> None:
             source,
             schematic_title(source),
         )
+
+
+def test_export_passes_schematic_geometry() -> None:
+    check_schematic_geometry(_export())
+
+
+def test_pwr_flag_is_not_a_naming_power_symbol() -> None:
+    flag = _power_symbol_def("local:PWR_FLAG")
+    rail = _power_symbol_def("power:GND")
+    assert "(power)" not in flag
+    assert "(power)" in rail
+    assert "(pin power_out" in flag

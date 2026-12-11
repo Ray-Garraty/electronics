@@ -286,9 +286,12 @@ def _property_placement(
     wires: list[tuple[tuple[float, float], tuple[float, float]]],
     bodies: list[tuple[float, float, float, float]],
 ) -> tuple[tuple[float, float], str]:
-    for justify in ("left", "right"):
-        if _fits_property(text, anchor, justify, wires, bodies):
-            return anchor, justify
+    step = GRID_MM * 2
+    for offset in (0.0, -step, step, -2 * step, 2 * step):
+        candidate = (anchor[0], anchor[1] + offset)
+        for justify in ("left", "right"):
+            if _fits_property(text, candidate, justify, wires, bodies):
+                return candidate, justify
     return anchor, "left"
 
 
@@ -417,58 +420,59 @@ def _power_symbol_def(lib_id: str) -> str:
     The placed instances already reference KiCad's ``power:<net>`` convention;
     this only supplies geometry when the committed ``lib_symbols`` predates
     that symbol. Pin type carries the ERC semantics (power_in, or power_out for
-    ``PWR_FLAG``).
+    ``PWR_FLAG``). A PWR_FLAG drives ERC through its power_out pin and does not
+    name a global net, so it is not marked ``(power)``.
     """
     net = lib_id.split(":", 1)[-1]
     flag = net == "PWR_FLAG"
     reference = "#FLG" if flag else "#PWR"
     pin_type = "power_out" if flag else "power_in"
     value_y = -3.81
-    return "\n".join(
-        [
-            f'  (symbol "{lib_id}"',
-            "    (power)",
-            "    (pin_numbers hide)",
-            "    (pin_names (offset 0))",
-            "    (exclude_from_sim no)",
-            "    (in_bom no)",
-            "    (on_board yes)",
-            f'    (property "Reference" "{reference}"',
-            "      (at 0 -6.35 0)",
-            "      (effects (font (size 1.27 1.27)) (hide yes)))",
-            f'    (property "Value" "{net}"',
-            f"      (at 0 {value_y:g} 0)",
-            "      (effects (font (size 1.27 1.27))))",
-            '    (property "Footprint" ""',
-            "      (at 0 0 0)",
-            "      (effects (font (size 1.27 1.27)) (hide yes)))",
-            '    (property "Datasheet" ""',
-            "      (at 0 0 0)",
-            "      (effects (font (size 1.27 1.27)) (hide yes)))",
-            f'    (symbol "{net}_0_1"',
-            "      (polyline",
-            "        (pts (xy 0 0) (xy 0 -1.27))",
-            "        (stroke (width 0) (type default))",
-            "        (fill (type none)))",
-            "      (polyline",
-            "        (pts (xy -1.27 -1.27) (xy 1.27 -1.27))",
-            "        (stroke (width 0) (type default))",
-            "        (fill (type none))))",
-            f'    (symbol "{net}_1_1"',
-            f"      (pin {pin_type} line",
-            "        (at 0 0 0)",
-            "        (length 0)",
-            f'        (name "{net}" (effects (font (size 1.27 1.27))))',
-            '        (number "1" (effects (font (size 1.27 1.27)))))))',
-        ]
-    )
+    lines = [f'  (symbol "{lib_id}"']
+    if not flag:
+        lines.append("    (power)")
+    lines += [
+        "    (pin_numbers hide)",
+        "    (pin_names (offset 0))",
+        "    (exclude_from_sim no)",
+        "    (in_bom no)",
+        "    (on_board yes)",
+        f'    (property "Reference" "{reference}"',
+        "      (at 0 -6.35 0)",
+        "      (effects (font (size 1.27 1.27)) (hide yes)))",
+        f'    (property "Value" "{net}"',
+        f"      (at 0 {value_y:g} 0)",
+        "      (effects (font (size 1.27 1.27))))",
+        '    (property "Footprint" ""',
+        "      (at 0 0 0)",
+        "      (effects (font (size 1.27 1.27)) (hide yes)))",
+        '    (property "Datasheet" ""',
+        "      (at 0 0 0)",
+        "      (effects (font (size 1.27 1.27)) (hide yes)))",
+        f'    (symbol "{net}_0_1"',
+        "      (polyline",
+        "        (pts (xy 0 0) (xy 0 -1.27))",
+        "        (stroke (width 0) (type default))",
+        "        (fill (type none)))",
+        "      (polyline",
+        "        (pts (xy -1.27 -1.27) (xy 1.27 -1.27))",
+        "        (stroke (width 0) (type default))",
+        "        (fill (type none))))",
+        f'    (symbol "{net}_1_1"',
+        f"      (pin {pin_type} line",
+        "        (at 0 0 0)",
+        "        (length 0)",
+        f'        (name "{net}" (effects (font (size 1.27 1.27))))',
+        '        (number "1" (effects (font (size 1.27 1.27)))))))',
+    ]
+    return "\n".join(lines)
 
 
 def _augment_lib_symbols(
     lib_symbols: str, names: set[str], rail_nets: set[str]
 ) -> tuple[str, set[str]]:
     additions: list[str] = []
-    wanted = {"power:PWR_FLAG", *(f"power:{net}" for net in sorted(rail_nets))}
+    wanted = {"local:PWR_FLAG", *(f"power:{net}" for net in sorted(rail_nets))}
     for lib_id in sorted(wanted):
         if lib_id not in names:
             additions.append(_power_symbol_def(lib_id))
@@ -956,7 +960,14 @@ def export_kicad(
         if _rail_kind(circuit, net) is not None
     }
     lib_symbols, names = _augment_lib_symbols(lib_symbols, names, rail_nets)
-    flag = next((name for name in sorted(names) if name.endswith("PWR_FLAG")), None)
+    flag = next(
+        (
+            name
+            for name in sorted(names)
+            if name.endswith("PWR_FLAG") and not name.startswith("power:")
+        ),
+        None,
+    ) or next((name for name in sorted(names) if name.endswith("PWR_FLAG")), None)
     if flag is None:
         raise DiagenExportError("PWR_FLAG symbol is unavailable")
 

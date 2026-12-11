@@ -868,7 +868,9 @@ def to_diagen_text(circuit: Circuit) -> str:
         for key in ("value", "region", "decouple", "near", "rank", "label"):
             value = component.attrs.get(key, "")
             if value:
-                pins.append(f"{key}={value}")
+                # diagen's text format is whitespace-delimited; keep attribute
+                # values (e.g. catalog "100 nF") as a single token.
+                pins.append(f"{key}={''.join(str(value).split())}")
         emitted_type = component.type if component.type in _TEXT_TYPES else "block"
         lines.append(" ".join([component.id, emitted_type, *pins]))
     return "\n".join(lines) + "\n"

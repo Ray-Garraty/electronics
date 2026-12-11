@@ -265,8 +265,7 @@ def test_ground_glyphs_are_distinct_and_named() -> None:
     assert any(line.pts[0][0] != line.pts[1][0] for line in agnd_lines)  # triangle slants
     assert all(line.pts[0][1] == line.pts[1][1] for line in dgnd_lines)  # bars are flat
     svg = _render()
-    assert re.search(r'class="power"[^>]*>AGND<', svg)
-    assert re.search(r'class="power"[^>]*>DGND<', svg)
+    assert re.search(r'class="power"[^>]*>GND<', svg)
 
 
 def test_bnc_centre_feeds_r4() -> None:

@@ -563,3 +563,35 @@ decisions:
     decision: "First-cut edit commands: ref remove, ref add, net merge/split/rename. The refdes sweep reports needed changes to placement.yaml, schematic_layout.yaml, board.yaml and BOM; it does not write them."
     rationale: "Operator chose report-only over auto-apply; a human/agent applies the shown diff."
 ```
+
+## C5 migration 2026-12-11: canonical circuit source
+
+Migrated `ph_orp_ise` to `design/circuit.yaml` (Phase C5 of
+`docs/plans/canonical-circuit-source.md`). Evidence:
+
+- `design/circuit.yaml` reproduces the canonical topology exactly: 20 parts,
+  13 connected nets, identical component/pin partition and net names. The
+  exported netlist topology hash is unchanged from the prior G3 approval
+  (`a5dbd896…`), so the migration is a source-of-truth change, not a topology
+  change.
+- `pcb circuit check` passes: the committed schematic, netlist, SVG and sidecar
+  are reproducible from `circuit.yaml`, and every part resolves to a selected
+  BOM variant or declared local part.
+- G3 sub-checks (G-Lib, ERC, wire connectivity, schematic geometry, netlist
+  invariants, round-trip) pass. The regenerated drawing changes because the
+  C3 generator now uses catalog value labels and binds each `PWR_FLAG` to its
+  rail net instead of an isolated anchor.
+
+Human approval of the regenerated drawing:
+
+```yaml
+gate: G3
+approved: true
+date: 2026-12-11
+actor: operator
+rationale: "Operator approved the C5-migrated schematic: circuit.yaml is the authored topology source, the netlist topology hash is unchanged, and the regenerated drawing uses catalog values with PWR_FLAGs bound to their rails; G-Lib, ERC, geometry and netlist invariants pass."
+schematic_sha256: 9d32ce10f5e249d95bcacc730559a48c15c22f3307ce68c17bcd15e4e1c56460
+netlist_sha256: a5dbd896027eac90e5a464a8778ef64b7150e277c603d03839d7d689581f6414
+svg_sha256: d80e3d055bf865e095c07829cdf675d1622ce380b19c205eae0d7383e7a6a26e
+schematic_json_sha256: fca0375142e0762a0239001015a536fb25bcc571ad0d035598afc84a26e247c9
+```

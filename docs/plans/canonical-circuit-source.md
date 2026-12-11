@@ -1,7 +1,7 @@
 # Canonical Circuit Source Plan (`design/circuit.yaml`)
 
 Document type: implementation plan
-Status: draft (C0 decisions recorded; C1 contract/schema/ADR, C2 model/loader, C3 generation and C4 drift gate landed)
+Status: draft (C0 decisions recorded; C1 contract/schema/ADR, C2 model/loader, C3 generation, C4 drift gate and C5 ph_orp_ise migration landed; G3 re-approved)
 Last updated: 2026-12-10
 Normative sources: `README.md` (Stage 3, Stage 5, G-Lib, G3, G-Parity, §4.1,
 §4.2, §6.7, §6.8); `AGENTS.md`; `docs/code_style.md`;
@@ -557,7 +557,12 @@ matching hash stand in for effective values that a tool derives.
 
 ### Phase C5 - Migrate `ph_orp_ise` to the canonical source (1–2 days)
 
-**Status.** Pending.
+**Status.** Done: `boards/ph_orp_ise/design/circuit.yaml` reproduces the approved
+topology (unchanged netlist partition/names); the schematic/SVG/sidecar were
+regenerated and the operator re-approved G3. The migration also surfaced and fixed
+two C3 rendering defects: catalog value labels now avoid wires, and each
+`PWR_FLAG` is generated from a non-naming `local:PWR_FLAG` snapshot so it sits on
+its rail net rather than an unclassified isolated anchor.
 
 **Mission.** Author `ph_orp_ise/design/circuit.yaml` and prove it reproduces the
 current canonical topology.

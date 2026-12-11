@@ -36,7 +36,7 @@ def test_every_component_and_pin_maps() -> None:
 
     assert table.pins_by_reference() == {ref: set(pins) for ref, pins in netlist.components.items()}
     assert len({entry.reference for entry in table.symbols.values()}) == len(netlist.components)
-    assert len(netlist.nets) == 15
+    assert len(netlist.nets) == 14
 
 
 def test_every_symbol_imports_without_off_grid_pins() -> None:
@@ -57,10 +57,9 @@ def test_power_ground_net_tie_bnc_and_nc_import() -> None:
 
     assert table.rails["+5V"] == "pos"
     assert table.rails["+3V3"] == "pos"
-    assert table.rails["AGND"] == "gnd"
-    assert table.rails["DGND"] == "gnd"
+    assert table.rails["GND"] == "gnd"
     assert ("U3", "2") in table.no_connects
-    assert any(entry.logical_type == "net_tie" for entry in table.symbols.values())
+    assert not any(entry.logical_type == "net_tie" for entry in table.symbols.values())
 
     bnc = next(entry for entry in table.symbols.values() if entry.reference == "J2")
     circles = [prim for prim in bnc.symbol.prims if isinstance(prim, Circle)]
