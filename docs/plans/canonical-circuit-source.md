@@ -600,7 +600,13 @@ approval status.
 
 ### Phase C6 - Edit commands on the canonical source (2–3 days)
 
-**Status.** Pending.
+**Status.** Done: `harness/stages/circuit_edit.py` implements `pcb circuit ref
+add|remove` and `pcb circuit net merge|split|rename` as pure edits over the
+`design/circuit.yaml` document, with `--dry-run`; every write validates, regenerates
+the committed consumers and runs `pcb circuit check`, and the refdes/net sweep is
+reported (C0-005), never auto-written. `ref add --local` also declares the part in
+`board.yaml: local_parts` because the loader requires it. Tests in
+`tests/harness/test_circuit_edit_cli.py`.
 
 **Mission.** Make add/remove/merge a small, tested operation — the original goal.
 

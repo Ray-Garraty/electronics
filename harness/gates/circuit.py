@@ -398,12 +398,15 @@ def _rails(raw: object, nets: Mapping[str, tuple[PinKey, ...]]) -> dict[str, str
     return dict(sorted(result.items()))
 
 
-def load_circuit(repo_root: Path, board_root: Path) -> CanonicalCircuit:
-    """Load and validate ``design/circuit.yaml`` into a deterministic model."""
-    path = board_root / CIRCUIT_RELPATH
-    document = _load_document(path)
+def _build_circuit(
+    repo_root: Path,
+    board_root: Path,
+    document: Mapping[str, object],
+    source: str,
+    local_parts: frozenset[str] | None,
+) -> CanonicalCircuit:
     try:
-        validate_document(document, CIRCUIT_SCHEMA, str(path))
+        validate_document(cast(dict[str, object], document), CIRCUIT_SCHEMA, source)
     except ManifestError as exc:
         raise CircuitError(f"circuit: {exc}") from exc
     schema_version = document["schema_version"]
@@ -416,11 +419,12 @@ def load_circuit(repo_root: Path, board_root: Path) -> CanonicalCircuit:
     raw_nets = document["nets"]
     if not isinstance(raw_parts, dict) or not isinstance(raw_nets, dict):
         raise CircuitError("circuit: parts and nets must be mappings")
+    resolved_local = local_parts if local_parts is not None else _local_parts(board_root)
     parts = _resolve_parts(
         repo_root,
         board_root,
         cast(dict[str, object], raw_parts),
-        _local_parts(board_root),
+        resolved_local,
     )
     if not parts:
         raise CircuitError("circuit: the circuit declares no parts")
@@ -440,10 +444,34 @@ def load_circuit(repo_root: Path, board_root: Path) -> CanonicalCircuit:
     )
 
 
+def load_circuit_document(
+    repo_root: Path,
+    board_root: Path,
+    document: Mapping[str, object],
+    *,
+    source: str = "design/circuit.yaml",
+    local_parts: frozenset[str] | None = None,
+) -> CanonicalCircuit:
+    """Validate an in-memory ``circuit.yaml`` document without reading the file.
+
+    ``local_parts`` overrides ``board.yaml: local_parts`` so an edit command can
+    validate a prospective local-part declaration before writing it.
+    """
+    return _build_circuit(repo_root, board_root, document, source, local_parts)
+
+
+def load_circuit(repo_root: Path, board_root: Path) -> CanonicalCircuit:
+    """Load and validate ``design/circuit.yaml`` into a deterministic model."""
+    path = board_root / CIRCUIT_RELPATH
+    document = _load_document(path)
+    return _build_circuit(repo_root, board_root, document, str(path), None)
+
+
 __all__ = [
     "CIRCUIT_RELPATH",
     "CanonicalCircuit",
     "CircuitError",
     "ResolvedPart",
     "load_circuit",
+    "load_circuit_document",
 ]

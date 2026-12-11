@@ -74,7 +74,7 @@ def _string_items(value: object) -> list[str]:
     return [item for item in cast(list[object], value) if isinstance(item, str)]
 
 
-def _placement_refs(document: object) -> set[str]:
+def placement_refs(document: object) -> set[str]:
     root = _mapping(document, PLACEMENT_PATH.as_posix())
     refs: set[str] = set(_mapping(root.get("anchors"), "placement.anchors"))
     refs.update(_mapping(root.get("fixed"), "placement.fixed"))
@@ -92,7 +92,7 @@ def _placement_refs(document: object) -> set[str]:
     return refs
 
 
-def _layout_refs(document: object) -> set[str]:
+def layout_refs(document: object) -> set[str]:
     root = _mapping(document, LAYOUT_PATH.as_posix())
     refs: set[str] = set()
     for entry in _mapping(root.get("sheets"), "layout.sheets").values():
@@ -108,7 +108,7 @@ def _layout_refs(document: object) -> set[str]:
     return refs
 
 
-def _layout_sheet_refs(document: object) -> set[str]:
+def layout_sheet_refs(document: object) -> set[str]:
     root = _mapping(document, LAYOUT_PATH.as_posix())
     refs: set[str] = set()
     for entry in _mapping(root.get("sheets"), "layout.sheets").values():
@@ -225,8 +225,8 @@ def _check_bom(circuit: CanonicalCircuit, board_root: Path) -> None:
 def _check_refs(circuit: CanonicalCircuit, board_root: Path) -> None:
     known = set(circuit.parts)
     for path, collect in (
-        (PLACEMENT_PATH, _placement_refs),
-        (LAYOUT_PATH, _layout_refs),
+        (PLACEMENT_PATH, placement_refs),
+        (LAYOUT_PATH, layout_refs),
     ):
         if not (board_root / path).is_file():
             continue
@@ -239,7 +239,7 @@ def _check_refs(circuit: CanonicalCircuit, board_root: Path) -> None:
             )
     layout = board_root / LAYOUT_PATH
     if layout.is_file():
-        sheets = _layout_sheet_refs(_read_yaml(layout))
+        sheets = layout_sheet_refs(_read_yaml(layout))
         missing = sorted(known - sheets)
         if missing:
             raise CircuitCheckError(
@@ -278,4 +278,7 @@ __all__ = [
     "CircuitCheckError",
     "CircuitCheckResult",
     "check_circuit",
+    "layout_refs",
+    "layout_sheet_refs",
+    "placement_refs",
 ]

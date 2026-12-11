@@ -80,6 +80,18 @@ from harness.schemas.classification import ClassificationError
 from harness.stages.bom import check_board as check_bom_board
 from harness.stages.cam import check_board as check_cam_board
 from harness.stages.circuit_check import CircuitCheckError, check_circuit
+from harness.stages.circuit_edit import (
+    CircuitEditError,
+    EditResult,
+    add_ref,
+    merge_nets,
+    parse_merge,
+    parse_pin_net,
+    parse_pin_pair,
+    remove_ref,
+    rename_net,
+    split_net,
+)
 from harness.stages.circuit_source import (
     CircuitGenerationError,
     promote_circuit,
@@ -215,6 +227,77 @@ def _build_parser() -> argparse.ArgumentParser:
         "check", help="fail if committed artifacts or board inputs drift from circuit.yaml"
     )
     _add_board_option(circuit_check)
+
+    circuit_ref = circuit_commands.add_parser(
+        "ref", help="add or remove a part on the canonical circuit source"
+    )
+    ref_commands = circuit_ref.add_subparsers(dest="ref_command", required=True)
+    ref_remove = ref_commands.add_parser("remove", help="remove a part and sweep its refdes")
+    ref_remove.add_argument("ref", metavar="REF")
+    ref_selector = ref_remove.add_mutually_exclusive_group()
+    ref_selector.add_argument(
+        "--merge", metavar="A=B", help="merge the two nets the part bridged, A into B"
+    )
+    ref_selector.add_argument("--keep-nets", action="store_true", help="leave the nets separate")
+    ref_remove.add_argument(
+        "--dry-run", action="store_true", help="validate and report without writing"
+    )
+    _add_board_option(ref_remove)
+
+    ref_add = ref_commands.add_parser(
+        "add", help="add a catalog or local part with an explicit pin map"
+    )
+    ref_add.add_argument("ref", metavar="REF")
+    ref_add.add_argument("--variant", metavar="ID", help="catalog variant id")
+    ref_add.add_argument("--local", action="store_true", help="declare a board-local part")
+    ref_add.add_argument("--value", metavar="V")
+    ref_add.add_argument("--symbol", metavar="S")
+    ref_add.add_argument("--footprint", metavar="F")
+    ref_add.add_argument(
+        "--pin",
+        action="append",
+        default=[],
+        metavar="PIN=NET",
+        help="connect a pin to a net (repeatable)",
+    )
+    ref_add.add_argument(
+        "--nc",
+        action="append",
+        default=[],
+        metavar="PIN",
+        help="mark a pin no-connect (repeatable)",
+    )
+    ref_add.add_argument(
+        "--dry-run", action="store_true", help="validate and report without writing"
+    )
+    _add_board_option(ref_add)
+
+    circuit_net = circuit_commands.add_parser(
+        "net", help="merge, split or rename nets on the canonical circuit source"
+    )
+    net_commands = circuit_net.add_subparsers(dest="net_command", required=True)
+    net_merge = net_commands.add_parser("merge", help="merge SOURCE into TARGET")
+    net_merge.add_argument("source", metavar="SOURCE")
+    net_merge.add_argument("target", metavar="TARGET")
+    net_merge.add_argument(
+        "--dry-run", action="store_true", help="validate and report without writing"
+    )
+    _add_board_option(net_merge)
+    net_split = net_commands.add_parser("split", help="move pins from SOURCE into a new net")
+    net_split.add_argument("source", metavar="SOURCE")
+    net_split.add_argument("new", metavar="NEW")
+    net_split.add_argument("--pin", action="append", default=[], required=True, metavar="REF:PIN")
+    net_split.add_argument(
+        "--dry-run", action="store_true", help="validate and report without writing"
+    )
+    _add_board_option(net_split)
+    net_rename = net_commands.add_parser("rename", help="rename a net")
+    net_rename.add_argument("old", metavar="OLD")
+    net_rename.add_argument("new", metavar="NEW")
+    net_rename.add_argument(
+        "--dry-run", action="store_true", help="validate and report without writing"
+    )
+    _add_board_option(net_rename)
 
     sim = commands.add_parser("sim", help="run the Stage 4 ngspice G4 gate")
     _add_board_option(sim)
@@ -979,6 +1062,83 @@ def _schematic(args: argparse.Namespace) -> int:
     return _schematic_svg(args)
 
 
+def _print_edit_result(result: EditResult, root: Path, context: Context) -> int:
+    print(format_context(context, root))
+    for finding in result.findings:
+        print(f"sweep: {finding.line()}")
+    if result.dry_run:
+        print(f"DRY-RUN: circuit components={result.parts} nets={result.nets} (no files written)")
+        return 0
+    print(
+        f"circuit={result.circuit_path.relative_to(root).as_posix()} "
+        f"components={result.parts} nets={result.nets}"
+    )
+    if result.check_error is not None:
+        print(f"FAIL: circuit check: {result.check_error}")
+        return 1
+    print("PASS: circuit check")
+    return 0
+
+
+def _circuit_edit(args: argparse.Namespace, root: Path, context: Context) -> int:
+    try:
+        command = cast(str, args.circuit_command)
+        if command == "ref":
+            if cast(str, args.ref_command) == "remove":
+                merge = parse_merge(cast(str, args.merge)) if args.merge else None
+                result = remove_ref(
+                    root,
+                    context.root,
+                    cast(str, args.ref),
+                    merge=merge,
+                    keep_nets=bool(args.keep_nets),
+                    dry_run=bool(args.dry_run),
+                )
+            else:
+                pins = dict(parse_pin_net(spec) for spec in cast(list[str], args.pin))
+                result = add_ref(
+                    root,
+                    context.root,
+                    cast(str, args.ref),
+                    variant=cast(str | None, args.variant),
+                    local=bool(args.local),
+                    value=cast(str | None, args.value),
+                    symbol=cast(str | None, args.symbol),
+                    footprint=cast(str | None, args.footprint),
+                    pin_nets=pins,
+                    no_connect=cast(list[str], args.nc),
+                    dry_run=bool(args.dry_run),
+                )
+        elif cast(str, args.net_command) == "merge":
+            result = merge_nets(
+                root,
+                context.root,
+                cast(str, args.source),
+                cast(str, args.target),
+                dry_run=bool(args.dry_run),
+            )
+        elif cast(str, args.net_command) == "split":
+            result = split_net(
+                root,
+                context.root,
+                cast(str, args.source),
+                cast(str, args.new),
+                [parse_pin_pair(spec) for spec in cast(list[str], args.pin)],
+                dry_run=bool(args.dry_run),
+            )
+        else:
+            result = rename_net(
+                root,
+                context.root,
+                cast(str, args.old),
+                cast(str, args.new),
+                dry_run=bool(args.dry_run),
+            )
+    except CircuitEditError as exc:
+        return _fail(str(exc))
+    return _print_edit_result(result, root, context)
+
+
 def _circuit(args: argparse.Namespace) -> int:
     try:
         root = _root()
@@ -989,6 +1149,8 @@ def _circuit(args: argparse.Namespace) -> int:
     except ResolveError as exc:
         return _fail(str(exc))
     command = cast(str, args.circuit_command)
+    if command in {"ref", "net"}:
+        return _circuit_edit(args, root, context)
     try:
         if command == "render":
             output = Path(cast(str, args.out)) if args.out else context.root / "output" / "circuit"
