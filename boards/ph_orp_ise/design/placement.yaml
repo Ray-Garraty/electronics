@@ -35,8 +35,8 @@ fixed:
   J3: [15.68, 1.88, 0]
   J1: [40.4, 5.92, 0]
   D2: [34.1, 7.0, 0]
-  R3: [37.1, 7.0, 90]
-  R6: [12.0, 3.0, 90]
+  R3: [37.1, 7.0, 270]
+  R6: [19.4, 2.5, 0]
 
 mounting_holes:
   radius_mm: 2.0
@@ -65,16 +65,16 @@ groups:
 orientations:
   C1: 180
   C2: 180
-  C3: 0
+  C3: 180
   C4: 0
-  C5: 270
+  C5: 0
   C6: 180
-  R1: 180
+  R1: 270
   R2: 180
   R3: 270
   R4: 0
   R5: 0
-  R6: 90
+  R6: 0
   R7: 0
 
 # Exhaustive footprint-orientation search for the two main ICs. Placement is

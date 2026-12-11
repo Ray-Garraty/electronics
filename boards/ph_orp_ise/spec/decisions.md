@@ -619,3 +619,22 @@ report-only C7 gate re-runs.
 The edit surface is `design/circuit.yaml` through `pcb circuit ref add|remove`
 and `pcb circuit net merge|split|rename`; `design/schematic.kicad_sch` and
 `design/netlist.net` are generated and must not be hand-edited.
+
+## G5 re-approval 2026-12-11: 2-via topology
+
+Operator selected the 2-via routed candidate and instructed promotion. Recorded
+at the operator's instruction; the agent did not self-approve. The candidate was
+routed on the R2/C2-aligned placement with a 0.7 mm inset DSN boundary so
+Freerouting honors the 0.5 mm copper-to-edge clearance instead of hugging the
+outline.
+
+```yaml
+gate: G5
+approved: true
+date: 2026-12-11
+actor: operator
+rationale: "Operator accepted the promoted 2-via layout: 0 DRC errors, 0 unconnected, single GND star tie and mounting-hole clearance invariants pass. Placement: R2 aligned under U2 and C2 under U1 (x=19.0); R6 at (19.4,2.5) horizontal; C6 shifted left to x=32.4 with R7 between C6 and J1 on y=16.5; R4/C3/C1/C4 aligned at x=13.5 and C4 flipped to 0 deg; R1 at 270 deg. Two wire-link vias remain."
+board_sha256: ba3968e7a89862e84dea44f1255316630b1c361605c471e264e859c3abc9be4a
+svg_sha256: a2b0f50009647fe8b588186318f82cfd7177d7ca20336ee5b3d0843b962fb352
+constraints_sha256: 8e3ecb580174837bc2142c23d907eb68c3eab837f32224705eb9a07aa262212f
+```
