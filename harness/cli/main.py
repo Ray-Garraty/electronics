@@ -79,6 +79,11 @@ from harness.resolve.repo import RepoError, find_repo_root
 from harness.schemas.classification import ClassificationError
 from harness.stages.bom import check_board as check_bom_board
 from harness.stages.cam import check_board as check_cam_board
+from harness.stages.circuit_source import (
+    CircuitGenerationError,
+    promote_circuit,
+    render_circuit,
+)
 from harness.stages.fabrication import check_board as check_fabrication_board
 from harness.stages.handoff import check_board as check_handoff_board
 from harness.stages.invariants import check_board as check_invariants_board
@@ -188,6 +193,23 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     _add_board_option(schematic_promote)
     _add_netlist_option(schematic_promote)
+
+    circuit = commands.add_parser(
+        "circuit", help="generate the schematic from the canonical circuit source"
+    )
+    circuit_commands = circuit.add_subparsers(dest="circuit_command", required=True)
+    circuit_render = circuit_commands.add_parser(
+        "render", help="render a verified candidate under output/ without promoting"
+    )
+    _add_board_option(circuit_render)
+    circuit_render.add_argument(
+        "--out", metavar="DIR", help="output directory (default: <board>/output/circuit)"
+    )
+    circuit_promote = circuit_commands.add_parser(
+        "promote",
+        help="regenerate design/schematic.kicad_sch, netlist, SVG and sidecar from circuit.yaml",
+    )
+    _add_board_option(circuit_promote)
 
     sim = commands.add_parser("sim", help="run the Stage 4 ngspice G4 gate")
     _add_board_option(sim)
@@ -950,6 +972,47 @@ def _schematic(args: argparse.Namespace) -> int:
     if command == "promote":
         return _schematic_promote(args)
     return _schematic_svg(args)
+
+
+def _circuit(args: argparse.Namespace) -> int:
+    try:
+        root = _root()
+    except RepoError as exc:
+        return _fail(str(exc))
+    try:
+        context = resolve_context(root, board=cast(str | None, args.board))
+    except ResolveError as exc:
+        return _fail(str(exc))
+    command = cast(str, args.circuit_command)
+    try:
+        if command == "render":
+            output = Path(cast(str, args.out)) if args.out else context.root / "output" / "circuit"
+            candidate = render_circuit(root, context, output)
+            print(format_context(context, root))
+            print(
+                f"candidate={candidate.output.relative_to(root).as_posix()} "
+                f"kicad={candidate.kicad_path.relative_to(root).as_posix()} "
+                f"svg={candidate.svg_path.relative_to(root).as_posix()} "
+                f"sidecar={candidate.sidecar_path.relative_to(root).as_posix()} "
+                f"schematic_sha256={candidate.kicad_sha256} "
+                f"svg_sha256={candidate.svg_sha256} "
+                f"components={candidate.components} nets={candidate.nets}"
+            )
+            return 0
+        promotion = promote_circuit(root, context)
+    except CircuitGenerationError as exc:
+        return _fail(str(exc))
+    print(format_context(context, root))
+    print(
+        f"schematic={promotion.schematic_path.relative_to(root).as_posix()} "
+        f"netlist={promotion.netlist_path.relative_to(root).as_posix()} "
+        f"svg={promotion.svg_path.relative_to(root).as_posix()} "
+        f"sidecar={promotion.sidecar_path.relative_to(root).as_posix()} "
+        f"schematic_sha256={promotion.kicad_sha256} "
+        f"svg_sha256={promotion.svg_sha256} "
+        f"components={promotion.components} nets={promotion.nets}"
+    )
+    return 0
 
 
 def _sim(args: argparse.Namespace) -> int:
@@ -1749,6 +1812,7 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "bom": _bom,
     "erc": _erc,
     "schematic": _schematic,
+    "circuit": _circuit,
     "sim": _sim,
     "parity": _parity,
     "drc": _drc,

@@ -1,7 +1,7 @@
 # Canonical Circuit Source Plan (`design/circuit.yaml`)
 
 Document type: implementation plan
-Status: draft (C0 decisions recorded, C1 contract/schema/ADR and C2 model/loader landed; generators pending)
+Status: draft (C0 decisions recorded; C1 contract/schema/ADR, C2 model/loader and C3 generation landed; drift gate pending)
 Last updated: 2026-12-10
 Normative sources: `README.md` (Stage 3, Stage 5, G-Lib, G3, G-Parity, §4.1,
 §4.2, §6.7, §6.8); `AGENTS.md`; `docs/code_style.md`;
@@ -478,7 +478,9 @@ silently accept a pin that is neither netted nor NC.
 
 ### Phase C3 - Deterministic generation from the canonical source (2–3 days)
 
-**Status.** Pending.
+**Status.** Done: `harness/stages/circuit_source.py` renders the verified netlist,
+schematic, SVG and sidecar from `design/circuit.yaml`; `pcb circuit render|promote`
+added; tests in `tests/harness/test_circuit_generation.py`.
 
 **Mission.** Generate netlist + schematic + SVG/sidecar from `circuit.yaml`,
 reusing diagen, with the round-trip guard.

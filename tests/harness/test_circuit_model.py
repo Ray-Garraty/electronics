@@ -17,7 +17,11 @@ CIRCUIT = Path("design") / "circuit.yaml"
 def _repo(tmp_path: Path) -> tuple[Path, Path]:
     root = tmp_path / "workspace"
     shutil.copytree(FIXTURE, root)
-    return root, root / BOARD
+    board = root / BOARD
+    manifest = board / "board.yaml"
+    text = manifest.read_text(encoding="utf-8").replace("local_parts: []", "local_parts: [J9]")
+    manifest.write_text(text, encoding="utf-8")
+    return root, board
 
 
 def _circuit(board_root: Path) -> dict[str, object]:

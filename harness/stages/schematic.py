@@ -281,6 +281,17 @@ def build_diagen(context: Context, netlist_path: Path | None = None) -> DiagenBu
         )
     except (OSError, NetlistError) as exc:
         raise SchematicError(str(exc)) from exc
+    return build_diagen_from(context, netlist, schematic_text)
+
+
+def build_diagen_from(context: Context, netlist: Netlist, schematic_text: str) -> DiagenBuild:
+    """Build the diagen drawing from a supplied netlist and schematic scaffold.
+
+    The scaffold supplies the embedded symbol geometry, placed units and title;
+    ``netlist`` supplies the topology. This is the entry point for generation
+    from the canonical circuit source.
+    """
+    board_root = context.root
     config = _layout_config(board_root)
     try:
         circuit, table = build_diagen_circuit(netlist, schematic_text, config)
@@ -339,6 +350,11 @@ def _verify_round_trip(build: DiagenBuild, board_root: Path) -> None:
         raise SchematicError(
             "diagen candidate netlist does not round-trip to the canonical netlist"
         )
+
+
+def verify_round_trip(build: DiagenBuild, board_root: Path) -> None:
+    """Public wrapper: the generated schematic must re-export to the netlist."""
+    _verify_round_trip(build, board_root)
 
 
 def _write_candidate(build: DiagenBuild, output: Path) -> None:
@@ -420,8 +436,10 @@ __all__ = [
     "DiagenBuild",
     "SchematicRender",
     "build_diagen",
+    "build_diagen_from",
     "check_board",
     "promote_board",
     "relayout_board",
     "render_board",
+    "verify_round_trip",
 ]
