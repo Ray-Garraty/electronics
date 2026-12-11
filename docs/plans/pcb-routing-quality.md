@@ -2,7 +2,8 @@
 
 Document type: implementation plan
 Status: in progress (Q0 decisions QD-1..QD-8 recorded 2026-12-11 in
-`boards/ph_orp_ise/spec/decisions.md`; Q1 metrics module landed 2026-12-12)
+`boards/ph_orp_ise/spec/decisions.md`; Q1 metrics and Q2 DSN constraints landed
+2026-12-12)
 Last updated: 2026-12-12
 Normative sources: `README.md` (Stage 5, §6.2, §6.3, G5); `AGENTS.md`;
 `docs/code_style.md`; the layout/router modules under `harness/layout/`. On
@@ -454,7 +455,10 @@ read a stale DRC report as truth.
 
 ### Phase Q2 - Correct DSN construction (1–2 days)
 
-**Status.** Todo.
+**Status.** Done (2026-12-12): derived boundary inset, process via padstack,
+all-netclass configuration, post-import annular audit, and stale SES fixture
+refreshed for the current acceptance board; tests in
+`tests/harness/test_dsn_constraints.py`.
 
 **Mission.** Stop losing quality and correctness before routing starts.
 

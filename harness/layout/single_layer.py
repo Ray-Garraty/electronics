@@ -66,6 +66,7 @@ class SingleLayerAudit:
     vias: int
     sub_width: int
     track_length_mm: float
+    annular_violations: int = 0
 
 
 class _Quoted(str):
@@ -155,7 +156,9 @@ def _strip_bcu(tree: list[SExpr]) -> None:
             ]
         elif node[0] == "library":
             for child in node[1:]:
-                if isinstance(child, list) and child and child[0] == "padstack":
+                if not isinstance(child, list) or not child:
+                    continue
+                if child[0] == "padstack":
                     child[1:] = [
                         item
                         for item in child[1:]
@@ -166,6 +169,28 @@ def _strip_bcu(tree: list[SExpr]) -> None:
                             and _uses_layer(item, "B.Cu")
                         )
                     ]
+                elif child[0] == "image":
+                    child[1:] = [
+                        item
+                        for item in child[1:]
+                        if not (
+                            isinstance(item, list)
+                            and item
+                            and item[0] == "keepout"
+                            and _uses_layer(item, "B.Cu")
+                        )
+                    ]
+        elif node[0] == "wiring":
+            node[1:] = [
+                child
+                for child in node[1:]
+                if not (
+                    isinstance(child, list)
+                    and child
+                    and child[0] == "wire"
+                    and _uses_layer(child, "B.Cu")
+                )
+            ]
 
 
 def single_layer_dsn(source: Path, target: Path) -> Path:
@@ -219,7 +244,7 @@ def _freerouting(dsn: Path, ses: Path, log: Path, config: AttemptConfig) -> None
         raise SingleLayerError(f"freerouting produced no SES (exit {completed.returncode}): {tail}")
 
 
-def machine_min_width(board_root: Path) -> float:
+def _machine_derived(board_root: Path, key: str) -> float:
     path = board_root / "design" / "machine_constraints.json"
     try:
         raw = cast(object, json.loads(path.read_text(encoding="utf-8")))
@@ -231,11 +256,18 @@ def machine_min_width(board_root: Path) -> float:
     derived = document.get("derived")
     if not isinstance(derived, dict):
         raise SingleLayerError(f"{path} has no derived block")
-    derived_document = cast(dict[str, object], derived)
-    value = derived_document.get("min_width_mm")
+    value = cast(dict[str, object], derived).get(key)
     if not isinstance(value, int | float) or isinstance(value, bool):
-        raise SingleLayerError(f"{path} derived.min_width_mm must be a number")
+        raise SingleLayerError(f"{path} derived.{key} must be a number")
     return float(value)
+
+
+def machine_min_width(board_root: Path) -> float:
+    return _machine_derived(board_root, "min_width_mm")
+
+
+def machine_min_annular_ring(board_root: Path) -> float:
+    return _machine_derived(board_root, "min_annular_ring_mm")
 
 
 def dsn_sha256(path: Path) -> str:
@@ -257,16 +289,25 @@ def widen_tracks(board: Path, min_width: float) -> int:
     return widened
 
 
-def audit_single_layer(board: Path, min_width: float) -> SingleLayerAudit:
+def audit_single_layer(
+    board: Path,
+    min_width: float,
+    min_annular_ring_mm: float | None = None,
+) -> SingleLayerAudit:
     module = pcbnew()
     loaded = load_board(board)
     tracks_on_bcu = 0
     vias = 0
     sub_width = 0
+    annular_violations = 0
     track_length_mm = 0.0
     for track in loaded.GetTracks():
         if track.GetClass() == "PCB_VIA":
             vias += 1
+            if min_annular_ring_mm is not None:
+                annular = (module.ToMM(track.GetWidth()) - module.ToMM(track.GetDrillValue())) / 2.0
+                if annular < min_annular_ring_mm - 1e-9:
+                    annular_violations += 1
             continue
         track_length_mm += module.ToMM(track.GetLength())
         if track.GetLayer() == module.B_Cu:
@@ -278,6 +319,7 @@ def audit_single_layer(board: Path, min_width: float) -> SingleLayerAudit:
         vias=vias,
         sub_width=sub_width,
         track_length_mm=track_length_mm,
+        annular_violations=annular_violations,
     )
 
 
@@ -307,9 +349,14 @@ def run_attempt(
     routed = work_dir / "routed.kicad_pcb"
     import_ses(source_board, ses, routed)
     min_width = machine_min_width(board_root)
+    min_annular = machine_min_annular_ring(board_root)
     widened = widen_tracks(routed, min_width)
     snap_dangling_ends(routed, routed)
-    audit = audit_single_layer(routed, min_width)
+    audit = audit_single_layer(routed, min_width, min_annular)
+    if audit.annular_violations:
+        raise SingleLayerError(
+            f"{audit.annular_violations} via(s) violate the {min_annular:g} mm process annular ring"
+        )
     root = repo_root if repo_root is not None else board_root.parents[1]
     try:
         verdict = evaluate_verdict(
@@ -353,6 +400,7 @@ __all__ = [
     "SingleLayerError",
     "audit_single_layer",
     "dsn_sha256",
+    "machine_min_annular_ring",
     "machine_min_width",
     "run_attempt",
     "single_layer_dsn",

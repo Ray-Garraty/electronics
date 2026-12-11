@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -12,7 +13,10 @@ from harness.layout.board import strip_routing
 from harness.layout.tools import LayoutToolError, load_board, pcbnew, save_board
 
 FREEROUTING_TIMEOUT_SECONDS = 900
+DSN_ROUNDING_MARGIN_MM = 0.001
 _OUTCOME = re.compile(r"final score: [0-9.]+ \((\d+) unrouted and (\d+) violations\)")
+_BOUNDARY = re.compile(r"(\(boundary\s*\(path pcb 0\s+)([^)]*)(\)\s*\))", re.DOTALL)
+_VIA = re.compile(r'\(via\s+"([^"]+)"\)')
 
 
 @dataclass(frozen=True)
@@ -24,6 +28,19 @@ class RouteResult:
     passes: int
     unrouted: int
     violations: int
+
+
+@dataclass(frozen=True)
+class DsnSettings:
+    clearance_mm: float
+    width_mm: float
+    edge_clearance_mm: float
+    via_diameter_mm: float
+    via_drill_mm: float
+
+    @property
+    def boundary_inset_mm(self) -> float:
+        return self.edge_clearance_mm + self.width_mm / 2.0 + DSN_ROUNDING_MARGIN_MM
 
 
 def find_freerouting() -> str:
@@ -118,6 +135,165 @@ def _effective(board_root: Path) -> tuple[float, float]:
     return clearance, width
 
 
+def _derived_optional(document: dict[str, object], key: str) -> float | None:
+    derived = document.get("derived")
+    if not isinstance(derived, dict):
+        return None
+    value = cast(dict[str, object], derived).get(key)
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        return float(value)
+    return None
+
+
+def _derived_numbers(document: dict[str, object], key: str) -> tuple[float, ...]:
+    derived = document.get("derived")
+    if not isinstance(derived, dict):
+        raise LayoutToolError("machine_constraints.json has no derived object")
+    value = cast(dict[str, object], derived).get(key)
+    if not isinstance(value, list):
+        raise LayoutToolError(f"machine_constraints.json derived.{key} must be a list")
+    numbers: list[float] = []
+    for item in cast(list[object], value):
+        if not isinstance(item, int | float) or isinstance(item, bool):
+            raise LayoutToolError(f"machine_constraints.json derived.{key} must be numbers")
+        numbers.append(float(item))
+    return tuple(numbers)
+
+
+def _project_rules(board_root: Path) -> dict[str, object] | None:
+    document = _project(board_root)
+    board = _mapping(document.get("board"))
+    settings = _mapping(board.get("design_settings")) if board is not None else None
+    return _mapping(settings.get("rules")) if settings is not None else None
+
+
+def _number_field(document: dict[str, object] | None, key: str) -> float | None:
+    if document is None:
+        return None
+    value = document.get(key)
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        return float(value)
+    return None
+
+
+def _default_netclass(board_root: Path) -> dict[str, object] | None:
+    document = _project(board_root)
+    net_settings = _mapping(document.get("net_settings"))
+    classes = net_settings.get("classes") if net_settings is not None else None
+    if not isinstance(classes, list):
+        return None
+    records = [
+        record for item in cast(list[object], classes) if (record := _mapping(item)) is not None
+    ]
+    for record in records:
+        if record.get("name") == "Default":
+            return record
+    return records[0] if records else None
+
+
+def _dsn_settings(board_root: Path) -> DsnSettings:
+    constraints = _constraints(board_root)
+    clearance, width = _effective(board_root)
+    rules = _project_rules(board_root)
+    edge_clearance = _number_field(rules, "min_copper_edge_clearance")
+    if edge_clearance is None:
+        edge_clearance = _derived_optional(constraints, "copper_edge_clearance_mm")
+    if edge_clearance is None:
+        raise LayoutToolError(
+            "no copper-to-edge clearance in the project rules or machine constraints"
+        )
+    annular = _derived_float(constraints, "min_annular_ring_mm")
+    drills = _derived_numbers(constraints, "drill_diameters_mm")
+    if not drills:
+        raise LayoutToolError("machine_constraints.json lists no process drill diameters")
+    netclass = _default_netclass(board_root)
+    drill = _number_field(netclass, "via_drill")
+    if drill is None:
+        drill = min(drills)
+    if not any(abs(drill - candidate) <= 1e-6 for candidate in drills):
+        raise LayoutToolError(f"netclass via drill {drill:g} mm is not in the process drill list")
+    nominal = _number_field(netclass, "via_diameter") or 0.0
+    diameter = max(nominal, drill + 2.0 * annular)
+    if diameter <= drill:
+        raise LayoutToolError("derived via diameter does not clear its drill")
+    return DsnSettings(
+        clearance_mm=clearance,
+        width_mm=width,
+        edge_clearance_mm=edge_clearance,
+        via_diameter_mm=diameter,
+        via_drill_mm=drill,
+    )
+
+
+def _parse_dsn_ints(text: str) -> list[int]:
+    try:
+        return [round(float(token)) for token in text.split()]
+    except ValueError as exc:
+        raise LayoutToolError(f"DSN boundary contains a non-numeric coordinate: {exc}") from exc
+
+
+def _inset_boundary(values: list[int], inset_um: int) -> list[int]:
+    if inset_um <= 0:
+        raise LayoutToolError("DSN boundary inset must be positive")
+    if len(values) % 2 != 0 or len(values) < 8:
+        raise LayoutToolError("DSN boundary path must have at least four points")
+    points = list(zip(values[::2], values[1::2], strict=True))
+    xs = [point[0] for point in points]
+    ys = [point[1] for point in points]
+    x_min, x_max = min(xs), max(xs)
+    y_min, y_max = min(ys), max(ys)
+    corners = set(points)
+    if len(corners) != 4 or any(
+        point[0] not in {x_min, x_max} or point[1] not in {y_min, y_max} for point in points
+    ):
+        raise LayoutToolError("DSN boundary is not an axis-aligned rectangle; cannot inset it")
+    if x_max - x_min <= 2 * inset_um or y_max - y_min <= 2 * inset_um:
+        raise LayoutToolError("DSN boundary inset would collapse the routing region")
+    result: list[int] = []
+    for x, y in points:
+        result.append(x_min + inset_um if x == x_min else x_max - inset_um)
+        result.append(y_min + inset_um if y == y_min else y_max - inset_um)
+    return result
+
+
+def _replace_via_padstack(
+    text: str,
+    old_name: str,
+    new_name: str,
+    diameter_um: int,
+) -> str:
+    text = text.replace(f'"{old_name}"', f'"{new_name}"')
+    block = re.compile(
+        r"(\(padstack\s+\"" + re.escape(new_name) + r"\".*?\n\s*\))",
+        re.DOTALL,
+    )
+    match = block.search(text)
+    if match is None:
+        raise LayoutToolError(f"DSN has no padstack for via '{new_name}'")
+    updated = re.sub(r"\(circle F\.Cu \d+\)", f"(circle F.Cu {diameter_um})", match.group(1))
+    updated = re.sub(r"\(circle B\.Cu \d+\)", f"(circle B.Cu {diameter_um})", updated)
+    return text[: match.start(1)] + updated + text[match.end(1) :]
+
+
+def apply_dsn_constraints(
+    text: str,
+    *,
+    inset_um: int,
+    via_diameter_um: int,
+    via_drill_um: int,
+) -> str:
+    def boundary(match: re.Match[str]) -> str:
+        values = _inset_boundary(_parse_dsn_ints(match.group(2)), inset_um)
+        return f"{match.group(1)} {' '.join(str(value) for value in values)}{match.group(3)}"
+
+    text = _BOUNDARY.sub(boundary, text, count=1)
+    via = _VIA.search(text)
+    if via is None:
+        raise LayoutToolError("DSN declares no via; cannot apply the process via padstack")
+    new_name = f"Via[0-1]_{via_diameter_um}:{via_drill_um}_um"
+    return _replace_via_padstack(text, via.group(1), new_name, via_diameter_um)
+
+
 def _configure(board: Any, board_root: Path) -> tuple[float, float]:
     module = pcbnew()
     clearance, width = _effective(board_root)
@@ -127,9 +303,9 @@ def _configure(board: Any, board_root: Path) -> tuple[float, float]:
     classes = board.GetAllNetClasses()
     if "Default" not in classes:
         raise LayoutToolError("board has no Default netclass")
-    netclass = classes["Default"]
-    netclass.SetClearance(module.FromMM(clearance))
-    netclass.SetTrackWidth(module.FromMM(width))
+    for netclass in classes.values():
+        netclass.SetClearance(module.FromMM(clearance))
+        netclass.SetTrackWidth(module.FromMM(width))
     return clearance, width
 
 
@@ -140,6 +316,14 @@ def export_dsn(board_path: Path, dsn_path: Path, board_root: Path) -> Path:
     dsn_path.parent.mkdir(parents=True, exist_ok=True)
     if not module.ExportSpecctraDSN(board, str(dsn_path.resolve())):
         raise LayoutToolError(f"KiCad could not export a Specctra DSN to {dsn_path}")
+    settings = _dsn_settings(board_root)
+    text = apply_dsn_constraints(
+        dsn_path.read_text(encoding="utf-8"),
+        inset_um=math.ceil(settings.boundary_inset_mm * 1000.0),
+        via_diameter_um=round(settings.via_diameter_mm * 1000.0),
+        via_drill_um=round(settings.via_drill_mm * 1000.0),
+    )
+    dsn_path.write_text(text, encoding="utf-8")
     return dsn_path
 
 
