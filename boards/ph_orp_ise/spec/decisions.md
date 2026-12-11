@@ -702,3 +702,15 @@ coexist: the absence of cycles/reversals is a safety invariant of the optimizer'
 own output and an advisory finding in the gate, not a new hard gate. The agent
 records these decisions at operator instruction and does not self-approve any
 gate.
+
+## BNC drill pattern 2026-12-11: datasheet back-side view
+
+```yaml
+decisions:
+  - id: LR-006
+    date: 2026-12-11
+    actor: operator
+    topic: bnc_drill_mirror
+    decision: "Mirror the two Ø0.7 signal holes of J2: the shield pin must sit below the centre (barrel-axis) pin, not above it. The HYR-0142AR 'PCB HOLE' drawing is viewed from the board's back side."
+    rationale: "The committed J2 footprint had the shielding Ø0.7 hole above the centre hole because the back-side view was not mirrored. Only the signal pair is mirrored: the centre Ø0.7 stays on the barrel axis, the shielding Ø0.7 moves from (0,-2.54) to (0,+2.54) in footprint coordinates; the Ø1.8 mounting posts (symmetric about the axis) and the left-edge barrel overhang are unchanged. The VG B.Cu branch is re-routed to the new hole; DRC is 0 errors / 0 unconnected. G5 must be re-approved because the board hash changed."
+```

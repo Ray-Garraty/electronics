@@ -2073,7 +2073,7 @@
 			(uuid "ab5123d8-ca7a-4e2d-8874-fd230e670f7a")
 		)
 		(pad "2" thru_hole circle
-			(at 0 -2.54)
+			(at 0 2.54)
 			(size 1.5 1.5)
 			(drill 0.7)
 			(layers "*.Cu" "*.Mask")
@@ -3099,8 +3099,8 @@
 		(uuid "f9ce6914-751f-4e32-919b-c2b3b864bbde")
 	)
 	(segment
-		(start 8.58 8.46)
-		(end 3.5 8.46)
+		(start 8.58 13.54)
+		(end 3.5 13.54)
 		(width 0.2)
 		(layer "B.Cu")
 		(net 7)

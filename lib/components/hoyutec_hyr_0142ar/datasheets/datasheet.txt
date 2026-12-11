@@ -10,6 +10,8 @@ Key mechanical data (mm), from the drawing:
 - Row-to-row distance 5.08.
 - Signal = the 0.7 hole on the barrel axis; the other 0.7 hole and both 1.8 posts are shell.
 - Body about 12.5 x 14.7; barrel 9.6, thread 1/2-28UNEF, overall length 34.5 +/- 0.7.
+- View side: the "PCB HOLE" pattern is drawn from the board's back (solder) side;
+  mirror it for a component-side footprint (board decision LR-006).
 
 Electrical (ChipDip listing): 500 V, 6 GHz.
 Insulator material: not stated in the datasheet; PTFE is not documented (see board
