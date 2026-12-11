@@ -158,6 +158,15 @@
         "allow_jumpers": { "type": "boolean" }
       }
     },
+    "routing": {
+      "type": "object",
+      "description": "Routing-aware placement keepout: reserve routing channels between courtyards and drop circuit rails from HPWL.",
+      "additionalProperties": false,
+      "properties": {
+        "channel_tracks": { "type": "integer", "minimum": 0 },
+        "exclude_rails": { "type": "boolean" }
+      }
+    },
     "fixed": {
       "type": "object",
       "description": "Operator-pinned parts: ref -> [x, y] or [x, y, rotation_deg]. The search never moves them.",

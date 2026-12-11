@@ -9,6 +9,8 @@ from typing import Any, cast
 
 import yaml
 
+from harness.gates.circuit import CircuitError, load_circuit
+from harness.gates.constraints import ConstraintsError, load_constraints
 from harness.layout.orientation import Part, is_flippable
 from harness.layout.tools import load_board, pcbnew, save_board
 
@@ -89,6 +91,12 @@ class OrientationSearch:
 
 
 @dataclass(frozen=True)
+class RoutingConfig:
+    channel_tracks: int = 0
+    exclude_rails: bool = False
+
+
+@dataclass(frozen=True)
 class PlacementSpec:
     board_size: tuple[float, float]
     edge_clearance: float
@@ -105,6 +113,7 @@ class PlacementSpec:
     fixed: tuple[tuple[str, Move], ...] = ()
     orientations: tuple[tuple[str, float], ...] = ()
     orientation_search: OrientationSearch | None = None
+    routing: RoutingConfig = RoutingConfig()
 
     def group_of(self) -> dict[str, Group]:
         return {ref: group for group in self.groups for ref in group.refs}
@@ -302,6 +311,19 @@ def _orientation_search_spec(document: dict[str, object]) -> OrientationSearch |
     return OrientationSearch(refs=refs, step_deg=step, objective=objective)
 
 
+def _routing_spec(document: dict[str, object]) -> RoutingConfig:
+    if "routing" not in document:
+        return RoutingConfig()
+    routing_doc = _mapping(document.get("routing"), "routing")
+    channel_tracks = _integer(routing_doc.get("channel_tracks", 0), "routing.channel_tracks")
+    if channel_tracks < 0:
+        raise PlacementError("design/placement.yaml: 'routing.channel_tracks' must be >= 0")
+    exclude_rails = routing_doc.get("exclude_rails", False)
+    if not isinstance(exclude_rails, bool):
+        raise PlacementError("design/placement.yaml: 'routing.exclude_rails' must be a boolean")
+    return RoutingConfig(channel_tracks=channel_tracks, exclude_rails=exclude_rails)
+
+
 def load_spec(board_root: Path) -> PlacementSpec:
     path = board_root / "design" / "placement.yaml"
     try:
@@ -412,6 +434,7 @@ def load_spec(board_root: Path) -> PlacementSpec:
             ),
         )
     orientation_search = _orientation_search_spec(document)
+    routing = _routing_spec(document)
     return PlacementSpec(
         board_size=(size[0], size[1]),
         edge_clearance=_number(document.get("edge_clearance_mm"), "edge_clearance_mm"),
@@ -430,6 +453,7 @@ def load_spec(board_root: Path) -> PlacementSpec:
         fixed=fixed,
         orientations=orientations,
         orientation_search=orientation_search,
+        routing=routing,
     )
 
 
@@ -497,6 +521,28 @@ def oriented_feet(
         ref: foot.rotated(targets[ref] - foot.rotation) if ref in targets else foot
         for ref, foot in feet.items()
     }
+
+
+def routing_channel_mm(board_root: Path, spec: PlacementSpec) -> float:
+    """Reserve ``channel_tracks`` routing channels between courtyards."""
+    if spec.routing.channel_tracks <= 0:
+        return 0.0
+    try:
+        constraints = load_constraints(board_root, board_root.name)
+    except ConstraintsError as exc:
+        raise PlacementError(f"placement routing channel cannot be derived: {exc}") from exc
+    return spec.routing.channel_tracks * (constraints.min_width_mm + constraints.min_clearance_mm)
+
+
+def distribution_nets(board_root: Path, spec: PlacementSpec) -> frozenset[str]:
+    """Return circuit rails that must not pull HPWL (ground and power)."""
+    if not spec.routing.exclude_rails:
+        return frozenset()
+    try:
+        circuit = load_circuit(board_root.parents[1], board_root)
+    except CircuitError as exc:
+        raise PlacementError(f"placement rail exclusion cannot be derived: {exc}") from exc
+    return frozenset(circuit.rails)
 
 
 def _anchors(spec: PlacementSpec, feet: dict[str, Foot]) -> dict[str, Move]:
@@ -570,10 +616,12 @@ def _hpwl(
     placed: dict[str, tuple[float, float]],
     feet: dict[str, Foot],
     extra: tuple[str, float, float] | None = None,
+    *,
+    exclude_nets: frozenset[str] = frozenset(),
 ) -> float:
     total = 0.0
-    for points in _net_points(placed, feet, extra).values():
-        if len(points) < 2:
+    for net, points in _net_points(placed, feet, extra).items():
+        if net in exclude_nets or len(points) < 2:
             continue
         xs = [point[0] for point in points]
         ys = [point[1] for point in points]
@@ -624,9 +672,16 @@ def _mst(
     return edges
 
 
-def _crossings(placed: dict[str, tuple[float, float]], feet: dict[str, Foot]) -> int:
+def _crossings(
+    placed: dict[str, tuple[float, float]],
+    feet: dict[str, Foot],
+    *,
+    exclude_nets: frozenset[str] = frozenset(),
+) -> int:
     edges: list[tuple[tuple[float, float], tuple[float, float]]] = []
-    for points in _net_points(placed, feet).values():
+    for net, points in _net_points(placed, feet).items():
+        if net in exclude_nets:
+            continue
         edges.extend(_mst(points))
     count = 0
     for i in range(len(edges)):
@@ -762,21 +817,24 @@ def _validate_edges_and_zones(
 
 
 def _validate_overlaps(
-    spec: PlacementSpec,
     placed: dict[str, tuple[float, float]],
     feet: dict[str, Foot],
+    clearance: float,
+    base_clearance: float,
+    anchors: dict[str, Move],
 ) -> list[str]:
     violations: list[str] = []
     refs = sorted(placed)
     for index, first in enumerate(refs):
         for second in refs[index + 1 :]:
+            pair_clearance = base_clearance if first in anchors and second in anchors else clearance
             first_image = _image(*placed[first], feet[first])
             second_image = _image(*placed[second], feet[second])
             padded = (
-                first_image[0] - spec.courtyard_clearance,
-                first_image[1] - spec.courtyard_clearance,
-                first_image[2] + spec.courtyard_clearance,
-                first_image[3] + spec.courtyard_clearance,
+                first_image[0] - pair_clearance,
+                first_image[1] - pair_clearance,
+                first_image[2] + pair_clearance,
+                first_image[3] + pair_clearance,
             )
             if _intersects(padded, second_image):
                 violations.append(f"{first}/{second}: courtyard overlap")
@@ -841,13 +899,21 @@ def validate_placement(
     feet: dict[str, Foot],
     anchors: dict[str, Move] | None = None,
     rotations: Mapping[str, float] | None = None,
+    *,
+    channel_mm: float = 0.0,
 ) -> list[str]:
     feet = oriented_feet(spec, feet, rotations)
     if anchors is None:
         anchors = _pinned(spec, feet)
     return [
         *_validate_edges_and_zones(spec, placed, feet, anchors),
-        *_validate_overlaps(spec, placed, feet),
+        *_validate_overlaps(
+            placed,
+            feet,
+            spec.courtyard_clearance + channel_mm,
+            spec.courtyard_clearance,
+            anchors,
+        ),
         *_validate_holes(spec, placed, feet),
         *_validate_ring(spec, placed, feet, anchors),
         *_validate_tie(spec, placed, feet, anchors),
@@ -880,8 +946,12 @@ def place_variant(
     feet: dict[str, Foot],
     seed: int,
     deterministic: bool,
+    *,
+    channel_mm: float = 0.0,
+    exclude_nets: frozenset[str] = frozenset(),
 ) -> dict[str, Move] | None:
     feet = oriented_feet(spec, feet)
+    clearance = spec.courtyard_clearance + channel_mm
     anchors = _pinned(spec, feet)
     group_of = spec.group_of()
     placed: dict[str, tuple[float, float]] = {ref: (x, y) for ref, (x, y, _) in anchors.items()}
@@ -915,13 +985,11 @@ def place_variant(
                     trial_foot.height / 2,
                     spec.grid,
                 ):
-                    if not _fits(
-                        ref, x, y, zone, placed, trial_feet, spec.courtyard_clearance, spec.holes
-                    ):
+                    if not _fits(ref, x, y, zone, placed, trial_feet, clearance, spec.holes):
                         continue
                     trial = dict(placed)
                     trial[ref] = (x, y)
-                    cost = _hpwl(trial, trial_feet)
+                    cost = _hpwl(trial, trial_feet, exclude_nets=exclude_nets)
                     centre = _centroid(group, placed)
                     if centre is not None:
                         cost += COHESION_WEIGHT * math.hypot(x - centre[0], y - centre[1])
@@ -983,17 +1051,33 @@ def generate_variants(
     spec = spec if spec is not None else load_spec(board_root)
     feet = oriented_feet(spec, load_feet(board_path))
     anchors = _pinned(spec, feet)
+    channel_mm = routing_channel_mm(board_root, spec)
+    exclude_nets = distribution_nets(board_root, spec)
     variants: list[Candidate] = []
     for index in range(count):
         seed = seed_base + index
-        moves = place_variant(spec, feet, seed, deterministic=index == 0)
+        moves = place_variant(
+            spec,
+            feet,
+            seed,
+            deterministic=index == 0,
+            channel_mm=channel_mm,
+            exclude_nets=exclude_nets,
+        )
         if moves is None:
             continue
         rotations = {ref: move[2] for ref, move in moves.items()}
         candidate_feet = oriented_feet(spec, feet, rotations)
         placed = {ref: (value[0], value[1]) for ref, value in moves.items()}
         placed.update({ref: (value[0], value[1]) for ref, value in anchors.items()})
-        violations = validate_placement(spec, placed, candidate_feet, anchors, rotations)
+        violations = validate_placement(
+            spec,
+            placed,
+            candidate_feet,
+            anchors,
+            rotations,
+            channel_mm=channel_mm,
+        )
         if violations:
             continue
         variants.append(
@@ -1001,8 +1085,8 @@ def generate_variants(
                 name=f"v{index}",
                 seed=seed,
                 moves=moves,
-                hpwl=_hpwl(placed, candidate_feet),
-                crossings=_crossings(placed, candidate_feet),
+                hpwl=_hpwl(placed, candidate_feet, exclude_nets=exclude_nets),
+                crossings=_crossings(placed, candidate_feet, exclude_nets=exclude_nets),
             )
         )
     if not variants:
@@ -1018,12 +1102,18 @@ def _placed_for(
     return placed
 
 
-def score_candidate(spec: PlacementSpec, feet: dict[str, Foot], candidate: Candidate) -> Score:
+def score_candidate(
+    spec: PlacementSpec,
+    feet: dict[str, Foot],
+    candidate: Candidate,
+    *,
+    exclude_nets: frozenset[str] = frozenset(),
+) -> Score:
     rotations = {ref: move[2] for ref, move in candidate.moves.items()}
     feet = oriented_feet(spec, feet, rotations)
     placed = _placed_for(spec, feet, candidate)
     return Score(
-        hpwl=_hpwl(placed, feet),
+        hpwl=_hpwl(placed, feet, exclude_nets=exclude_nets),
         cohesion=_cohesion(spec, placed),
         decoupling=_decoupling(placed, feet),
     )
@@ -1037,11 +1127,15 @@ def search_moves(candidates: list[Candidate]) -> dict[str, dict[str, list[float]
 
 
 def ranked_report(
-    spec: PlacementSpec, feet: dict[str, Foot], candidates: list[Candidate]
+    spec: PlacementSpec,
+    feet: dict[str, Foot],
+    candidates: list[Candidate],
+    *,
+    exclude_nets: frozenset[str] = frozenset(),
 ) -> list[dict[str, object]]:
     rows: list[dict[str, object]] = []
     for candidate in candidates:
-        score = score_candidate(spec, feet, candidate)
+        score = score_candidate(spec, feet, candidate, exclude_nets=exclude_nets)
         rows.append(
             {
                 "name": candidate.name,
@@ -1066,7 +1160,9 @@ __all__ = [
     "OrientationSearch",
     "PlacementError",
     "PlacementSpec",
+    "RoutingConfig",
     "Score",
+    "distribution_nets",
     "generate_variants",
     "load_feet",
     "load_spec",
@@ -1074,6 +1170,7 @@ __all__ = [
     "place_variant",
     "prepare_base",
     "ranked_report",
+    "routing_channel_mm",
     "score_candidate",
     "search_moves",
     "validate_placement",

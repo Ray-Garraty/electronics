@@ -7,6 +7,7 @@ import pytest
 
 from harness.layout.placement import (
     Anchor,
+    Candidate,
     Foot,
     Group,
     LoopConfig,
@@ -16,12 +17,15 @@ from harness.layout.placement import (
     PlacementSpec,
     Ring,
     Tie,
+    distribution_nets,
     generate_variants,
     load_feet,
     load_spec,
     oriented_feet,
     place_variant,
     ranked_report,
+    routing_channel_mm,
+    score_candidate,
     search_moves,
     validate_placement,
 )
@@ -353,6 +357,46 @@ def test_place_variant_does_not_flip_non_flippable_part() -> None:
     assert moves["R1"][2] == 0.0
 
 
+def _two_part_spec() -> PlacementSpec:
+    return PlacementSpec(
+        board_size=(20.0, 20.0),
+        edge_clearance=0.5,
+        courtyard_clearance=0.0,
+        grid=1.0,
+        anchors=(),
+        holes=(),
+        zones={"all": (0.0, 0.0, 6.0, 4.0)},
+        groups=(Group("g", "all", ("R1", "R2")),),
+        ring=None,
+        tie=None,
+        loop=_loop(),
+    )
+
+
+def test_place_variant_reserves_routing_channel() -> None:
+    feet = {"R1": _foot("R1", 2.0, 2.0), "R2": _foot("R2", 2.0, 2.0)}
+    assert place_variant(_two_part_spec(), feet, seed=0, deterministic=True) is not None
+    assert place_variant(_two_part_spec(), feet, seed=0, deterministic=True, channel_mm=3.0) is None
+
+
+def test_score_candidate_excludes_distribution_nets() -> None:
+    feet = {
+        "A": Foot("A", 1.0, 1.0, 0.0, (("GND", 0.0, 0.0), ("SIG", 0.0, 0.0)), -0.5, 0.5, -0.5, 0.5),
+        "B": Foot("B", 1.0, 1.0, 0.0, (("GND", 0.0, 0.0),), -0.5, 0.5, -0.5, 0.5),
+    }
+    spec = replace(_two_part_spec(), zones={"all": (0.0, 0.0, 20.0, 20.0)})
+    candidate = Candidate(
+        name="v0",
+        seed=0,
+        moves={"A": (1.0, 1.0, 0.0), "B": (19.0, 19.0, 0.0)},
+        hpwl=0.0,
+        crossings=0,
+    )
+    with_rail = score_candidate(spec, feet, candidate)
+    without_rail = score_candidate(spec, feet, candidate, exclude_nets=frozenset({"GND"}))
+    assert without_rail.hpwl < with_rail.hpwl
+
+
 def _real_board() -> tuple[Path, Path]:
     specs = sorted((REPO_ROOT / "boards").glob("*/design/placement.yaml"))
     if not specs:
@@ -368,11 +412,22 @@ def test_committed_board_generates_hard_clean_variants() -> None:
     root, board = _real_board()
     spec = load_spec(root)
     feet = load_feet(board)
+    channel_mm = routing_channel_mm(root, spec)
     variants = generate_variants(root, board, 8, 0)
     assert variants
     for candidate in variants:
+        rotations = {ref: move[2] for ref, move in candidate.moves.items()}
         placed = {ref: (move[0], move[1]) for ref, move in candidate.moves.items()}
-        assert validate_placement(spec, placed, feet) == [], candidate.name
+        assert (
+            validate_placement(
+                spec,
+                placed,
+                feet,
+                rotations=rotations,
+                channel_mm=channel_mm,
+            )
+            == []
+        ), candidate.name
 
 
 def test_ranked_report_and_search_moves_agree() -> None:
@@ -380,7 +435,7 @@ def test_ranked_report_and_search_moves_agree() -> None:
     spec = load_spec(root)
     feet = load_feet(board)
     variants = generate_variants(root, board, 4, 0)
-    report = ranked_report(spec, feet, variants)
+    report = ranked_report(spec, feet, variants, exclude_nets=distribution_nets(root, spec))
     assert len(report) == len(variants)
     scores = [item["score"] for item in report]
     assert scores == sorted(scores)
@@ -397,7 +452,7 @@ def test_infeasible_spec_fails_closed() -> None:
         generate_variants(root, board, 1, 0, spec=infeasible)
 
 
-def _write_placement(path: Path, orientation_search: str = "") -> None:
+def _write_placement(path: Path, orientation_search: str = "", routing: str = "") -> None:
     (path / "design").mkdir(parents=True)
     (path / "design" / "placement.yaml").write_text(
         "schema_version: 1\n"
@@ -410,6 +465,7 @@ def _write_placement(path: Path, orientation_search: str = "") -> None:
         "mounting_holes: {radius_mm: 1.0, positions: []}\n"
         "zones: {all: [0, 0, 20, 20]}\n"
         "groups: {}\n"
+        f"{routing}"
         f"{orientation_search}"
         "loop:\n"
         "  max_variants: 1\n"
@@ -420,6 +476,13 @@ def _write_placement(path: Path, orientation_search: str = "") -> None:
         "  threads: 1\n",
         encoding="utf-8",
     )
+
+
+def test_load_spec_reads_routing(tmp_path: Path) -> None:
+    _write_placement(tmp_path, routing="routing: {channel_tracks: 1, exclude_rails: true}\n")
+    spec = load_spec(tmp_path)
+    assert spec.routing.channel_tracks == 1
+    assert spec.routing.exclude_rails is True
 
 
 def test_load_spec_reads_orientation_search(tmp_path: Path) -> None:

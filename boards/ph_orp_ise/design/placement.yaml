@@ -8,6 +8,13 @@ edge_clearance_mm: 0.5
 courtyard_clearance_mm: 0.3
 grid_mm: 1.0
 
+# Reserve one routing channel between courtyards; the channel width is derived
+# from the machine minima, not copied here. Ground and power rails are summed as
+# distribution, so they do not dominate the placement HPWL.
+routing:
+  channel_tracks: 1
+  exclude_rails: true
+
 hard_rules:
   - id: INV-017
     source: TS §3.3

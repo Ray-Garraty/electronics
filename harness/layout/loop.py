@@ -17,6 +17,7 @@ from harness.layout.placement import (
     EscalationConfig,
     LoopConfig,
     PlacementSpec,
+    distribution_nets,
     generate_variants,
     load_feet,
     load_spec,
@@ -516,7 +517,17 @@ def run_loop(
         json.dumps(search_moves(variants), indent=2) + "\n", encoding="utf-8"
     )
     (run_dir / "placement_report.json").write_text(
-        json.dumps(ranked_report(spec, feet, variants), indent=2) + "\n", encoding="utf-8"
+        json.dumps(
+            ranked_report(
+                spec,
+                feet,
+                variants,
+                exclude_nets=distribution_nets(board_root, spec),
+            ),
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
     )
     base = prepare_base(board_root, board_path, spec, run_dir / "base.kicad_pcb")
     deadline = time.monotonic() + loop.max_runtime_s

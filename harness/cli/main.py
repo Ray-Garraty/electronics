@@ -56,6 +56,7 @@ from harness.layout.orientation import (
 from harness.layout.placement import (
     PlacementError,
     PlacementSpec,
+    distribution_nets,
     generate_variants,
     load_feet,
     load_spec,
@@ -1503,7 +1504,17 @@ def _layout_loop_dry_run(board_root: Path, board: Path, run_dir: Path, spec: Pla
         json.dumps(search_moves(variants), indent=2) + "\n", encoding="utf-8"
     )
     (run_dir / "placement_report.json").write_text(
-        json.dumps(ranked_report(spec, feet, variants), indent=2) + "\n", encoding="utf-8"
+        json.dumps(
+            ranked_report(
+                spec,
+                feet,
+                variants,
+                exclude_nets=distribution_nets(board_root, spec),
+            ),
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
     )
     print(
         json.dumps(
