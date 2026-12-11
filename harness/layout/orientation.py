@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from harness.layout.board import strip_routing
+from harness.layout.scoring import DEFAULT_OBJECTIVE, RouteMetrics, route_key
 from harness.layout.single_layer import AttemptConfig, AttemptResult, run_attempt
 from harness.layout.tools import load_board, save_board
 
@@ -142,15 +143,23 @@ def enumerate_rotations(base: float, step_deg: float) -> tuple[float, ...]:
     return tuple((base + index * step_deg) % 360.0 for index in range(count))
 
 
-def score_key(score: RouteScore, objective: str) -> tuple[float, float, float, float]:
+def score_key(score: RouteScore, objective: str) -> tuple[float, ...]:
     """Lexicographic selection key; every clean candidate beats every unclean one."""
     if objective not in OBJECTIVES:
         raise OrientationError(f"unknown objective '{objective}'")
-    if not score.clean:
-        return (1.0, float("inf"), float("inf"), float("inf"))
-    if objective == "vias_then_length":
-        return (0.0, float(score.vias), score.length_mm, float(score.tracks_on_bcu))
-    return (0.0, score.length_mm, float(score.vias), float(score.tracks_on_bcu))
+    return route_key(
+        RouteMetrics(
+            clean=score.clean,
+            unconnected=0,
+            violations=0,
+            track_width=0,
+            sub_width=0,
+            vias=score.vias,
+            track_length_mm=score.length_mm,
+            tracks_on_bcu=score.tracks_on_bcu,
+        ),
+        objective,
+    )
 
 
 def exhaustive_search(
@@ -174,7 +183,7 @@ def exhaustive_search(
     start = clock()
     candidates: list[OrientationCandidate] = []
     best: OrientationCandidate | None = None
-    best_key: tuple[float, float, float, float] | None = None
+    best_key: tuple[float, ...] | None = None
     routes = 0
     stopping = "exhausted"
     for rotations, label in combinations:
@@ -248,9 +257,9 @@ def _route_from_context(
 
 def _prefer(
     index: int,
-    key: tuple[float, float, float, float],
+    key: tuple[float, ...],
     best_index: int | None,
-    best_key: tuple[float, float, float, float] | None,
+    best_key: tuple[float, ...] | None,
 ) -> bool:
     if best_key is None:
         return True
@@ -299,8 +308,8 @@ def _collect_done(
     scores: list[RouteScore | None],
     objective: str,
     best_index: int | None,
-    best_key: tuple[float, float, float, float] | None,
-) -> tuple[int, int | None, tuple[float, float, float, float] | None]:
+    best_key: tuple[float, ...] | None,
+) -> tuple[int, int | None, tuple[float, ...] | None]:
     completed = 0
     for future in done:
         index = pending.pop(future)
@@ -365,7 +374,7 @@ def _parallel_search(
     scores: list[RouteScore | None] = [None] * limit
     pending: dict[Future[RouteScore], int] = {}
     best_index: int | None = None
-    best_key: tuple[float, float, float, float] | None = None
+    best_key: tuple[float, ...] | None = None
     submitted = 0
     completed = 0
     stopping = "exhausted"
@@ -404,16 +413,19 @@ def coordinate_descent(
     route: RouteFn,
     budget: Budget,
     *,
+    objective: str = DEFAULT_OBJECTIVE,
     clock: Callable[[], float] = time.monotonic,
 ) -> OrientationResult:
     """Greedy flips in deterministic ref order until no improvement or budget out."""
     if budget.max_routes < 0 or budget.max_runtime_s <= 0:
         raise OrientationError("orientation budget must be non-negative")
+    if objective not in OBJECTIVES:
+        raise OrientationError(f"unknown objective '{objective}'")
     start = clock()
     best = dict(baseline)
     best_vias = baseline_score.vias
-    best_bcu = baseline_score.tracks_on_bcu
     best_board = baseline_score.board
+    best_key = score_key(baseline_score, objective)
     decisions: list[Decision] = []
     routes = 0
     stopping = "exhausted"
@@ -436,18 +448,16 @@ def coordinate_descent(
             trial[part.ref] = target
             score = route(trial, f"{part.ref}_{target:g}")
             routes += 1
-            accepted = score.clean and (
-                score.vias < best_vias
-                or (score.vias == best_vias and score.tracks_on_bcu < best_bcu)
-            )
+            key = score_key(score, objective)
+            accepted = score.clean and key < best_key
             decisions.append(
                 Decision(part.ref, best[part.ref], target, accepted, score.vias, score.clean)
             )
             if accepted:
                 best = trial
                 best_vias = score.vias
-                best_bcu = score.tracks_on_bcu
                 best_board = score.board
+                best_key = key
                 improved = True
     return _finish(baseline_score, best, best_vias, best_board, decisions, routes, stopping)
 
@@ -534,6 +544,7 @@ def optimize_board(
     *,
     runner: Callable[..., AttemptResult] = run_attempt,
     repo_root: Path | None = None,
+    objective: str = DEFAULT_OBJECTIVE,
 ) -> OrientationResult:
     """Route the baseline, then run the flip search from it."""
     parts = flippables(parts_from_board(source_board))
@@ -546,7 +557,7 @@ def optimize_board(
         raise OrientationError(
             "baseline board is not clean; fix routing before searching orientations"
         )
-    return coordinate_descent(parts, rotations, baseline, route, budget)
+    return coordinate_descent(parts, rotations, baseline, route, budget, objective=objective)
 
 
 def selected_parts(board_path: Path, refs: Iterable[str]) -> tuple[Part, ...]:

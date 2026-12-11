@@ -128,6 +128,7 @@ def _result(
     *,
     vias: int = 0,
     tracks_on_bcu: int = 0,
+    track_length_mm: float = 0.0,
 ) -> AttemptResult:
     work_dir.mkdir(parents=True, exist_ok=True)
     board = work_dir / "routed.kicad_pcb"
@@ -145,6 +146,7 @@ def _result(
         ses=work_dir / "board.ses",
         log=work_dir / "freerouting.log",
         board=board,
+        track_length_mm=track_length_mm,
     )
 
 
@@ -458,3 +460,113 @@ def test_preflight_failure_stops_before_routing(
     document = json.loads((run_dir / "preflight.json").read_text(encoding="utf-8"))
     assert document["passed"] is False
     assert document["findings"][0]["reference"] == "U1"
+
+
+def test_variants_are_tried_by_crossings(tmp_path: Path) -> None:
+    root = _workspace(tmp_path, _placement(max_variants=3, attempts=1))
+    board_root = root / BOARD
+    board = board_root / "design" / "board.kicad_pcb"
+    seen: list[str] = []
+
+    def variants(board_root: Path, board_path: Path, count: int, seed_base: int) -> list[Candidate]:
+        return [
+            Candidate(name="v0", seed=0, moves={}, hpwl=1.0, crossings=5),
+            Candidate(name="v1", seed=1, moves={}, hpwl=1.0, crossings=0),
+            Candidate(name="v2", seed=2, moves={}, hpwl=1.0, crossings=2),
+        ]
+
+    def runner(board_root: Path, source: Path, work: Path, config: AttemptConfig) -> AttemptResult:
+        seen.append(work.parent.name)
+        return _result(work, source, config, clean=False)
+
+    run_loop(board_root, board, tmp_path / "run", variant_source=variants, attempt_runner=runner)
+    assert seen == ["v1", "v2", "v0"]
+
+
+def test_record_persists_length_and_routing_source(tmp_path: Path) -> None:
+    root = _workspace(tmp_path)
+    board_root = root / BOARD
+    board = board_root / "design" / "board.kicad_pcb"
+    run_dir = tmp_path / "run"
+
+    def runner(board_root: Path, source: Path, work: Path, config: AttemptConfig) -> AttemptResult:
+        return _result(work, source, config, clean=False, track_length_mm=12.5)
+
+    run_loop(board_root, board, run_dir, variant_source=_variant, attempt_runner=runner)
+    records = [
+        json.loads(line)
+        for line in (run_dir / "attempts.jsonl").read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert records
+    assert records[0]["track_length_mm"] == 12.5
+    assert Path(records[0]["routing_source"]).is_file()
+
+
+def test_resume_rejects_changed_engine_hash(tmp_path: Path) -> None:
+    root = _workspace(tmp_path)
+    board_root = root / BOARD
+    board = board_root / "design" / "board.kicad_pcb"
+    run_dir = tmp_path / "run"
+
+    def runner(board_root: Path, source: Path, work: Path, config: AttemptConfig) -> AttemptResult:
+        return _result(work, source, config, clean=False)
+
+    run_loop(board_root, board, run_dir, variant_source=_variant, attempt_runner=runner)
+    ledger = run_dir / "attempts.jsonl"
+    records = [
+        json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines() if line.strip()
+    ]
+    for record in records:
+        record["config_sha256"] = "0" * 64
+    ledger.write_text("\n".join(json.dumps(record) for record in records) + "\n", encoding="utf-8")
+
+    with pytest.raises(LoopError, match="config hash"):
+        run_loop(
+            board_root,
+            board,
+            run_dir,
+            variant_source=_variant,
+            attempt_runner=runner,
+            resume=True,
+        )
+
+
+def test_resume_uses_recorded_routing_source(tmp_path: Path) -> None:
+    root = _workspace(tmp_path, _placement(max_variants=1, attempts=1, escalation=True))
+    board_root = root / BOARD
+    board = board_root / "design" / "board.kicad_pcb"
+    run_dir = tmp_path / "run"
+
+    def runner(board_root: Path, source: Path, work: Path, config: AttemptConfig) -> AttemptResult:
+        return _result(work, source, config, clean=False)
+
+    run_loop(board_root, board, run_dir, variant_source=_variant, attempt_runner=runner)
+    ledger = run_dir / "attempts.jsonl"
+    records = [
+        json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines() if line.strip()
+    ]
+    original = Path(records[0]["routing_source"])
+    custom = original.parent / "custom_source.kicad_pcb"
+    shutil.copy2(original, custom)
+    records[0]["routing_source"] = str(custom)
+    ledger.write_text("\n".join(json.dumps(record) for record in records) + "\n", encoding="utf-8")
+
+    seen: list[Path] = []
+
+    def escalation_runner(
+        board_root: Path, source: Path, work: Path, config: AttemptConfig
+    ) -> AttemptResult:
+        seen.append(source)
+        return _result(work, source, config, clean=False)
+
+    run_loop(
+        board_root,
+        board,
+        run_dir,
+        variant_source=_variant,
+        attempt_runner=escalation_runner,
+        resume=True,
+    )
+    assert seen
+    assert seen[0] == custom

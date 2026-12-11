@@ -25,7 +25,19 @@ from harness.layout.placement import (
     search_moves,
 )
 from harness.layout.preflight import preflight_board
-from harness.layout.single_layer import AttemptConfig, AttemptResult, run_attempt
+from harness.layout.scoring import (
+    DEFAULT_OBJECTIVE,
+    ENGINE_VERSION,
+    RouteMetrics,
+    route_key,
+)
+from harness.layout.single_layer import (
+    TRANSFORM_VERSION,
+    TWO_LAYER_TRANSFORM_VERSION,
+    AttemptConfig,
+    AttemptResult,
+    run_attempt,
+)
 from harness.layout.topology import RingSpec, TopologyError, author_topology, guard_ring_spec
 
 VariantSource = Callable[[Path, Path, int, int], list[Candidate]]
@@ -77,6 +89,9 @@ def _schedule(
 def _config_sha256(board_root: Path, spec: PlacementSpec) -> str:
     source = board_root / "design" / "placement.yaml"
     digest = hashlib.sha256(source.read_bytes())
+    digest.update(ENGINE_VERSION.encode("utf-8"))
+    digest.update(TRANSFORM_VERSION.encode("utf-8"))
+    digest.update(TWO_LAYER_TRANSFORM_VERSION.encode("utf-8"))
     digest.update(json.dumps(asdict(spec.loop), sort_keys=True).encode("utf-8"))
     if spec.escalation is not None:
         digest.update(json.dumps(asdict(spec.escalation), sort_keys=True).encode("utf-8"))
@@ -97,7 +112,11 @@ def _relevant(result: AttemptResult) -> list[str]:
 
 
 def _record(
-    result: AttemptResult, variant: str, attempt: int, config_sha256: str
+    result: AttemptResult,
+    variant: str,
+    attempt: int,
+    config_sha256: str,
+    routing_source: Path,
 ) -> dict[str, object]:
     return {
         "variant": variant,
@@ -112,6 +131,7 @@ def _record(
         "vias": result.vias,
         "widened": result.widened,
         "sub_width": result.sub_width,
+        "track_length_mm": round(result.track_length_mm, 3),
         "dsn_sha256": result.dsn_sha256,
         "transform_version": result.transform_version,
         "relevant_violations": _relevant(result),
@@ -119,37 +139,28 @@ def _record(
         "verdict_reasons": list(result.verdict.reasons) if result.verdict else [],
         "clean": result.clean,
         "board": str(result.board),
+        "routing_source": str(routing_source),
     }
 
 
-def _record_score(record: dict[str, object]) -> tuple[int, int, int, int, int]:
+def _metrics(record: dict[str, object]) -> RouteMetrics:
     violations = record.get("relevant_violations", [])
-    return (
-        int(cast(int, record["unconnected"])),
-        int(cast(int, record["track_width"])),
-        len(cast(list[object], violations)) if isinstance(violations, list) else 0,
-        int(cast(int, record["tracks_on_bcu"])),
-        int(cast(int, record["vias"])),
+    return RouteMetrics(
+        clean=bool(record.get("clean", False)),
+        unconnected=int(cast(int, record["unconnected"])),
+        violations=len(cast(list[object], violations)) if isinstance(violations, list) else 0,
+        track_width=int(cast(int, record["track_width"])),
+        sub_width=int(cast(int, record.get("sub_width", 0))),
+        vias=int(cast(int, record["vias"])),
+        track_length_mm=float(cast(float, record.get("track_length_mm", 0.0))),
+        tracks_on_bcu=int(cast(int, record["tracks_on_bcu"])),
     )
 
 
-def _escalation_score(record: dict[str, object]) -> tuple[int, ...]:
-    violations = record.get("relevant_violations", [])
-    count = len(cast(list[object], violations)) if isinstance(violations, list) else 0
-    if record.get("clean"):
-        return (
-            0,
-            int(cast(int, record["vias"])),
-            int(cast(int, record["tracks_on_bcu"])),
-            int(cast(int, record["track_width"])),
-        )
-    return (
-        1,
-        int(cast(int, record["unconnected"])),
-        count,
-        int(cast(int, record["vias"])),
-        int(cast(int, record["tracks_on_bcu"])),
-    )
+def _record_score(
+    record: dict[str, object], objective: str = DEFAULT_OBJECTIVE
+) -> tuple[float, ...]:
+    return route_key(_metrics(record), objective)
 
 
 def _load_completed(
@@ -157,7 +168,7 @@ def _load_completed(
 ) -> tuple[set[tuple[str, int]], dict[str, object] | None]:
     completed: set[tuple[str, int]] = set()
     best_record: dict[str, object] | None = None
-    best_score: tuple[int, int, int, int, int] | None = None
+    best_score: tuple[float, ...] | None = None
     for line in path.read_text(encoding="utf-8").splitlines():
         if not line.strip():
             continue
@@ -173,6 +184,16 @@ def _load_completed(
             best_score = score
             best_record = record
     return completed, best_record
+
+
+def _recorded_source(record: dict[str, object], run_dir: Path) -> Path | None:
+    value = record.get("routing_source")
+    if not isinstance(value, str) or not value:
+        return None
+    path = Path(value)
+    if not path.is_absolute():
+        path = run_dir / path
+    return path if path.is_file() else None
 
 
 def _source_for(spec: PlacementSpec, variant_source: VariantSource | None) -> VariantSource:
@@ -264,7 +285,7 @@ def _search_planar(
     config_sha256: str,
     completed: set[tuple[str, int]],
     best_record: dict[str, object] | None,
-    best_score: tuple[int, int, int, int, int] | None,
+    best_score: tuple[float, ...] | None,
     best_placed: Path | None,
     runner: AttemptRunner,
     max_attempts: int,
@@ -328,7 +349,7 @@ def _search_planar(
                 )
                 work = variant_dir / f"attempt_{attempt:02d}"
                 result = runner(board_root, routing_source, work, config)
-                record = _record(result, candidate.name, attempt, config_sha256)
+                record = _record(result, candidate.name, attempt, config_sha256, routing_source)
                 record["crossings"] = candidate.crossings
                 record["hpwl"] = round(candidate.hpwl, 2)
                 ledger.write(json.dumps(record) + "\n")
@@ -383,9 +404,9 @@ def _run_escalation(
     esc_attempts_path.write_text("", encoding="utf-8")
     deadline = time.monotonic() + escalation.max_runtime_s
     best_esc: dict[str, object] | None = None
-    best_score: tuple[int, ...] | None = None
+    best_score: tuple[float, ...] | None = None
     clean_record: dict[str, object] | None = None
-    clean_score: tuple[int, ...] | None = None
+    clean_score: tuple[float, ...] | None = None
     stopping = "escalation_attempts"
     attempts = 0
     best_variant = str(best_record["variant"])
@@ -405,13 +426,13 @@ def _run_escalation(
                 allow_vias=True,
             )
             result = runner(board_root, best_placed, esc_dir / f"attempt_{attempt:02d}", config)
-            record = _record(result, best_variant, attempt, config_sha256)
+            record = _record(result, best_variant, attempt, config_sha256, best_placed)
             record["crossings"] = crossings
             record["hpwl"] = hpwl
             ledger.write(json.dumps(record) + "\n")
             ledger.flush()
             attempts += 1
-            score = _escalation_score(record)
+            score = _record_score(record)
             if best_score is None or score < best_score:
                 best_score = score
                 best_esc = record
@@ -462,13 +483,14 @@ def run_loop(
     best_score = _record_score(best_record) if best_record is not None else None
     best_placed: Path | None = None
     if best_record is not None:
-        candidate_placed = run_dir / "variants" / str(best_record["variant"]) / "placed.kicad_pcb"
-        if candidate_placed.is_file():
-            best_placed = candidate_placed
+        best_placed = _recorded_source(best_record, run_dir)
 
     source = _source_for(spec, variant_source)
     runner = attempt_runner or run_attempt
-    variants = source(board_root, board_path, loop.max_variants, loop.seed_base)
+    variants = sorted(
+        source(board_root, board_path, loop.max_variants, loop.seed_base),
+        key=lambda candidate: (candidate.crossings, candidate.hpwl, candidate.name),
+    )
     (run_dir / "variants.json").write_text(
         json.dumps(
             [

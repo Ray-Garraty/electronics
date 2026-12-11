@@ -44,13 +44,14 @@ from harness.layout.freespace import (
 from harness.layout.inspect import inspect_board
 from harness.layout.loop import LoopError, run_loop
 from harness.layout.orientation import (
-    Budget as OrientationBudget,
-)
-from harness.layout.orientation import (
+    DEFAULT_OBJECTIVE,
     OrientationCandidate,
     OrientationError,
     exhaustive_board,
     optimize_board,
+)
+from harness.layout.orientation import (
+    Budget as OrientationBudget,
 )
 from harness.layout.placement import (
     PlacementError,
@@ -1692,8 +1693,15 @@ def _layout_orient(args: argparse.Namespace) -> int:
     budget = OrientationBudget(
         max_routes=cast(int, args.max_routes), max_runtime_s=cast(float, args.max_runtime_s)
     )
+    objective = (
+        spec.orientation_search.objective
+        if spec.orientation_search is not None
+        else DEFAULT_OBJECTIVE
+    )
     try:
-        result = optimize_board(context.root, source, work, config, budget, repo_root=root)
+        result = optimize_board(
+            context.root, source, work, config, budget, repo_root=root, objective=objective
+        )
     except (OrientationError, LayoutToolError) as exc:
         return _fail(str(exc))
     report = {

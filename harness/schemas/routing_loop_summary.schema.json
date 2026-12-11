@@ -58,6 +58,7 @@
         "vias",
         "widened",
         "sub_width",
+        "track_length_mm",
         "dsn_sha256",
         "transform_version",
         "relevant_violations",
@@ -65,6 +66,7 @@
         "verdict_reasons",
         "clean",
         "board",
+        "routing_source",
         "crossings",
         "hpwl"
       ],
@@ -81,6 +83,7 @@
         "vias": { "type": "integer", "minimum": 0 },
         "widened": { "type": "integer", "minimum": 0 },
         "sub_width": { "type": "integer", "minimum": 0 },
+        "track_length_mm": { "type": "number", "minimum": 0 },
         "dsn_sha256": { "type": "string" },
         "transform_version": { "type": "string", "minLength": 1 },
         "relevant_violations": {
@@ -94,6 +97,7 @@
         },
         "clean": { "type": "boolean" },
         "board": { "type": "string", "minLength": 1 },
+        "routing_source": { "type": "string", "minLength": 1 },
         "crossings": { "type": "integer", "minimum": 0 },
         "hpwl": { "type": "number", "minimum": 0 }
       }

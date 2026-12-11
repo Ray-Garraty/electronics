@@ -15,8 +15,6 @@ Move = tuple[float, float, float]
 
 COHESION_WEIGHT = 0.15
 DECOUPLING_WEIGHT = 0.10
-ORIENTATION_WEIGHT = 1.0
-AXIS_TOLERANCE_DEG = 1e-6
 
 
 class PlacementError(Exception):
@@ -142,16 +140,10 @@ class Score:
     hpwl: float
     cohesion: float
     decoupling: float
-    orientation: float
 
     @property
     def total(self) -> float:
-        return (
-            self.hpwl
-            + COHESION_WEIGHT * self.cohesion
-            + DECOUPLING_WEIGHT * self.decoupling
-            + ORIENTATION_WEIGHT * self.orientation
-        )
+        return self.hpwl + COHESION_WEIGHT * self.cohesion + DECOUPLING_WEIGHT * self.decoupling
 
 
 def _mapping(value: object, label: str) -> dict[str, Any]:
@@ -619,10 +611,6 @@ def _cohesion(spec: PlacementSpec, placed: dict[str, tuple[float, float]]) -> fl
     return total
 
 
-def _orientation(feet: dict[str, Foot]) -> float:
-    return float(sum(1 for foot in feet.values() if abs(foot.rotation % 90.0) > AXIS_TOLERANCE_DEG))
-
-
 def _centroid(group: Group, placed: dict[str, tuple[float, float]]) -> tuple[float, float] | None:
     members = [placed[ref] for ref in group.refs if ref in placed]
     if not members:
@@ -939,7 +927,6 @@ def score_candidate(spec: PlacementSpec, feet: dict[str, Foot], candidate: Candi
         hpwl=_hpwl(placed, feet),
         cohesion=_cohesion(spec, placed),
         decoupling=_decoupling(placed, feet),
-        orientation=_orientation(feet),
     )
 
 
@@ -964,7 +951,6 @@ def ranked_report(
                 "crossings": candidate.crossings,
                 "cohesion": round(score.cohesion, 3),
                 "decoupling": round(score.decoupling, 3),
-                "orientation": score.orientation,
                 "score": round(score.total, 3),
                 "moves": {ref: list(move) for ref, move in sorted(candidate.moves.items())},
             }

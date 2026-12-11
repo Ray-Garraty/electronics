@@ -126,6 +126,53 @@ def test_coordinate_descent_stops_when_no_improvement() -> None:
     assert result.stopping_reason == "exhausted"
 
 
+def test_coordinate_descent_uses_length_as_via_tiebreak() -> None:
+    def route(rotations: dict[str, float], label: str) -> RouteScore:
+        if rotations["R1"] == 180.0:
+            return RouteScore(vias=6, tracks_on_bcu=0, clean=True, length_mm=10.0)
+        return RouteScore(vias=6, tracks_on_bcu=0, clean=True, length_mm=50.0)
+
+    result = coordinate_descent(
+        (_part("R1", 0.0, ("A", "B")),),
+        {"R1": 0.0},
+        RouteScore(6, 0, True, length_mm=50.0),
+        route,
+        Budget(10, 100.0),
+    )
+    assert result.best_vias == 6
+    assert result.rotations["R1"] == 180.0
+
+
+def test_coordinate_descent_honours_length_first_objective() -> None:
+    def route(rotations: dict[str, float], label: str) -> RouteScore:
+        if rotations["R1"] == 180.0:
+            return RouteScore(vias=8, tracks_on_bcu=0, clean=True, length_mm=10.0)
+        return RouteScore(vias=2, tracks_on_bcu=0, clean=True, length_mm=50.0)
+
+    result = coordinate_descent(
+        (_part("R1", 0.0, ("A", "B")),),
+        {"R1": 0.0},
+        RouteScore(2, 0, True, length_mm=50.0),
+        route,
+        Budget(10, 100.0),
+        objective="length_then_vias",
+    )
+    assert result.best_vias == 8
+    assert result.rotations["R1"] == 180.0
+
+
+def test_coordinate_descent_rejects_unknown_objective() -> None:
+    with pytest.raises(OrientationError):
+        coordinate_descent(
+            (_part("R1", 0.0, ("A", "B")),),
+            {"R1": 0.0},
+            RouteScore(6, 0, True),
+            lambda rotations, label: RouteScore(6, 0, True),
+            Budget(10, 100.0),
+            objective="shortest",
+        )
+
+
 def test_invalid_budget_fails_closed() -> None:
     with pytest.raises(OrientationError):
         coordinate_descent(
