@@ -79,6 +79,7 @@ from harness.resolve.repo import RepoError, find_repo_root
 from harness.schemas.classification import ClassificationError
 from harness.stages.bom import check_board as check_bom_board
 from harness.stages.cam import check_board as check_cam_board
+from harness.stages.circuit_check import CircuitCheckError, check_circuit
 from harness.stages.circuit_source import (
     CircuitGenerationError,
     promote_circuit,
@@ -210,6 +211,10 @@ def _build_parser() -> argparse.ArgumentParser:
         help="regenerate design/schematic.kicad_sch, netlist, SVG and sidecar from circuit.yaml",
     )
     _add_board_option(circuit_promote)
+    circuit_check = circuit_commands.add_parser(
+        "check", help="fail if committed artifacts or board inputs drift from circuit.yaml"
+    )
+    _add_board_option(circuit_check)
 
     sim = commands.add_parser("sim", help="run the Stage 4 ngspice G4 gate")
     _add_board_option(sim)
@@ -987,7 +992,7 @@ def _circuit(args: argparse.Namespace) -> int:
     try:
         if command == "render":
             output = Path(cast(str, args.out)) if args.out else context.root / "output" / "circuit"
-            candidate = render_circuit(root, context, output)
+            candidate = render_circuit(root, context.root, output)
             print(format_context(context, root))
             print(
                 f"candidate={candidate.output.relative_to(root).as_posix()} "
@@ -999,8 +1004,18 @@ def _circuit(args: argparse.Namespace) -> int:
                 f"components={candidate.components} nets={candidate.nets}"
             )
             return 0
-        promotion = promote_circuit(root, context)
-    except CircuitGenerationError as exc:
+        if command == "check":
+            result = check_circuit(root, context.root)
+            print(format_context(context, root))
+            print(
+                f"PASS: circuit components={result.components} nets={result.nets} "
+                f"schematic_sha256={result.schematic_sha256} "
+                f"svg_sha256={result.svg_sha256} "
+                f"schematic_json_sha256={result.sidecar_sha256}"
+            )
+            return 0
+        promotion = promote_circuit(root, context.root)
+    except (CircuitGenerationError, CircuitCheckError) as exc:
         return _fail(str(exc))
     print(format_context(context, root))
     print(

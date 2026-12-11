@@ -281,17 +281,16 @@ def build_diagen(context: Context, netlist_path: Path | None = None) -> DiagenBu
         )
     except (OSError, NetlistError) as exc:
         raise SchematicError(str(exc)) from exc
-    return build_diagen_from(context, netlist, schematic_text)
+    return build_diagen_from(context.root, netlist, schematic_text)
 
 
-def build_diagen_from(context: Context, netlist: Netlist, schematic_text: str) -> DiagenBuild:
+def build_diagen_from(board_root: Path, netlist: Netlist, schematic_text: str) -> DiagenBuild:
     """Build the diagen drawing from a supplied netlist and schematic scaffold.
 
     The scaffold supplies the embedded symbol geometry, placed units and title;
     ``netlist`` supplies the topology. This is the entry point for generation
     from the canonical circuit source.
     """
-    board_root = context.root
     config = _layout_config(board_root)
     try:
         circuit, table = build_diagen_circuit(netlist, schematic_text, config)

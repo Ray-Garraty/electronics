@@ -2,7 +2,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from scripts.checks.gate import classify, in_scope, is_shell, targeted_tests
+from scripts.checks.gate import (
+    _board_has_circuit_inputs,
+    classify,
+    in_scope,
+    is_shell,
+    targeted_tests,
+)
 
 
 def test_scope() -> None:
@@ -71,3 +77,13 @@ def test_targeted_tests_includes_support_importers(tmp_path: Path) -> None:
 def test_targeted_tests_ignores_non_python(tmp_path: Path) -> None:
     _tree(tmp_path, {"tests/harness/test_one.py": ""})
     assert targeted_tests(["lib/machine/m.yaml", "pyproject.toml"], tmp_path) == []
+
+
+def test_circuit_inputs_trigger_a_board_check() -> None:
+    board = "boards/b1"
+    assert _board_has_circuit_inputs(board, [f"{board}/design/circuit.yaml"])
+    assert _board_has_circuit_inputs(board, [f"{board}/design/placement.yaml"])
+    assert _board_has_circuit_inputs(board, [f"{board}/bom/selected.csv"])
+    assert _board_has_circuit_inputs(board, ["lib/components/x/x.yaml"])
+    assert not _board_has_circuit_inputs(board, [f"{board}/spec/ts.md"])
+    assert not _board_has_circuit_inputs(board, ["boards/b2/design/circuit.yaml"])

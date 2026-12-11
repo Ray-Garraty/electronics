@@ -307,6 +307,52 @@ def _run_symbol_checks(files: list[str], root: Path) -> None:
     )
 
 
+CIRCUIT_INPUT_PREFIXES = (
+    "board.yaml",
+    "bom/",
+    "design/circuit.yaml",
+    "design/placement.yaml",
+    "design/schematic_layout.yaml",
+    "design/schematic.kicad_sch",
+)
+
+
+def _board_has_circuit_inputs(board_rel: str, files: list[str]) -> bool:
+    for name in files:
+        if name.startswith("lib/components/"):
+            return True
+        if not name.startswith(board_rel + "/"):
+            continue
+        relative = name[len(board_rel) + 1 :]
+        if any(
+            relative == prefix or (prefix.endswith("/") and relative.startswith(prefix))
+            for prefix in CIRCUIT_INPUT_PREFIXES
+        ):
+            return True
+        if relative.startswith("design/") and relative.endswith(".kicad_sym"):
+            return True
+    return False
+
+
+def _run_circuit_checks(all_files: list[str], root: Path, check_all: bool) -> None:
+    from harness.stages.circuit_check import CircuitCheckError, check_circuit
+
+    boards_root = root / "boards"
+    if not boards_root.is_dir():
+        return
+    for circuit in sorted(boards_root.glob("*/design/circuit.yaml")):
+        board_root = circuit.parents[1]
+        board_rel = board_root.relative_to(root).as_posix()
+        if not check_all and not _board_has_circuit_inputs(board_rel, all_files):
+            continue
+        try:
+            check_circuit(root, board_root)
+        except CircuitCheckError as exc:
+            sys.stderr.write(str(exc) + "\n")
+            sys.stderr.write("FAIL: CIRCUIT-001\n")
+            raise SystemExit(1) from None
+
+
 def _run_external_config_checks(files: list[str], root: Path) -> None:
     if "opencode.json" in files:
         _run_check("CFG-003", [_which("opencode"), "debug", "config"], root)
@@ -337,6 +383,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     ]
     _run_symbol_checks(board_schematics, root)
     _run_external_config_checks(files, root)
+    _run_circuit_checks(all_files, root, check_all)
     tests = ["tests/checks"]
     if not check_all:
         tests += [

@@ -1,7 +1,7 @@
 # Canonical Circuit Source Plan (`design/circuit.yaml`)
 
 Document type: implementation plan
-Status: draft (C0 decisions recorded; C1 contract/schema/ADR, C2 model/loader and C3 generation landed; drift gate pending)
+Status: draft (C0 decisions recorded; C1 contract/schema/ADR, C2 model/loader, C3 generation and C4 drift gate landed)
 Last updated: 2026-12-10
 Normative sources: `README.md` (Stage 3, Stage 5, G-Lib, G3, G-Parity, §4.1,
 §4.2, §6.7, §6.8); `AGENTS.md`; `docs/code_style.md`;
@@ -519,7 +519,10 @@ generated netlist.
 
 ### Phase C4 - Drift checks and commit-gate integration (1–2 days)
 
-**Status.** Pending.
+**Status.** Done: `harness/stages/circuit_check.py` (`pcb circuit check`) regenerates
+and compares the committed schematic/netlist/SVG/sidecar, checks BOM/placement/
+drawing-intent ref coverage, and is wired into `scripts/checks/run.sh`; tests in
+`tests/harness/test_circuit_drift.py`.
 
 **Mission.** Make divergence from `circuit.yaml` impossible to commit.
 

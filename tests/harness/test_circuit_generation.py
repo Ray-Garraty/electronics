@@ -38,7 +38,7 @@ def _sha(path: Path) -> str:
 def test_build_generates_the_model_topology(tmp_path: Path) -> None:
     root = _workspace(tmp_path)
     context = resolve_context(root, "synth_board", {})
-    build = build_circuit(root, context)
+    build = build_circuit(root, context.root)
     assert set(build.netlist.components) == {"J9", "R1", "R2", "U1"}
     assert set(build.netlist.nets) >= {"VIN", "MID", "OUT", "+5V", "GND"}
     assert build.kicad_text.startswith("(kicad_sch")
@@ -48,8 +48,8 @@ def test_build_generates_the_model_topology(tmp_path: Path) -> None:
 def test_generation_is_deterministic(tmp_path: Path) -> None:
     root = _workspace(tmp_path)
     context = resolve_context(root, "synth_board", {})
-    first = build_circuit(root, context)
-    second = build_circuit(root, context)
+    first = build_circuit(root, context.root)
+    second = build_circuit(root, context.root)
     assert first.kicad_text == second.kicad_text
     assert canonical_schematic_sha256(first.kicad_text) == canonical_schematic_sha256(
         second.kicad_text
@@ -64,13 +64,25 @@ def test_canonical_schematic_hash_ignores_generator_version() -> None:
     assert canonical_schematic_sha256(text) == canonical_schematic_sha256(bumped)
 
 
+def test_canonical_schematic_hash_excludes_symbol_snapshots() -> None:
+    text = (
+        "(kicad_sch (version 1)\n"
+        '  (lib_symbols (symbol "X" (property "Value" "R")))\n'
+        '  (symbol (lib_id "X") (property "Value" "10k")))'
+    )
+    edited_snapshot = text.replace('"R"', '"R2"', 1)
+    edited_drawing = text.replace('"10k"', '"11k"', 1)
+    assert canonical_schematic_sha256(text) == canonical_schematic_sha256(edited_snapshot)
+    assert canonical_schematic_sha256(text) != canonical_schematic_sha256(edited_drawing)
+
+
 def test_render_writes_candidate_without_touching_committed_files(tmp_path: Path) -> None:
     root = _workspace(tmp_path)
     context = resolve_context(root, "synth_board", {})
     schematic = context.root / "design" / "schematic.kicad_sch"
     before = _sha(schematic)
     output = tmp_path / "candidate"
-    candidate = render_circuit(root, context, output)
+    candidate = render_circuit(root, context.root, output)
     assert _sha(schematic) == before
     assert candidate.kicad_path.is_file()
     assert candidate.svg_path.is_file()
@@ -81,7 +93,7 @@ def test_render_writes_candidate_without_touching_committed_files(tmp_path: Path
 def test_promote_writes_verified_artifacts(tmp_path: Path) -> None:
     root = _workspace(tmp_path)
     context = resolve_context(root, "synth_board", {})
-    promotion = promote_circuit(root, context)
+    promotion = promote_circuit(root, context.root)
     assert promotion.schematic_path.is_file()
     assert promotion.netlist_path.is_file()
     assert promotion.svg_path.is_file()
@@ -106,4 +118,4 @@ def test_round_trip_failure_fails_closed(tmp_path: Path, monkeypatch: pytest.Mon
 
     monkeypatch.setattr("harness.stages.schematic.export_netlist_file", _export)
     with pytest.raises(SchematicError, match=r"component set|round-trip"):
-        build_circuit(root, context)
+        build_circuit(root, context.root)

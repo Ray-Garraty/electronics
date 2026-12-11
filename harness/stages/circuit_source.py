@@ -21,9 +21,9 @@ from types import MappingProxyType
 from harness.gates.circuit import CanonicalCircuit, CircuitError, load_circuit
 from harness.gates.netlist import Netlist, PinKey
 from harness.gates.schematic import SCHEMATIC_PATH, SIDECAR_PATH
+from harness.gates.sexpr import Node, parse
 from harness.render.schematic import sidecar_json
 from harness.render.svg import canonical_svg_text
-from harness.resolve.context import Context
 from harness.stages.schematic import (
     DiagenBuild,
     build_diagen_from,
@@ -67,9 +67,44 @@ class CircuitPromotion:
     nets: int
 
 
+def _token(value: str) -> str:
+    if value == "" or any(character.isspace() or character in '()"' for character in value):
+        escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+        escaped = escaped.replace("\n", "\\n").replace("\t", "\\t").replace("\r", "\\r")
+        return '"' + escaped + '"'
+    return value
+
+
+def _serialize(node: Node) -> str:
+    if isinstance(node, str):
+        return _token(node)
+    return "(" + " ".join(_serialize(child) for child in node) + ")"
+
+
+def _without_lib_symbols(node: Node) -> Node:
+    """Drop the ``lib_symbols`` child: README §4.2 treats it as a source snapshot."""
+    if not isinstance(node, tuple):
+        return node
+    return tuple(
+        child
+        for child in node
+        if not (isinstance(child, tuple) and child and child[0] == "lib_symbols")
+    )
+
+
 def canonical_schematic_text(text: str) -> str:
-    """Drop generator name/version lines so a tool bump cannot fake drift."""
-    return "\n".join(line for line in text.splitlines() if not _GENERATOR_LINE.match(line))
+    """Normalize an S-expression so only the generated token structure is hashed.
+
+    Whitespace, indentation and quoted-vs-bare atoms are erased, generator
+    name/version lines are dropped, and the ``lib_symbols`` snapshot block is
+    excluded (it is an input snapshot, not generated output). A tool bump or
+    re-indentation cannot fake drift; a real change to generated content does.
+    """
+    stripped = "\n".join(line for line in text.splitlines() if not _GENERATOR_LINE.match(line))
+    try:
+        return _serialize(_without_lib_symbols(parse(stripped)))
+    except Exception as exc:
+        raise CircuitGenerationError(f"circuit: schematic is not parseable: {exc}") from exc
 
 
 def canonical_schematic_sha256(text: str) -> str:
@@ -268,16 +303,16 @@ def generation_netlist(circuit: CanonicalCircuit) -> Netlist:
     )
 
 
-def build_circuit(repo_root: Path, context: Context) -> DiagenBuild:
+def build_circuit(repo_root: Path, board_root: Path) -> DiagenBuild:
     """Generate the verified diagen build from ``design/circuit.yaml``."""
     try:
-        circuit = load_circuit(repo_root, context.root)
+        circuit = load_circuit(repo_root, board_root)
     except CircuitError as exc:
         raise CircuitGenerationError(str(exc)) from exc
     netlist = generation_netlist(circuit)
-    scaffold = build_scaffold(context.root, circuit)
-    build = build_diagen_from(context, netlist, scaffold)
-    verify_round_trip(build, context.root)
+    scaffold = build_scaffold(board_root, circuit)
+    build = build_diagen_from(board_root, netlist, scaffold)
+    verify_round_trip(build, board_root)
     return build
 
 
@@ -320,27 +355,27 @@ def _write_candidate(build: DiagenBuild, output: Path) -> CircuitCandidate:
 
 def render_circuit(
     repo_root: Path,
-    context: Context,
+    board_root: Path,
     output_dir: Path | None = None,
 ) -> CircuitCandidate:
     """Write a verified candidate under ``output/`` without touching committed files."""
-    output = output_dir if output_dir is not None else context.root / CANDIDATE_DIR
-    return _write_candidate(build_circuit(repo_root, context), output)
+    output = output_dir if output_dir is not None else board_root / CANDIDATE_DIR
+    return _write_candidate(build_circuit(repo_root, board_root), output)
 
 
-def promote_circuit(repo_root: Path, context: Context) -> CircuitPromotion:
+def promote_circuit(repo_root: Path, board_root: Path) -> CircuitPromotion:
     """Write the verified schematic, netlist, SVG and sidecar; never runs gates."""
-    build = build_circuit(repo_root, context)
-    schematic_path = context.root / SCHEMATIC_PATH
+    build = build_circuit(repo_root, board_root)
+    schematic_path = board_root / SCHEMATIC_PATH
     schematic_path.parent.mkdir(parents=True, exist_ok=True)
     temporary = schematic_path.with_suffix(".kicad_sch.tmp")
     temporary.write_text(build.kicad_text, encoding="utf-8")
     temporary.replace(schematic_path)
     from harness.gates.schematic import export_netlist
 
-    netlist_path = export_netlist(context.root)
-    svg_path = context.root / "design" / "schematic.svg"
-    sidecar_path = context.root / SIDECAR_PATH
+    netlist_path = export_netlist(board_root)
+    svg_path = board_root / "design" / "schematic.svg"
+    sidecar_path = board_root / SIDECAR_PATH
     svg_path.write_text(build.svg, encoding="utf-8")
     sidecar_path.write_text(sidecar_json(build.sidecar), encoding="utf-8")
     return CircuitPromotion(
