@@ -6,15 +6,15 @@ parts:
   R2:
     variant: synth_resistor
     value: 20k
-  J1:
+  J9:
     local: true
     value: HEADER_1X02
-    symbol: local:CONN_1X02
+    symbol: local:SYNTH_HEADER
     footprint: local:CONN_1X02
 nets:
   VIN:
     - { ref: R1, pin: "1" }
-    - { ref: J1, pin: "1" }
+    - { ref: J9, pin: "1" }
   MID:
     - { ref: R1, pin: "2" }
     - { ref: R2, pin: "1" }
@@ -22,13 +22,16 @@ nets:
   OUT:
     - { ref: R2, pin: "2" }
     - { ref: U1, pin: "2" }
-    - { ref: J1, pin: "2" }
+    - { ref: J9, pin: "2" }
   +5V:
     - { ref: U1, pin: "3" }
   GND:
     - { ref: U1, pin: "4" }
 no_connect:
   - { ref: U1, pin: "5" }
+  - { ref: J9, pin: "3" }
+  - { ref: J9, pin: "4" }
+  - { ref: J9, pin: "5" }
 rails:
   +5V: pos
   GND: gnd

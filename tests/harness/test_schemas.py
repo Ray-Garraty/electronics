@@ -143,7 +143,7 @@ def test_circuit_schema_requires_local_facts() -> None:
     assert isinstance(document, dict)
     parts = document["parts"]
     assert isinstance(parts, dict)
-    local = parts["J1"]
+    local = parts["J9"]
     assert isinstance(local, dict)
     local.pop("footprint")
     assert validation_errors(document, CIRCUIT_SCHEMA)

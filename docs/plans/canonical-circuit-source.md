@@ -1,7 +1,7 @@
 # Canonical Circuit Source Plan (`design/circuit.yaml`)
 
 Document type: implementation plan
-Status: draft (C0 decisions recorded, C1 contract/schema/ADR landed; generators pending)
+Status: draft (C0 decisions recorded, C1 contract/schema/ADR and C2 model/loader landed; generators pending)
 Last updated: 2026-12-10
 Normative sources: `README.md` (Stage 3, Stage 5, G-Lib, G3, G-Parity, §4.1,
 §4.2, §6.7, §6.8); `AGENTS.md`; `docs/code_style.md`;
@@ -442,7 +442,9 @@ reference variant ids.
 
 ### Phase C2 - Canonical model and loader (2 days)
 
-**Status.** Pending.
+**Status.** Done: `harness/gates/circuit.py` loads, resolves and validates
+`design/circuit.yaml` into a deterministic `CanonicalCircuit`; tests in
+`tests/harness/test_circuit_model.py`.
 
 **Mission.** Turn `circuit.yaml` into a validated, board-agnostic model.
 
