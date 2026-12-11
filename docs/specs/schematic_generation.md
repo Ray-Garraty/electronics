@@ -3,9 +3,10 @@
 Document type: normative engineering specification
 Status: active
 Last updated: 2026-12-07
-Precedence: `README.md` defines the workflow stages, artifact paths and gates; this
-document owns the drawing, layout, generation and self-check rules delegated by
-Stage 3 and §6.8.1. On conflict, `README.md` wins.
+Precedence: `README.md` defines the workflow stages and gates; exact artifact paths
+are owned by the machine-readable artifact classification. This document owns the
+drawing, layout, generation and self-check rules delegated by Stage 3 and §6.8.1. On
+conflict, `README.md` wins.
 
 ## 1. Principle and Order of Work
 

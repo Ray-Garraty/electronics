@@ -95,7 +95,8 @@ it governs how the implementation that supports them is produced.
 
 | Live state | Owner |
 |---|---|
-| Workflow stages, gates, artifact paths, on-fail policy | `README.md` |
+| Workflow stages, gates, on-fail policy | `README.md` |
+| Artifact paths and committed/ignored split | `harness/schemas/artifact_classification.yaml` + stage/gate code (README defines the rule, not the path list) |
 | Human approvals and decisions | the decision log and gate evidence named in `README.md` |
 | Architectural invariants | `boards/<id>/spec/invariants.yaml` (machine SSOT); `invariants.md` is generated for the human gate |
 | Schematic drawing, layout and self-check rules | `docs/specs/schematic_generation.md` |
@@ -168,8 +169,10 @@ pyproject.toml, uv.lock    pinned Python dev toolchain
 docs/                      project documentation
 ```
 
-The full workspace and per-board artifact tree is defined by `README.md` §4; create
-it there, not by guessing from this summary. Code and shared data never contain
+The directory-level workspace layout is defined by `README.md` §4; exact artifact
+paths and the committed/ignored split are owned by
+`harness/schemas/artifact_classification.yaml` and the stage/gate code. Create from
+those owners, not by guessing from this summary. Code and shared data never contain
 board ids or board paths.
 
 ## When in doubt

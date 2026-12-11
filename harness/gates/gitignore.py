@@ -86,7 +86,7 @@ def evaluate(
             GitignoreFinding(
                 path,
                 f"{RULE}: generated artifact must be ignored; add a .gitignore rule "
-                "matching README.md section 4.2",
+                "matching the artifact classification",
             )
         )
     for sample in classification.tracked:

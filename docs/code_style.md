@@ -116,7 +116,7 @@ decide, the outcome is FAIL.
 
 ### 4.4 Toolchain and version ownership
 
-- Python ≥ 3.11 (`README.md` §5).
+- Python ≥ 3.11 (`pyproject.toml` `requires-python`, pinned in `uv.lock`).
 - `pyproject.toml` declares dependencies and owns tool configuration
   (`[tool.ruff]`, `[tool.pyright]`, `[tool.pytest.ini_options]`).
 - `uv.lock` is committed and pins every dev tool and runtime dependency.
@@ -256,7 +256,7 @@ and registry to exist. They are listed here so they are not forgotten.
 
 | ID | Rule | Where |
 |---|---|---|
-| `DRIFT-001` | `.gitignore` agrees with the classification table (`README.md` §4.2); `pcb check-gitignore` | gate / pytest |
+| `DRIFT-001` | `.gitignore` agrees with the artifact classification (`harness/schemas/artifact_classification.yaml`); `pcb check-gitignore` | gate / pytest |
 | `DRIFT-002` | Schemas and their validators do not diverge — prefer generated validators over a check | pytest |
 | `DRIFT-003` | Invariant checker registry and checker param schemas agree | pytest |
 | `DRIFT-004` | Every `ERROR` rule in this catalog has an implementation and a fixture test; no orphan checks | pytest |
