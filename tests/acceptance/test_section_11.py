@@ -337,10 +337,10 @@ def test_item_08_runbook_is_actionable(two_boards: tuple[Pipeline, Pipeline]) ->
     first, _ = two_boards
     runbook = (first.root / BOARD / RUNBOOK_PATH).read_text(encoding="utf-8")
     for heading in (
-        "## 2. Zeroing",
-        "## 3. Height map",
-        "## 4. File order and tool changes",
-        "## 8. Rollback",
+        "## 2. Обнуление",
+        "## 3. Карта высот",
+        "## 4. Порядок файлов и смена инструмента",
+        "## 8. Откат",
     ):
         assert heading in runbook
     assert (first.root / BOARD / POSTMORTEM_PATH).is_file()

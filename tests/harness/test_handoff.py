@@ -4,6 +4,7 @@ import hashlib
 import re
 import shutil
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -21,7 +22,13 @@ from harness.gates.invariants import render_board
 from harness.gates.layout_gate import G5Error, check_g5
 from harness.gates.netlist import load_netlist
 from harness.gates.schematic import export_netlist
-from harness.render.handoff import RunbookData, RunbookFile, render_runbook
+from harness.render.handoff import (
+    TIMESTAMP_LINE_PREFIX,
+    RunbookData,
+    RunbookFile,
+    render_runbook,
+    runbook_sha256,
+)
 from harness.resolve.context import Context, resolve_context
 from harness.stages.machine import derive_board
 
@@ -149,7 +156,7 @@ def _g5_pass(root: Path) -> None:
 def _ready(root: Path) -> None:
     _setup(root)
     _g5_pass(root)
-    check_g6(root / BOARD, "synth_board", "milled_single_sided")
+    check_g6(root, root / BOARD, "synth_board", "milled_single_sided")
 
 
 def _g8(root: Path) -> G8Result:
@@ -199,9 +206,11 @@ def test_g8_passes_and_writes_runbook(tmp_path: Path) -> None:
     assert (root / BOARD / POSTMORTEM_PATH).is_file()
     assert result.isolation_sha256 == _sha256(root / BOARD / "gcode" / "isolation.nc")
     text = (root / BOARD / RUNBOOK_PATH).read_text(encoding="utf-8")
-    assert result.runbook_sha256 == _sha256(root / BOARD / RUNBOOK_PATH)
-    assert result.constraints_sha256 in text
-    assert result.isolation_sha256 in text
+    assert result.runbook_sha256 == runbook_sha256(text)
+    assert TIMESTAMP_LINE_PREFIX in text
+    assert result.constraints_sha256 not in text
+    assert result.isolation_sha256 not in text
+    assert not re.search(r"[0-9a-f]{64}", text)
 
 
 def test_runbook_has_required_sections(tmp_path: Path) -> None:
@@ -209,24 +218,47 @@ def test_runbook_has_required_sections(tmp_path: Path) -> None:
     _ready(root)
     result = _g8_pass(root)
     text = result.runbook_path.read_text(encoding="utf-8")
+    assert "## 1. Перед началом" in text
+    assert "## Вводные параметры" in text
+    assert text.count("Траектория X:") == 1
+    assert text.count("Траектория Y:") == 1
+    assert text.count("по диапазону X/Y из раздела «Вводные параметры»") == 1
+    assert text.count("в пределах X/Y из раздела «Вводные параметры»") == 1
     for heading in (
-        "## 1. Before you start",
-        "## 2. Zeroing",
-        "## 3. Height map",
-        "## 4. File order and tool changes",
-        "## 8. Rollback",
-        "## 9. Operator confirmation (G8)",
+        "## 1. Перед началом",
+        "## 2. Обнуление",
+        "## 3. Карта высот",
+        "## 4. Порядок файлов и смена инструмента",
+        "## 8. Откат",
+        "## 9. Подтверждение оператора (G8)",
     ):
         assert heading in text
     assert "`gcode/isolation.nc`" in text
     assert "`gcode/drill.nc`" in text
     assert "`gcode/outline.nc`" in text
-    assert "Set the probe area" in text
-    assert "tool change" in text
-    assert "Material: FR-4 1.5 mm" in text
-    assert "Back copper: floating" in text
-    assert "Surface finish: chemical_tin" in text
-    assert "### Surface finish" in text
+    assert "Задайте область щупа" in text
+    assert "V-фреза" in text
+    assert "V-bit" not in text
+    assert "опустите инструмент до касания поверхности меди" in text
+    assert "эффективном диаметре" not in text
+    assert "смене инструмента" in text
+    assert "### Порядок смены свёрл" in text
+    lines = text.splitlines()
+    file_header = next(line for line in lines if line.startswith("| Порядок |"))
+    file_separator = lines[lines.index(file_header) + 1]
+    assert file_separator.count("|") == file_header.count("|")
+    assert "Просверлите отверстия по таблице" in text
+    assert "Change tool bit to drill size" in text
+    assert "Материал: FR-4 1.5 мм" in text
+    assert "Обратная медь: floating" in text
+    assert "Финишное покрытие: chemical_tin" in text
+    assert "### Финишное покрытие" in text
+    assert "| Позиции | Номинал | Корпус | Количество |" in text
+    assert "| J1 | SYNTH_HEADER | `PIN-2.54` | 1 |" in text
+    assert "| R4 | SYNTH_RESISTOR | `R-0402` | 1 |" in text
+    assert "| U1 | SYNTH_OPAMP | `SOT-23-5` | 1 |" in text
+    assert "local:" not in text
+    assert "G81" not in text
 
 
 def test_runbook_two_sided_adds_flip_and_back_hash() -> None:
@@ -241,9 +273,14 @@ def test_runbook_two_sided_adds_flip_and_back_hash() -> None:
             350.0,
             12000,
             "a" * 64,
+            20.0,
+            0.1,
         ),
         RunbookFile(
-            2,
+            2, "gcode/drill.nc", "drill", "drill bits", (0.8,), -1.9, 200.0, 12000, "c" * 64
+        ),
+        RunbookFile(
+            3,
             "gcode/isolation_back.nc",
             "isolation_back",
             "isolation V-bit",
@@ -252,9 +289,8 @@ def test_runbook_two_sided_adds_flip_and_back_hash() -> None:
             350.0,
             12000,
             "b" * 64,
-        ),
-        RunbookFile(
-            3, "gcode/drill.nc", "drill", "drill bits", (0.8,), -1.9, 200.0, 12000, "c" * 64
+            20.0,
+            0.1,
         ),
         RunbookFile(
             4,
@@ -280,9 +316,11 @@ def test_runbook_two_sided_adds_flip_and_back_hash() -> None:
         material_sides=2,
         back_copper="signal",
         surface_finish="chemical_tin",
-        stock_xy_mm=(100.0, 70.0),
+        board_size_mm=(42.0, 22.0),
+        mirror_axis_mm=23.1212,
         toolpath_x_mm=(0.0, 20.0),
         toolpath_y_mm=(0.0, 20.0),
+        recommended_stock_mm=(21.0, 21.0),
         z_work_mm=-0.12,
         z_safe_mm=3.0,
         z_change_mm=25.0,
@@ -293,14 +331,35 @@ def test_runbook_two_sided_adds_flip_and_back_hash() -> None:
         require_height_map=True,
         gcode_dialect="grbl_1_1",
         files=files,
+        drill_tools=((0.8, 2),),
         assembly_bom_path="fabrication/bom_assembly.csv",
         assembly_items=(),
+        generated_at="2026-12-11T12:47:00Z",
     )
     text = render_runbook(data)
+    assert f"{TIMESTAMP_LINE_PREFIX}2026-12-11T12:47:00Z" in text
+    later = render_runbook(replace(data, generated_at="2027-01-02T03:04:05Z"))
+    assert later != text
+    assert runbook_sha256(later) == runbook_sha256(text)
     assert "gcode/isolation_back.nc" in text
-    assert "## 4a. Flip and registration" in text
-    assert "registration datums" in text
-    assert f'isolation_back_sha256: "{"b" * 64}"' in text
+    assert "## 4a. Переворот и совмещение" in text
+    assert "Ось переворота: X = 23.1212 мм" in text
+    assert "вертикальной оси" in text
+    assert "четыре отверстия Ø3 мм" in text
+    assert "гравировка обратной стороны" in text
+    assert "0.1 мм, 20°" in text
+    assert "ширина реза" not in text
+    assert "### Порядок смены свёрл" in text
+    assert "| 1 | 0.8 | 2 |" in text
+    assert "Change tool bit to drill size" in text
+    assert "| 2 | `gcode/drill.nc`" in text
+    assert "| 3 | `gcode/isolation_back.nc`" in text
+    assert "Сверление выполняется с лицевой стороны" in text
+    assert text.count("Размер платы: 42 x 22 мм") == 1
+    assert "Минимальная рекомендуемая заготовка: 21 x 21 мм" in text
+    assert text.count("Минимальная рекомендуемая заготовка") == 1
+    assert "100 x 70" not in text
+    assert "sha256" not in text.lower()
 
 
 def test_g8_requires_postmortem(tmp_path: Path) -> None:

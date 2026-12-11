@@ -23,6 +23,8 @@ class LoadedConstraints:
     stock_xy_mm: tuple[float, float]
     z_work_mm: float
     isolation_effective_diameter_mm: float
+    isolation_angle_deg: float
+    isolation_tip_mm: float
     outline_effective_diameter_mm: float
     min_clearance_mm: float
     min_width_mm: float
@@ -130,6 +132,8 @@ def load_constraints(board_root: Path, board_id: str) -> LoadedConstraints:
         stock_xy_mm=_pair(record, "stock_xy_mm"),
         z_work_mm=_number(record, "z_work_mm"),
         isolation_effective_diameter_mm=_number(isolation, "effective_diameter_mm"),
+        isolation_angle_deg=_number(isolation, "angle_deg"),
+        isolation_tip_mm=_number(isolation, "tip_mm"),
         outline_effective_diameter_mm=_number(outline, "effective_diameter_mm"),
         min_clearance_mm=_number(record, "min_clearance_mm"),
         min_width_mm=_number(record, "min_width_mm"),

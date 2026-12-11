@@ -10,6 +10,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from harness.gates.circuit import CircuitError, circuit_values
 from harness.gates.constraints import ConstraintsError, LoadedConstraints, load_constraints
 from harness.gates.decisions import Decision, DecisionError, require_approval
 from harness.gates.machine import board_fits_stock
@@ -388,13 +389,14 @@ def _check_stock(outline: Outline, stock: tuple[float, float]) -> None:
         )
 
 
-def _assembly_bom(pcb: Pcb) -> str:
+def _assembly_bom(pcb: Pcb, part_values: dict[str, str]) -> str:
     groups: dict[tuple[str, str], list[str]] = {}
     for footprint in pcb.footprints:
         reference = footprint.reference
         if not reference or reference.startswith("#"):
             continue
-        groups.setdefault((footprint.value, footprint.lib_id), []).append(reference)
+        value = part_values.get(reference, footprint.value)
+        groups.setdefault((value, footprint.lib_id), []).append(reference)
     buffer = io.StringIO(newline="")
     writer = csv.writer(buffer, lineterminator="\n")
     writer.writerow(["value", "footprint", "quantity", "refs"])
@@ -495,7 +497,7 @@ def _relative(path: Path) -> str:
     return path.as_posix()
 
 
-def check_g6(board_root: Path, board_id: str, process_id: str) -> G6Result:
+def check_g6(repo_root: Path, board_root: Path, board_id: str, process_id: str) -> G6Result:
     try:
         process = get_process(process_id)
     except ProcessError as exc:
@@ -504,6 +506,10 @@ def check_g6(board_root: Path, board_id: str, process_id: str) -> G6Result:
         pcb = load_pcb(board_root)
     except PcbError as exc:
         raise FabricationError(str(exc)) from exc
+    try:
+        part_values = circuit_values(repo_root, board_root)
+    except CircuitError:
+        part_values = {}
     board_sha = _sha256_file(_board_path(board_root))
     constraints = _load_constraints(board_root, board_id)
     constraints_sha = constraints.constraints_sha256
@@ -516,7 +522,7 @@ def check_g6(board_root: Path, board_id: str, process_id: str) -> G6Result:
     drill = _parse_drill(drill_path)
     _check_drills_inside(outline, drill)
     _check_stock(outline, stock)
-    bom_text = _assembly_bom(pcb)
+    bom_text = _assembly_bom(pcb, part_values)
     bom_path = board_root / BOM_PATH
     _write_text(bom_path, bom_text)
     bom_items = max(len(bom_text.strip().splitlines()) - 1, 0)

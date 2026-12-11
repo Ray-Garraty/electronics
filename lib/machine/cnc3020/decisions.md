@@ -2,7 +2,7 @@
 
 Status: `limits.yaml` exists with the agreed values. The model changes marked below
 are not yet implemented, so the legacy fields required by `limits.schema.json` are
-retained. `millproject.template` is still pending.
+retained. `millproject.template` is implemented; see CAM and process.
 
 ## Tools
 
@@ -45,6 +45,9 @@ min_copper_width_mm: 0.2
   `cam_overrides`.
 - Spindle `S` is GRBL PWM 0–1000, not rpm: `S = round(rpm / 12000 * 1000)`.
 - Height map and probing are handled by UGS, not the harness.
+- 2026-12-11: `millproject.template` added using the limits and plunge feeds above.
+  `pcb gcode` renders `mirror-axis` from the outline centre so the flipped back
+  toolpath is non-negative and aligned with the registration holes.
 
 ## Agreed model changes (not yet implemented)
 

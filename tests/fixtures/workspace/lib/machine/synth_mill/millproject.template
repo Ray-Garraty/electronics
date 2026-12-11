@@ -17,3 +17,4 @@ cut-speed = {{SPINDLE_RPM}}
 drill-speed = {{SPINDLE_RPM}}
 
 zero-start = 1
+mirror-axis = {{MIRROR_AXIS}}

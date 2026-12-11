@@ -21,6 +21,7 @@ from harness.gates.gcode import (
     GcodeError,
     GcodeExpectation,
     GcodeLimits,
+    _tool_diameters,
     lint_gcode,
     load_dialect,
 )
@@ -189,7 +190,7 @@ def _ready(root: Path) -> None:
 
 
 def _g6(root: Path) -> None:
-    check_g6(root / BOARD, "synth_board", "milled_single_sided")
+    check_g6(root, root / BOARD, "synth_board", "milled_single_sided")
 
 
 def _g7(root: Path):
@@ -217,7 +218,9 @@ def test_g7_passes_and_writes_artifacts(tmp_path: Path) -> None:
     report = (root / BOARD / REPORT_PATH).read_text(encoding="utf-8")
     assert result.constraints_sha256 in report
     assert "gcode_dialect: grbl_1_1" in report
+    assert "board_size_mm:" in report
     assert result.dialect_sha256 in report
+    assert result.mirror_axis_mm == 0.0
 
 
 def test_g7_two_sided_exports_back_isolation(tmp_path: Path) -> None:
@@ -230,14 +233,20 @@ def test_g7_two_sided_exports_back_isolation(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     _ready(root)
-    check_g6(root / BOARD, "synth_board", "milled_two_sided")
+    check_g6(root, root / BOARD, "synth_board", "milled_two_sided")
     result = check_g7(root, root / BOARD, "synth_board", "synth_mill")
     assert result.isolation_back is not None
     assert result.isolation_back_path is not None
     assert result.isolation_back_path.is_file()
     assert result.isolation_back.min_z_mm == pytest.approx(-0.12)
+    assert result.isolation_back.min_x_mm >= 0
+    assert result.isolation_back.min_y_mm >= 0
+    assert result.mirror_axis_mm == pytest.approx(
+        (result.outline.min_x_mm + result.outline.max_x_mm) / 2.0
+    )
     report = (root / BOARD / REPORT_PATH).read_text(encoding="utf-8")
     assert "gcode/isolation_back.nc" in report
+    assert "mirror_axis_mm" in report
 
 
 def test_g7_requires_g6_outputs(tmp_path: Path) -> None:
@@ -313,6 +322,11 @@ def test_cam_override_above_limit_fails(tmp_path: Path) -> None:
     _write(root / OVERLAYS, "mill_feed: 500\n")
     with pytest.raises(CamError, match="outside"):
         _g7(root)
+
+
+def test_drill_tool_list_reads_all_bracketed_sizes() -> None:
+    comments = "( Bit sizes: [0.4mm] [0.7mm] [1mm] [1.8mm] [3mm] )"
+    assert _tool_diameters("drill", comments) == (0.4, 0.7, 1.0, 1.8, 3.0)
 
 
 def test_linter_accepts_valid_isolation() -> None:

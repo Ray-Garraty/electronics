@@ -467,11 +467,57 @@ def load_circuit(repo_root: Path, board_root: Path) -> CanonicalCircuit:
     return _build_circuit(repo_root, board_root, document, str(path), None)
 
 
+def _catalog_part_value(repo_root: Path, ref: str, variant_id: str) -> str:
+    try:
+        variant = load_variant(repo_root, variant_id)
+    except CatalogError as exc:
+        raise CircuitError(f"circuit: part '{ref}': {exc}") from exc
+    return _catalog_value(repo_root, variant)
+
+
+def _declaration_value(repo_root: Path, ref: str, declaration: object) -> str | None:
+    if isinstance(declaration, str):
+        return _catalog_part_value(repo_root, ref, declaration)
+    if not isinstance(declaration, dict):
+        return None
+    record = cast(dict[str, object], declaration)
+    override = record.get("value")
+    if isinstance(override, str) and override:
+        return override
+    if record.get("local") is True:
+        return None
+    variant_id = record.get("variant")
+    if isinstance(variant_id, str) and variant_id:
+        return _catalog_part_value(repo_root, ref, variant_id)
+    return None
+
+
+def circuit_values(repo_root: Path, board_root: Path) -> dict[str, str]:
+    """Return ref -> nominal value from ``design/circuit.yaml`` without pin validation.
+
+    G6 needs nominal values for BOM grouping, but it must not depend on the full
+    circuit gate having re-run. Catalog values come from the catalog parameters;
+    local parts use their declared value.
+    """
+    document = _load_document(board_root / CIRCUIT_RELPATH)
+    raw = document.get("parts")
+    if not isinstance(raw, dict):
+        raise CircuitError("circuit: 'parts' must be a mapping")
+    parts = cast(dict[str, object], raw)
+    values: dict[str, str] = {}
+    for ref, declaration in parts.items():
+        value = _declaration_value(repo_root, ref, declaration)
+        if value is not None:
+            values[ref] = value
+    return values
+
+
 __all__ = [
     "CIRCUIT_RELPATH",
     "CanonicalCircuit",
     "CircuitError",
     "ResolvedPart",
+    "circuit_values",
     "load_circuit",
     "load_circuit_document",
 ]

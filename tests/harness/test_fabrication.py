@@ -178,7 +178,7 @@ def _pcb(outline: tuple[Segment, ...]) -> Pcb:
 def test_g6_exports_only_process_layers(tmp_path: Path) -> None:
     root = _workspace(tmp_path)
     _ready(root)
-    result = check_g6(root / BOARD, "synth_board", "milled_single_sided")
+    result = check_g6(root, root / BOARD, "synth_board", "milled_single_sided")
     assert result.process.id == "milled_single_sided"
     assert [item.layer.filename for item in result.layers] == [
         "copper_front.gbr",
@@ -211,14 +211,14 @@ def test_g6_rejects_ground_plane_on_single_sided(tmp_path: Path) -> None:
     )
     _ready(root)
     with pytest.raises(FabricationError, match="ground_plane"):
-        check_g6(root / BOARD, "synth_board", "milled_single_sided")
+        check_g6(root, root / BOARD, "synth_board", "milled_single_sided")
 
 
 def test_g6_requires_g5_approval(tmp_path: Path) -> None:
     root = _workspace(tmp_path)
     _setup(root)
     with pytest.raises(FabricationError, match="no G5 approval"):
-        check_g6(root / BOARD, "synth_board", "milled_single_sided")
+        check_g6(root, root / BOARD, "synth_board", "milled_single_sided")
 
 
 def test_g6_refuses_stale_board(tmp_path: Path) -> None:
@@ -227,7 +227,7 @@ def test_g6_refuses_stale_board(tmp_path: Path) -> None:
     board = root / PCB
     board.write_text(board.read_text(encoding="utf-8") + "\n", encoding="utf-8")
     with pytest.raises(FabricationError, match=r"board\.kicad_pcb hash"):
-        check_g6(root / BOARD, "synth_board", "milled_single_sided")
+        check_g6(root, root / BOARD, "synth_board", "milled_single_sided")
 
 
 def test_g6_refuses_missing_constraints(tmp_path: Path) -> None:
@@ -235,14 +235,14 @@ def test_g6_refuses_missing_constraints(tmp_path: Path) -> None:
     _ready(root)
     (root / BOARD / "design" / "machine_constraints.json").unlink()
     with pytest.raises(FabricationError, match="machine derive"):
-        check_g6(root / BOARD, "synth_board", "milled_single_sided")
+        check_g6(root, root / BOARD, "synth_board", "milled_single_sided")
 
 
 def test_g6_rejects_unknown_process(tmp_path: Path) -> None:
     root = _workspace(tmp_path)
     _ready(root)
     with pytest.raises(FabricationError, match="not defined"):
-        check_g6(root / BOARD, "synth_board", "hand_etched")
+        check_g6(root, root / BOARD, "synth_board", "hand_etched")
 
 
 def test_outline_closed_loop() -> None:
@@ -357,7 +357,7 @@ def test_g6_rejects_signal_on_single_sided(tmp_path: Path) -> None:
     )
     _ready(root)
     with pytest.raises(FabricationError, match="signal"):
-        check_g6(root / BOARD, "synth_board", "milled_single_sided")
+        check_g6(root, root / BOARD, "synth_board", "milled_single_sided")
 
 
 def test_g6_exports_two_sided_layers(tmp_path: Path) -> None:
@@ -370,7 +370,7 @@ def test_g6_exports_two_sided_layers(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     _ready(root)
-    result = check_g6(root / BOARD, "synth_board", "milled_two_sided")
+    result = check_g6(root, root / BOARD, "synth_board", "milled_two_sided")
     assert result.process.id == "milled_two_sided"
     assert [item.layer.filename for item in result.layers] == [
         "copper_front.gbr",

@@ -1,8 +1,13 @@
 from __future__ import annotations
 
+import hashlib
+import re
 from dataclasses import dataclass
 
 from harness.render.cam import format_number
+
+TIMESTAMP_LINE_PREFIX = "- Время генерации (UTC): "
+_TIMESTAMP_LINE = re.compile(rf"^{re.escape(TIMESTAMP_LINE_PREFIX)}.*\n?", re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -16,6 +21,8 @@ class RunbookFile:
     feed_mm_min: float
     spindle_rpm: int
     sha256: str
+    angle_deg: float | None = None
+    tip_mm: float | None = None
 
 
 @dataclass(frozen=True)
@@ -31,9 +38,11 @@ class RunbookData:
     material_sides: int
     back_copper: str
     surface_finish: str
-    stock_xy_mm: tuple[float, float]
+    board_size_mm: tuple[float, float]
+    mirror_axis_mm: float
     toolpath_x_mm: tuple[float, float]
     toolpath_y_mm: tuple[float, float]
+    recommended_stock_mm: tuple[float, float]
     z_work_mm: float
     z_safe_mm: float
     z_change_mm: float
@@ -44,26 +53,54 @@ class RunbookData:
     require_height_map: bool
     gcode_dialect: str
     files: tuple[RunbookFile, ...]
+    drill_tools: tuple[tuple[float, int], ...]
     assembly_bom_path: str
     assembly_items: tuple[tuple[str, str, int, str], ...]
+    generated_at: str = ""
 
 
 def _diameters(values: tuple[float, ...]) -> str:
     if not values:
-        return "none"
+        return "нет"
     return ", ".join(format_number(value) for value in values)
+
+
+_OPERATION_RU = {
+    "isolation": "гравировка",
+    "isolation_back": "гравировка обратной стороны",
+    "drill": "сверление",
+    "outline": "контур",
+}
+_TOOL_RU = {
+    "isolation V-bit": "V-фреза",
+    "drill bits": "свёрла",
+    "outline endmill": "концевая фреза для контура",
+}
+
+
+def _tool_size_text(item: RunbookFile) -> str:
+    if item.angle_deg is not None:
+        parts: list[str] = []
+        if item.tip_mm is not None:
+            parts.append(f"{format_number(item.tip_mm)} мм")
+        parts.append(f"{format_number(item.angle_deg)}°")
+        return ", ".join(parts)
+    if item.operation == "outline":
+        return f"Ø{_diameters(item.diameters_mm)} мм"
+    return f"{_diameters(item.diameters_mm)} мм"
 
 
 def _file_rows(files: tuple[RunbookFile, ...]) -> list[str]:
     lines = [
-        "| Order | File | Operation | Tool | Diameter (mm) | Depth (mm) | Feed (mm/min) "
-        "| Spindle (rpm) | SHA-256 |",
-        "|---|---|---|---|---|---|---|---|---|",
+        "| Порядок | Файл | Операция | Инструмент | Размер инструмента | Глубина (мм) "
+        "| Подача (мм/мин) | Шпиндель (об/мин) |",
+        "|---|---|---|---|---|---|---|---|",
     ]
     lines.extend(
-        f"| {item.order} | `{item.path}` | {item.operation} | {item.tool} "
-        f"| {_diameters(item.diameters_mm)} | {format_number(item.depth_mm)} "
-        f"| {format_number(item.feed_mm_min)} | {item.spindle_rpm} | `{item.sha256}` |"
+        f"| {item.order} | `{item.path}` | {_OPERATION_RU.get(item.operation, item.operation)} "
+        f"| {_TOOL_RU.get(item.tool, item.tool)} "
+        f"| {_tool_size_text(item)} | {format_number(item.depth_mm)} "
+        f"| {format_number(item.feed_mm_min)} | {item.spindle_rpm} |"
         for item in files
     )
     return lines
@@ -71,217 +108,262 @@ def _file_rows(files: tuple[RunbookFile, ...]) -> list[str]:
 
 def _assembly_rows(items: tuple[tuple[str, str, int, str], ...]) -> list[str]:
     if not items:
-        return ["No placeable parts are listed in the assembly BOM."]
+        return ["В сборочном BOM нет устанавливаемых компонентов."]
     lines = [
-        "| Value | Footprint | Quantity | References |",
+        "| Позиции | Номинал | Корпус | Количество |",
         "|---|---|---|---|",
     ]
     for value, footprint, quantity, refs in items:
-        lines.append(f"| {value} | `{footprint}` | {quantity} | {refs} |")
+        body = footprint.rsplit(":", 1)[-1]
+        lines.append(f"| {refs} | {value} | `{body}` | {quantity} |")
+    return lines
+
+
+def _drill_rows(tools: tuple[tuple[float, int], ...]) -> list[str]:
+    if not tools:
+        return ["В файле сверления нет отверстий."]
+    lines = [
+        "| № | Сверло (мм) | Отверстий |",
+        "|---|---|---|",
+    ]
+    for index, (diameter, hits) in enumerate(tools, start=1):
+        lines.append(f"| {index} | {format_number(diameter)} | {hits} |")
     return lines
 
 
 def _back_copper_text(value: str) -> str:
     if value == "floating":
-        return "left in place but electrically unconnected; do not treat it as GND"
+        return "оставлена, но электрически не подключена; не считать её GND"
     if value == "removed":
-        return "removed before milling; verify no foil remains around holes"
+        return "удалена перед фрезеровкой; убедитесь, что вокруг отверстий не осталось фольги"
     if value == "ground_plane":
-        return "used as a GND plane; verify the connection and hole clearances"
+        return "используется как слой GND; проверьте соединение и зазоры вокруг отверстий"
     if value == "signal":
         return (
-            "patterned with routing (components on the front only); not a shield, not tied to GND"
+            "сформирована дорожками (компоненты только с лицевой стороны); "
+            "не экран и не подключена к GND"
         )
     if value == "absent":
-        return "absent (single-sided stock)"
+        return "отсутствует (односторонняя заготовка)"
     return value
 
 
 def _surface_finish_steps(data: RunbookData) -> list[str]:
     if data.surface_finish == "chemical_tin":
         return [
-            "1. Clean the milled copper with IPA or a mild abrasive and remove all dust.",
-            "2. Apply chemical tin following the manufacturer's instructions.",
-            "3. Rinse and dry before soldering.",
-            "4. Wear gloves and eye protection, ventilate, and dispose of the spent solution "
-            "as instructed.",
+            "1. Очистите медные поверхности IPA или мягким абразивом и удалите всю пыль.",
+            "2. Нанесите химическое олово по инструкции производителя.",
+            "3. Промойте и высушите перед пайкой.",
+            "4. Работайте в перчатках и защитных очках, обеспечьте вентиляцию и утилизируйте "
+            "отработанный раствор согласно инструкции.",
         ]
     return [
-        "No chemical finish is declared. Clean and flux the copper immediately before "
-        "soldering; bare copper oxidizes."
+        "Химическое финишное покрытие не задано. Очистите медь и нанесите флюс непосредственно "
+        "перед пайкой; чистая медь окисляется."
     ]
 
 
 def _height_map(data: RunbookData) -> list[str]:
     if not data.require_height_map:
         return [
-            "The profile does not require a height map. Confirm the copper surface is flat",
-            f"within the isolation depth ({format_number(abs(data.z_work_mm))} mm) before running.",
+            "Профиль не требует карты высот. Убедитесь, что поверхность меди плоская",
+            f"в пределах глубины гравировки ({format_number(abs(data.z_work_mm))} мм) до запуска.",
         ]
-    low_x = format_number(data.toolpath_x_mm[0])
-    high_x = format_number(data.toolpath_x_mm[1])
-    low_y = format_number(data.toolpath_y_mm[0])
-    high_y = format_number(data.toolpath_y_mm[1])
     return [
-        "1. Install the probe and clamp the stock.",
-        "2. Open the Universal GCode Sender height-map wizard.",
-        f"3. Set the probe area to X{low_x}..{high_x} mm and Y{low_y}..{high_y} mm.",
-        "4. Probe the surface and apply the map before installing the cutting tool.",
-        f"5. Confirm the mapped residual error stays below {format_number(abs(data.z_work_mm))} mm.",
+        "1. Установите щуп и закрепите заготовку.",
+        "2. Откройте мастер карты высот в Universal GCode Sender.",
+        "3. Задайте область щупа по диапазону X/Y из раздела «Вводные параметры».",
+        "4. Снимите карту поверхности и примените её до установки режущего инструмента.",
+        f"5. Убедитесь, что остаточная ошибка карты меньше {format_number(abs(data.z_work_mm))} мм.",
     ]
 
 
-def _confirm_block(data: RunbookData, files: tuple[RunbookFile, ...]) -> list[str]:
-    by_path = {item.path: item.sha256 for item in files}
-    return [
-        "```yaml",
-        "gate: G8",
-        "approved: true",
-        "date: <date>",
-        "actor: <operator>",
-        "rationale: <what was milled and assembled>",
-        f'board_sha256: "{data.board_sha256}"',
-        f'constraints_sha256: "{data.constraints_sha256}"',
-        f'isolation_sha256: "{by_path["gcode/isolation.nc"]}"',
-        *(
-            [f'isolation_back_sha256: "{by_path["gcode/isolation_back.nc"]}"']
-            if "gcode/isolation_back.nc" in by_path
-            else []
-        ),
-        f'drill_sha256: "{by_path["gcode/drill.nc"]}"',
-        f'outline_sha256: "{by_path["gcode/outline.nc"]}"',
-        'runbook_sha256: "<printed by pcb handoff>"',
-        "```",
-    ]
+def normalize_runbook_text(text: str) -> str:
+    """Strip the generation timestamp so its wall-clock value never enters the hash."""
+    return _TIMESTAMP_LINE.sub("", text)
+
+
+def runbook_sha256(text: str) -> str:
+    return hashlib.sha256(normalize_runbook_text(text).encode("utf-8")).hexdigest()
 
 
 def render_runbook(data: RunbookData) -> str:
-    isolation = next(item for item in data.files if item.operation == "isolation")
     lines = [
-        "# Fabrication runbook",
+        "# Runbook изготовления платы",
         "",
-        "Generated from the G7 CAM outputs by `pcb handoff`. Do not edit; re-run the gate.",
+    ]
+    if data.generated_at:
+        lines += [f"{TIMESTAMP_LINE_PREFIX}{data.generated_at}", ""]
+    lines += [
+        "Сгенерировано из CAM-выходов G7 командой `pcb handoff`. Не редактируйте; "
+        "перезапустите гейт.",
         "",
-        f"- Board: `{data.board_id}`",
-        f"- Process: `{data.process}`",
-        f"- Machine: `{data.machine}`",
-        f"- Board SHA-256: `{data.board_sha256}`",
-        f"- Constraints SHA-256: `{data.constraints_sha256}`",
-        f"- Stock: {format_number(data.stock_xy_mm[0])} x {format_number(data.stock_xy_mm[1])} mm",
-        f"- Material: {data.material_substrate} {format_number(data.material_thickness_mm)} mm, "
-        f"{data.copper_um_per_side} um copper/side, {data.material_sides} copper side(s)",
-        f"- Back copper: {data.back_copper} ({_back_copper_text(data.back_copper)})",
-        f"- Surface finish: {data.surface_finish}",
-        f"- Toolpath X: {format_number(data.toolpath_x_mm[0])}.."
-        f"{format_number(data.toolpath_x_mm[1])} mm",
-        f"- Toolpath Y: {format_number(data.toolpath_y_mm[0])}.."
-        f"{format_number(data.toolpath_y_mm[1])} mm",
-        f"- Isolation depth: {format_number(data.z_work_mm)} mm",
-        f"- Safe Z: {format_number(data.z_safe_mm)} mm",
-        f"- Tool-change Z: {format_number(data.z_change_mm)} mm",
-        f"- Maximum cut depth: {format_number(data.max_z_cut_mm)} mm",
-        f"- Spindle: {data.spindle_rpm} rpm",
-        f"- GRBL-safe G-code dialect: `{data.gcode_dialect}`",
-        f"- Height map required: {'yes' if data.require_height_map else 'no'}",
+        "## Вводные параметры",
         "",
-        "## 1. Before you start",
+        f"- Плата: `{data.board_id}`",
+        f"- Процесс: `{data.process}`",
+        f"- Станок: `{data.machine}`",
+        f"- Размер платы: {format_number(data.board_size_mm[0])} x "
+        f"{format_number(data.board_size_mm[1])} мм",
+        *(
+            [
+                f"- Ось переворота: X = {format_number(data.mirror_axis_mm)} мм "
+                "(вертикальная; левый и правый края меняются местами)"
+            ]
+            if data.back_copper == "signal"
+            else []
+        ),
+        f"- Материал: {data.material_substrate} {format_number(data.material_thickness_mm)} мм, "
+        f"{data.copper_um_per_side} мкм меди на сторону, сторон меди: {data.material_sides}",
+        f"- Обратная медь: {data.back_copper} ({_back_copper_text(data.back_copper)})",
+        f"- Финишное покрытие: {data.surface_finish}",
+        f"- Траектория X: {format_number(data.toolpath_x_mm[0])}.."
+        f"{format_number(data.toolpath_x_mm[1])} мм",
+        f"- Траектория Y: {format_number(data.toolpath_y_mm[0])}.."
+        f"{format_number(data.toolpath_y_mm[1])} мм",
+        f"- Минимальная рекомендуемая заготовка: "
+        f"{format_number(data.recommended_stock_mm[0])} x "
+        f"{format_number(data.recommended_stock_mm[1])} мм "
+        "(по фактическим траекториям с радиусом инструментов; добавьте запас под крепление)",
+        f"- Глубина гравировки: {format_number(data.z_work_mm)} мм",
+        f"- Безопасная Z: {format_number(data.z_safe_mm)} мм",
+        f"- Z смены инструмента: {format_number(data.z_change_mm)} мм",
+        f"- Максимальная глубина реза: {format_number(data.max_z_cut_mm)} мм",
+        f"- Шпиндель: {data.spindle_rpm} об/мин",
+        f"- Диалект G-code для GRBL: `{data.gcode_dialect}`",
+        f"- Карта высот обязательна: {'да' if data.require_height_map else 'нет'}",
         "",
-        f"1. Clamp stock of at least {format_number(data.stock_xy_mm[0])} x "
-        f"{format_number(data.stock_xy_mm[1])} mm.",
-        "2. Confirm the emergency stop is reachable and the spindle turns freely.",
-        "3. Send the files with Universal GCode Sender (UGS).",
-        "4. Confirm no file contains a G81 canned cycle.",
+        "## 1. Перед началом",
         "",
-        "## 2. Zeroing",
+        "1. Зафиксируйте заготовку рекомендуемого размера на жертвенной подложке, "
+        "закреплённой на рабочей поверхности подвижного стола станка.",
+        "2. Убедитесь, что аварийная остановка доступна, а шпиндель вращается свободно.",
+        "3. Запусти UGS и установите связь со станком.",
         "",
-        "1. Jog to the lower-left corner of the clamped stock and set X/Y work zero there.",
-        f"2. The toolpath stays inside X{format_number(data.toolpath_x_mm[0])}.."
-        f"{format_number(data.toolpath_x_mm[1])} mm and Y"
-        f"{format_number(data.toolpath_y_mm[0])}.."
-        f"{format_number(data.toolpath_y_mm[1])} mm of that zero.",
-        f"3. Install the isolation tool and touch off Z on the copper surface at "
-        f"{format_number(isolation.diameters_mm[0])} mm effective diameter.",
-        "4. Set Z work zero and raise to safe Z.",
+        "## 2. Обнуление",
         "",
-        "## 3. Height map",
+        "1. Подведите инструмент к левому нижнему углу закреплённой заготовки и задайте там "
+        "нуль X/Y.",
+        "2. Траектория остаётся в пределах X/Y из раздела «Вводные параметры».",
+        "3. Установите V-фрезу для гравировки и опустите инструмент до касания поверхности меди.",
+        "4. Задайте нуль Z и поднимите инструмент на безопасную Z.",
+        "",
+        "## 3. Карта высот",
         "",
         *_height_map(data),
         "",
-        "## 4. File order and tool changes",
+        "## 4. Порядок файлов и смена инструмента",
         "",
         *_file_rows(data.files),
         "",
         *(
             [
-                "1. Run `gcode/isolation.nc` on the front side.",
-                "2. Flip the stock using the four corner mounting holes as registration datums "
-                "and run `gcode/isolation_back.nc`.",
-                "3. Change to each drill diameter listed for `gcode/drill.nc`, re-zero Z, and run it.",
-                "4. Run `gcode/outline.nc` last so the board stays attached while milling.",
-                "5. On every tool change raise to the tool-change Z, swap the bit, re-zero Z, then resume.",
+                "1. Запустите `gcode/isolation.nc` для лицевой стороны.",
+                "2. Просверлите отверстия по таблице «Порядок смены свёрл» ниже. Сверление "
+                "выполняется с лицевой стороны, до переворота.",
+                f"3. Пометьте верхний край. Переверните заготовку вокруг вертикальной оси "
+                f"X={format_number(data.mirror_axis_mm)} мм: левый и правый края меняются местами, "
+                "верхний и нижний остаются на месте. Не поворачивайте на 180°. Затем запустите "
+                "`gcode/isolation_back.nc`.",
+                "4. Запускайте `gcode/outline.nc` последним, чтобы плата оставалась закреплённой "
+                "во время фрезеровки.",
+                "5. При каждой смене инструмента поднимайтесь на Z смены, меняйте биту, заново "
+                "обнуляйте Z и продолжайте.",
             ]
             if data.back_copper == "signal"
             else [
-                "1. Run `gcode/isolation.nc` first.",
-                "2. Change to each drill diameter listed for `gcode/drill.nc`, re-zero Z, and run it.",
-                "3. Run `gcode/outline.nc` last so the board stays attached while milling.",
-                "4. On every tool change raise to the tool-change Z, swap the bit, re-zero Z, then resume.",
+                "1. Запустите `gcode/isolation.nc` первым.",
+                "2. Просверлите отверстия по таблице «Порядок смены свёрл» ниже.",
+                "3. Запускайте `gcode/outline.nc` последним, чтобы плата оставалась закреплённой "
+                "во время фрезеровки.",
+                "4. При каждой смене инструмента поднимайтесь на Z смены, меняйте биту, заново "
+                "обнуляйте Z и продолжайте.",
             ]
         ),
         "",
+        "### Порядок смены свёрл",
+        "",
+        *_drill_rows(data.drill_tools),
+        "",
+        "Сверление выполняется с лицевой стороны до переворота: `gcode/drill.nc` не зеркалируется.",
+        "",
+        "1. Первым установите сверло из первой строки таблицы.",
+        "2. Запустите `gcode/drill.nc`. На каждой смене сверла UGS остановится на паузе `M0` "
+        "и покажет сообщение `Change tool bit to drill size ...`.",
+        "3. Поставьте сверло указанного диаметра, заново коснитесь Z по поверхности меди, "
+        "поднимите инструмент на безопасную Z и нажмите Resume.",
+        "4. Повторяйте до конца файла; порядок в таблице совпадает с порядком `T1..Tn` "
+        "в `gcode/drill.nc`.",
+        "",
         *(
             [
-                "## 4a. Flip and registration",
+                "## 4a. Переворот и совмещение",
                 "",
-                "1. Remove the front tool, raise Z to safe Z, and stop the spindle.",
-                "2. Flip the stock using the four corner mounting holes as registration datums.",
-                "3. Re-probe the back copper surface and apply the height map before the back cut.",
+                "1. Снимите текущий инструмент, поднимите Z на безопасную высоту и остановите "
+                "шпиндель.",
+                "2. Для точного совмещения вставьте 3-мм штифты в четыре отверстия Ø3 мм. Если "
+                "отверстия в жертвенной плите мелкие (`drill.nc` углубляет их только на 0.1 мм), "
+                "предварительно углубите их тем же сверлом 3 мм на 3–5 мм. Штифты не должны "
+                "выступать в зону реза; после закрепления заготовки уберите их, если мешают.",
+                f"3. Пометьте верхний край. Переверните заготовку вокруг вертикальной оси "
+                f"X={format_number(data.mirror_axis_mm)} мм (левый край ↔ правый край); верхний "
+                "край должен остаться верхним. Не переворачивайте верх-низ и не поворачивайте "
+                "на 180°.",
+                "4. Заново снимите карту высот обратной стороны меди и примените её перед резом "
+                "обратной стороны.",
                 "",
             ]
             if data.back_copper == "signal"
             else []
         ),
-        "## 5. Run",
+        "## 5. Запуск",
         "",
-        "1. Stream each file to completion in the order above.",
-        f"2. Keep a hand on the emergency stop and watch for Z excursions below "
-        f"{format_number(data.max_z_cut_mm)} mm.",
-        f"3. Keep XY feeds at or below {format_number(data.max_feed_xy_mm_min)} mm/min and "
-        f"Z feeds at or below {format_number(data.max_feed_z_mm_min)} mm/min.",
+        "1. Передавайте каждый файл до завершения в указанном порядке.",
+        "2. Держите руку на аварийной остановке и следите за выходом Z ниже "
+        f"{format_number(data.max_z_cut_mm)} мм.",
+        f"3. Держите подачу XY не выше {format_number(data.max_feed_xy_mm_min)} мм/мин, а подачу "
+        f"Z — не выше {format_number(data.max_feed_z_mm_min)} мм/мин.",
         "",
-        "## 6. Assembly",
+        "## 6. Сборка",
         "",
-        f"Assembly BOM: `{data.assembly_bom_path}`",
+        f"Сборочный BOM: `{data.assembly_bom_path}`",
         "",
         *_assembly_rows(data.assembly_items),
         "",
-        "### Surface finish",
+        "### Финишное покрытие",
         "",
         *_surface_finish_steps(data),
         "",
-        "## 7. Verification",
+        "## 7. Проверка",
         "",
-        "1. Inspect the isolation for shorts and incomplete cuts.",
-        "2. Confirm every drill hit matches the assembly.",
-        "3. Confirm the outline separates the board cleanly and the edges are deburred.",
-        "4. Dry-fit the parts against the assembly BOM before soldering.",
+        "1. Осмотрите гравировку на замыкания и неполный рез.",
+        "2. Убедитесь, что каждое отверстие соответствует сборочному BOM.",
+        "3. Убедитесь, что контур отделяет плату чисто, а края обработаны от заусенцев.",
+        "4. Перед пайкой примерьте компоненты по сборочному BOM.",
         "",
-        "## 8. Rollback",
+        "## 8. Откат",
         "",
-        "1. Stop the job, raise Z to safe Z, stop the spindle, and return to a safe position.",
-        "2. Do not hand-edit NC files. Re-run `pcb gcode`, then `pcb handoff`.",
-        "3. If the geometry is wrong, return to G5 or G7; never widen a machine limit.",
-        "4. If a part is wrong, return to G2; if a net is wrong, return to G3.",
+        "1. Остановите задание, поднимите Z на безопасную высоту, остановите шпиндель и "
+        "вернитесь в безопасную позицию.",
+        "2. Не редактируйте NC-файлы вручную. Перезапустите `pcb gcode`, затем `pcb handoff`.",
+        "3. Если геометрия неверна, вернитесь к G5 или G7; никогда не расширяйте предел станка.",
+        "4. Если неверен компонент, вернитесь к G2; если неверна цепь, вернитесь к G3.",
         "",
-        "## 9. Operator confirmation (G8)",
+        "## 9. Подтверждение оператора (G8)",
         "",
-        "After a successful mill and assembly, record this approval in `spec/decisions.md`",
-        "with `approved: true`, the date, actor, rationale and the hashes below.",
-        "",
-        *_confirm_block(data, data.files),
+        "После успешной фрезеровки и сборки выполните `pcb handoff` и запишите в",
+        "`spec/decisions.md` подтверждение с `gate: G8`, `approved: true`, датой,",
+        "исполнителем, обоснованием и хешами, которые печатает команда.",
         "",
     ]
     return "\n".join(lines)
 
 
-__all__ = ["RunbookData", "RunbookFile", "render_runbook"]
+__all__ = [
+    "TIMESTAMP_LINE_PREFIX",
+    "RunbookData",
+    "RunbookFile",
+    "normalize_runbook_text",
+    "render_runbook",
+    "runbook_sha256",
+]

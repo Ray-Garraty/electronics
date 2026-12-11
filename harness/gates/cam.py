@@ -71,6 +71,8 @@ class G6Source:
     copper_front: Path
     outline: Path
     drill: Path
+    board_size_mm: tuple[float, float]
+    drill_tools: tuple[tuple[float, int], ...]
     copper_back: Path | None = None
 
 
@@ -91,10 +93,13 @@ class G7Result:
     generator_flags: tuple[str, ...]
     settings: CamSettings
     board_xy_mm: tuple[float, float]
+    board_size_mm: tuple[float, float]
+    drill_tools: tuple[tuple[float, int], ...]
     report_path: Path
     approval: Decision
     isolation_back_path: Path | None = None
     isolation_back: GcodeLint | None = None
+    mirror_axis_mm: float = 0.0
 
 
 def _sha256_file(path: Path) -> str:
@@ -206,7 +211,54 @@ def _load_g6(board_root: Path, board_sha: str, constraints_sha: str) -> G6Source
         copper_back=layers.get("copper_back"),
         outline=layers["outline"],
         drill=drill,
+        board_size_mm=_board_size(document),
+        drill_tools=_drill_tools(document),
     )
+
+
+def _drill_tools(document: dict[str, object]) -> tuple[tuple[float, int], ...]:
+    raw = document.get("drill")
+    if not isinstance(raw, dict):
+        raise CamError(f"{GATE}: manufacturing manifest has no drill entry")
+    drill = cast(dict[str, object], raw)
+    raw_tools = drill.get("tools")
+    if not isinstance(raw_tools, list):
+        raise CamError(f"{GATE}: manufacturing manifest drill tools are malformed")
+    tools: list[tuple[float, int]] = []
+    for item in cast(list[object], raw_tools):
+        if not isinstance(item, dict):
+            raise CamError(f"{GATE}: manufacturing manifest drill tool is malformed")
+        entry = cast(dict[str, object], item)
+        diameter = entry.get("diameter_mm")
+        hits = entry.get("hits")
+        if (
+            not isinstance(diameter, int | float)
+            or isinstance(diameter, bool)
+            or not isinstance(hits, int)
+            or isinstance(hits, bool)
+        ):
+            raise CamError(f"{GATE}: manufacturing manifest drill tool is malformed")
+        tools.append((float(diameter), hits))
+    return tuple(tools)
+
+
+def _board_size(document: dict[str, object]) -> tuple[float, float]:
+    raw = document.get("outline")
+    if not isinstance(raw, dict):
+        raise CamError(f"{GATE}: manufacturing manifest has no outline entry")
+    outline = cast(dict[str, object], raw)
+    raw_bbox = outline.get("bbox_mm")
+    if not isinstance(raw_bbox, list):
+        raise CamError(f"{GATE}: manufacturing manifest outline bbox is malformed")
+    bbox = cast(list[object], raw_bbox)
+    if len(bbox) != 2:
+        raise CamError(f"{GATE}: manufacturing manifest outline bbox is malformed")
+    size: list[float] = []
+    for value in bbox:
+        if not isinstance(value, int | float) or isinstance(value, bool):
+            raise CamError(f"{GATE}: manufacturing manifest outline bbox is malformed")
+        size.append(float(value))
+    return (size[0], size[1])
 
 
 def _layers(board_root: Path, document: dict[str, object]) -> dict[str, Path]:
@@ -270,6 +322,7 @@ def _render_millproject(
     constraints: LoadedConstraints,
     limits: Limits,
     settings: CamSettings,
+    mirror_axis_mm: float,
 ) -> Path:
     template = repo_root / MACHINE_DIR / machine / TEMPLATE_FILENAME
     if not template.is_file():
@@ -294,6 +347,7 @@ def _render_millproject(
         "CUT_FEED": format_number(settings.cut_feed_mm_min),
         "DRILL_FEED": format_number(settings.drill_feed_mm_min),
         "SPINDLE_RPM": str(settings.spindle_rpm),
+        "MIRROR_AXIS": format_number(mirror_axis_mm),
     }
     try:
         rendered = render_millproject(text, values)
@@ -496,12 +550,14 @@ def _write_report(
     board_id: str,
     board_sha: str,
     constraints: LoadedConstraints,
+    board_size_mm: tuple[float, float],
     millproject: Path,
     dialect: Dialect,
     isolation: GcodeLint,
     isolation_back: GcodeLint | None,
     drill: GcodeLint,
     outline: GcodeLint,
+    mirror_axis_mm: float,
 ) -> Path:
     flags = " ".join(dialect.generator_flags)
     lines = [
@@ -511,6 +567,7 @@ def _write_report(
         f"- board: {board_id}",
         f"- board_sha256: {board_sha}",
         f"- constraints_sha256: {constraints.constraints_sha256}",
+        f"- board_size_mm: {board_size_mm[0]:g} x {board_size_mm[1]:g}",
         f"- material: {constraints.material.substrate} "
         f"{constraints.material.thickness_mm:g} mm, "
         f"{constraints.material.copper_um_per_side} um/side, "
@@ -521,6 +578,7 @@ def _write_report(
         f"- gcode_dialect_sha256: {dialect.sha256}",
         f"- pcb2gcode_version: {_pcb2gcode_version()}",
         f"- pcb2gcode_flags: {flags}",
+        f"- mirror_axis_mm: {mirror_axis_mm:g}",
         "- parser_errors: 0",
         "",
         "| file | sha256 | min_z_mm | max_feed_mm_min | moves |",
@@ -563,7 +621,17 @@ def check_g7(repo_root: Path, board_root: Path, board_id: str, machine: str) -> 
         raise CamError(str(exc)) from exc
     source = _load_g6(board_root, board_sha, constraints.constraints_sha256)
     settings = load_cam_settings(board_root, limits)
-    millproject = _render_millproject(repo_root, machine, board_root, constraints, limits, settings)
+    mirror_axis = 0.0
+    if source.copper_back is not None:
+        probe = _render_millproject(
+            repo_root, machine, board_root, constraints, limits, settings, mirror_axis
+        )
+        _run_pcb2gcode(board_root, probe, source, dialect)
+        _, _, probe_outline, _ = _lint(board_root, limits, constraints, dialect, with_back=True)
+        mirror_axis = (probe_outline.min_x_mm + probe_outline.max_x_mm) / 2.0
+    millproject = _render_millproject(
+        repo_root, machine, board_root, constraints, limits, settings, mirror_axis
+    )
     _run_pcb2gcode(board_root, millproject, source, dialect)
     _check_corner_radius(constraints)
     isolation, isolation_back, outline, drill = _lint(
@@ -576,12 +644,14 @@ def check_g7(repo_root: Path, board_root: Path, board_id: str, machine: str) -> 
         board_id,
         board_sha,
         constraints,
+        source.board_size_mm,
         millproject,
         dialect,
         isolation,
         isolation_back,
         drill,
         outline,
+        mirror_axis,
     )
     return G7Result(
         board_sha256=board_sha,
@@ -603,8 +673,11 @@ def check_g7(repo_root: Path, board_root: Path, board_id: str, machine: str) -> 
         generator_flags=dialect.generator_flags,
         settings=settings,
         board_xy_mm=board_xy,
+        board_size_mm=source.board_size_mm,
+        drill_tools=source.drill_tools,
         report_path=report,
         approval=approval,
+        mirror_axis_mm=mirror_axis,
     )
 
 

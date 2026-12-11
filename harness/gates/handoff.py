@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import math
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 from harness.gates.cam import CamError, G7Result, check_g7
@@ -10,7 +12,7 @@ from harness.gates.constraints import ConstraintsError, LoadedConstraints, load_
 from harness.gates.decisions import Decision, DecisionError, require_approval
 from harness.gates.fabrication import BOM_PATH
 from harness.gates.machine import Limits, MachineError, load_limits, profile_paths
-from harness.render.handoff import RunbookData, RunbookFile, render_runbook
+from harness.render.handoff import RunbookData, RunbookFile, render_runbook, runbook_sha256
 
 GATE = "G8"
 RUNBOOK_PATH = Path("gcode") / "runbook.md"
@@ -109,6 +111,19 @@ def _toolpath_bounds(g7: G7Result) -> tuple[tuple[float, float], tuple[float, fl
     return x_bounds, y_bounds
 
 
+def _swept_stock_bounds(g7: G7Result) -> tuple[float, float]:
+    lints = [g7.isolation, g7.drill, g7.outline]
+    if g7.isolation_back is not None:
+        lints.append(g7.isolation_back)
+    max_x = 0.0
+    max_y = 0.0
+    for lint in lints:
+        radius = max(lint.tool_diameters_mm, default=0.0) / 2.0
+        max_x = max(max_x, lint.max_x_mm + radius)
+        max_y = max(max_y, lint.max_y_mm + radius)
+    return (float(math.ceil(max_x - 1e-9)), float(math.ceil(max_y - 1e-9)))
+
+
 def _check_origin(
     x_bounds: tuple[float, float],
     y_bounds: tuple[float, float],
@@ -136,6 +151,7 @@ def _runbook_data(
     board_root: Path,
     assembly_bom_path: str,
     assembly_items: tuple[tuple[str, str, int, str], ...],
+    generated_at: str,
 ) -> RunbookData:
     files: list[RunbookFile] = [
         RunbookFile(
@@ -148,12 +164,27 @@ def _runbook_data(
             feed_mm_min=g7.settings.mill_feed_mm_min,
             spindle_rpm=g7.settings.spindle_rpm,
             sha256=_sha256_file(g7.isolation_path),
+            angle_deg=constraints.isolation_angle_deg,
+            tip_mm=constraints.isolation_tip_mm,
         )
     ]
+    files.append(
+        RunbookFile(
+            order=2,
+            path=_relative(board_root, g7.drill_path),
+            operation="drill",
+            tool="drill bits",
+            diameters_mm=g7.drill.tool_diameters_mm,
+            depth_mm=limits.max_z_cut,
+            feed_mm_min=g7.settings.drill_feed_mm_min,
+            spindle_rpm=g7.settings.spindle_rpm,
+            sha256=_sha256_file(g7.drill_path),
+        )
+    )
     if g7.isolation_back_path is not None:
         files.append(
             RunbookFile(
-                order=2,
+                order=3,
                 path=_relative(board_root, g7.isolation_back_path),
                 operation="isolation_back",
                 tool="isolation V-bit",
@@ -162,35 +193,25 @@ def _runbook_data(
                 feed_mm_min=g7.settings.mill_feed_mm_min,
                 spindle_rpm=g7.settings.spindle_rpm,
                 sha256=_sha256_file(g7.isolation_back_path),
+                angle_deg=constraints.isolation_angle_deg,
+                tip_mm=constraints.isolation_tip_mm,
             )
         )
-    files.extend(
-        [
-            RunbookFile(
-                order=len(files) + 1,
-                path=_relative(board_root, g7.drill_path),
-                operation="drill",
-                tool="drill bits",
-                diameters_mm=constraints.drill_diameters_mm,
-                depth_mm=limits.max_z_cut,
-                feed_mm_min=g7.settings.drill_feed_mm_min,
-                spindle_rpm=g7.settings.spindle_rpm,
-                sha256=_sha256_file(g7.drill_path),
-            ),
-            RunbookFile(
-                order=len(files) + 2,
-                path=_relative(board_root, g7.outline_path),
-                operation="outline",
-                tool="outline endmill",
-                diameters_mm=(constraints.outline_effective_diameter_mm,),
-                depth_mm=limits.max_z_cut,
-                feed_mm_min=g7.settings.cut_feed_mm_min,
-                spindle_rpm=g7.settings.spindle_rpm,
-                sha256=_sha256_file(g7.outline_path),
-            ),
-        ]
+    files.append(
+        RunbookFile(
+            order=len(files) + 1,
+            path=_relative(board_root, g7.outline_path),
+            operation="outline",
+            tool="outline endmill",
+            diameters_mm=(constraints.outline_effective_diameter_mm,),
+            depth_mm=limits.max_z_cut,
+            feed_mm_min=g7.settings.cut_feed_mm_min,
+            spindle_rpm=g7.settings.spindle_rpm,
+            sha256=_sha256_file(g7.outline_path),
+        )
     )
     x_bounds, y_bounds = _toolpath_bounds(g7)
+    recommended_stock = _swept_stock_bounds(g7)
     return RunbookData(
         board_id=constraints.board_id,
         process=process,
@@ -203,9 +224,11 @@ def _runbook_data(
         material_sides=constraints.material.sides,
         back_copper=constraints.material.back_copper,
         surface_finish=constraints.material.surface_finish,
-        stock_xy_mm=constraints.stock_xy_mm,
+        board_size_mm=g7.board_size_mm,
+        mirror_axis_mm=g7.mirror_axis_mm,
         toolpath_x_mm=x_bounds,
         toolpath_y_mm=y_bounds,
+        recommended_stock_mm=recommended_stock,
         z_work_mm=constraints.z_work_mm,
         z_safe_mm=limits.safe_z,
         z_change_mm=limits.z_change,
@@ -216,8 +239,10 @@ def _runbook_data(
         require_height_map=limits.require_height_map,
         gcode_dialect=limits.gcode_dialect,
         files=tuple(files),
+        drill_tools=g7.drill_tools,
         assembly_bom_path=assembly_bom_path,
         assembly_items=assembly_items,
+        generated_at=generated_at,
     )
 
 
@@ -252,14 +277,26 @@ def check_g8(
     assembly_bom_path, assembly_items = _assembly_bom(board_root)
     x_bounds, y_bounds = _toolpath_bounds(g7)
     _check_origin(x_bounds, y_bounds, constraints)
+    generated_at = datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     data = _runbook_data(
-        g7, constraints, limits, process, board_root, assembly_bom_path, assembly_items
+        g7,
+        constraints,
+        limits,
+        process,
+        board_root,
+        assembly_bom_path,
+        assembly_items,
+        generated_at,
     )
     runbook = _write_runbook(board_root, render_runbook(data))
     isolation_sha = _sha256_file(g7.isolation_path)
     drill_sha = _sha256_file(g7.drill_path)
     outline_sha = _sha256_file(g7.outline_path)
-    runbook_sha = _sha256_file(runbook)
+    try:
+        runbook_text = runbook.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise HandoffError(f"{GATE}: cannot read gcode/runbook.md: {exc}") from exc
+    runbook_sha = runbook_sha256(runbook_text)
     hashes: dict[str, str] = {
         "board_sha256": g7.board_sha256,
         "constraints_sha256": constraints.constraints_sha256,
@@ -274,7 +311,7 @@ def check_g8(
         "isolation_sha256": "gcode/isolation.nc hash",
         "drill_sha256": "gcode/drill.nc hash",
         "outline_sha256": "gcode/outline.nc hash",
-        "runbook_sha256": "gcode/runbook.md hash",
+        "runbook_sha256": "gcode/runbook.md hash (excluding generation timestamp)",
     }
     isolation_back_sha: str | None = None
     if g7.isolation_back_path is not None:

@@ -7,4 +7,4 @@ from harness.resolve.context import Context
 
 
 def check_board(repo_root: Path, context: Context) -> G6Result:
-    return check_g6(context.root, context.board_id, context.process)
+    return check_g6(repo_root, context.root, context.board_id, context.process)

@@ -20,7 +20,7 @@ _WORD = re.compile(r"^([A-Z])([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))$")
 _COMMENT = re.compile(r"\(([^)]*)\)")
 _MILL_DIAMETER = re.compile(r"mill diameter\s+([0-9.]+)\s*mm")
 _CUTTER_DIAMETER = re.compile(r"cutter diameter\s+([0-9.]+)\s*mm")
-_BIT_SIZES = re.compile(r"Bit sizes:\s*\[([^\]]*)\]")
+_BIT_SIZES = re.compile(r"Bit sizes:\s*((?:\[[^\]]*\]\s*)+)")
 _DIAMETER = re.compile(r"([0-9]+(?:\.[0-9]+)?)")
 
 _MOTION = frozenset({"G0", "G1", "G2", "G3"})
