@@ -8,11 +8,13 @@ replace the G5 approval SVGs in ``design/``.
 Two-sided boards also get a single stacked topology PNG: the front copper above
 the back copper, both drawn in the same (top-view) orientation, so the whole
 routing topology reads as one picture. Silkscreen is black and the reference
-labels are separated from the footprint outlines by a small padding gap.
+labels are drawn at a reduced font size so their glyphs stay clear of the
+footprint outlines.
 """
 
 from __future__ import annotations
 
+import math
 import re
 import shutil
 import subprocess
@@ -33,15 +35,19 @@ SILK_COLOR = "#000000"
 # Thin outline so drilled holes stay visible on the white PNG background.
 HOLE_OUTLINE_WIDTH_MM = 0.1
 
-# Reference labels sit inside the footprint body outline at full size, where the
-# glyphs touch or cross that outline. A white halo widened by this padding keeps
-# a visible gap around each label. Render-only: the committed manufacturing silk
-# and its font size are not changed.
-LABEL_PADDING_MM = 0.15
+# Reference labels are drawn inside the footprint body outline at full size, where
+# the glyphs touch or cross that outline. The review views draw them at a reduced
+# font size so they clear the outline. Render-only: the committed manufacturing
+# silk and its font size are not changed.
+LABEL_SCALE = 0.7
 
-# KiCad strokes the reference glyph paths at this width in the exported SVG; the
-# halo is the same paths drawn with the stroke widened by the padding each side.
-LABEL_STROKE_WIDTH_MM = 0.15
+# A label still shrinks below LABEL_SCALE (about its own centre) where its glyphs
+# would touch a silkscreen outline. LABEL_CLEARANCE_MM is the minimum centreline
+# separation: two 0.15 mm strokes leave a 0.05 mm white gap at 0.20 mm.
+LABEL_CLEARANCE_MM = 0.20
+LABEL_SCALE_STEP = 0.05
+MIN_LABEL_SCALE = 0.3
+
 
 # Stacked two-sided topology review image written next to the per-side views.
 TOPOLOGY_SVG_NAME = "board_topology.svg"
@@ -49,16 +55,19 @@ TOPOLOGY_PNG_NAME = "board_topology.png"
 
 # KiCad's default silkscreen color, replaced by SILK_COLOR in the exported SVG.
 _SILK_SOURCE_COLOR = "#F2EDA1"
+# KiCad's default Edge.Cuts stroke color; labels must stay inside the board.
+_EDGE_COLOR = "#D0D2CD"
 _HOLE_FILL_STYLE = "fill:#FFFFFF; fill-opacity:1.0000; stroke:none;"
 _HEX_COLOR = re.compile(r"^#[0-9A-Fa-f]{6}$")
 _MECHANICAL_REF = re.compile(r"<desc>(#[^<]+)</desc>")
 _STROKED_TEXT_GROUP = re.compile(
     r'<g class="stroked-text"><desc>([^<]*)</desc>(.*?)</g>', re.DOTALL
 )
-_HALO_STYLE = (
-    "fill:none; stroke:#FFFFFF; stroke-width:{width:g}; "
-    "stroke-linecap:round; stroke-linejoin:round;"
-)
+_DRAW_TAG = re.compile(r"<(/?)(g|path|circle)\b([^>]*)>", re.DOTALL)
+_STYLE = re.compile(r'style="([^"]*)"')
+_PATH_DATA = re.compile(r'd="([^"]*)"')
+_PATH_TOKEN = re.compile(r"[MLZ]|-?\d+\.?\d*")
+_NUMBER_ATTR = {name: re.compile(rf'{name}="(-?\d+\.?\d*)"') for name in ("cx", "cy", "r")}
 _TOP_BAR_COLOR = "#C80000"
 _BOTTOM_BAR_COLOR = "#0046B4"
 
@@ -156,27 +165,231 @@ def _outline_holes(svg: Path, color: str) -> None:
     svg.write_text(text.replace(_HOLE_FILL_STYLE, outline), encoding="utf-8")
 
 
-def _pad_silk_labels(svg: Path, padding_mm: float, silk_color: str) -> None:
-    """Draw a white halo behind every reference label so it clears its outline.
+Segment = tuple[tuple[float, float], tuple[float, float]]
+BBox = tuple[float, float, float, float]
 
-    KiCad centres the reference text inside the footprint body outline, so at
-    full size the glyphs touch or cross that outline. Re-drawing the glyph paths
-    ahead of the label with a white stroke widened by ``padding_mm`` on both
-    sides inserts a visible gap without moving the label or changing the
-    manufacturing silkscreen. Only relevant while the silk draws dark.
+
+def _style_pairs(style: str) -> dict[str, str]:
+    pairs: dict[str, str] = {}
+    for part in style.split(";"):
+        if ":" in part:
+            key, value = part.split(":", 1)
+            pairs[key.strip()] = value.strip()
+    return pairs
+
+
+def _path_segments(data: str) -> list[Segment]:
+    """Parse the absolute M/L/Z path data KiCad writes into line segments."""
+    segments: list[Segment] = []
+    command: str | None = None
+    previous: tuple[float, float] | None = None
+    first: tuple[float, float] | None = None
+    x: float | None = None
+    for token in _PATH_TOKEN.findall(data):
+        if token in {"M", "L", "Z"}:
+            command = token
+            if command == "Z" and previous is not None and first is not None:
+                segments.append((previous, first))
+            continue
+        value = float(token)
+        if x is None:
+            x = value
+            continue
+        point = (x, value)
+        x = None
+        if command == "M":
+            first = point
+            previous = point
+            command = "L"
+        elif command == "L" and previous is not None:
+            segments.append((previous, point))
+            previous = point
+    return segments
+
+
+def _circle_segments(cx: float, cy: float, radius: float, steps: int = 24) -> list[Segment]:
+    points = [
+        (
+            cx + radius * math.cos(2 * math.pi * index / steps),
+            cy + radius * math.sin(2 * math.pi * index / steps),
+        )
+        for index in range(steps)
+    ]
+    return [(points[index - 1], points[index]) for index in range(len(points))]
+
+
+def _effective_style(attributes: str, inherited: dict[str, str]) -> dict[str, str]:
+    effective = dict(inherited)
+    style = _STYLE.search(attributes)
+    if style is not None:
+        effective.update(_style_pairs(style.group(1)))
+    return effective
+
+
+def _element_segments(tag: str, attributes: str) -> list[Segment]:
+    if tag == "path":
+        data = _PATH_DATA.search(attributes)
+        return _path_segments(data.group(1)) if data is not None else []
+    if tag == "circle":
+        values = [_NUMBER_ATTR[name].search(attributes) for name in ("cx", "cy", "r")]
+        if any(value is None for value in values):
+            return []
+        cx, cy, radius = (float(value.group(1)) for value in values if value is not None)
+        return _circle_segments(cx, cy, radius)
+    return []
+
+
+def _silk_outlines(text: str, silk_color: str) -> list[Segment]:
+    """Return silk, drill-hole and board-edge geometry that is not label text."""
+    segments: list[Segment] = []
+    stack: list[dict[str, str]] = []
+    for match in _DRAW_TAG.finditer(text):
+        closing, tag, attributes = match.groups()
+        if closing:
+            if stack:
+                stack.pop()
+            continue
+        style = _effective_style(attributes, stack[-1] if stack else {})
+        if tag == "g":
+            if 'class="stroked-text"' in attributes:
+                style["_label_text"] = "1"
+            stack.append(style)
+            continue
+        stroke = style.get("stroke")
+        if style.get("_label_text") or stroke not in {silk_color, _EDGE_COLOR}:
+            continue
+        segments.extend(_element_segments(tag, attributes))
+    return segments
+
+
+def _bbox(segments: Sequence[Segment]) -> BBox | None:
+    points = [point for segment in segments for point in segment]
+    if not points:
+        return None
+    xs = [point[0] for point in points]
+    ys = [point[1] for point in points]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def _segment_bbox(segment: Segment) -> BBox:
+    (x0, y0), (x1, y1) = segment
+    return min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)
+
+
+def _bbox_gap(left: BBox, right: BBox) -> float:
+    dx = max(left[0] - right[2], right[0] - left[2], 0.0)
+    dy = max(left[1] - right[3], right[1] - left[3], 0.0)
+    return math.hypot(dx, dy)
+
+
+def _point_segment_distance(point: tuple[float, float], segment: Segment) -> float:
+    (ax, ay), (bx, by) = segment
+    px, py = point
+    dx, dy = bx - ax, by - ay
+    length_squared = dx * dx + dy * dy
+    if length_squared == 0.0:
+        return math.hypot(px - ax, py - ay)
+    t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / length_squared))
+    return math.hypot(px - (ax + t * dx), py - (ay + t * dy))
+
+
+def _segment_distance(left: Segment, right: Segment) -> float:
+    return min(
+        _point_segment_distance(left[0], right),
+        _point_segment_distance(left[1], right),
+        _point_segment_distance(right[0], left),
+        _point_segment_distance(right[1], left),
+    )
+
+
+def _scaled(
+    segments: Sequence[Segment], centre: tuple[float, float], scale: float
+) -> list[Segment]:
+    cx, cy = centre
+    return [
+        (
+            ((x0 - cx) * scale + cx, (y0 - cy) * scale + cy),
+            ((x1 - cx) * scale + cx, (y1 - cy) * scale + cy),
+        )
+        for (x0, y0), (x1, y1) in segments
+    ]
+
+
+def _clearance(
+    glyphs: Sequence[Segment],
+    outlines: Sequence[Segment],
+    clearance: float,
+) -> float:
+    """Return the smallest centreline distance, stopping once it is below the target."""
+    best = math.inf
+    for glyph in glyphs:
+        glyph_box = _segment_bbox(glyph)
+        for outline in outlines:
+            if _bbox_gap(glyph_box, _segment_bbox(outline)) >= clearance:
+                continue
+            best = min(best, _segment_distance(glyph, outline))
+            if best < clearance:
+                return best
+    return best
+
+
+def _fit_label_scale(
+    glyphs: Sequence[Segment],
+    outlines: Sequence[Segment],
+    base: float,
+) -> float:
+    """Return the largest scale that keeps the glyphs clear of silk and holes.
+
+    Labels are never moved: KiCad places the reference inside its footprint, so
+    the label only shrinks, about its own centre, as far as the clearance needs.
     """
-    if padding_mm <= 0 or silk_color == "#FFFFFF":
-        return
-    halo_style = _HALO_STYLE.format(width=LABEL_STROKE_WIDTH_MM + 2.0 * padding_mm)
-    text = svg.read_text(encoding="utf-8")
+    box = _bbox(glyphs)
+    if box is None:
+        return base
+    centre = ((box[0] + box[2]) / 2.0, (box[1] + box[3]) / 2.0)
+    scale = base
+    while scale >= MIN_LABEL_SCALE - 1e-9:
+        if _clearance(_scaled(glyphs, centre, scale), outlines, LABEL_CLEARANCE_MM) >= (
+            LABEL_CLEARANCE_MM
+        ):
+            return scale
+        scale = round(scale - LABEL_SCALE_STEP, 4)
+    return MIN_LABEL_SCALE
 
-    def _halo(match: re.Match[str]) -> str:
+
+def _scale_silk_labels(svg: Path, scale: float, silk_color: str = SILK_COLOR) -> None:
+    """Shrink reference labels so their glyphs do not touch a silkscreen outline.
+
+    KiCad centres the reference text inside the footprint body outline, where at
+    full size the glyphs cross that outline. All labels start at ``scale``; a
+    label shrinks further only if its glyphs would still touch the silkscreen.
+    Labels shrink about their own centre, so nothing moves and the manufacturing
+    silkscreen is unchanged.
+    """
+    if not 0 < scale < 1:
+        return
+    text = svg.read_text(encoding="utf-8")
+    outlines = _silk_outlines(text, silk_color)
+
+    def _shrink(match: re.Match[str]) -> str:
+        glyphs = [
+            segment
+            for data in _PATH_DATA.findall(match.group(2))
+            for segment in _path_segments(data)
+        ]
+        box = _bbox(glyphs)
+        if box is None:
+            return match.group(0)
+        x0, y0, x1, y1 = box
+        cx = (x0 + x1) / 2.0
+        cy = (y0 + y1) / 2.0
+        fitted = _fit_label_scale(glyphs, outlines, scale)
         return (
-            f'<g class="stroked-text" style="{halo_style}">'
-            f"<desc>{match.group(1)}</desc>{match.group(2)}</g>{match.group(0)}"
+            f'<g transform="translate({cx:g} {cy:g}) scale({fitted:g}) '
+            f'translate({-cx:g} {-cy:g})">{match.group(0)}</g>'
         )
 
-    svg.write_text(_STROKED_TEXT_GROUP.sub(_halo, text), encoding="utf-8")
+    svg.write_text(_STROKED_TEXT_GROUP.sub(_shrink, text), encoding="utf-8")
 
 
 def _svg_panel(svg: Path) -> tuple[float, float, str, str]:
@@ -296,7 +509,7 @@ def render_layout_views(
     output_dir: Path | None = None,
     scale: float = DEFAULT_SCALE,
     silk_color: str = SILK_COLOR,
-    label_padding_mm: float = LABEL_PADDING_MM,
+    label_scale: float = LABEL_SCALE,
 ) -> tuple[LayoutView, ...]:
     """Render labeled SVG+PNG views of the committed board for each ``ViewSpec``.
 
@@ -305,8 +518,8 @@ def render_layout_views(
     """
     if scale <= 0:
         raise LayoutRenderError(f"scale must be positive, got {scale:g}")
-    if label_padding_mm < 0:
-        raise LayoutRenderError(f"label padding must be non-negative, got {label_padding_mm:g}")
+    if not 0 < label_scale <= 1:
+        raise LayoutRenderError(f"label scale must be in (0, 1], got {label_scale:g}")
     if _HEX_COLOR.fullmatch(silk_color) is None:
         raise LayoutRenderError(f"silk color must be #RRGGBB, got '{silk_color}'")
     board = board_root / "design" / "board.kicad_pcb"
@@ -321,7 +534,7 @@ def render_layout_views(
         _drop_mechanical_labels(svg)
         _recolor_silk(svg, silk_color)
         _outline_holes(svg, silk_color)
-        _pad_silk_labels(svg, label_padding_mm, silk_color)
+        _scale_silk_labels(svg, label_scale, silk_color)
 
     def _render(spec: ViewSpec) -> LayoutView:
         svg = target / spec.svg_name
@@ -356,7 +569,9 @@ def render_layout_views(
 
 __all__ = [
     "DEFAULT_SCALE",
-    "LABEL_PADDING_MM",
+    "LABEL_CLEARANCE_MM",
+    "LABEL_SCALE",
+    "MIN_LABEL_SCALE",
     "SILK_COLOR",
     "TOPOLOGY_PNG_NAME",
     "TOPOLOGY_SVG_NAME",

@@ -158,11 +158,13 @@ a normal re-route + human G5.
 Render (`pcb layout render`): the routing-topology review image is a single stacked
 PNG, `output/renders/board_topology.png` (git-ignored, inside the board tree), with
 the front copper above the back copper, both in the same top-view orientation, each
-panel labeled. Silkscreen and reference labels are black; every reference label is
-separated from its footprint outline by a small white padding gap
-(`--label-padding`, default 0.15 mm) so glyphs do not merge with the outline. The
-per-side `board_top`/`board_bottom` SVG+PNG are supporting views (the bottom one
-mirrored) and never replace the G5 approval SVGs in `design/`.
+panel labeled. Silkscreen and reference labels are black; labels start at a
+reduced font size (`--label-scale`, default 0.7) and shrink further, never below
+0.3, where a label would touch a silkscreen outline, a drill hole or the board
+edge. Labels never move: they shrink about their own centre, so each reference
+stays inside its footprint. The per-side `board_top`/`board_bottom` SVG+PNG are
+supporting views (the bottom one mirrored) and never replace the G5 approval
+SVGs in `design/`.
 
 G-Lib → G-Parity → G5: footprint identity + complete pin map (§6.8). Parity refuses
 stale schematic/netlist, then after applying the pin map requires identical

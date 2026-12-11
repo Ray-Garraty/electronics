@@ -71,7 +71,7 @@ from harness.layout.tools import LayoutToolError
 from harness.layout.views import view_specs
 from harness.render.layout_views import (
     DEFAULT_SCALE,
-    LABEL_PADDING_MM,
+    LABEL_SCALE,
     SILK_COLOR,
     LayoutRenderError,
     render_layout_views,
@@ -490,11 +490,14 @@ def _build_parser() -> argparse.ArgumentParser:
         help=f"silkscreen color for labels and frames (default: {SILK_COLOR})",
     )
     layout_render.add_argument(
-        "--label-padding",
+        "--label-scale",
         type=float,
-        default=LABEL_PADDING_MM,
-        metavar="MM",
-        help=(f"white gap around review reference labels in mm (default: {LABEL_PADDING_MM:g})"),
+        default=LABEL_SCALE,
+        metavar="F",
+        help=(
+            "base reference label font scale in review views; a label shrinks "
+            f"further where it would touch a silk outline (default: {LABEL_SCALE:g})"
+        ),
     )
 
     layout_orient = layout_commands.add_parser(
@@ -1680,7 +1683,7 @@ def _layout_render(args: argparse.Namespace) -> int:
             output_dir=output_dir,
             scale=args.scale,
             silk_color=args.silk_color,
-            label_padding_mm=args.label_padding,
+            label_scale=args.label_scale,
         )
     except LayoutRenderError as exc:
         return _fail(str(exc))

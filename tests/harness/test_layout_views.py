@@ -10,14 +10,17 @@ import pytest
 
 from harness.cli.main import main
 from harness.layout.views import view_specs
+from harness.render import layout_views
 from harness.render.layout_views import (
-    LABEL_PADDING_MM,
+    LABEL_CLEARANCE_MM,
+    LABEL_SCALE,
+    MIN_LABEL_SCALE,
     SILK_COLOR,
     TOPOLOGY_PNG_NAME,
     LayoutRenderError,
     _drop_mechanical_labels,
     _outline_holes,
-    _pad_silk_labels,
+    _scale_silk_labels,
     render_layout_views,
 )
 
@@ -31,6 +34,30 @@ def _png_size(path: Path) -> tuple[int, int]:
     assert data[:8] == PNG_SIGNATURE
     width, height = struct.unpack(">II", data[16:24])
     return width, height
+
+
+def _applied_label_transform(
+    text: str, reference: str = "R7"
+) -> tuple[float, float, float, float, float]:
+    """Return (scale, cx, cy, dx, dy) from the wrapper written around a label."""
+    match = re.search(
+        rf'<g transform="([^"]*)"><g class="stroked-text"><desc>{reference}</desc>', text
+    )
+    assert match is not None
+    numbers = [float(value) for value in re.findall(r"-?\d+\.?\d*", match.group(1))]
+    if len(numbers) == 7:
+        dx, dy, cx, cy, scale = numbers[:5]
+    else:
+        dx = dy = 0.0
+        cx, cy, scale = numbers[:3]
+    return scale, cx, cy, dx, dy
+
+
+def _moved_glyphs(
+    data: str, scale: float, cx: float, cy: float, dx: float, dy: float
+) -> list[tuple[tuple[float, float], tuple[float, float]]]:
+    scaled = layout_views._scaled(layout_views._path_segments(data), (cx, cy), scale)
+    return [((a[0] + dx, a[1] + dy), (b[0] + dx, b[1] + dy)) for a, b in scaled]
 
 
 def _workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
@@ -140,31 +167,76 @@ def test_rejects_invalid_silk_color(tmp_path: Path) -> None:
         render_layout_views(tmp_path, view_specs("milled_single_sided"), silk_color="yellow")
 
 
-def test_rejects_negative_label_padding(tmp_path: Path) -> None:
-    with pytest.raises(LayoutRenderError, match="label padding"):
-        render_layout_views(tmp_path, view_specs("milled_single_sided"), label_padding_mm=-0.1)
+def test_rejects_label_scale_outside_unit_interval(tmp_path: Path) -> None:
+    for label_scale in (-0.1, 0.0, 1.5):
+        with pytest.raises(LayoutRenderError, match="label scale"):
+            render_layout_views(
+                tmp_path,
+                view_specs("milled_single_sided"),
+                label_scale=label_scale,
+            )
 
 
-def test_pads_reference_labels_after_outlines(tmp_path: Path) -> None:
+def test_scales_reference_labels_about_their_centre(tmp_path: Path) -> None:
     svg = tmp_path / "view.svg"
     svg.write_text(
         "<svg>"
         '<path style="fill:none;" d="M0 0L10 0" />'
-        '<g class="stroked-text"><desc>R7</desc><path d="M1 1L2 2" /></g>'
+        '<g class="stroked-text"><desc>R7</desc>'
+        '<path d="M1 1L2 1L2 2L1 2Z" /></g>'
         "</svg>",
         encoding="utf-8",
     )
-    _pad_silk_labels(svg, LABEL_PADDING_MM, "#000000")
+    _scale_silk_labels(svg, LABEL_SCALE)
     text = svg.read_text(encoding="utf-8")
-    halo = text.index("stroke:#FFFFFF")
-    label = text.index("<desc>R7</desc>")
-    outline = text.index('d="M0 0L10 0"')
-    assert outline < halo < label
-    expected_halo = 0.15 + 2 * LABEL_PADDING_MM
-    assert f"stroke-width:{expected_halo:g}" in text
+    # Outline is untouched; the label is wrapped in a shrink-about-centre transform.
+    assert '<path style="fill:none;" d="M0 0L10 0" />' in text
+    assert text.index('d="M0 0L10 0"') < text.index("<g transform=")
+    assert f'<g transform="translate(1.5 1.5) scale({LABEL_SCALE:g}) translate(-1.5 -1.5)">' in text
 
 
-def test_zero_label_padding_leaves_svg_alone(tmp_path: Path) -> None:
+def test_shrinks_more_only_where_label_would_touch_a_silk_outline(tmp_path: Path) -> None:
+    svg = tmp_path / "view.svg"
+    svg.write_text(
+        "<svg>"
+        '<g style="fill:none; stroke:#000000; stroke-width:0.15;">'
+        '<path d="M0 0L2 0L2 2L0 2Z" />'
+        '<g class="stroked-text"><desc>R7</desc><path d="M1 1L2 2" /></g>'
+        "</g>"
+        "</svg>",
+        encoding="utf-8",
+    )
+    _scale_silk_labels(svg, LABEL_SCALE)
+    text = svg.read_text(encoding="utf-8")
+    # The glyph runs into the body corner, so it shrinks past the base scale, and
+    # the fitted label leaves the requested clearance to the body outline.
+    scale, cx, cy, dx, dy = _applied_label_transform(text)
+    assert MIN_LABEL_SCALE <= scale < LABEL_SCALE
+    glyphs = _moved_glyphs("M1 1L2 2", scale, cx, cy, dx, dy)
+    outline = layout_views._silk_outlines(text, SILK_COLOR)
+    assert layout_views._clearance(glyphs, outline, LABEL_CLEARANCE_MM) >= LABEL_CLEARANCE_MM
+
+
+def test_never_moves_a_label(tmp_path: Path) -> None:
+    svg = tmp_path / "view.svg"
+    svg.write_text(
+        "<svg>"
+        '<g style="fill:none; stroke:#000000; stroke-width:0.15;">'
+        '<path d="M0 -1L0 1" />'
+        '<g class="stroked-text"><desc>R7</desc><path d="M0.05 -0.3L0.05 0.3" /></g>'
+        "</g>"
+        "</svg>",
+        encoding="utf-8",
+    )
+    _scale_silk_labels(svg, LABEL_SCALE)
+    text = svg.read_text(encoding="utf-8")
+    # A label that cannot clear by shrinking hits the size floor; it is not moved.
+    scale, _cx, _cy, dx, dy = _applied_label_transform(text)
+    assert scale == MIN_LABEL_SCALE
+    assert (dx, dy) == (0.0, 0.0)
+
+
+def test_unit_label_scale_leaves_svg_alone(tmp_path: Path) -> None:
     original = (
         "<svg>"
         '<path style="fill:none;" d="M0 0L10 0" />'
@@ -173,7 +245,7 @@ def test_zero_label_padding_leaves_svg_alone(tmp_path: Path) -> None:
     )
     svg = tmp_path / "view.svg"
     svg.write_text(original, encoding="utf-8")
-    _pad_silk_labels(svg, 0.0, "#000000")
+    _scale_silk_labels(svg, 1.0)
     assert svg.read_text(encoding="utf-8") == original
 
 
