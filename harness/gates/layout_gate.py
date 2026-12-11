@@ -140,6 +140,7 @@ def _write_report(
     minima: EffectiveMinima,
     drc: DrcReport,
     reasons: dict[str, str],
+    routing_lines: tuple[str, ...] = (),
 ) -> Path:
     lines = [
         "# DRC report",
@@ -184,6 +185,8 @@ def _write_report(
     lines.extend(f"- {kind}: {reasons[kind]}" for kind in sorted(reasons))
     if not reasons:
         lines.append("No DRC warnings required justification.")
+    if routing_lines:
+        lines.extend(["", *routing_lines])
     lines.append("")
     path = board_root / REPORT_PATH
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -220,7 +223,12 @@ def _require_g5_approval(
         raise G5Error(str(exc)) from exc
 
 
-def check_g5(repo_root: Path, context: Context) -> G5Result:
+def check_g5(
+    repo_root: Path,
+    context: Context,
+    *,
+    routing_lines: tuple[str, ...] = (),
+) -> G5Result:
     board_root = context.root
     try:
         invariants = require_g1_approval(board_root, GATE)
@@ -274,6 +282,7 @@ def check_g5(repo_root: Path, context: Context) -> G5Result:
             minima,
             drc,
             reasons,
+            routing_lines,
         )
     except DrcError as exc:
         raise G5Error(str(exc)) from exc

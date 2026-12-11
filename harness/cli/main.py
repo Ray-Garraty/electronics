@@ -30,7 +30,7 @@ from harness.gates.ledger import MAX_REASONING_WORDS, LedgerError, result_hashes
 from harness.gates.ledger import record as record_ledger
 from harness.gates.machine import MACHINE_DIR, MachineError, check_g0, derive_for_profile
 from harness.gates.parity import ParityError
-from harness.gates.pcb import PcbError
+from harness.gates.pcb import PcbError, parse_pcb
 from harness.gates.schematic import SchematicError
 from harness.gates.simulation import SimulationError
 from harness.layout.board import apply_placement, strip_routing, write_tracks
@@ -43,6 +43,7 @@ from harness.layout.freespace import (
 )
 from harness.layout.inspect import inspect_board
 from harness.layout.loop import LoopError, run_loop
+from harness.layout.metrics import compute_routing_metrics, routing_metrics
 from harness.layout.orientation import (
     DEFAULT_OBJECTIVE,
     OrientationCandidate,
@@ -1446,11 +1447,29 @@ def _layout_inspect(args: argparse.Namespace) -> int:
             radius=args.radius,
             board_file=Path(args.board_file) if args.board_file else None,
         )
-    except LayoutToolError as exc:
+        if args.board_file:
+            metrics = compute_routing_metrics(
+                parse_pcb(Path(args.board_file).read_text(encoding="utf-8"))
+            )
+        else:
+            metrics = routing_metrics(context.root)
+    except (LayoutToolError, PcbError, OSError) as exc:
         return _fail(str(exc))
     for severity_type, count in sorted(report.violations.items()):
         print(f"{severity_type}: {count}")
     print(f"unconnected: {len(report.unconnected)}")
+    print(
+        f"routing: length_mm={metrics.length_mm:.3f} vias={metrics.vias} "
+        f"bends={metrics.bends} cycles={metrics.cycles} reversals={metrics.reversals} "
+        f"detour_ratio={metrics.detour_ratio:.3f}"
+    )
+    for item in metrics.per_net:
+        print(
+            f"  {item.net}: length_mm={item.length_mm:.3f} vias={item.vias} "
+            f"bends={item.bends} cycles={item.cycles} reversals={item.reversals} "
+            f"lower_bound_mm={item.lower_bound_mm:.3f} "
+            f"detour_ratio={item.detour_ratio:.3f}"
+        )
     for index, entry in enumerate(report.unconnected, start=1):
         print(f"  [{index}]")
         for item in entry.items:

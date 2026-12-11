@@ -1,9 +1,9 @@
 # PCB Routing Quality Plan (post-route optimization, DSN correctness, bend/via-aware placement)
 
 Document type: implementation plan
-Status: draft (Q0 decisions QD-1..QD-8 recorded 2026-12-11 in
-`boards/ph_orp_ise/spec/decisions.md`; Q1 next; no code landed yet)
-Last updated: 2026-12-11
+Status: in progress (Q0 decisions QD-1..QD-8 recorded 2026-12-11 in
+`boards/ph_orp_ise/spec/decisions.md`; Q1 metrics module landed 2026-12-12)
+Last updated: 2026-12-12
 Normative sources: `README.md` (Stage 5, §6.2, §6.3, G5); `AGENTS.md`;
 `docs/code_style.md`; the layout/router modules under `harness/layout/`. On
 conflict, `README.md` wins and this plan is wrong.
@@ -413,7 +413,9 @@ decision.
 
 ### Phase Q1 - Metrics contract and audit (1–2 days)
 
-**Status.** Todo.
+**Status.** Done (2026-12-12): `harness/layout/metrics.py`; advisory totals and
+per-net table in `pcb layout inspect` and the G5 report; tests in
+`tests/harness/test_routing_metrics.py` (synthetic cases + promoted baseline).
 
 **Mission.** Make routing quality measurable and shared by the optimizer, reports
 and tests.
