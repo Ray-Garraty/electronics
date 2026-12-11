@@ -19,6 +19,7 @@ from harness.layout.placement import (
     generate_variants,
     load_feet,
     load_spec,
+    oriented_feet,
     place_variant,
     ranked_report,
     search_moves,
@@ -188,6 +189,92 @@ def test_place_variant_honours_orientations() -> None:
     moves = place_variant(spec, _feet(), seed=0, deterministic=True)
     assert moves is not None
     assert moves["R1"][2] == 180.0
+
+
+def _asymmetric_foot(rotation: float = 0.0) -> Foot:
+    return Foot(
+        ref="R1",
+        width=4.0,
+        height=2.0,
+        rotation=rotation,
+        pads=(("A", -1.5, 0.0), ("B", 1.5, 0.0)),
+        pad_x0=-2.0,
+        pad_x1=2.0,
+        pad_y0=-1.0,
+        pad_y1=1.0,
+        center_x=0.5,
+        center_y=0.0,
+    )
+
+
+def _narrow_spec(orientation: float | None) -> PlacementSpec:
+    return PlacementSpec(
+        board_size=(20.0, 20.0),
+        edge_clearance=0.5,
+        courtyard_clearance=0.3,
+        grid=1.0,
+        anchors=(),
+        holes=(),
+        zones={"narrow": (0.0, 0.0, 3.0, 10.0)},
+        groups=(Group("g", "narrow", ("R1",)),),
+        ring=None,
+        tie=None,
+        loop=_loop(),
+        orientations=(("R1", orientation),) if orientation is not None else (),
+    )
+
+
+def test_foot_rotated_swaps_axes_and_offsets() -> None:
+    rotated = _asymmetric_foot().rotated(90.0)
+    assert rotated.rotation == 90.0
+    assert (rotated.width, rotated.height) == (2.0, 4.0)
+    assert rotated.pads == (("A", 0.0, 1.5), ("B", 0.0, -1.5))
+    assert (rotated.pad_x0, rotated.pad_x1) == (-1.0, 1.0)
+    assert (rotated.pad_y0, rotated.pad_y1) == (-2.0, 2.0)
+    assert (rotated.center_x, rotated.center_y) == (0.0, -0.5)
+
+
+def test_foot_rotated_negates_offsets_at_one_eighty() -> None:
+    rotated = _asymmetric_foot().rotated(180.0)
+    assert rotated.rotation == 180.0
+    assert (rotated.width, rotated.height) == (4.0, 2.0)
+    assert rotated.pads == (("A", 1.5, 0.0), ("B", -1.5, 0.0))
+    assert (rotated.pad_x0, rotated.pad_x1) == (-2.0, 2.0)
+    assert (rotated.pad_y0, rotated.pad_y1) == (-1.0, 1.0)
+    assert (rotated.center_x, rotated.center_y) == (-0.5, 0.0)
+
+
+def test_oriented_feet_applies_fixed_rotation() -> None:
+    spec = replace(
+        _spec(),
+        fixed=(("R1", (4.0, 10.0, 90.0)),),
+        orientations=(),
+    )
+    oriented = oriented_feet(spec, {"R1": _asymmetric_foot()})
+    assert oriented["R1"].rotation == 90.0
+    assert (oriented["R1"].width, oriented["R1"].height) == (2.0, 4.0)
+
+
+def test_oriented_feet_normalises_rotation_modulo_360() -> None:
+    spec = replace(_spec(), orientations=(("R1", 270.0),))
+    oriented = oriented_feet(spec, {"R1": _asymmetric_foot(rotation=-90.0)})
+    assert oriented["R1"].rotation == 270.0
+    assert (oriented["R1"].width, oriented["R1"].height) == (4.0, 2.0)
+
+
+def test_place_variant_uses_oriented_footprint_geometry() -> None:
+    moves = place_variant(
+        _narrow_spec(90.0), {"R1": _asymmetric_foot()}, seed=0, deterministic=True
+    )
+    assert moves is not None
+    assert moves["R1"][2] == 90.0
+
+
+def test_validate_placement_uses_oriented_footprint_geometry() -> None:
+    violations = validate_placement(
+        _narrow_spec(90.0), {"R1": (1.5, 2.5)}, {"R1": _asymmetric_foot()}
+    )
+    assert violations == []
 
 
 def _real_board() -> tuple[Path, Path]:

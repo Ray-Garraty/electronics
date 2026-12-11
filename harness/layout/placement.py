@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -124,6 +124,57 @@ class Foot:
     pad_y1: float
     center_x: float = 0.0
     center_y: float = 0.0
+
+    def rotated(self, delta_deg: float) -> Foot:
+        """Return this footprint rotated by ``delta_deg`` in the board frame."""
+        angle = delta_deg % 360.0
+        new_rotation = (self.rotation + delta_deg) % 360.0
+        if abs(angle) < 1e-9:
+            return replace(self, rotation=new_rotation)
+
+        def turn(x: float, y: float) -> tuple[float, float]:
+            if abs(angle) < 1e-9:
+                return (x, y)
+            if abs(angle - 90.0) < 1e-9:
+                return (y, -x)
+            if abs(angle - 180.0) < 1e-9:
+                return (-x, -y)
+            if abs(angle - 270.0) < 1e-9:
+                return (-y, x)
+            radians = math.radians(angle)
+            cosine = math.cos(radians)
+            sine = math.sin(radians)
+            return (x * cosine + y * sine, -x * sine + y * cosine)
+
+        def turned_box(x0: float, y0: float, x1: float, y1: float) -> Image:
+            if not all(math.isfinite(value) for value in (x0, y0, x1, y1)):
+                return (x0, y0, x1, y1)
+            points = (turn(x0, y0), turn(x1, y0), turn(x1, y1), turn(x0, y1))
+            xs = [point[0] for point in points]
+            ys = [point[1] for point in points]
+            return (min(xs), min(ys), max(xs), max(ys))
+
+        pads = tuple((net, *turn(dx, dy)) for net, dx, dy in self.pads)
+        pad_box = turned_box(self.pad_x0, self.pad_y0, self.pad_x1, self.pad_y1)
+        footprint_box = turned_box(
+            self.center_x - self.width / 2,
+            self.center_y - self.height / 2,
+            self.center_x + self.width / 2,
+            self.center_y + self.height / 2,
+        )
+        return replace(
+            self,
+            width=footprint_box[2] - footprint_box[0],
+            height=footprint_box[3] - footprint_box[1],
+            rotation=new_rotation,
+            pads=pads,
+            pad_x0=pad_box[0],
+            pad_x1=pad_box[2],
+            pad_y0=pad_box[1],
+            pad_y1=pad_box[3],
+            center_x=(footprint_box[0] + footprint_box[2]) / 2,
+            center_y=(footprint_box[1] + footprint_box[3]) / 2,
+        )
 
 
 @dataclass(frozen=True)
@@ -423,6 +474,21 @@ def load_feet(board_path: Path) -> dict[str, Foot]:
             center_y=module.ToMM(box.GetCenter().y - position.y),
         )
     return feet
+
+
+def _target_orientations(spec: PlacementSpec) -> dict[str, float]:
+    targets = {ref: rotation for ref, (_, _, rotation) in spec.fixed}
+    targets.update(dict(spec.orientations))
+    return targets
+
+
+def oriented_feet(spec: PlacementSpec, feet: dict[str, Foot]) -> dict[str, Foot]:
+    """Return feet transformed to the orientation the board will actually use."""
+    targets = _target_orientations(spec)
+    return {
+        ref: foot.rotated(targets[ref] - foot.rotation) if ref in targets else foot
+        for ref, foot in feet.items()
+    }
 
 
 def _anchors(spec: PlacementSpec, feet: dict[str, Foot]) -> dict[str, Move]:
@@ -767,6 +833,7 @@ def validate_placement(
     feet: dict[str, Foot],
     anchors: dict[str, Move] | None = None,
 ) -> list[str]:
+    feet = oriented_feet(spec, feet)
     if anchors is None:
         anchors = _pinned(spec, feet)
     return [
@@ -795,6 +862,7 @@ def place_variant(
     seed: int,
     deterministic: bool,
 ) -> dict[str, Move] | None:
+    feet = oriented_feet(spec, feet)
     anchors = _pinned(spec, feet)
     group_of = spec.group_of()
     placed: dict[str, tuple[float, float]] = {ref: (x, y) for ref, (x, y, _) in anchors.items()}
@@ -862,7 +930,7 @@ def prepare_base(
     shape.SetLayer(module.Edge_Cuts)
     shape.SetWidth(module.FromMM(0.1))
     board.Add(shape)
-    feet = load_feet(board_path)
+    feet = oriented_feet(spec, load_feet(board_path))
     for ref, (x, y, rotation) in _pinned(spec, feet).items():
         footprint = board.FindFootprintByReference(ref)
         if footprint is None:
@@ -886,7 +954,7 @@ def generate_variants(
     spec: PlacementSpec | None = None,
 ) -> list[Candidate]:
     spec = spec if spec is not None else load_spec(board_root)
-    feet = load_feet(board_path)
+    feet = oriented_feet(spec, load_feet(board_path))
     anchors = _pinned(spec, feet)
     variants: list[Candidate] = []
     for index in range(count):
@@ -922,6 +990,7 @@ def _placed_for(
 
 
 def score_candidate(spec: PlacementSpec, feet: dict[str, Foot], candidate: Candidate) -> Score:
+    feet = oriented_feet(spec, feet)
     placed = _placed_for(spec, feet, candidate)
     return Score(
         hpwl=_hpwl(placed, feet),
@@ -971,6 +1040,7 @@ __all__ = [
     "generate_variants",
     "load_feet",
     "load_spec",
+    "oriented_feet",
     "place_variant",
     "prepare_base",
     "ranked_report",
