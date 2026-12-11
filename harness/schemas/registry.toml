@@ -48,6 +48,10 @@ pattern = "*/*/cam/overrides.yaml"
 schema = "cam_overrides.schema.json"
 
 [[mapping]]
+pattern = "*/*/design/circuit.yaml"
+schema = "circuit.schema.json"
+
+[[mapping]]
 pattern = "*/*/design/schematic_layout.yaml"
 schema = "schematic_layout.schema.json"
 

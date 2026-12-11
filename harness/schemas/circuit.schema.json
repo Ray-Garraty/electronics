@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pcb-harness.invalid/schemas/circuit.schema.json",
+  "title": "Canonical circuit source",
+  "description": "Per-board design/circuit.yaml: the authored topology SSOT. Parts reference catalog variants or declare board-local parts; nets map pins to nets. Values, footprints and pin maps that a catalog variant owns MUST NOT be copied here (README.md Stage 3, section 6.8).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "parts", "nets"],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "parts": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "$ref": "#/$defs/part"
+      }
+    },
+    "nets": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {
+          "$ref": "#/$defs/pin_ref"
+        }
+      }
+    },
+    "no_connect": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/pin_ref"
+      }
+    },
+    "rails": {
+      "type": "object",
+      "additionalProperties": {
+        "enum": ["gnd", "pos", "neg"]
+      }
+    }
+  },
+  "$defs": {
+    "ref": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+    },
+    "pin": {
+      "type": ["string", "integer"]
+    },
+    "variant_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_.-]*$"
+    },
+    "pin_ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ref", "pin"],
+      "properties": {
+        "ref": {
+          "$ref": "#/$defs/ref"
+        },
+        "pin": {
+          "$ref": "#/$defs/pin"
+        }
+      }
+    },
+    "part": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/variant_id"
+        },
+        {
+          "$ref": "#/$defs/variant_override"
+        },
+        {
+          "$ref": "#/$defs/local_part"
+        }
+      ]
+    },
+    "variant_override": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["variant"],
+      "properties": {
+        "variant": {
+          "$ref": "#/$defs/variant_id"
+        },
+        "value": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "local_part": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["local", "value", "symbol", "footprint"],
+      "properties": {
+        "local": {
+          "const": true
+        },
+        "value": {
+          "type": "string",
+          "minLength": 1
+        },
+        "symbol": {
+          "type": "string",
+          "minLength": 1
+        },
+        "footprint": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}

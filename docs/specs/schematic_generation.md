@@ -10,11 +10,15 @@ Stage 3 and §6.8.1. On conflict, `README.md` wins.
 ## 1. Principle and Order of Work
 
 A schematic is a connectivity graph; the SVG is only its image. The source of truth
-is the committed KiCad schematic and its canonical netlist. The drawing is produced
-by code from those inputs, never typed coordinate by coordinate.
+is `design/circuit.yaml`; the committed KiCad schematic and its canonical netlist are
+deterministic generated consumers. The drawing is produced by code from those inputs,
+never typed coordinate by coordinate.
 
-1. **Netlist.** Components, pins and nets are fixed in `design/schematic.kicad_sch`
-   and exported to `design/netlist.net`. Every pin is either in a net or explicitly
+1. **Topology.** Components, pins and nets are authored once in `design/circuit.yaml`
+   (parts, pin-to-net membership, explicit no-connects, rails). The canonical netlist
+   (`design/netlist.net`) and the KiCad schematic (`design/schematic.kicad_sch`) are
+   generated from it by `pcb circuit promote`; the committed schematic is regenerated
+   and drift-checked. Every pin is either in a net or explicitly
    marked NC; every IC has power and ground; every power pin has decoupling.
 2. **Floorplan.** The design is organized into functional blocks (for example input,
    AFE, ADC, reference, I/O) on one flat sheet. Signal flow is left to right, power

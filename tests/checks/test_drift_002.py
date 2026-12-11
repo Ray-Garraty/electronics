@@ -20,6 +20,7 @@ CONSTANTS = {
     "cam_overrides": manifest.CAM_OVERRIDES_SCHEMA,
     "gcode_dialect": manifest.GCODE_DIALECT_SCHEMA,
     "schematic_layout": manifest.SCHEMATIC_LAYOUT_SCHEMA,
+    "circuit": manifest.CIRCUIT_SCHEMA,
     "placement": manifest.PLACEMENT_SCHEMA,
     "routing_loop_summary": manifest.ROUTING_LOOP_SUMMARY_SCHEMA,
 }

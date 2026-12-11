@@ -13,6 +13,7 @@ tracked:
   - "{{BOARD_ROOT}}/bom/candidates.csv"
   - "{{BOARD_ROOT}}/bom/selected.csv"
   - "{{BOARD_ROOT}}/bom/sourcing_notes.md"
+  - "{{BOARD_ROOT}}/design/circuit.yaml"
   - "{{BOARD_ROOT}}/design/schematic.kicad_sch"
   - "{{BOARD_ROOT}}/design/board.kicad_pcb"
   - "{{BOARD_ROOT}}/design/board.kicad_pro"

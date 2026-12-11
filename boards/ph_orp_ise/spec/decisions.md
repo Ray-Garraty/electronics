@@ -523,3 +523,43 @@ board_sha256: de6665adc3eff07e6be142f0cfaeb0d366de64f475218461bc0a83e9f66b0992
 svg_sha256: 3c3ce550352c7d458ef260521bdcd6a38114e17f6fad0c4307ef7f8ccbc2aa4e
 constraints_sha256: 8e3ecb580174837bc2142c23d907eb68c3eab837f32224705eb9a07aa262212f
 ```
+
+## C0 decision 2026-12-11: canonical circuit source (`design/circuit.yaml`)
+
+Operator decisions for Phase C0 of `docs/plans/canonical-circuit-source.md` §6.3,
+recorded before any SSOT-flip code. These are architecture decisions, not gate
+approvals; G1/G3 re-approval happens after the C5 migration.
+
+```yaml
+decisions:
+  - id: C0-001
+    date: 2026-12-11
+    actor: operator
+    topic: circuit_ssot_flip
+    decision: "design/circuit.yaml becomes the authored topology source; design/schematic.kicad_sch becomes a generated consumer."
+    rationale: "Operator confirmed the SSOT flip from docs/plans/canonical-circuit-source.md §6.3; README Stage 3 and docs/specs/schematic_generation.md §1 are amended accordingly."
+  - id: C0-002
+    date: 2026-12-11
+    actor: operator
+    topic: schematic_artifact_class
+    decision: "Keep the generated design/schematic.kicad_sch committed with a drift check."
+    rationale: "Committed so G3 can diff it and humans can open it; pcb circuit check rejects divergence from circuit.yaml."
+  - id: C0-003
+    date: 2026-12-11
+    actor: operator
+    topic: catalog_authority
+    decision: "Values, footprints and pin maps come from lib/components/ via variant ids; circuit.yaml carries only board-local declarations and explicit overrides."
+    rationale: "One SSOT: the schema must not copy catalog-owned facts."
+  - id: C0-004
+    date: 2026-12-11
+    actor: operator
+    topic: approval_impact
+    decision: "G1/G3 hashes change and must be re-approved by the operator after migration; G2 is unaffected because sourcing stays in the BOM."
+    rationale: "The agent never self-approves; the operator re-approves G1/G3 at C5/C7."
+  - id: C0-005
+    date: 2026-12-11
+    actor: operator
+    topic: edit_command_scope
+    decision: "First-cut edit commands: ref remove, ref add, net merge/split/rename. The refdes sweep reports needed changes to placement.yaml, schematic_layout.yaml, board.yaml and BOM; it does not write them."
+    rationale: "Operator chose report-only over auto-apply; a human/agent applies the shown diff."
+```

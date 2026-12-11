@@ -1,7 +1,7 @@
 # Canonical Circuit Source Plan (`design/circuit.yaml`)
 
 Document type: implementation plan
-Status: draft (enabling primitive landed; canonical source not yet introduced)
+Status: draft (C0 decisions recorded, C1 contract/schema/ADR landed; generators pending)
 Last updated: 2026-12-10
 Normative sources: `README.md` (Stage 3, Stage 5, G-Lib, G3, G-Parity, §4.1,
 §4.2, §6.7, §6.8); `AGENTS.md`; `docs/code_style.md`;
@@ -374,7 +374,8 @@ Every card is self-contained. Feed only the card and its Read set.
 
 ### Phase C0 - Operator decisions and scope (0.5 day)
 
-**Status.** Pending.
+**Status.** Done: decisions C0-001..C0-005 recorded in
+`boards/ph_orp_ise/spec/decisions.md`.
 
 **Mission.** Record the §6.3 decisions before any SSOT-flip code.
 
@@ -402,7 +403,9 @@ operator/artifact-class decision, not an agent default.
 
 ### Phase C1 - Contract, schema and ADR (1 day)
 
-**Status.** Pending.
+**Status.** Done: `harness/schemas/circuit.schema.json`, README Stage 3/§4.2 and
+`docs/specs/schematic_generation.md` §1 amended, `docs/adr/0003-circuit-source-of-truth.md`
+records the drift policy.
 
 **Mission.** Fix the contract and the data shape before code.
 

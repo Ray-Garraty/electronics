@@ -123,11 +123,17 @@ consistent with the TS requirements, and bound to an approved catalog variant. M
 stock → flag alternative. Human approval required.
 
 ### Stage 3 — Schematic Capture
-Input: `bom/selected.csv`, `spec/invariants.yaml`, shared blocks from `lib/blocks/`
-when the board reuses one.
+Input: `design/circuit.yaml` (authored topology source), `bom/selected.csv`,
+`spec/invariants.yaml`, `lib/components/` catalog variants, shared blocks from
+`lib/blocks/` when the board reuses one.
 
-Actions: Author the KiCad schematic (`design/schematic.kicad_sch`) programmatically
-or via MCP tools. Shared block content is merged into the single flat sheet; the
+Actions: Author the circuit topology in `design/circuit.yaml` (parts, pin-to-net
+membership, explicit no-connects and rails); it is the only machine source of
+topology. Generate the KiCad schematic (`design/schematic.kicad_sch`) and canonical
+netlist from it with `pcb circuit promote`. The schematic is a generated consumer,
+committed so G3 can diff it and humans can open it; `pcb circuit check` regenerates
+and compares the schematic and netlist and fails on any divergence. Shared block
+content is merged into the single flat sheet; the
 committed schematic has no child sheet references. Symbol definitions are snapshotted
 into the schematic's `lib_symbols`. Export the netlist for
 simulation and layout. Render `design/schematic.svg` deterministically from the same
@@ -144,9 +150,10 @@ connection from the SVG itself and reconcile it with the canonical netlist; a dr
 that omits any component pin or connection point is incomplete and MUST NOT be shown
 to the user for review.
 
-Artifacts: `design/schematic.kicad_sch` (committed), `design/schematic.svg`
-(generated), `design/schematic.json` (generated sidecar), `design/netlist.net`
-(generated). The committed schematic is a single flat sheet and
+Artifacts: `design/circuit.yaml` (committed authored source),
+`design/schematic.kicad_sch` (generated but committed; drift-checked),
+`design/schematic.svg` (generated), `design/schematic.json` (generated sidecar),
+`design/netlist.net` (generated). The committed schematic is a single flat sheet and
 `design/schematic.svg` is the only approved schematic image. Candidate diagen layouts
 and the diagen report are generated evidence under `output/diagen/` (git-ignored); they
 are never a substitute for the committed schematic. Per-sheet SVGs are candidate
@@ -528,8 +535,11 @@ Committed (source of truth):
 - `workspace.yaml`, `lib/**` shared definitions, `boards/<id>/board.yaml`;
 - `spec/ts.md`, `parsed.json`, `invariants.yaml`, `decisions.md`;
 - `bom/candidates.csv`, `selected.csv`, `sourcing_notes.md`;
-- `design/*.kicad_sch`, `*.kicad_pcb`, `*.kicad_pro` (hand-drawn design intent, not
-  renders), plus `design/schematic_layout.yaml` (candidate block grouping and symbol
+- `design/circuit.yaml` (authored topology source of truth), `design/*.kicad_sch`
+  (generated from `circuit.yaml` by `pcb circuit promote`, committed so G3 can diff
+  it and humans can open it; `pcb circuit check` fails on drift), `*.kicad_pcb`,
+  `*.kicad_pro` (design intent, not renders), plus
+  `design/schematic_layout.yaml` (candidate block grouping and symbol
   substitutions; the committed schematic stays flat) and `design/placement.yaml`
   (Stage 5 placement and routing-loop intent); `design/machine_constraints.json`
   and `design/rules.kicad_dru` are generated, not source;
@@ -541,7 +551,10 @@ Committed (source of truth):
 
 Design files are committed together with their embedded symbol (`lib_symbols`) and
 footprint snapshots. Those snapshots are source, not generated output: only library
-tables, netlists and renders are rendered from the catalog. `design/*.kicad_pro`
+tables, netlists and renders are rendered from the catalog. `design/schematic.kicad_sch`
+is generated but committed (`README.md` Stage 3): `design/circuit.yaml` is the authored
+topology source, and `pcb circuit check` regenerates and compares the schematic and
+netlist, failing on any divergence. `design/*.kicad_pro`
 remains committed and hand-editable, but its DRC settings are not a second source of
 truth: G5 verifies the effective minima against the derived machine constraints
 (§6.3).
