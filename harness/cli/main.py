@@ -71,9 +71,11 @@ from harness.layout.tools import LayoutToolError
 from harness.layout.views import view_specs
 from harness.render.layout_views import (
     DEFAULT_SCALE,
+    LABEL_PADDING_MM,
     SILK_COLOR,
     LayoutRenderError,
     render_layout_views,
+    topology_png_path,
 )
 from harness.resolve.board_create import BoardCreateError, create_board
 from harness.resolve.context import Context, ResolveError, format_context, resolve_context
@@ -486,6 +488,13 @@ def _build_parser() -> argparse.ArgumentParser:
         default=SILK_COLOR,
         metavar="#RRGGBB",
         help=f"silkscreen color for labels and frames (default: {SILK_COLOR})",
+    )
+    layout_render.add_argument(
+        "--label-padding",
+        type=float,
+        default=LABEL_PADDING_MM,
+        metavar="MM",
+        help=(f"white gap around review reference labels in mm (default: {LABEL_PADDING_MM:g})"),
     )
 
     layout_orient = layout_commands.add_parser(
@@ -1671,11 +1680,15 @@ def _layout_render(args: argparse.Namespace) -> int:
             output_dir=output_dir,
             scale=args.scale,
             silk_color=args.silk_color,
+            label_padding_mm=args.label_padding,
         )
     except LayoutRenderError as exc:
         return _fail(str(exc))
     for view in views:
         print(f"{view.side}: svg={view.svg} png={view.png}")
+    topology = topology_png_path(context.root, output_dir)
+    if topology.is_file():
+        print(f"topology: png={topology}")
     print(f"PASS: rendered {len(views)} layout view(s)")
     return 0
 

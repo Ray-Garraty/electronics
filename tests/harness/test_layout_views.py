@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import shutil
+import struct
 import subprocess
 from pathlib import Path
 
@@ -10,16 +11,26 @@ import pytest
 from harness.cli.main import main
 from harness.layout.views import view_specs
 from harness.render.layout_views import (
+    LABEL_PADDING_MM,
     SILK_COLOR,
+    TOPOLOGY_PNG_NAME,
     LayoutRenderError,
     _drop_mechanical_labels,
     _outline_holes,
+    _pad_silk_labels,
     render_layout_views,
 )
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "workspace"
 BOARD_ROOT = Path("boards") / "synth_board"
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+
+def _png_size(path: Path) -> tuple[int, int]:
+    data = path.read_bytes()
+    assert data[:8] == PNG_SIGNATURE
+    width, height = struct.unpack(">II", data[16:24])
+    return width, height
 
 
 def _workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
@@ -82,6 +93,37 @@ def test_two_sided_renders_both_views(
         assert view.png.read_bytes()[:8] == PNG_SIGNATURE
 
 
+def test_two_sided_stacks_one_topology_png(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _require_kicad()
+    root = _workspace(tmp_path, monkeypatch)
+    output = tmp_path / "renders"
+    render_layout_views(root / BOARD_ROOT, view_specs("milled_two_sided"), output_dir=output)
+    topology = output / TOPOLOGY_PNG_NAME
+    assert topology.is_file()
+    stacked_w, stacked_h = _png_size(topology)
+    top_w, top_h = _png_size(output / "board_top.png")
+    bottom_w, bottom_h = _png_size(output / "board_bottom.png")
+    assert stacked_w >= max(top_w, bottom_w)
+    assert stacked_h > top_h + bottom_h
+    # The intermediate back panel used for the stack is not left behind.
+    assert not (output / f".{TOPOLOGY_PNG_NAME}.bottom.svg").exists()
+    assert not (output / f".{TOPOLOGY_PNG_NAME}.bottom.png").exists()
+
+
+def test_single_sided_has_no_topology_png(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _require_kicad()
+    root = _workspace(tmp_path, monkeypatch)
+    output = tmp_path / "renders"
+    render_layout_views(root / BOARD_ROOT, view_specs("milled_single_sided"), output_dir=output)
+    assert not (output / TOPOLOGY_PNG_NAME).exists()
+
+
 def test_two_sided_bottom_view_is_mirrored() -> None:
     specs = {spec.side: spec for spec in view_specs("milled_two_sided")}
     assert specs["top"].mirror is False
@@ -96,6 +138,43 @@ def test_rejects_non_positive_scale(tmp_path: Path) -> None:
 def test_rejects_invalid_silk_color(tmp_path: Path) -> None:
     with pytest.raises(LayoutRenderError, match="silk color"):
         render_layout_views(tmp_path, view_specs("milled_single_sided"), silk_color="yellow")
+
+
+def test_rejects_negative_label_padding(tmp_path: Path) -> None:
+    with pytest.raises(LayoutRenderError, match="label padding"):
+        render_layout_views(tmp_path, view_specs("milled_single_sided"), label_padding_mm=-0.1)
+
+
+def test_pads_reference_labels_after_outlines(tmp_path: Path) -> None:
+    svg = tmp_path / "view.svg"
+    svg.write_text(
+        "<svg>"
+        '<path style="fill:none;" d="M0 0L10 0" />'
+        '<g class="stroked-text"><desc>R7</desc><path d="M1 1L2 2" /></g>'
+        "</svg>",
+        encoding="utf-8",
+    )
+    _pad_silk_labels(svg, LABEL_PADDING_MM, "#000000")
+    text = svg.read_text(encoding="utf-8")
+    halo = text.index("stroke:#FFFFFF")
+    label = text.index("<desc>R7</desc>")
+    outline = text.index('d="M0 0L10 0"')
+    assert outline < halo < label
+    expected_halo = 0.15 + 2 * LABEL_PADDING_MM
+    assert f"stroke-width:{expected_halo:g}" in text
+
+
+def test_zero_label_padding_leaves_svg_alone(tmp_path: Path) -> None:
+    original = (
+        "<svg>"
+        '<path style="fill:none;" d="M0 0L10 0" />'
+        '<g class="stroked-text"><desc>R7</desc><path d="M1 1L2 2" /></g>'
+        "</svg>"
+    )
+    svg = tmp_path / "view.svg"
+    svg.write_text(original, encoding="utf-8")
+    _pad_silk_labels(svg, 0.0, "#000000")
+    assert svg.read_text(encoding="utf-8") == original
 
 
 def test_drops_mechanical_labels_but_keeps_hole_circles(tmp_path: Path) -> None:
