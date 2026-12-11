@@ -638,3 +638,67 @@ board_sha256: ba3968e7a89862e84dea44f1255316630b1c361605c471e264e859c3abc9be4a
 svg_sha256: a2b0f50009647fe8b588186318f82cfd7177d7ca20336ee5b3d0843b962fb352
 constraints_sha256: 8e3ecb580174837bc2142c23d907eb68c3eab837f32224705eb9a07aa262212f
 ```
+
+## Routing quality plan Q0 2026-12-11: scope decisions
+
+Decisions for `docs/plans/pcb-routing-quality.md`, captured via the Question Tool
+and recorded at the operator's instruction. They are scope decisions, not gate
+approvals; the hard gates and human approvals are unchanged.
+
+```yaml
+decisions:
+  - id: QD-1
+    date: 2026-12-11
+    actor: operator
+    topic: routing_quality_scope
+    decision: "First cut covers post-route geometry cleanup, correct DSN construction and bend/via-aware placement; a bespoke global router is a separate future plan."
+    rationale: "These three changes remove the observed waste (doglegs/loops, edge-hugging, via/annular mismatch, placement scores that do not predict routing) without redefining any gate. A global router is a much larger, separable effort."
+  - id: QD-2
+    date: 2026-12-11
+    actor: operator
+    topic: routing_quality_gate
+    decision: "Quality metrics (bends, detour_ratio, cycles, reversals) are advisory in the commit gate; DRC, G-Parity, invariants and human G5 keep their current hard meaning."
+    rationale: "The operator wants the metrics visible for review without turning routing aesthetics into a fail-closed mechanism; real correctness stays enforced by the existing deterministic gates."
+  - id: QD-3
+    date: 2026-12-11
+    actor: operator
+    topic: optimizer_invocation
+    decision: "The post-route optimizer runs automatically inside pcb layout route and pcb layout loop before scoring/verdict; it never auto-promotes a board."
+    rationale: "Quality must be improved on every routed candidate, not only when a human remembers a separate command; promotion and G5 stay explicit human actions."
+  - id: QD-4
+    date: 2026-12-11
+    actor: operator
+    topic: optimizer_authority
+    decision: "The optimizer may merge/straighten segments, relocate vias and move a segment between F.Cu and B.Cu, provided DRC/parity/invariants remain clean."
+    rationale: "Via count is a first-class cost (hand-soldered wire links); limiting the optimizer to segment geometry would leave avoidable vias and bends."
+  - id: QD-5
+    date: 2026-12-11
+    actor: operator
+    topic: placement_search
+    decision: "Placement scoring becomes bend/via-aware and gains bounded local x/y shifts; top-K candidates are verified by real routing."
+    rationale: "A single passive orientation flip changed the routed result from 4 to 2 vias, which the current HPWL/MST-crossing proxy cannot see; real routing must arbitrate the top candidates."
+  - id: QD-6
+    date: 2026-12-11
+    actor: operator
+    topic: search_diversity
+    decision: "Structural variation (net/pad order, via cost, layer preference) is allowed and recorded as a seed/config hash so a run is reproducible."
+    rationale: "Freerouting is deterministic for a given DSN; six varied passes/threads produced an identical board, so diversity must come from the inputs, not from retries."
+  - id: QD-7
+    date: 2026-12-11
+    actor: operator
+    topic: global_router
+    decision: "A bespoke global router and via-minimization solver are out of scope for this plan and get a separate future plan."
+    rationale: "Keeps the first cut bounded and testable; the cleanup/DSN/placement changes already target the measured defects."
+  - id: QD-8
+    date: 2026-12-11
+    actor: operator
+    topic: metrics_defaults_baseline
+    decision: "detour_ratio > 1.5 is flagged; the optimizer never emits same-net cycles or immediate ~180 degree reversals; the promoted 2-via board is the regression baseline (vias <= 2, DRC clean, length and detour not worse)."
+    rationale: "Gives concrete, reproducible acceptance numbers without making them a hard gate (QD-2)."
+```
+
+Resolution note: QD-2 (advisory commit gate) and QD-8 (no cycles/reversals)
+coexist: the absence of cycles/reversals is a safety invariant of the optimizer's
+own output and an advisory finding in the gate, not a new hard gate. The agent
+records these decisions at operator instruction and does not self-approve any
+gate.
