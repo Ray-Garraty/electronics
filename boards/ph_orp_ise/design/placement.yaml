@@ -64,12 +64,12 @@ groups:
 # pad end each net approaches.
 orientations:
   C1: 180
-  C2: 180
+  C2: 0
   C3: 180
   C4: 0
   C5: 0
-  C6: 180
-  R1: 270
+  C6: 0
+  R1: 90
   R2: 180
   R3: 270
   R4: 0

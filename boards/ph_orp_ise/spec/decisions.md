@@ -714,3 +714,22 @@ decisions:
     decision: "Mirror the two Ø0.7 signal holes of J2: the shield pin must sit below the centre (barrel-axis) pin, not above it. The HYR-0142AR 'PCB HOLE' drawing is viewed from the board's back side."
     rationale: "The committed J2 footprint had the shielding Ø0.7 hole above the centre hole because the back-side view was not mirrored. Only the signal pair is mirrored: the centre Ø0.7 stays on the barrel axis, the shielding Ø0.7 moves from (0,-2.54) to (0,+2.54) in footprint coordinates; the Ø1.8 mounting posts (symmetric about the axis) and the left-edge barrel overhang are unchanged. The VG B.Cu branch is re-routed to the new hole; DRC is 0 errors / 0 unconnected. G5 must be re-approved because the board hash changed."
 ```
+
+## Routing quality plan Q5 2026-12-12: promote the 2-via orient candidate
+
+Operator accepted the best routing-quality candidate and instructed promotion
+and a single commit. The candidate is the committed placement with C2 and C6
+flipped to 0 deg and R1 to 90 deg; it re-exports the BNC drill mirror change and
+routes to 2 wire-link vias at 297.398 mm with 0 DRC errors and 0 unconnected.
+Recorded at the operator's explicit acceptance; the agent did not self-approve.
+
+```yaml
+gate: G5
+approved: true
+date: 2026-12-12
+actor: operator
+rationale: "Operator accepted and promoted the 2-via candidate: C2 and C6 at 0 deg, R1 at 90 deg, R6 at (19.4,2.5); 2 wire-link vias, 297.398 mm copper, 0 DRC errors, 0 unconnected, star-tie and mounting-hole invariants pass. The promoted board also folds in the 2026-12-11 BNC drill-mirror change that was committed without a G5 re-approval."
+board_sha256: 860c23b420970fa58115251b1f56fddede178574e7a115b205c8305190216c93
+svg_sha256: 23a5982131ce5e73a83391bf1c9cadbb7261f04e6a85c3470c4969d22271b56a
+constraints_sha256: 8e3ecb580174837bc2142c23d907eb68c3eab837f32224705eb9a07aa262212f
+```

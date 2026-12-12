@@ -1,9 +1,11 @@
 # PCB Routing Quality Plan (post-route optimization, DSN correctness, bend/via-aware placement)
 
 Document type: implementation plan
-Status: in progress (Q0 decisions QD-1..QD-8 recorded 2026-12-11 in
-`boards/ph_orp_ise/spec/decisions.md`; Q1 metrics, Q2 DSN constraints, Q3
-optimizer and Q4 bend/via-aware placement landed 2026-12-12)
+Status: implementation complete; Q5 acceptance blocked on operator G5
+re-approval (board hash drift, see §12). Q0 decisions QD-1..QD-8 recorded
+2026-12-11 in `boards/ph_orp_ise/spec/decisions.md`; Q1 metrics, Q2 DSN
+constraints, Q3 optimizer, Q4 bend/via-aware placement and Q5 integration landed
+2026-12-12; adoption/promotion is an operator action.
 Last updated: 2026-12-12
 Normative sources: `README.md` (Stage 5, §6.2, §6.3, G5); `AGENTS.md`;
 `docs/code_style.md`; the layout/router modules under `harness/layout/`. On
@@ -580,7 +582,12 @@ search nondeterministic without a recorded seed.
 
 ### Phase Q5 - Integration, reports and acceptance (1–2 days)
 
-**Status.** Todo.
+**Status.** Implementation done 2026-12-12; acceptance blocked on the human G5.
+The acceptance candidate is 2 vias / 297.398 mm (not promoted). `pcb drc` fails
+because the committed `design/board.kicad_pcb` hash `528626cf…` no longer matches
+the G5 approval `ba3968e7…` recorded at `6390dfd`; the board changed afterwards in
+`19fdca7` without a re-approval. This is pre-existing drift, not caused by Q5:
+the operator must re-approve G5 (and decide whether to adopt the candidate flips).
 
 **Mission.** Close the loop through the unchanged gates and the baseline.
 
@@ -656,11 +663,18 @@ status.
 | copper length | 308.308 mm | <= baseline |
 | same-net cycles | 0 in output | 0 (optimizer invariant) |
 | immediate 180° reversals | 0 in output | 0 |
-| bends | report (not yet measured) | reported; reduced where possible |
-| `detour_ratio` | report (not yet measured) | reported; flag > 1.5 |
+| bends | 123 | reported; reduced where possible |
+| `detour_ratio` | 1.032 | reported; flag > 1.5 |
 | `annular_width` errors | 0 | 0 by construction |
 | manual DSN inset | 0.7 mm hack | none (derived) |
 | routing attempts for variation | identical | structural, seed/config reproducible |
+
+Q5 acceptance run (2026-12-12, evidence under
+`boards/ph_orp_ise/output/{q5-acceptance,orientation}/`): `layout orient` on the
+committed placement reached 2 vias and 297.398 mm copper (bends 125, cycles 0,
+reversals 0, `detour_ratio` 0.947), equal vias and shorter copper than the
+baseline. It was not promoted and `design/board.kicad_pcb` is unchanged; adopting
+the candidate flips (C2, C6, R1) is an operator action followed by G5.
 
 ## 13. Risks and mitigations
 

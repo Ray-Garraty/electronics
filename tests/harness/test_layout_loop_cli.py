@@ -69,6 +69,9 @@ def test_layout_loop_dry_run_writes_evidence_and_does_not_promote(
     assert isinstance(json.loads((run_dir / "candidates.json").read_text()), dict)
     report = json.loads((run_dir / "placement_report.json").read_text())
     assert isinstance(report, list) and len(report) == 2
+    for row in report:
+        for key in ("bends", "layer_conflicts", "surrogate", "via_cost", "layer_preference"):
+            assert key in row
 
 
 def test_layout_loop_reports_budget_override(

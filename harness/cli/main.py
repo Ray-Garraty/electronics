@@ -43,7 +43,7 @@ from harness.layout.freespace import (
 )
 from harness.layout.inspect import inspect_board
 from harness.layout.loop import LoopError, run_loop
-from harness.layout.metrics import compute_routing_metrics, routing_metrics
+from harness.layout.metrics import RoutingMetrics, compute_routing_metrics, routing_metrics
 from harness.layout.optimize import OptimizeError
 from harness.layout.optimize import optimize_board as optimize_routing_board
 from harness.layout.orientation import (
@@ -1339,6 +1339,39 @@ def _parse_move(text: str) -> tuple[str, tuple[float, float, float]]:
     return reference, (values[0], values[1], rotation)
 
 
+def _board_routing_metrics(path: Path) -> RoutingMetrics | None:
+    """Advisory routing-quality metrics for an arbitrary board file."""
+    try:
+        return compute_routing_metrics(parse_pcb(path.read_text(encoding="utf-8")))
+    except (PcbError, OSError):
+        return None
+
+
+def _print_advisory_metrics(metrics: RoutingMetrics | None, label: str = "routing quality") -> None:
+    """Print the advisory quality line; never changes a gate verdict."""
+    if metrics is None:
+        return
+    print(
+        f"{label} (advisory): vias={metrics.vias} length_mm={metrics.length_mm:.3f} "
+        f"bends={metrics.bends} cycles={metrics.cycles} reversals={metrics.reversals} "
+        f"detour_ratio={metrics.detour_ratio:.3f}"
+    )
+
+
+def _metrics_payload(metrics: RoutingMetrics | None) -> dict[str, object] | None:
+    if metrics is None:
+        return None
+    return {
+        "vias": metrics.vias,
+        "length_mm": round(metrics.length_mm, 3),
+        "bends": metrics.bends,
+        "cycles": metrics.cycles,
+        "reversals": metrics.reversals,
+        "detour_ratio": round(metrics.detour_ratio, 4),
+        "nets_over_detour_threshold": [item.net for item in metrics.nets_over_detour_threshold],
+    }
+
+
 def _layout_route(args: argparse.Namespace) -> int:
     try:
         root = _root()
@@ -1387,6 +1420,7 @@ def _layout_route(args: argparse.Namespace) -> int:
     if errors or unconnected:
         print(f"incomplete route kept at {routed}", file=sys.stderr)
         return _fail("routed board is not clean; fix placement/routing and retry")
+    _print_advisory_metrics(_board_routing_metrics(routed))
     output = Path(args.output).resolve() if args.output else board
     output.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(routed, output)
@@ -1669,6 +1703,9 @@ def _layout_loop(args: argparse.Namespace) -> int:
         )
     except (PlacementError, LoopError, SingleLayerError, LayoutToolError, ValueError) as exc:
         return _fail(str(exc))
+    metrics = (
+        _board_routing_metrics(summary.clean_board) if summary.clean_board is not None else None
+    )
     print(
         json.dumps(
             {
@@ -1678,12 +1715,14 @@ def _layout_loop(args: argparse.Namespace) -> int:
                 "variants_tried": summary.variants_tried,
                 "attempts": summary.attempts,
                 "best": summary.best,
+                "metrics": _metrics_payload(metrics),
             },
             indent=2,
         )
     )
     if not summary.clean or summary.clean_board is None:
         return _fail("routing loop found no clean single-layer route; see summary.json")
+    _print_advisory_metrics(metrics, label="routing quality")
     if args.promote:
         shutil.copy2(summary.clean_board, board)
         print(f"promoted {summary.clean_board} -> {board}; run pcb drc for G5")
@@ -1825,6 +1864,11 @@ def _layout_orient(args: argparse.Namespace) -> int:
         "routes_used": result.routes_used,
         "stopping_reason": result.stopping_reason,
         "rotations": {ref: result.rotations[ref] % 360.0 for ref in sorted(result.rotations)},
+        "metrics": (
+            _metrics_payload(_board_routing_metrics(result.best_board))
+            if result.best_board is not None
+            else None
+        ),
         "decisions": [
             {
                 "ref": item.ref,
@@ -1858,6 +1902,7 @@ def _layout_orient(args: argparse.Namespace) -> int:
         print(f"  {ref}: {result.rotations[ref] % 360.0:g}")
     if result.best_board is not None:
         print(f"candidate board: {output}")
+        _print_advisory_metrics(_board_routing_metrics(result.best_board))
     print(f"report: {work / 'orientation_report.json'}")
     return 0
 
@@ -1948,6 +1993,11 @@ def _layout_orient_exhaustive(args: argparse.Namespace) -> int:
         "routes_used": result.routes_used,
         "stopping_reason": result.stopping_reason,
         "best": _orientation_payload(result.best),
+        "best_metrics": (
+            _metrics_payload(_board_routing_metrics(result.best.score.board))
+            if result.best is not None and result.best.score.board is not None
+            else None
+        ),
         "candidates": [_orientation_payload(candidate) for candidate in result.candidates],
     }
     report_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1971,6 +2021,8 @@ def _layout_orient_exhaustive(args: argparse.Namespace) -> int:
         for ref in sorted(best.rotations):
             print(f"  {ref}: {best.rotations[ref] % 360.0:g}")
         print(f"candidate board: {output}")
+        if best.score.board is not None:
+            _print_advisory_metrics(_board_routing_metrics(best.score.board))
     print(f"report: {report_path}")
     return 0
 

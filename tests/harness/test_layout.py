@@ -278,6 +278,26 @@ def test_g5_passes_and_records_evidence(tmp_path: Path) -> None:
     assert result.approval.actor == "operator"
 
 
+def test_g5_report_includes_advisory_routing_metrics_without_changing_verdict(
+    tmp_path: Path,
+) -> None:
+    root = _workspace(tmp_path)
+    _setup(root)
+    _g5_pass(root)
+    lines = (
+        "## Routing quality (advisory)",
+        "",
+        "- vias: 2",
+        "- bends: 7",
+        "- detour_ratio: 1.100",
+    )
+    result = check_g5(root, _context(root), routing_lines=lines)
+    report = (root / BOARD / REPORT_PATH).read_text(encoding="utf-8")
+    assert "## Routing quality (advisory)" in report
+    assert "- vias: 2" in report
+    assert result.drc.errors == ()
+
+
 def test_g5_requires_approval(tmp_path: Path) -> None:
     root = _workspace(tmp_path)
     _setup(root)

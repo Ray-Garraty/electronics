@@ -140,6 +140,10 @@ placement intent (board-owned: anchors, zones, keepouts, grouping, ring corridor
   ├─ bounded single-conductor routing attempts
   │    planar = front copper only, no vias, no bottom copper;
   │    sub-width tracks widened + re-checked; clearance/short/sub-width → reject
+  ├─ deterministic bounded post-route optimizer (collinear merge, cycle removal, tautening,
+  │    vertex slide, via relocation/layer move): accepts a change only when connectivity,
+  │    DRC, parity and invariants stay clean and copper length does not increase;
+  │    runs inside `layout route`/`layout loop` unless `--no-optimize`; never promotes
   │
   ├─ clean candidate → G-Parity + DRC + layout invariants → human G5 → promote
   └─ budget exhausted → escalation under the board policy recorded in the decision log:
@@ -178,7 +182,9 @@ minima from the committed project (board setup + every netclass) plus custom rul
 must satisfy `effective >= derived` — a matching rules hash alone is not accepted.
 Human approves the top image (and bottom when the process has bottom-side features);
 log approval + board/image/constraints hashes; the DRC report carries justification,
-effective minima and design-source hash.
+effective minima, design-source hash and an advisory routing-quality section
+(vias, copper length, bends, cycles, reversals, `detour_ratio`). The advisory
+metrics are reported, never part of the G5 verdict.
 
 ### Stage 6 — Manufacturing export
 Export exactly the process layer set: milled single-sided = front copper + outline +
