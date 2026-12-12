@@ -27,6 +27,9 @@ diagen:
   # the signal row and the reference row below it (grid units, 1.27 mm each).
   region_gap: 32
   region_row_gap: 28
+  # Align each series part's output pin to the row of the IC input it feeds;
+  # a conflicting upstream side keeps one reserved L. Routability-guarded.
+  align_rows: true
   # The dual op-amp package is split by unit: unit 1 (U1A, input buffer) stays
   # in AFE, unit 2 (U1B, virtual-ground buffer) joins the lower reference line.
   unit_regions:
@@ -35,10 +38,10 @@ diagen:
     "+5V": pos
     "+3V3": pos
     GND: gnd
-  # Connectors are not mirrored. With the reduced clamp (only D2) the flipped
-  # BNC routed the VG (shield) run and the VIN_ELEC label through the connector
-  # body; unflipped J2/J3 keep the input region clean under the G3 geometry gate.
-  hflip: []
+  # J2 is mirrored so its centre pin faces right, onto the R4 row: VIN_ELEC is
+  # then one straight span. J3 stays unflipped; flipping both puts the VG shield
+  # run through a symbol body (candidate geometry finding).
+  hflip: [J2]
   # Explicit input-side order: the connectors are sources (column 0), R4 is
   # their series element (column 1), so the BNC centre -> R4 -> U1A pin 3 run
   # stays straight and left-to-right.

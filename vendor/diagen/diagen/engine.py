@@ -104,6 +104,14 @@ def build_with_layout(ckt: Circuit, opts=None):
     only when clearly better), and the rest of the budget goes to it.
     """
     opts = dict(opts or {})
+    # Row alignment is evaluated on the winning layout only, as a
+    # routability- and score-guarded variant: searching inside every start
+    # would change the column order the search explores.
+    raw_align = opts.get("align_rows", ckt.options.get("align_rows"))
+    align_rows = raw_align is True or (
+        isinstance(raw_align, str) and raw_align.lower() in ("1", "true", "yes", "on")
+    )
+    opts["align_rows"] = False
     budget = [search_budget(ckt)]
     mode = opts.get("ports") or ckt.options.get("ports") or "auto"
     has_ports = any(c.type in ("input", "output") for c in ckt.components)
@@ -134,6 +142,22 @@ def build_with_layout(ckt: Circuit, opts=None):
     if near and near is not win and score(near.best[1]) < NEAR_MARGIN * score(win.best[1]):
         win = near
     win.run()
+    if align_rows:
+        aligned = _build_once(
+            ckt,
+            dict(
+                win.opts,
+                swaps=win.state[0],
+                pinswaps=win.state[1],
+                flips=win.state[2],
+                align_rows=True,
+                _rounds=6,
+            ),
+        )
+        # Accept only a completely routed alignment that is not worse. This is
+        # the TD-5 guard for the alignment variant.
+        if aligned[1].ok and score(aligned[1]) <= score(win.best[1]):
+            win.best = aligned
     return win.best
 
 

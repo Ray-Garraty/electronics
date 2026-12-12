@@ -2181,7 +2181,69 @@ class Layout:
         for n in self.nodes:
             n.x -= round(x0)
             n.y -= round(y0)
+        self._align_rows()
         self._slot_regions()
+
+    def _align_rows(self):
+        """Align a series part's output pin to the row of the IC it feeds.
+
+        The IC pin pitch fixes the row; a series part whose ``b`` net reaches a
+        non-two-terminal part moves vertically so that pin shares the IC pin's
+        row. If the part's other side then needs a different row, that side
+        keeps one reserved L: the downstream alignment wins and no staircase is
+        introduced. Column order and minimum gaps are restored afterwards by
+        pushing later nodes down.
+
+        The engine treats this as a routability-guarded variant: if the aligned
+        layout cannot route, it retries with ``align_rows`` off (TD-5).
+        """
+        if not self.opts.get("align_rows"):
+            return
+        desired = {}
+        for c in self.ckt.components:
+            node = self.node_of.get(c.id)
+            if node is None or node.anchor.comp.id != c.id:
+                continue
+            inst = self.insts[c.id]
+            if not inst.sym.two_terminal or len(c.pins) != 2:
+                continue
+            if c.pins.get("a") == c.pins.get("b"):
+                continue
+            if any(self.orail(value) is not None for value in c.pins.values()):
+                continue
+            net = c.pins.get("b")
+            if net is None or not self.is_signal(net):
+                continue
+            rows = [
+                self.node_of[cid].y + self.insts[cid].pin_pos(p)[1]
+                for cid, p in self.net_pins.get(net, ())
+                if cid != c.id
+                and not self.insts[cid].sym.two_terminal
+                and self.insts[cid].comp.type not in ("input", "output")
+            ]
+            if not rows:
+                continue
+            rows.sort()
+            row = rows[len(rows) // 2]
+            desired[node.id] = round(row - inst.pin_pos("b")[1])
+        if not desired:
+            return
+        for col in self.cols:
+            if not any(n.id in desired for n in col):
+                continue
+            # Keep the column's existing top-to-bottom order: a moving series
+            # part pushes the parts below it instead of changing the order.
+            order = sorted(col, key=lambda item: item.y)
+            for n in order:
+                if n.id in desired:
+                    n.y = desired[n.id]
+            prev = None
+            for n in order:
+                if prev is not None:
+                    need = prev.y + min_dy(prev, n)
+                    if n.y < need:
+                        n.y = need
+                prev = n
 
     def _slot_regions(self):
         """Re-place whole regions into an explicit floorplan of equal-height slots.

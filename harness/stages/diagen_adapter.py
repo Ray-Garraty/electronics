@@ -702,6 +702,9 @@ def _apply_diagen_options(
         value = diagen.get(key)
         if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
             circuit.options[key] = str(value)
+    align_rows = diagen.get("align_rows")
+    if isinstance(align_rows, bool):
+        circuit.options["align_rows"] = "true" if align_rows else "false"
     hflip = _names(diagen.get("hflip"))
     if hflip:
         circuit.options["hflip"] = ",".join(hflip)

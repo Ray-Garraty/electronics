@@ -186,3 +186,25 @@ Changes:
 
 Effect: `VREF_2V5` and `VG_REF` route straight and the divider reads left to
 right like the reference drawing.
+
+## DG8-3: IC-row alignment for series parts
+
+Rationale: a series part feeding an IC input kept its own row, so the net to the
+IC entered with a dogleg even when the part could move to the IC's fixed pin
+row. The board layout file can now request row alignment.
+
+Changes:
+
+- `diagen/layout.py`: `_align_rows` moves a series part (both ends on signal
+  nets) so its `b` output pin shares the row of the downstream non-two-terminal
+  part's pin. A conflicting upstream side keeps one reserved L; the part's
+  column order is preserved and later nodes are pushed down to keep gaps.
+- `diagen/layout.py`: `_place` runs `_align_rows` before `_slot_regions`, so
+  the region floorplan accounts for the new block height.
+- `diagen/engine.py`: `build_with_layout` evaluates alignment on the winning
+  layout only; the variant is accepted only when it routes completely and does
+  not score worse (TD-5 guard).
+
+Effect: on the board netlist `AIN0` and `VIN_ELEC` become straight and the
+per-net bend sum drops from 18 to 15. `VOUT_A` stays bent: it joins three
+non-collinear pins around the op-amp body.

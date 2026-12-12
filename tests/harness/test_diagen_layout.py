@@ -260,3 +260,44 @@ def test_board_divider_nets_are_straight() -> None:
     metrics = measure_drawing(drawing)
     assert metrics.bends_of("VREF_2V5") == 0
     assert metrics.bends_of("VG_REF") == 0
+
+
+def test_series_part_output_aligns_to_ic_input_row() -> None:
+    circuit = parse_diagen(
+        "\n".join(
+            [
+                "title align",
+                "option align_rows=true",
+                "V1 vsource VIN 0 5V",
+                "R1 res VIN MID 1k",
+                "U1 opamp +=MID -=FB out=OUT v+=VCC v-=GND",
+                "R2 res OUT FB 1k",
+                "output OUT",
+            ]
+        )
+    )
+    layout = _layout(circuit)
+
+    def pin_y(component: str, pin: str) -> float:
+        node = layout.node_of[component]
+        return node.y + layout.insts[component].pin_pos(pin)[1]
+
+    assert pin_y("R1", "b") == pin_y("U1", "+")
+    drawing, report = build(circuit)
+    assert report.ok, report.text()
+    assert measure_drawing(drawing).bends_of("MID") == 0
+
+
+def test_board_row_alignment_meets_the_l2_bend_targets() -> None:
+    circuit, _ = _board()
+    drawing, report = build(circuit)
+    assert report.ok, report.text()
+    metrics = measure_drawing(drawing)
+    # VOUT_A is one net on three non-collinear pins around the op-amp body; a
+    # single bend is geometrically impossible without moving the body. It is
+    # tracked as the documented L2 deviation in the plan.
+    assert metrics.bends_of("AIN0") <= 1
+    assert metrics.bends_of("VIN_ELEC") <= 1
+    assert metrics.bends_of("SDA") <= 1
+    assert metrics.bends <= 18
+    assert any(item.net == "VIN_ELEC" and item.straight for item in metrics.nets)

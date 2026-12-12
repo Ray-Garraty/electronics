@@ -150,6 +150,10 @@ Two crossing wires without a dot are not connected.
   the same line.
 - One wire is one net. Avoid unnecessary bends; route feedback loops around their
   block.
+- Align before route. A series part feeding an IC input shares that input's row
+  before the net is routed; when its upstream side then needs a different row,
+  that side gets one reserved L. A staircase of small jogs is not a substitute
+  for alignment.
 - Nets that cross the sheet (power, ground, buses) use power symbols and labels, not
   one long wire. A label with a single occurrence is an error.
 - A fully wired net carries no label. A label appears only at a block boundary, at a
