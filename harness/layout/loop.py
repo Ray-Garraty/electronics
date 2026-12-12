@@ -13,6 +13,7 @@ from harness.gates.constraints import ConstraintsError, LoadedConstraints, load_
 from harness.gates.invariants import Invariants, InvariantsError, load_invariants
 from harness.layout.board import apply_placement
 from harness.layout.placement import (
+    SURROGATE_VERSION,
     Candidate,
     EscalationConfig,
     LoopConfig,
@@ -97,6 +98,7 @@ def _config_sha256(board_root: Path, spec: PlacementSpec) -> str:
     digest.update(ENGINE_VERSION.encode("utf-8"))
     digest.update(TRANSFORM_VERSION.encode("utf-8"))
     digest.update(TWO_LAYER_TRANSFORM_VERSION.encode("utf-8"))
+    digest.update(SURROGATE_VERSION.encode("utf-8"))
     digest.update(json.dumps(asdict(spec.loop), sort_keys=True).encode("utf-8"))
     if spec.escalation is not None:
         digest.update(json.dumps(asdict(spec.escalation), sort_keys=True).encode("utf-8"))
@@ -506,7 +508,12 @@ def run_loop(
     runner = attempt_runner or run_attempt
     variants = sorted(
         source(board_root, board_path, loop.max_variants, loop.seed_base),
-        key=lambda candidate: (candidate.crossings, candidate.hpwl, candidate.name),
+        key=lambda candidate: (
+            candidate.surrogate,
+            candidate.crossings,
+            candidate.hpwl,
+            candidate.name,
+        ),
     )
     (run_dir / "variants.json").write_text(
         json.dumps(
@@ -516,6 +523,11 @@ def run_loop(
                     "seed": candidate.seed,
                     "hpwl": round(candidate.hpwl, 2),
                     "crossings": candidate.crossings,
+                    "bends": candidate.bends,
+                    "escapes": round(candidate.escapes, 3),
+                    "layer_conflicts": candidate.layer_conflicts,
+                    "surrogate": round(candidate.surrogate, 3),
+                    "diversity": asdict(candidate.diversity) if candidate.diversity else None,
                     "moves": {
                         ref: [round(value, 3) for value in move]
                         for ref, move in candidate.moves.items()

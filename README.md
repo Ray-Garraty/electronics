@@ -133,6 +133,8 @@ placement intent (board-owned: anchors, zones, keepouts, grouping, ring corridor
   │    name the ref + pad pitch, leave the committed board untouched
   │
   ├─ deterministic placement variants
+  │    bend/via-aware surrogate (collinear bends, pad escape, layer conflicts);
+  │    bounded local x/y shifts; top-K verified by real routing, ranked by vias then length
   ├─ guard ring on geometry_ring.ring_net around around_net + star-tie copper, gap honored;
   │    no clearance-clean ring fits → skip + record (never draw through foreign copper)
   ├─ bounded single-conductor routing attempts

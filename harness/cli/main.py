@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import datetime
 from pathlib import Path
 from typing import cast
@@ -1575,6 +1575,11 @@ def _layout_loop_dry_run(board_root: Path, board: Path, run_dir: Path, spec: Pla
                     "seed": candidate.seed,
                     "hpwl": round(candidate.hpwl, 2),
                     "crossings": candidate.crossings,
+                    "bends": candidate.bends,
+                    "escapes": round(candidate.escapes, 3),
+                    "layer_conflicts": candidate.layer_conflicts,
+                    "surrogate": round(candidate.surrogate, 3),
+                    "diversity": (asdict(candidate.diversity) if candidate.diversity else None),
                     "moves": {
                         ref: [round(value, 3) for value in move]
                         for ref, move in candidate.moves.items()

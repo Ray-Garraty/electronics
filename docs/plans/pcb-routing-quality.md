@@ -2,8 +2,8 @@
 
 Document type: implementation plan
 Status: in progress (Q0 decisions QD-1..QD-8 recorded 2026-12-11 in
-`boards/ph_orp_ise/spec/decisions.md`; Q1 metrics, Q2 DSN constraints and Q3
-optimizer landed 2026-12-12)
+`boards/ph_orp_ise/spec/decisions.md`; Q1 metrics, Q2 DSN constraints, Q3
+optimizer and Q4 bend/via-aware placement landed 2026-12-12)
 Last updated: 2026-12-12
 Normative sources: `README.md` (Stage 5, §6.2, §6.3, G5); `AGENTS.md`;
 `docs/code_style.md`; the layout/router modules under `harness/layout/`. On
@@ -545,7 +545,7 @@ baseline.
 
 ### Phase Q4 - Bend/via-aware placement and diversity (3–4 days)
 
-**Status.** Todo.
+**Status.** Done 2026-12-12.
 
 **Mission.** Make placement search predict routed quality instead of HPWL.
 

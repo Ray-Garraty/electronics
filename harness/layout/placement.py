@@ -20,6 +20,21 @@ Move = tuple[float, float, float]
 COHESION_WEIGHT = 0.15
 DECOUPLING_WEIGHT = 0.10
 
+# Bend/via-aware surrogate (plan docs/plans/pcb-routing-quality.md Phase Q4).
+# The routed objective is vias then copper length; HPWL cannot see either. These
+# weights fold a collinear-bend estimate, an inward-escape penalty and the
+# layer-conflict (MST-crossing) count into the placement cost in millimetre
+# units. Vias dominate because this process realises them as hand-soldered wire
+# links (plan §4.4).
+BEND_COST_MM = 0.5
+ESCAPE_COST_MM = 0.5
+VIA_COST_MM = 4.0
+SURROGATE_VERSION = "placement-surrogate-v1"
+LAYER_PREFERENCES = ("F", "B")
+MAX_CONSTRUCTION_ATTEMPTS = 8
+SEARCH_BUDGET = 500
+BACKTRACK_BRANCH = 8
+
 
 class PlacementError(Exception):
     """The placement spec or board geometry cannot produce a hard-clean variant."""
@@ -94,6 +109,40 @@ class OrientationSearch:
 class RoutingConfig:
     channel_tracks: int = 0
     exclude_rails: bool = False
+
+
+@dataclass(frozen=True)
+class DiversityConfig:
+    """Structural search knobs; deterministic for a given (seed, variant) pair.
+
+    ``net_order``/``pad_order`` perturb the order in which the proxy lists pads,
+    which changes MST tie-breaking and therefore the surrogate and the greedy
+    choice. ``via_cost`` trades copper length against predicted vias.
+    ``layer_preference`` breaks equal-cost candidate ties toward a first routing
+    layer. The same knobs always reproduce the same placement (plan §6.3 QD-6,
+    §6.2 T-8).
+    """
+
+    net_order: str = "forward"
+    pad_order: str = "forward"
+    via_cost: float = VIA_COST_MM
+    layer_preference: str = "F"
+
+
+DEFAULT_DIVERSITY = DiversityConfig()
+
+
+def diversity_for(variant: int, seed: int) -> DiversityConfig:
+    """Derive the diversity knobs for one variant from its seed."""
+    if variant == 0:
+        return DEFAULT_DIVERSITY
+    rng = random.Random((seed * 1_000_003) ^ (variant * 0x9E3779B1))  # noqa: S311
+    return DiversityConfig(
+        net_order=rng.choice(("forward", "reverse")),
+        pad_order=rng.choice(("forward", "reverse")),
+        via_cost=rng.choice((VIA_COST_MM * 0.5, VIA_COST_MM, VIA_COST_MM * 2.0)),
+        layer_preference=rng.choice(LAYER_PREFERENCES),
+    )
 
 
 @dataclass(frozen=True)
@@ -195,6 +244,11 @@ class Candidate:
     moves: dict[str, Move]
     hpwl: float
     crossings: int
+    bends: int = 0
+    escapes: float = 0.0
+    layer_conflicts: int = 0
+    surrogate: float = 0.0
+    diversity: DiversityConfig | None = None
 
 
 @dataclass(frozen=True)
@@ -202,10 +256,19 @@ class Score:
     hpwl: float
     cohesion: float
     decoupling: float
+    bends: int = 0
+    escapes: float = 0.0
+    layer_conflicts: int = 0
+    surrogate: float = 0.0
 
     @property
     def total(self) -> float:
-        return self.hpwl + COHESION_WEIGHT * self.cohesion + DECOUPLING_WEIGHT * self.decoupling
+        return (
+            self.hpwl
+            + COHESION_WEIGHT * self.cohesion
+            + DECOUPLING_WEIGHT * self.decoupling
+            + self.surrogate
+        )
 
 
 def _mapping(value: object, label: str) -> dict[str, Any]:
@@ -691,6 +754,147 @@ def _crossings(
     return count
 
 
+def _net_pad_entries(
+    placed: dict[str, tuple[float, float]],
+    feet: dict[str, Foot],
+    *,
+    exclude_nets: frozenset[str],
+    diversity: DiversityConfig,
+) -> dict[str, list[tuple[str, float, float]]]:
+    refs = sorted(placed)
+    if diversity.net_order == "reverse":
+        refs = list(reversed(refs))
+    entries: dict[str, list[tuple[str, float, float]]] = {}
+    for ref in refs:
+        x, y = placed[ref]
+        pads = feet[ref].pads
+        ordered = list(reversed(pads)) if diversity.pad_order == "reverse" else list(pads)
+        for net, dx, dy in ordered:
+            if not net or net in exclude_nets:
+                continue
+            entries.setdefault(net, []).append((ref, x + dx, y + dy))
+    return entries
+
+
+def _inward(
+    ref: str, x: float, y: float, pad_x: float, pad_y: float, feet: dict[str, Foot]
+) -> tuple[float, float] | None:
+    foot = feet[ref]
+    vx = (x + foot.center_x) - pad_x
+    vy = (y + foot.center_y) - pad_y
+    length = math.hypot(vx, vy)
+    if length <= 1e-9:
+        return None
+    return (vx / length, vy / length)
+
+
+def _escape_penalty(
+    net: str,
+    pads: list[tuple[str, float, float]],
+    placed: dict[str, tuple[float, float]],
+    feet: dict[str, Foot],
+) -> float:
+    penalty = 0.0
+    for index, (ref, px, py) in enumerate(pads):
+        best: tuple[float, float, float] | None = None
+        for other, (_other_ref, ox, oy) in enumerate(pads):
+            if other == index:
+                continue
+            distance = math.hypot(ox - px, oy - py)
+            if best is None or distance < best[0]:
+                best = (distance, ox, oy)
+        if best is None or best[0] <= 1e-9:
+            continue
+        inward = _inward(ref, *placed[ref], px, py, feet)
+        if inward is None:
+            continue
+        nx = (best[1] - px) / best[0]
+        ny = (best[2] - py) / best[0]
+        dot = inward[0] * nx + inward[1] * ny
+        if dot > 0.5:
+            penalty += dot
+    return penalty
+
+
+@dataclass(frozen=True)
+class PlacementSurrogate:
+    bends: int
+    escapes: float
+    layer_conflicts: int
+
+    def cost(self, diversity: DiversityConfig) -> float:
+        return (
+            BEND_COST_MM * self.bends
+            + ESCAPE_COST_MM * self.escapes
+            + diversity.via_cost * self.layer_conflicts
+        )
+
+
+def _surrogate(
+    placed: dict[str, tuple[float, float]],
+    feet: dict[str, Foot],
+    *,
+    exclude_nets: frozenset[str] = frozenset(),
+    diversity: DiversityConfig = DEFAULT_DIVERSITY,
+) -> PlacementSurrogate:
+    entries = _net_pad_entries(placed, feet, exclude_nets=exclude_nets, diversity=diversity)
+    bends = 0
+    escapes = 0.0
+    edges: list[tuple[str, tuple[float, float], tuple[float, float]]] = []
+    for net, pads in entries.items():
+        points = [(x, y) for _, x, y in pads]
+        for start, end in _mst(points):
+            if abs(start[0] - end[0]) > 1e-6 and abs(start[1] - end[1]) > 1e-6:
+                bends += 1
+            edges.append((net, start, end))
+        escapes += _escape_penalty(net, pads, placed, feet)
+    conflicts = 0
+    for index, (net, first_start, first_end) in enumerate(edges):
+        for other_net, second_start, second_end in edges[index + 1 :]:
+            if net == other_net:
+                continue
+            if _crosses(first_start, first_end, second_start, second_end):
+                conflicts += 1
+    return PlacementSurrogate(bends=bends, escapes=round(escapes, 6), layer_conflicts=conflicts)
+
+
+def placement_surrogate(
+    placed: dict[str, tuple[float, float]],
+    feet: dict[str, Foot],
+    *,
+    exclude_nets: frozenset[str] = frozenset(),
+    diversity: DiversityConfig = DEFAULT_DIVERSITY,
+) -> PlacementSurrogate:
+    """Bend/escape/layer-conflict proxy for a placed board (plan Phase Q4)."""
+    return _surrogate(placed, feet, exclude_nets=exclude_nets, diversity=diversity)
+
+
+def _surrogate_cost(
+    placed: dict[str, tuple[float, float]],
+    feet: dict[str, Foot],
+    *,
+    exclude_nets: frozenset[str] = frozenset(),
+    diversity: DiversityConfig = DEFAULT_DIVERSITY,
+) -> float:
+    return _surrogate(placed, feet, exclude_nets=exclude_nets, diversity=diversity).cost(diversity)
+
+
+def _total_cost(
+    spec: PlacementSpec,
+    placed: dict[str, tuple[float, float]],
+    feet: dict[str, Foot],
+    *,
+    exclude_nets: frozenset[str],
+    diversity: DiversityConfig,
+) -> float:
+    return (
+        _hpwl(placed, feet, exclude_nets=exclude_nets)
+        + COHESION_WEIGHT * _cohesion(spec, placed)
+        + DECOUPLING_WEIGHT * _decoupling(placed, feet)
+        + _surrogate_cost(placed, feet, exclude_nets=exclude_nets, diversity=diversity)
+    )
+
+
 def _nets(foot: Foot) -> set[str]:
     return {net for net, _, _ in foot.pads if net}
 
@@ -759,12 +963,24 @@ def _fits(
     feet: dict[str, Foot],
     clearance: float,
     holes: tuple[MountingHole, ...],
+    *,
+    board_size: tuple[float, float] | None = None,
+    edge_clearance: float = 0.0,
 ) -> bool:
     image = _image(x, y, feet[ref])
     if not (
         zone[0] <= image[0] and image[2] <= zone[2] and zone[1] <= image[1] and image[3] <= zone[3]
     ):
         return False
+    if board_size is not None:
+        foot = feet[ref]
+        if (
+            x + foot.pad_x0 < edge_clearance - 1e-6
+            or x + foot.pad_x1 > board_size[0] - edge_clearance + 1e-6
+            or y + foot.pad_y0 < edge_clearance - 1e-6
+            or y + foot.pad_y1 > board_size[1] - edge_clearance + 1e-6
+        ):
+            return False
     for other, (ox, oy) in placed.items():
         other_image = _image(ox, oy, feet[other])
         if _intersects(
@@ -941,6 +1157,270 @@ def _flippable(foot: Foot) -> bool:
     )
 
 
+def _refine_shifts(
+    spec: PlacementSpec,
+    feet: dict[str, Foot],
+    placed: dict[str, tuple[float, float]],
+    *,
+    exclude_nets: frozenset[str],
+    diversity: DiversityConfig,
+    channel_mm: float,
+    anchors: dict[str, Move],
+    passes: int = 2,
+) -> dict[str, tuple[float, float]]:
+    """Small bounded x/y shifts while hard rules stay satisfied.
+
+    Each move is an orthogonal step of one placement grid cell; overlaps, zones,
+    mounting holes and edge/ring/tie rules are re-checked by ``_fits`` before a
+    move can be considered, so an overlapping placement is never accepted.
+    """
+    clearance = spec.courtyard_clearance + channel_mm
+    group_of = spec.group_of()
+    step = spec.grid if spec.grid > 0 else 1.0
+    movable = sorted(ref for ref in placed if ref not in anchors)
+    rotations = {ref: foot.rotation for ref, foot in feet.items()}
+    for _ in range(passes):
+        improved = False
+        for ref in movable:
+            zone = spec.zones[group_of[ref].zone]
+            current = placed[ref]
+            others = {other: point for other, point in placed.items() if other != ref}
+            best = current
+            best_cost = _total_cost(
+                spec, placed, feet, exclude_nets=exclude_nets, diversity=diversity
+            )
+            for dx, dy in ((-step, 0.0), (step, 0.0), (0.0, -step), (0.0, step)):
+                nx = round(current[0] + dx, 6)
+                ny = round(current[1] + dy, 6)
+                if not _fits(
+                    ref,
+                    nx,
+                    ny,
+                    zone,
+                    others,
+                    feet,
+                    clearance,
+                    spec.holes,
+                    board_size=spec.board_size,
+                    edge_clearance=spec.edge_clearance,
+                ):
+                    continue
+                trial = dict(placed)
+                trial[ref] = (nx, ny)
+                if validate_placement(spec, trial, feet, anchors, rotations, channel_mm=channel_mm):
+                    continue
+                cost = _total_cost(
+                    spec, trial, feet, exclude_nets=exclude_nets, diversity=diversity
+                )
+                if cost < best_cost - 1e-9:
+                    best_cost = cost
+                    best = (nx, ny)
+            if best != current:
+                placed[ref] = best
+                improved = True
+        if not improved:
+            break
+    return placed
+
+
+def _ref_candidates(
+    spec: PlacementSpec,
+    ref: str,
+    placed: dict[str, tuple[float, float]],
+    feet: dict[str, Foot],
+    zone: Image,
+    clearance: float,
+    group: Group,
+    exclude_nets: frozenset[str],
+) -> list[tuple[float, float, float, float]]:
+    foot = feet[ref]
+    deltas = (0.0, 180.0) if _flippable(foot) else (0.0,)
+    candidates: list[tuple[float, float, float, float]] = []
+    for delta in deltas:
+        trial_foot = foot if delta == 0.0 else foot.rotated(delta)
+        trial_feet = dict(feet)
+        trial_feet[ref] = trial_foot
+        for x in _positions(
+            zone[0] - trial_foot.center_x,
+            zone[2] - trial_foot.center_x,
+            trial_foot.width / 2,
+            spec.grid,
+        ):
+            for y in _positions(
+                zone[1] - trial_foot.center_y,
+                zone[3] - trial_foot.center_y,
+                trial_foot.height / 2,
+                spec.grid,
+            ):
+                if not _fits(
+                    ref,
+                    x,
+                    y,
+                    zone,
+                    placed,
+                    trial_feet,
+                    clearance,
+                    spec.holes,
+                    board_size=spec.board_size,
+                    edge_clearance=spec.edge_clearance,
+                ):
+                    continue
+                trial = dict(placed)
+                trial[ref] = (x, y)
+                cost = _hpwl(trial, trial_feet, exclude_nets=exclude_nets)
+                centre = _centroid(group, placed)
+                if centre is not None:
+                    cost += COHESION_WEIGHT * math.hypot(x - centre[0], y - centre[1])
+                cost += DECOUPLING_WEIGHT * _decoupling_for(ref, x, y, placed, trial_feet)
+                candidates.append((cost, x, y, delta))
+    candidates.sort(key=lambda item: item[0])
+    return candidates
+
+
+def _greedy_construct(
+    spec: PlacementSpec,
+    feet: dict[str, Foot],
+    start_placed: dict[str, tuple[float, float]],
+    clearance: float,
+    order: list[str],
+    *,
+    exclude_nets: frozenset[str],
+    rng: random.Random,
+    deterministic: bool,
+) -> tuple[dict[str, tuple[float, float]], dict[str, Foot]] | None:
+    group_of = spec.group_of()
+    placed = dict(start_placed)
+    local_feet = dict(feet)
+    for ref in order:
+        group = group_of[ref]
+        candidates = _ref_candidates(
+            spec,
+            ref,
+            placed,
+            local_feet,
+            spec.zones[group.zone],
+            clearance,
+            group,
+            exclude_nets,
+        )
+        if not candidates:
+            return None
+        if deterministic:
+            _, x, y, delta = candidates[0]
+        else:
+            _, x, y, delta = rng.choice(candidates[:6])
+        placed[ref] = (x, y)
+        foot = local_feet[ref]
+        local_feet[ref] = foot if delta == 0.0 else foot.rotated(delta)
+    return placed, local_feet
+
+
+def _bottom_left_construct(
+    spec: PlacementSpec,
+    feet: dict[str, Foot],
+    start_placed: dict[str, tuple[float, float]],
+    clearance: float,
+    order: list[str],
+    *,
+    exclude_nets: frozenset[str],
+    rng: random.Random,
+    randomize: bool,
+) -> tuple[dict[str, tuple[float, float]], dict[str, Foot]] | None:
+    group_of = spec.group_of()
+    budget = [SEARCH_BUDGET]
+
+    def search(
+        index: int,
+        placed: dict[str, tuple[float, float]],
+        local_feet: dict[str, Foot],
+    ) -> tuple[dict[str, tuple[float, float]], dict[str, Foot]] | None:
+        if index >= len(order):
+            return placed, local_feet
+        if budget[0] <= 0:
+            return None
+        ref = order[index]
+        group = group_of[ref]
+        candidates = _ref_candidates(
+            spec,
+            ref,
+            placed,
+            local_feet,
+            spec.zones[group.zone],
+            clearance,
+            group,
+            exclude_nets,
+        )
+        if not candidates:
+            return None
+        pool = sorted(candidates, key=lambda item: (item[2], item[1]))[:BACKTRACK_BRANCH]
+        if randomize and len(pool) > 1:
+            offset = rng.randrange(len(pool))
+            pool = pool[offset:] + pool[:offset]
+        for _, x, y, delta in pool:
+            budget[0] -= 1
+            if budget[0] < 0:
+                return None
+            next_placed = dict(placed)
+            next_placed[ref] = (x, y)
+            next_feet = dict(local_feet)
+            foot = local_feet[ref]
+            next_feet[ref] = foot if delta == 0.0 else foot.rotated(delta)
+            result = search(index + 1, next_placed, next_feet)
+            if result is not None:
+                return result
+        return None
+
+    return search(0, dict(start_placed), dict(feet))
+
+
+def _construct_attempt(
+    spec: PlacementSpec,
+    feet: dict[str, Foot],
+    anchors: dict[str, Move],
+    clearance: float,
+    order: list[str],
+    *,
+    exclude_nets: frozenset[str],
+    rng: random.Random,
+    deterministic: bool,
+    randomize: bool,
+) -> tuple[dict[str, tuple[float, float]], dict[str, Foot]] | None:
+    """Plan a full placement: HPWL greedy first, bottom-left packed fallback.
+
+    The greedy keeps the original placement intent, but a tight zone can leave a
+    later part with no position. The fallback is a bounded bottom-left
+    depth-first search: it packs from a corner and backtracks when a part does
+    not fit, so a feasible placement is found whenever one exists within the
+    node budget. Either path enforces every hard rule; only clean placements
+    reach the caller.
+    """
+    start_placed: dict[str, tuple[float, float]] = {
+        ref: (x, y) for ref, (x, y, _) in anchors.items()
+    }
+    greedy = _greedy_construct(
+        spec,
+        feet,
+        start_placed,
+        clearance,
+        order,
+        exclude_nets=exclude_nets,
+        rng=rng,
+        deterministic=deterministic,
+    )
+    if greedy is not None:
+        return greedy
+    return _bottom_left_construct(
+        spec,
+        feet,
+        start_placed,
+        clearance,
+        order,
+        exclude_nets=exclude_nets,
+        rng=rng,
+        randomize=randomize,
+    )
+
+
 def place_variant(
     spec: PlacementSpec,
     feet: dict[str, Foot],
@@ -949,60 +1429,72 @@ def place_variant(
     *,
     channel_mm: float = 0.0,
     exclude_nets: frozenset[str] = frozenset(),
+    diversity: DiversityConfig = DEFAULT_DIVERSITY,
+    shifts: bool = True,
 ) -> dict[str, Move] | None:
-    feet = oriented_feet(spec, feet)
+    """HPWL greedy (with a packed bottom-left fallback), then local shifts.
+
+    The first attempt is the deterministic HPWL greedy (largest part first); if
+    a tight zone leaves a later part without a spot, a bounded bottom-left
+    backtracking packer finds a feasible placement. Remaining attempts reshuffle
+    the order for structural diversity, reproducibly from ``seed``. Hard rules
+    are enforced inside every attempt, so a restart can only change which clean
+    placement is found, never accept an overlap.
+    """
+    base_feet = oriented_feet(spec, feet)
     clearance = spec.courtyard_clearance + channel_mm
-    anchors = _pinned(spec, feet)
+    anchors = _pinned(spec, base_feet)
     group_of = spec.group_of()
-    placed: dict[str, tuple[float, float]] = {ref: (x, y) for ref, (x, y, _) in anchors.items()}
+    for ref in base_feet:
+        if ref not in anchors and ref not in group_of:
+            raise PlacementError(f"component '{ref}' is not assigned to a placement group")
     order = sorted(
-        (ref for ref in feet if ref not in anchors),
-        key=lambda ref: feet[ref].width * feet[ref].height,
+        (ref for ref in base_feet if ref not in anchors),
+        key=lambda ref: base_feet[ref].width * base_feet[ref].height,
         reverse=True,
     )
     rng = random.Random(seed)  # noqa: S311  # seeded layout search, not cryptography
-    for ref in order:
-        group = group_of.get(ref)
-        if group is None:
-            raise PlacementError(f"component '{ref}' is not assigned to a placement group")
-        zone = spec.zones[group.zone]
-        foot = feet[ref]
-        deltas = (0.0, 180.0) if _flippable(foot) else (0.0,)
-        candidates: list[tuple[float, float, float, float]] = []
-        for delta in deltas:
-            trial_foot = foot if delta == 0.0 else foot.rotated(delta)
-            trial_feet = dict(feet)
-            trial_feet[ref] = trial_foot
-            for x in _positions(
-                zone[0] - trial_foot.center_x,
-                zone[2] - trial_foot.center_x,
-                trial_foot.width / 2,
-                spec.grid,
-            ):
-                for y in _positions(
-                    zone[1] - trial_foot.center_y,
-                    zone[3] - trial_foot.center_y,
-                    trial_foot.height / 2,
-                    spec.grid,
-                ):
-                    if not _fits(ref, x, y, zone, placed, trial_feet, clearance, spec.holes):
-                        continue
-                    trial = dict(placed)
-                    trial[ref] = (x, y)
-                    cost = _hpwl(trial, trial_feet, exclude_nets=exclude_nets)
-                    centre = _centroid(group, placed)
-                    if centre is not None:
-                        cost += COHESION_WEIGHT * math.hypot(x - centre[0], y - centre[1])
-                    cost += DECOUPLING_WEIGHT * _decoupling_for(ref, x, y, placed, trial_feet)
-                    candidates.append((cost, x, y, delta))
-        if not candidates:
-            return None
-        candidates.sort(key=lambda item: item[0])
-        top = candidates[:6]
-        _, x, y, delta = top[0] if deterministic else rng.choice(top)
-        placed[ref] = (x, y)
-        feet[ref] = foot if delta == 0.0 else foot.rotated(delta)
-    return {ref: (x, y, feet[ref].rotation) for ref, (x, y) in placed.items() if ref not in anchors}
+
+    def attempt(
+        sequence: list[str], randomize: bool
+    ) -> tuple[dict[str, tuple[float, float]], dict[str, Foot]] | None:
+        return _construct_attempt(
+            spec,
+            base_feet,
+            anchors,
+            clearance,
+            sequence,
+            exclude_nets=exclude_nets,
+            rng=rng,
+            deterministic=deterministic,
+            randomize=randomize,
+        )
+
+    result = attempt(order, randomize=False)
+    restart = 1
+    while result is None and restart < MAX_CONSTRUCTION_ATTEMPTS:
+        sequence = list(order)
+        rng.shuffle(sequence)
+        result = attempt(sequence, randomize=True)
+        restart += 1
+    if result is None:
+        return None
+    placed, local_feet = result
+    if shifts:
+        placed = _refine_shifts(
+            spec,
+            local_feet,
+            placed,
+            exclude_nets=exclude_nets,
+            diversity=diversity,
+            channel_mm=channel_mm,
+            anchors=anchors,
+        )
+    return {
+        ref: (x, y, local_feet[ref].rotation)
+        for ref, (x, y) in placed.items()
+        if ref not in anchors
+    }
 
 
 def prepare_base(
@@ -1056,6 +1548,7 @@ def generate_variants(
     variants: list[Candidate] = []
     for index in range(count):
         seed = seed_base + index
+        diversity = diversity_for(index, seed)
         moves = place_variant(
             spec,
             feet,
@@ -1063,6 +1556,7 @@ def generate_variants(
             deterministic=index == 0,
             channel_mm=channel_mm,
             exclude_nets=exclude_nets,
+            diversity=diversity,
         )
         if moves is None:
             continue
@@ -1080,6 +1574,12 @@ def generate_variants(
         )
         if violations:
             continue
+        surrogate = _surrogate(
+            placed,
+            candidate_feet,
+            exclude_nets=exclude_nets,
+            diversity=diversity,
+        )
         variants.append(
             Candidate(
                 name=f"v{index}",
@@ -1087,6 +1587,11 @@ def generate_variants(
                 moves=moves,
                 hpwl=_hpwl(placed, candidate_feet, exclude_nets=exclude_nets),
                 crossings=_crossings(placed, candidate_feet, exclude_nets=exclude_nets),
+                bends=surrogate.bends,
+                escapes=surrogate.escapes,
+                layer_conflicts=surrogate.layer_conflicts,
+                surrogate=round(surrogate.cost(DEFAULT_DIVERSITY), 6),
+                diversity=diversity,
             )
         )
     if not variants:
@@ -1112,10 +1617,16 @@ def score_candidate(
     rotations = {ref: move[2] for ref, move in candidate.moves.items()}
     feet = oriented_feet(spec, feet, rotations)
     placed = _placed_for(spec, feet, candidate)
+    diversity = candidate.diversity or DEFAULT_DIVERSITY
+    surrogate = _surrogate(placed, feet, exclude_nets=exclude_nets, diversity=diversity)
     return Score(
         hpwl=_hpwl(placed, feet, exclude_nets=exclude_nets),
         cohesion=_cohesion(spec, placed),
         decoupling=_decoupling(placed, feet),
+        bends=surrogate.bends,
+        escapes=surrogate.escapes,
+        layer_conflicts=surrogate.layer_conflicts,
+        surrogate=round(surrogate.cost(DEFAULT_DIVERSITY), 6),
     )
 
 
@@ -1136,12 +1647,21 @@ def ranked_report(
     rows: list[dict[str, object]] = []
     for candidate in candidates:
         score = score_candidate(spec, feet, candidate, exclude_nets=exclude_nets)
+        diversity = candidate.diversity or DEFAULT_DIVERSITY
         rows.append(
             {
                 "name": candidate.name,
                 "seed": candidate.seed,
                 "hpwl": round(score.hpwl, 3),
                 "crossings": candidate.crossings,
+                "bends": score.bends,
+                "escapes": round(score.escapes, 3),
+                "layer_conflicts": score.layer_conflicts,
+                "via_cost": diversity.via_cost,
+                "layer_preference": diversity.layer_preference,
+                "net_order": diversity.net_order,
+                "pad_order": diversity.pad_order,
+                "surrogate": round(score.surrogate, 3),
                 "cohesion": round(score.cohesion, 3),
                 "decoupling": round(score.decoupling, 3),
                 "score": round(score.total, 3),
@@ -1153,21 +1673,30 @@ def ranked_report(
 
 
 __all__ = [
+    "BEND_COST_MM",
+    "DEFAULT_DIVERSITY",
+    "ESCAPE_COST_MM",
+    "SURROGATE_VERSION",
+    "VIA_COST_MM",
     "Candidate",
+    "DiversityConfig",
     "EscalationConfig",
     "Foot",
     "LoopConfig",
     "OrientationSearch",
     "PlacementError",
     "PlacementSpec",
+    "PlacementSurrogate",
     "RoutingConfig",
     "Score",
     "distribution_nets",
+    "diversity_for",
     "generate_variants",
     "load_feet",
     "load_spec",
     "oriented_feet",
     "place_variant",
+    "placement_surrogate",
     "prepare_base",
     "ranked_report",
     "routing_channel_mm",
