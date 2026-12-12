@@ -75,6 +75,8 @@ def _schedule(
     *,
     allow_bcu: bool = False,
     allow_vias: bool = False,
+    optimize: bool = True,
+    optimize_budget: int = 16,
 ) -> AttemptConfig:
     step = passes[index % len(passes)] + (index // len(passes)) * 10
     selection = selections[index % len(selections)]
@@ -84,6 +86,8 @@ def _schedule(
         threads=threads,
         allow_bcu=allow_bcu,
         allow_vias=allow_vias,
+        optimize=optimize,
+        optimize_budget=optimize_budget,
     )
 
 
@@ -291,6 +295,9 @@ def _search_planar(
     runner: AttemptRunner,
     max_attempts: int,
     deadline: float,
+    *,
+    optimize: bool = True,
+    optimize_budget: int = 16,
 ) -> _PlanarOutcome:
     attempts = 0
     variants_tried = 0
@@ -347,6 +354,8 @@ def _search_planar(
                     attempt,
                     allow_bcu=loop.allow_bcu,
                     allow_vias=loop.allow_vias,
+                    optimize=optimize,
+                    optimize_budget=optimize_budget,
                 )
                 work = variant_dir / f"attempt_{attempt:02d}"
                 result = runner(board_root, routing_source, work, config)
@@ -398,6 +407,9 @@ def _run_escalation(
     threads: int,
     config_sha256: str,
     runner: AttemptRunner,
+    *,
+    optimize: bool = True,
+    optimize_budget: int = 16,
 ) -> _EscalationOutcome:
     esc_dir = run_dir / "escalation"
     esc_dir.mkdir(parents=True, exist_ok=True)
@@ -425,6 +437,8 @@ def _run_escalation(
                 attempt,
                 allow_bcu=True,
                 allow_vias=True,
+                optimize=optimize,
+                optimize_budget=optimize_budget,
             )
             result = runner(board_root, best_placed, esc_dir / f"attempt_{attempt:02d}", config)
             record = _record(result, best_variant, attempt, config_sha256, best_placed)
@@ -461,6 +475,8 @@ def run_loop(
     variant_source: VariantSource | None = None,
     attempt_runner: AttemptRunner | None = None,
     resume: bool = False,
+    optimize: bool = True,
+    optimize_budget: int = 16,
 ) -> LoopSummary:
     spec = spec if spec is not None else load_spec(board_root)
     loop = spec.loop
@@ -547,6 +563,8 @@ def run_loop(
         runner,
         max_attempts,
         deadline,
+        optimize=optimize,
+        optimize_budget=optimize_budget,
     )
     if planar.clean_summary is not None:
         _write_summary(run_dir, planar.clean_summary)
@@ -570,6 +588,8 @@ def run_loop(
             loop.threads,
             config_sha256,
             runner,
+            optimize=optimize,
+            optimize_budget=optimize_budget,
         )
         escalated = True
         escalation_attempts = outcome.attempts

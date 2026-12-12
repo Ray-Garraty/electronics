@@ -44,6 +44,8 @@ from harness.layout.freespace import (
 from harness.layout.inspect import inspect_board
 from harness.layout.loop import LoopError, run_loop
 from harness.layout.metrics import compute_routing_metrics, routing_metrics
+from harness.layout.optimize import OptimizeError
+from harness.layout.optimize import optimize_board as optimize_routing_board
 from harness.layout.orientation import (
     DEFAULT_OBJECTIVE,
     OrientationCandidate,
@@ -67,8 +69,15 @@ from harness.layout.placement import (
 from harness.layout.preflight import preflight_board
 from harness.layout.route import drc_counts, route_board
 from harness.layout.search import load_candidates, search_placements
-from harness.layout.single_layer import AttemptConfig, SingleLayerError
+from harness.layout.single_layer import (
+    AttemptConfig,
+    SingleLayerError,
+    machine_min_width,
+    widen_tracks,
+)
 from harness.layout.tools import LayoutToolError
+from harness.layout.topology import snap_dangling_ends
+from harness.layout.verdict import VerdictError, evaluate_verdict
 from harness.layout.views import view_specs
 from harness.render.layout_views import (
     DEFAULT_SCALE,
@@ -331,6 +340,16 @@ def _build_parser() -> argparse.ArgumentParser:
     layout_route.add_argument(
         "--keep-work", action="store_true", help="keep the scratch directory after success"
     )
+    layout_route.add_argument(
+        "--no-optimize", action="store_true", help="skip post-route geometry optimization"
+    )
+    layout_route.add_argument(
+        "--optimize-budget",
+        type=int,
+        default=16,
+        metavar="N",
+        help="maximum accepted optimizer changes (default: 16)",
+    )
     layout_place = layout_commands.add_parser(
         "place", help="move footprints and optionally strip the existing routing"
     )
@@ -425,6 +444,16 @@ def _build_parser() -> argparse.ArgumentParser:
         "--passes",
         metavar="LIST",
         help="comma-separated Freerouting pass counts (override loop.passes)",
+    )
+    layout_loop.add_argument(
+        "--no-optimize", action="store_true", help="skip post-route geometry optimization"
+    )
+    layout_loop.add_argument(
+        "--optimize-budget",
+        type=int,
+        default=None,
+        metavar="N",
+        help="maximum accepted optimizer changes per attempt (override loop.optimize_budget)",
     )
 
     layout_preflight = layout_commands.add_parser(
@@ -1321,12 +1350,39 @@ def _layout_route(args: argparse.Namespace) -> int:
     routed = work / "routed.kicad_pcb"
     try:
         result = route_board(board, context.root, work, passes=args.passes, output_path=routed)
+        widen_tracks(routed, machine_min_width(context.root))
+        snap_dangling_ends(routed, routed)
+        optimizer: str = ""
+        if not args.no_optimize:
+
+            def verify(candidate: Path) -> bool:
+                try:
+                    return evaluate_verdict(
+                        root,
+                        context.root,
+                        candidate,
+                        allow_bcu=True,
+                        allow_vias=True,
+                    ).clean
+                except VerdictError:
+                    return False
+
+            optimized = optimize_routing_board(
+                routed,
+                routed,
+                verify=verify,
+                budget=cast(int, args.optimize_budget),
+            )
+            optimizer = (
+                f" optimizer_accepted={optimized.accepted} "
+                f"vias={optimized.after.vias} length_mm={optimized.after.length_mm:.3f}"
+            )
         errors, warnings, unconnected = drc_counts(routed, context.root, work)
-    except LayoutToolError as exc:
+    except (LayoutToolError, OptimizeError) as exc:
         return _fail(str(exc))
     print(
         f"route: unrouted={result.unrouted} routing_violations={result.violations} "
-        f"drc_errors={errors} drc_warnings={warnings} unconnected={unconnected}"
+        f"drc_errors={errors} drc_warnings={warnings} unconnected={unconnected}{optimizer}"
     )
     if errors or unconnected:
         print(f"incomplete route kept at {routed}", file=sys.stderr)
@@ -1597,7 +1653,15 @@ def _layout_loop(args: argparse.Namespace) -> int:
         )
         if args.dry_run:
             return _layout_loop_dry_run(context.root, board, run_dir, spec)
-        summary = run_loop(context.root, board, run_dir, spec=spec, resume=bool(args.resume))
+        summary = run_loop(
+            context.root,
+            board,
+            run_dir,
+            spec=spec,
+            resume=bool(args.resume),
+            optimize=not args.no_optimize,
+            optimize_budget=(args.optimize_budget if args.optimize_budget is not None else 16),
+        )
     except (PlacementError, LoopError, SingleLayerError, LayoutToolError, ValueError) as exc:
         return _fail(str(exc))
     print(

@@ -89,7 +89,7 @@ def test_run_attempt_with_fake_router_records_bad_verdict(tmp_path: Path) -> Non
         board_root,
         _stripped(tmp_path),
         tmp_path / "work",
-        AttemptConfig(passes=10, selection="sequential", threads=1),
+        AttemptConfig(passes=10, selection="sequential", threads=1, optimize=False),
         router=_fake_router(BAD_SES),
     )
     assert result.verdict is not None

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
+from harness.layout.optimize import optimize_board
 from harness.layout.route import export_dsn, import_ses
 from harness.layout.tools import load_board, pcbnew, save_board
 from harness.layout.topology import snap_dangling_ends
@@ -36,6 +37,8 @@ class AttemptConfig:
     threads: int
     allow_bcu: bool = False
     allow_vias: bool = False
+    optimize: bool = True
+    optimize_budget: int = 16
 
 
 @dataclass(frozen=True)
@@ -352,12 +355,33 @@ def run_attempt(
     min_annular = machine_min_annular_ring(board_root)
     widened = widen_tracks(routed, min_width)
     snap_dangling_ends(routed, routed)
+    root = repo_root if repo_root is not None else board_root.parents[1]
+    if config.optimize and config.optimize_budget > 0:
+
+        def verify(candidate: Path) -> bool:
+            try:
+                return evaluate_verdict(
+                    root,
+                    board_root,
+                    candidate,
+                    local_parts,
+                    allow_bcu=config.allow_bcu,
+                    allow_vias=config.allow_vias,
+                ).clean
+            except VerdictError:
+                return False
+
+        optimize_board(
+            routed,
+            routed,
+            verify=verify,
+            budget=config.optimize_budget,
+        )
     audit = audit_single_layer(routed, min_width, min_annular)
     if audit.annular_violations:
         raise SingleLayerError(
             f"{audit.annular_violations} via(s) violate the {min_annular:g} mm process annular ring"
         )
-    root = repo_root if repo_root is not None else board_root.parents[1]
     try:
         verdict = evaluate_verdict(
             root,

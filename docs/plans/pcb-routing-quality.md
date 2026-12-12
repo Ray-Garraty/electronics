@@ -2,8 +2,8 @@
 
 Document type: implementation plan
 Status: in progress (Q0 decisions QD-1..QD-8 recorded 2026-12-11 in
-`boards/ph_orp_ise/spec/decisions.md`; Q1 metrics and Q2 DSN constraints landed
-2026-12-12)
+`boards/ph_orp_ise/spec/decisions.md`; Q1 metrics, Q2 DSN constraints and Q3
+optimizer landed 2026-12-12)
 Last updated: 2026-12-12
 Normative sources: `README.md` (Stage 5, §6.2, §6.3, G5); `AGENTS.md`;
 `docs/code_style.md`; the layout/router modules under `harness/layout/`. On
@@ -495,7 +495,12 @@ millimetre inset in `harness/`; derive it from constraints.
 
 ### Phase Q3 - Deterministic post-route optimizer (3–4 days)
 
-**Status.** Todo.
+**Status.** Done (2026-12-12): `harness/layout/optimize.py` (drop/merge/dedupe,
+cycle removal, L/Z tautening, vertex slide, via relocation and via-to-layer
+removal), verified per
+accepted change by DRC/parity/invariants, bounded budget and deterministic order;
+invoked in `layout route` and `layout loop` with `--no-optimize`/budget knobs;
+tests in `tests/harness/test_route_optimizer.py`.
 
 **Mission.** Remove redundant loops, doglegs and avoidable bends without adding
 vias or breaking a gate.
