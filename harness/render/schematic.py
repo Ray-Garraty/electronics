@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -931,16 +932,35 @@ def _diagen_mm(value: float) -> str:
     return "0" if text in ("", "-0") else text
 
 
+def _grid_up(value: float) -> float:
+    """Smallest 1.27 mm multiple at or above `value`."""
+    return math.ceil(value / GRID_MM - 1e-9) * GRID_MM
+
+
 class _SheetScale:
-    """Map drawing grid coordinates into the fixed A3 frame in millimetres."""
+    """Map drawing grid coordinates into the fixed A3 frame in millimetres.
+
+    The frame origin and the drawing offset are whole grid units, so every
+    integer drawing coordinate (pins, wire ends, junctions, text anchors)
+    lands on the 1.27 mm page grid. There is no content fit/zoom transform:
+    composition at page scale is the engine's job and content that does not
+    fit the inner frame is an error.
+    """
 
     def __init__(self, bbox: tuple[float, float, float, float]) -> None:
-        self.origin_x = FRAME_INNER_MM - bbox[0] * GRID_MM
-        self.origin_y = FRAME_INNER_MM + TITLE_FONT_MM - bbox[1] * GRID_MM
-        width = (bbox[2] - bbox[0]) * GRID_MM
-        height = (bbox[3] - bbox[1]) * GRID_MM
-        if width > PAGE_WIDTH_MM - 2 * FRAME_INNER_MM or height > (
-            PAGE_HEIGHT_MM - 2 * FRAME_INNER_MM - TITLE_FONT_MM
+        origin_x = _grid_up(FRAME_INNER_MM)
+        origin_y = _grid_up(FRAME_INNER_MM + TITLE_FONT_MM)
+        self.origin_x = origin_x - math.floor(bbox[0]) * GRID_MM
+        self.origin_y = origin_y - math.floor(bbox[1]) * GRID_MM
+        left = self.origin_x + bbox[0] * GRID_MM
+        right = self.origin_x + bbox[2] * GRID_MM
+        top = self.origin_y + bbox[1] * GRID_MM
+        bottom = self.origin_y + bbox[3] * GRID_MM
+        if (
+            left < FRAME_INNER_MM - 1e-9
+            or top < FRAME_INNER_MM + TITLE_FONT_MM - 1e-9
+            or right > PAGE_WIDTH_MM - FRAME_INNER_MM + 1e-9
+            or bottom > PAGE_HEIGHT_MM - FRAME_INNER_MM + 1e-9
         ):
             raise SchematicRenderError(
                 f"§8: schematic content does not fit the fixed {PAGE_NAME} landscape frame"
@@ -1705,29 +1725,6 @@ def _sheet_frame(title: str) -> list[str]:
     return lines
 
 
-def _fit_transform(
-    bbox: tuple[float, float, float, float],
-) -> tuple[float, float, float]:
-    """Uniform scale + translation that grow the drawing to fill the frame."""
-    width = bbox[2] - bbox[0]
-    height = bbox[3] - bbox[1]
-    pad = 6.0
-    avail_w = PAGE_WIDTH_MM - 2 * FRAME_INNER_MM - 2 * pad
-    avail_h = PAGE_HEIGHT_MM - 2 * FRAME_INNER_MM - 2 * pad
-    fit = min(avail_w / width, avail_h / height) if width > 0 and height > 0 else 1.0
-    factor = max(1.0, min(fit, 2.5))
-    target = FRAME_INNER_MM + pad
-    tx = target - bbox[0] * factor
-    ty = target - bbox[1] * factor
-    return factor, tx, ty
-
-
-def _drawing_group(lines: Iterable[str], factor: float, tx: float, ty: float) -> str:
-    """Wrap the drawing so it scales uniformly about its own top-left corner."""
-    body = "\n".join(lines)
-    return f'<g transform="translate({tx:.4f} {ty:.4f}) scale({factor:.4f})">\n{body}\n</g>'
-
-
 def render_diagen_svg(
     drawing: dgeom.Drawing,
     sidecar: Mapping[str, object],
@@ -1799,12 +1796,7 @@ def render_diagen_svg(
         *_port_lines(port_list, scale),
         *heading_lines,
     ]
-    drawing_box_mm = _content_bbox("\n".join(drawing_lines))
-    if drawing_box_mm is None:
-        lines.extend(drawing_lines)
-    else:
-        factor, tx, ty = _fit_transform(drawing_box_mm)
-        lines.append(_drawing_group(drawing_lines, factor, tx, ty))
+    lines.extend(drawing_lines)
     metadata = escape(json.dumps(sidecar, sort_keys=True, separators=(",", ":")))
     lines.append(f"<metadata>{metadata}</metadata>")
     lines.append("</svg>")

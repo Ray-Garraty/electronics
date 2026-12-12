@@ -77,12 +77,17 @@ COMMUTATIVE = ("and", "or", "nand", "nor", "xor", "xnor")
 
 
 def score(report):
-    """Lower is better: what makes a schematic hard to read."""
+    """Lower is better: what makes a schematic hard to read.
+
+    Readability dominates: bends are expensive and area is only a tie-break
+    that keeps the layout from growing without bound. Unrouted nets always
+    lose. This ordering is owned by the schematic layout-quality plan (TD-1).
+    """
     return (
         report.wire_length
         + 30 * report.crossings
-        + 2 * report.bends
-        + 0.05 * report.width * report.height
+        + 8 * report.bends
+        + 0.005 * report.width * report.height
         + 1000 * len(report.unrouted)
     )
 

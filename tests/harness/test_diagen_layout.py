@@ -20,6 +20,7 @@ from diagen.layout import Layout
 from diagen.netlist import Circuit
 
 from harness.gates.netlist import parse_netlist
+from harness.render.schematic_metrics import measure_drawing
 from harness.stages.diagen_adapter import (
     DiagenAdapterError,
     SymbolTable,
@@ -167,6 +168,39 @@ def test_candidate_pins_stay_on_grid_and_runs_are_byte_identical() -> None:
     assert to_svg(first) == to_svg(second)
 
 
+def test_region_gaps_and_rows_follow_the_layout_config() -> None:
+    circuit, _ = _board()
+    layout = _layout(circuit)
+    diagen = _config()["diagen"]
+    gap = int(diagen["region_gap"])
+    row_gap = int(diagen["region_row_gap"])
+    boxes: dict[str, tuple[float, float, float, float]] = {}
+    for node in layout.nodes:
+        region = node.anchor.comp.attrs.get("region")
+        if region is None:
+            continue
+        left = node.x + node.box[0]
+        top = node.y + node.box[1]
+        right = node.x + node.box[2]
+        bottom = node.y + node.box[3]
+        current = boxes.get(str(region))
+        boxes[str(region)] = (
+            min(left, current[0]) if current else left,
+            min(top, current[1]) if current else top,
+            max(right, current[2]) if current else right,
+            max(bottom, current[3]) if current else bottom,
+        )
+
+    top_row = ["input", "afe", "adc", "pullups", "io"]
+    for previous, following in itertools.pairwise(top_row):
+        assert boxes[following][0] - boxes[previous][2] >= gap, (previous, following)
+
+    top = min(boxes[name][1] for name in top_row)
+    lower_names = [name for name in ("ref", "vdiv", "vg") if name in boxes]
+    lower = min(boxes[name][1] for name in lower_names)
+    assert lower - top >= max(boxes[name][3] for name in top_row) - top + row_gap
+
+
 def test_synthetic_region_and_decoupling_mount() -> None:
     circuit = parse_diagen(
         "\n".join(
@@ -195,3 +229,34 @@ def test_synthetic_region_and_decoupling_mount() -> None:
             bands.setdefault(str(region), set()).add(entry.layer)
     assert max(bands["in"]) < min(bands["mid"]) < min(bands["out"])
     assert build(circuit)[1].ok
+
+
+def test_divider_ground_leg_sits_after_its_series_part() -> None:
+    circuit = parse_diagen(
+        "\n".join(
+            [
+                "title divider",
+                "V1 vsource VREF 0 2.5V",
+                "R1 res VREF MID 1k",
+                "R2 res MID 0 10k",
+                "output MID",
+            ]
+        )
+    )
+    layout = _layout(circuit)
+    assert layout.layer["R1"] < layout.layer["R2"]
+    drawing, report = build(circuit)
+    assert report.ok, report.text()
+    metrics = measure_drawing(drawing)
+    assert metrics.bends_of("MID") == 0
+
+
+def test_board_divider_nets_are_straight() -> None:
+    circuit, _ = _board()
+    layout = _layout(circuit)
+    assert layout.node_of["R1"].x < layout.node_of["R2"].x
+    drawing, report = build(circuit)
+    assert report.ok, report.text()
+    metrics = measure_drawing(drawing)
+    assert metrics.bends_of("VREF_2V5") == 0
+    assert metrics.bends_of("VG_REF") == 0

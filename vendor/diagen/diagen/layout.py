@@ -886,6 +886,12 @@ class Layout:
             return cid
         self.root = root
         idx = {a: i for i, a in enumerate(anchors)}
+        # nets that carry a driven output: the source side of a series part
+        driven = {
+            net
+            for net, pins in self.net_pins.items()
+            if any(self.insts[cid].sym.pins[p].kind == "out" for cid, p in pins)
+        }
         # adjacency between anchors through signal nets
         adj = defaultdict(set)
         net_nodes = {}
@@ -963,9 +969,15 @@ class Layout:
                             edges.add((a, b))
                         elif (a in sink) == (b in sink) and dist[a] == dist[b] \
                                 and node_nets[a] == {net} and node_nets[b] != {net}:
-                            # a part that only hangs off this net (a shunt) goes
-                            # before the part that carries the signal onward
-                            edges.add((a, b))
+                            # A part that only hangs off this net is a shunt.
+                            # When the carrier is a series part that ends on
+                            # this net's `b` pin, the shunt sits on that part's
+                            # output and must come after it (a divider's ground
+                            # leg never sits left of its series part).
+                            if self._series_output(b, net, driven):
+                                edges.add((b, a))
+                            else:
+                                edges.add((a, b))
         outputs = {a for a in anchors if comps[a].type == "output"}
         edges = {(a, b) for a, b in edges if a not in outputs and comps[b].type != "input"}
         # cross-coupled pairs (latches) share a column: merge them for layering
@@ -1126,6 +1138,21 @@ class Layout:
         self.adj = adj
         self.dag = dag
         self.dist = dist
+
+    def _series_output(self, cid, net, driven):
+        """Is `net` the output (``b``) side of series part `cid`?
+
+        A series part is oriented with signal flow from ``a`` to ``b``; a
+        ground shunt on the ``b`` net therefore belongs after the part. The
+        ``driven`` set is accepted for call-site symmetry but the pin role is
+        the contract (TD-3), not an inferred source.
+        """
+        _ = driven
+        inst = self.insts[cid]
+        comp = inst.comp
+        if not inst.sym.two_terminal or len(comp.pins) != 2:
+            return False
+        return comp.pins.get("b") == net and comp.pins.get("a") != net
 
     def _apply_regions(self):
         """Place functional regions in the declared column order.
@@ -2161,10 +2188,16 @@ class Layout:
 
         ``region_layout=input:0,afe:0,adc:0,io:0,ref:1`` gives each region a row
         (default 0). Regions in one row are laid left to right in the declared
-        order, vertically centred in a common-height band, so they read as one
-        line of rectangular blocks. Rows stack top to bottom. Each region is
-        only translated as a rigid block; internal placement and routing are
-        unchanged and inter-region nets are routed afterwards by the engine.
+        order, so they read as one line of rectangular blocks. Rows stack top
+        to bottom. Each region is only translated as a rigid block; internal
+        placement and routing are unchanged and inter-region nets are routed
+        afterwards by the engine.
+
+        Every region in a row gets the *same* vertical offset: the placement
+        sweeps built rows that run across region boundaries, and translating a
+        region on its own to centre it would break those shared rows. Horizontal
+        spacing and row spacing come from the board layout file
+        (``region_gap``/``region_row_gap``), so the floorplan is page-scale data.
         """
         spec = self.opts.get("region_layout")
         order = self.opts.get("regions")
@@ -2206,8 +2239,8 @@ class Layout:
                 max(n.y + n.box[3] for n in nodes),
             )
 
-        gap = 6
-        row_gap = 8
+        gap = self._gap_option("region_gap", 6)
+        row_gap = self._gap_option("region_row_gap", 8)
         rows = {}
         for name in names:
             rows.setdefault(row_of.get(name, 0), []).append(name)
@@ -2215,19 +2248,28 @@ class Layout:
         for row in sorted(rows):
             members = rows[row]
             boxes = {name: bbox(groups[name]) for name in members}
-            band_h = max(boxes[name][3] - boxes[name][1] for name in members)
+            row_top = min(boxes[name][1] for name in members)
+            band_h = max(boxes[name][3] for name in members) - row_top
+            # one vertical offset for the whole row keeps cross-region rows
+            ty = round(cursor_y - row_top)
             cursor_x = 0
             for name in members:
-                left, top, right, bottom = boxes[name]
+                left, _top, right, _bottom = boxes[name]
                 width = right - left
-                height = bottom - top
-                tx = cursor_x - left
-                ty = cursor_y + (band_h - height) / 2 - top
+                tx = round(cursor_x - left)
                 for node in groups[name]:
-                    node.x += round(tx)
-                    node.y += round(ty)
+                    node.x += tx
+                    node.y += ty
                 cursor_x += math.ceil(width) + gap
             cursor_y += band_h + row_gap
+
+    def _gap_option(self, name, default):
+        """A non-negative integer layout gap from the layout options."""
+        value = self.opts.get(name, default)
+        try:
+            return max(0, int(value))
+        except (TypeError, ValueError):
+            return default
 
 
 def _misalign(links, nodes):

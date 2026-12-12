@@ -28,6 +28,7 @@ from harness.render.schematic import (
     render_diagen_svg,
     validate_readable_svg,
 )
+from harness.render.schematic_metrics import measure_drawing
 from harness.render.values import format_value
 from harness.stages.diagen_adapter import SymbolTable, build_diagen_circuit
 from tests.support.schematic_quality import VisualAudit, audit_svg
@@ -296,6 +297,39 @@ def test_semantic_round_trip_matches_the_netlist() -> None:
 
 def test_two_runs_are_byte_identical() -> None:
     assert _render() == _render()
+
+
+def test_drawing_has_no_content_transform() -> None:
+    svg = _render()
+    assert "transform=" not in svg
+    assert "scale(" not in svg
+
+
+def test_composition_is_page_scale() -> None:
+    _, _, drawing, _, _, _, _ = _artifacts()  # type: ignore[misc]
+    metrics = measure_drawing(drawing)  # type: ignore[arg-type]
+    assert metrics.layout_units[0] >= 200
+
+
+def test_wire_pin_and_junction_coordinates_are_on_the_page_grid() -> None:
+    svg = _render()
+    coordinates: list[float] = []
+    for line in _svg_elements(svg, "line", "wire"):
+        coordinates += [
+            float(line["x1"]),
+            float(line["y1"]),
+            float(line["x2"]),
+            float(line["y2"]),
+        ]
+    for circle in _svg_elements(svg, "circle", "pin"):
+        coordinates += [float(circle["cx"]), float(circle["cy"])]
+    for circle in _svg_elements(svg, "circle", "dot"):
+        coordinates += [float(circle["cx"]), float(circle["cy"])]
+    assert coordinates
+    off_grid = [
+        value for value in coordinates if abs(value / 1.27 - round(value / 1.27)) * 1.27 > 1e-6
+    ]
+    assert off_grid == []
 
 
 def test_oversize_drawing_fails_the_a3_frame() -> None:

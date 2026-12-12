@@ -33,6 +33,11 @@ from harness.render.schematic import (
     render_diagen_svg,
     sidecar_json,
 )
+from harness.render.schematic_metrics import (
+    DrawingMetrics,
+    format_metrics_table,
+    measure_drawing,
+)
 from harness.render.values import format_value
 from harness.resolve.context import Context
 from harness.stages.diagen_adapter import SymbolTable, build_diagen_circuit
@@ -101,6 +106,7 @@ class DiagenBuild:
     kicad_text: str
     svg: str
     report_text: str
+    metrics: DrawingMetrics
 
 
 def _sha256(text: str) -> str:
@@ -326,6 +332,7 @@ def build_diagen_from(board_root: Path, netlist: Netlist, schematic_text: str) -
         kicad_text=kicad_text,
         svg=svg,
         report_text=report.text(),
+        metrics=measure_drawing(drawing),
     )
 
 
@@ -366,6 +373,7 @@ def _write_candidate(build: DiagenBuild, output: Path) -> None:
     (svg_dir / f"{project}.svg").write_text(build.svg, encoding="utf-8")
     (output / "schematic.json").write_text(sidecar_json(build.sidecar), encoding="utf-8")
     (output / "diagen_report.md").write_text(build.report_text + "\n", encoding="utf-8")
+    (output / "metrics.md").write_text(format_metrics_table(build.metrics), encoding="utf-8")
     hashes = {
         "kicad_sha256": _sha256(build.kicad_text),
         "svg_sha256": _sha256(build.svg),

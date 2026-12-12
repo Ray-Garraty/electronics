@@ -47,6 +47,11 @@ grid; the generated SVG uses the same coordinate system in its `viewBox`. One di
 grid unit maps to 1.27 mm, so the resolved `Drawing`, the KiCad export and the SVG share
 one scale. Every pin, wire endpoint and junction lies on the grid.
 
+The drawing is composed at page scale. The renderer maps drawing coordinates at
+exactly 1.27 mm per grid unit from a grid-aligned frame origin and never applies a
+content fit/zoom `transform` or `scale`; the layout itself fills the A3 sheet. Content
+that does not fit inside the inner frame is an error, not a reason to shrink it.
+
 | Parameter | Value |
 | --- | --- |
 | Sheet | fixed A3 landscape (`420 x 297` mm) with a double drawing border, a 20 mm content margin, white background, zone markers and a lower-right title block (D-V7, operator: A4 cannot hold the 28-part design) |

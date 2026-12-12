@@ -1,9 +1,10 @@
 # Schematic Layout & Bend Quality Plan (region/row composition, align-before-route, bias buses)
 
 Document type: implementation plan
-Status: proposed. Baseline and a prototype were measured in an isolated `/tmp`
-copy; **no repository code or design artifact has been changed**. The plan doc is
-the only committed change.
+Status: in progress. L0, L1 and L3 are implemented in the working tree; L2 is
+analysed and blocked on its acceptance target; L4-L6 are pending. Nothing is
+promoted: the committed schematic still predates the engine change and the
+human G3 approval is outstanding.
 Last updated: 2026-12-12
 Normative sources: `README.md` (Stage 3, §3, §7 G3); `AGENTS.md`;
 `docs/specs/schematic_generation.md` (§2, §3, §4, §5, §6, §7);
@@ -67,6 +68,69 @@ This document is a set of independent, agent-ready phase cards. Give a new agent
 | L6 | 8 files | 3 | 1–2 days |
 
 If a phase needs a file outside its Read set, stop and add it here first.
+
+## 0.1 Implementation status (2026-12-12)
+
+This section records what actually landed, not the plan. It is updated as phases
+complete; the phase cards in §9 keep their original acceptance contracts.
+
+| Phase | Status | Acceptance | Evidence |
+| --- | --- | --- | --- |
+| L0 | **DONE** (2026-12-12) | pass | `tests/harness/test_schematic_metrics.py`, `output/diagen/metrics.md` |
+| L1 | **DONE** (2026-12-12) | pass | `test_diagen_layout.py`, `test_diagen_svg.py`, `test_schematic_render.py` |
+| L2 | **BLOCKED** | 3 of 4 per-net targets fail | per-net table below, §9 L2 |
+| L3 | **DONE** (2026-12-12) | pass | `test_diagen_layout.py`, `output/diagen/metrics.md` |
+| L4 | **NOT STARTED** | — | `VG` = 7 bends |
+| L5 | **NOT STARTED** | — | advisory metrics only |
+| L6 | **NOT STARTED** | — | `CIRCUIT-001` pending human promote |
+
+### Implemented
+
+- **L0** — `harness/render/schematic_metrics.py` measures the resolved `Drawing`
+  (per-net bends, segments, crossings, collinear different nets, extent, straight
+  ratio). `tests/harness/test_schematic_metrics.py` pins the numbers; evidence is
+  written to `boards/ph_orp_ise/output/diagen/metrics.md`.
+- **L1** — `engine.py` scores bends at 8 and area at 0.005; `layout.py:_slot_regions`
+  uses one vertical offset per row and reads `region_gap`/`region_row_gap`;
+  `diagen_adapter.py` passes those options; `render/schematic.py` has no
+  fit/zoom transform, uses a grid-aligned frame origin and fails closed on A3
+  overflow.
+- **L3** — `layout.py:_layers` places a shunt on a series part's `b` output after
+  that part (`_series_output`). `VREF_2V5` and `VG_REF` route straight.
+
+Measured with the board fixture (evidence: `output/diagen/metrics.md`):
+
+| Metric | §4.1 baseline | After L1 | After L3 |
+| --- | --- | --- | --- |
+| layout units | 103 x 78 | 207 x 106 | 207 x 106 |
+| wire extent mm | 123 x 62 | 255 x 84 | 255 x 84 |
+| engine bends | 40 | 32 | 26 |
+| per-net bend sum | 32 | 24 | 18 |
+| crossings | 2 | 2 | 1 |
+| content transform | `scale(2.3637)` | none | none |
+
+Per-net bends after L3: AIN0 2, AIN1 0, SCL 0, SDA 1, VG 7, VG_REF 0, VIN_BUF 0,
+VIN_ELEC 4, VOUT_A 4, VREF_2V5 0.
+
+### Not landed
+
+- **L2** — the target "VIN_ELEC, VOUT_A, AIN0, SDA <= 1 bend" is not met: after
+  L3 those four are 4, 4, 2 and 1. This matches the frozen §4.3 experiment, which
+  also stops at 4/4/2; the acceptance card and the feasibility evidence disagree.
+  A trial with `hflip: [J2]` reaches `VIN_ELEC` 0 and a per-net sum of 16 without
+  new geometry findings, but it changes connector orientation (board intent) and
+  was not applied. Flipping `J2` and `J3` puts a wire through a symbol body in the
+  candidate geometry. The operator must choose between a larger topology change,
+  accepting the current per-net values, or the connector-orientation change.
+- **L4, L5, L6** — not started. `VG` is still a point-to-point net (7 bends) and
+  the bend/segment gates are not yet hard.
+
+### Gate state
+
+`scripts/checks/run.sh --staged` fails `CIRCUIT-001`: the engine change makes the
+committed `design/schematic.kicad_sch` not reproducible from `design/circuit.yaml`.
+Resolving it needs a human-approved `pcb circuit promote` and the G3 image review;
+no self-approval was issued and no commit or promotion was performed.
 
 ## 1. Purpose
 
@@ -317,7 +381,7 @@ Build + render + metrics in `/tmp`; never write the repo.
 
 ## 9. Agent-ready phase cards
 
-### Phase L0 — Measurement and baseline (0.5–1 day)
+### Phase L0 — Measurement and baseline (0.5–1 day) — **DONE** (2026-12-12)
 
 Goal: one module that measures the resolved `Drawing`/SVG (not the `.kicad_sch`)
 and prints bends per net, segment lengths, collinear different nets, extent and
@@ -335,7 +399,16 @@ rounding; metrics are advisory and never fail a gate.
 
 Evidence: a metrics table in `boards/ph_orp_ise/output/` (git-ignored) plus tests.
 
-### Phase L1 — Readability objective and page-scale floorplan (2–3 days)
+**Completion record (2026-12-12) — DONE.**
+
+- [x] `harness/render/schematic_metrics.py` added; measures the resolved `Drawing`.
+- [x] §4.1 reproduced exactly before L1: layout 103 x 78, extent 123 x 62 mm,
+  engine bends 40, per-net sum 32, crossings 2.
+- [x] Advisory only: no gate transition depends on the metrics.
+- [x] `tests/harness/test_schematic_metrics.py` green.
+- Evidence: `boards/ph_orp_ise/output/diagen/metrics.md`.
+
+### Phase L1 — Readability objective and page-scale floorplan (2–3 days) — **DONE** (2026-12-12)
 
 Goal: the layout fills the sheet by composition; the search stops preferring a
 blob.
@@ -361,7 +434,21 @@ Tests: `tests/harness/test_diagen_layout.py`, `test_diagen_svg.py`,
 
 Evidence: before/after metrics + SVG under `output/`.
 
-### Phase L2 — Row alignment as a hard constraint (3–4 days)
+**Completion record (2026-12-12) — DONE.**
+
+- [x] `score`: bends x8, area x0.005, `1000 * unrouted` kept.
+- [x] `_slot_regions`: one vertical offset per row; `region_gap`/`region_row_gap`
+  read from layout options.
+- [x] `_apply_diagen_options`: passes `region_gap`/`region_row_gap` from the YAML.
+- [x] Renderer fit transform removed; frame origin grid-aligned; A3 overflow
+  fails closed.
+- [x] Acceptance: width 207 >= 200; bends 32 <= 40; no `transform`/`scale` in
+  the SVG; wire/pin/junction coordinates on the 1.27 mm grid; 0 unroutable.
+- Tests: `test_diagen_layout.py`, `test_diagen_svg.py`,
+  `test_schematic_render.py`, `test_schematic_metrics.py` green.
+- Evidence: `boards/ph_orp_ise/output/diagen/{metrics.md,svg/}`.
+
+### Phase L2 — Row alignment as a hard constraint (3–4 days) — **BLOCKED** (acceptance target conflict, see §0.1)
 
 Goal: series chains and two-pin signal nets are straight before routing.
 
@@ -384,7 +471,28 @@ Tests: engine unit tests for alignment; the board SVG test.
 
 Evidence: per-net bend table before/after.
 
-### Phase L3 — Shunt/divider topology rule (1–2 days)
+**Completion record (2026-12-12) — BLOCKED, no code landed.**
+
+| Acceptance item | Target | Current after L3 | Result |
+| --- | --- | --- | --- |
+| `VIN_ELEC` bends | <= 1 | 4 | FAIL |
+| `VOUT_A` bends | <= 1 | 4 | FAIL |
+| `AIN0` bends | <= 1 | 2 | FAIL |
+| `SDA` bends | <= 1 | 1 | PASS |
+| per-net bend sum | <= 18 | 18 | PASS (by budget, not by alignment) |
+| routability | unchanged | 0 unroutable | PASS |
+| G3 round-trip | passes | candidate passes | PASS |
+
+- The frozen §4.3 experiment also stops at `VIN_ELEC` 4, `VOUT_A` 4, `AIN0` 2:
+  the acceptance card and the feasibility evidence disagree.
+- Trial `hflip: [J2]`: `VIN_ELEC` 0, per-net sum 16, 0 geometry findings, but it
+  changes connector orientation (board intent) and was **not** applied.
+- Trial `hflip: [J2, J3]`: candidate geometry reports a wire through a symbol
+  body; rejected.
+- Decision needed before L2 can land (see §0.1): larger topology change, accept
+  the current per-net values, or approve the connector-orientation change.
+
+### Phase L3 — Shunt/divider topology rule (1–2 days) — **DONE** (2026-12-12)
 
 Goal: remove the R1/R2 loop and the `U2 -> R1` dogleg by construction.
 
@@ -402,7 +510,17 @@ Tests: unit test on the R1/R2 fixture; the board SVG test.
 
 Evidence: before/after segments for `VREF_2V5` and `VG_REF`.
 
-### Phase L4 — Bias/reference bus or labels (2–3 days)
+**Completion record (2026-12-12) — DONE.**
+
+- [x] `_layers` orders a series part before a shunt on its `b` output net;
+  `_series_output` is the single rule.
+- [x] `VREF_2V5` 0 bends, `VG_REF` 0 bends; no loop around the R1 body.
+- [x] No per-ref `rank: R2` workaround was added; `rank` stays a manual override.
+- [x] Synthetic divider test (`test_divider_ground_leg_sits_after_its_series_part`)
+  and board test (`test_board_divider_nets_are_straight`) green.
+- Evidence: `output/diagen/metrics.md`.
+
+### Phase L4 — Bias/reference bus or labels (2–3 days) — **NOT STARTED**
 
 Goal: a bias net spanning regions stops being a point-to-point detour.
 
@@ -420,7 +538,13 @@ Tests: unit test for a two-region bias net; board SVG test.
 
 Evidence: `VG` segments before/after.
 
-### Phase L5 — Routability-guarded cleanup (2–3 days)
+**Completion record — NOT STARTED.**
+
+- Current `VG`: 7 bends, 11 segments, 237.49 mm.
+- `bus_nets` is not declared in `design/schematic_layout.yaml`; the engine has no
+  bias-trunk rule yet.
+
+### Phase L5 — Routability-guarded cleanup (2–3 days) — **NOT STARTED**
 
 Goal: remove one-grid doglegs, U-turns, redundant parallel paths and collinear
 different nets without breaking a net.
@@ -440,7 +564,12 @@ Tests: cleanup unit tests; the board SVG test; round-trip.
 
 Evidence: metrics delta + SVG.
 
-### Phase L6 — Gates, spec, acceptance (1–2 days)
+**Completion record — NOT STARTED.**
+
+- Current advisory metrics: 10 segments < 2 grid units, 0 collinear different-net
+  pairs, `JOG-01`/`SEG-01`/`COLLIN-01` not yet gates.
+
+### Phase L6 — Gates, spec, acceptance (1–2 days) — **NOT STARTED**
 
 Goal: freeze the contract so regressions cannot return.
 
@@ -454,29 +583,35 @@ spec sections from §6; record the threshold decision; write stage evidence.
 Acceptance: all gates green on the board; `scripts/checks/run.sh` green; G3 image
 approved by the operator; metrics recorded.
 
+**Completion record — NOT STARTED.**
+
+- `scripts/checks/run.sh --all` currently fails `CIRCUIT-001` because the
+  committed schematic predates the engine change; a human-approved
+  `pcb circuit promote` + G3 is required before L6 can close.
+
 ## 10. Traceability (defect -> phase)
 
-| Defect (from review) | Phase |
-| --- | --- |
-| Cramped layout / fit-zoom | L1 |
-| Rows broken at region boundaries | L1, L2 |
-| U2 -> R1 dogleg; R2 top loop | L3 |
-| VG spans two bands | L4 |
-| One-grid doglegs SCL/SDA/VIN_ELEC | L2, L5 |
-| Collinear different nets (VG/VG_REF) | L5 |
-| Bend budget unenforced | L5, L6 |
+| Defect (from review) | Phase | Status |
+| --- | --- | --- |
+| Cramped layout / fit-zoom | L1 | fixed |
+| Rows broken at region boundaries | L1, L2 | L1 fixed width; L2 blocked |
+| U2 -> R1 dogleg; R2 top loop | L3 | fixed |
+| VG spans two bands | L4 | open |
+| One-grid doglegs SCL/SDA/VIN_ELEC | L2, L5 | SCL/SDA fixed; VIN_ELEC open |
+| Collinear different nets (VG/VG_REF) | L5 | currently 0, not gated |
+| Bend budget unenforced | L5, L6 | open |
 
 ## 11. Acceptance criteria (numeric)
 
-| Metric | Baseline | Target |
-| --- | --- | --- |
-| Per-net bend sum | 32 | <= 10 |
-| Engine bends | 40 | <= 14 |
-| Segments < 2.54 mm | 4 | 0 |
-| Collinear different-net pairs | 1 | 0 |
-| Layout width (units) | 103 | >= 200 (page-scale) |
-| Content transform in SVG | `scale(2.3637)` | none |
-| Unroutable nets | 0 | 0 |
+| Metric | Baseline | Target | Current (after L3) |
+| --- | --- | --- | --- |
+| Per-net bend sum | 32 | <= 10 | 18 |
+| Engine bends | 40 | <= 14 | 26 |
+| Segments < 2.54 mm | 4 | 0 | 10 (advisory, pin leads included) |
+| Collinear different-net pairs | 1 | 0 | 0 |
+| Layout width (units) | 103 | >= 200 (page-scale) | 207 |
+| Content transform in SVG | `scale(2.3637)` | none | none |
+| Unroutable nets | 0 | 0 | 0 |
 
 ## 12. Metrics definitions
 
@@ -511,8 +646,8 @@ approved by the operator; metrics recorded.
 ## 15. Sequencing and estimates
 
 ```
-L0 (0.5–1d) -> L1 (2–3d) -> L2 (3–4d) -> L4 (2–3d) -> L5 (2–3d) -> L6 (1–2d)
-                     \-> L3 (1–2d, parallel after L1)
+L0 DONE -> L1 DONE -> L2 BLOCKED -> L4 open -> L5 open -> L6 open
+                       \-> L3 DONE (parallel after L1)
 ```
 
 Total: ~11–18 days. L1 + L3 give the first visible, testable improvement; L2 + L4

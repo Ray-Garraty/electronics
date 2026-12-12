@@ -698,6 +698,10 @@ def _apply_diagen_options(
     region_layout = diagen.get("region_layout")
     if isinstance(region_layout, str) and region_layout.strip():
         circuit.options["region_layout"] = region_layout.strip()
+    for key in ("region_gap", "region_row_gap"):
+        value = diagen.get(key)
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+            circuit.options[key] = str(value)
     hflip = _names(diagen.get("hflip"))
     if hflip:
         circuit.options["hflip"] = ",".join(hflip)

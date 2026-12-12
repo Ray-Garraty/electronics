@@ -148,3 +148,41 @@ Changes:
 Effect: series resistors R4/R5/R6 and divider R1 lie horizontally, shunts and
 pull-ups R2/R3/R7 stand vertically, and decoupling capacitors stack without
 clashing labels — matching the reference convention for any imported orientation.
+
+## DG8-1: readability objective and page-scale region floorplan
+
+Rationale: the search minimised the drawing's bounding box and the floorplan
+centred each region on its own, so the output was a cramped blob and rows that
+crossed region boundaries were broken. Composition at page scale is the layout
+engine's job; the renderer must not zoom the result.
+
+Changes:
+
+- `diagen/engine.py`: `score` weighs bends at 8 (readability dominates) and
+  area at 0.005 (tie-break only); unrouted nets still cost 1000 each.
+- `diagen/layout.py`: `_slot_regions` applies one vertical offset per region
+  row, so rigidly translated regions keep the rows the placement sweeps built
+  across their boundaries.
+- `diagen/layout.py`: `_slot_regions` reads `region_gap` and
+  `region_row_gap` from the layout options instead of fixed constants, so the
+  board layout file owns the page-scale spacing.
+
+Effect: on the board netlist the layout grows from 103x78 to 207x106 grid units
+with no increase in bends, and the renderer draws it at 1.27 mm per unit without
+a fit/zoom transform.
+
+## DG8-2: shunt/divider topology in layering
+
+Rationale: a ground shunt on a series part's output net was laid out before
+that part because both sat at the same BFS distance, so the divider's ground
+leg (R2) appeared left of its series resistor (R1) and forced a loop around the
+body.
+
+Changes:
+
+- `diagen/layout.py`: `_layers` detects when a shunt-only node hangs off a
+  signal net that is the `b` (output) pin of a series part and orders the
+  series part first. `_series_output` documents the rule.
+
+Effect: `VREF_2V5` and `VG_REF` route straight and the divider reads left to
+right like the reference drawing.
