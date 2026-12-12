@@ -3,7 +3,7 @@
 The helper measures the resolved ``Drawing`` (the same object the KiCad
 exporter and the SVG renderer consume). It never raises on a defect and never
 decides a gate; these tests pin the numbers recorded in
-``docs/plans/schematic-layout-bends.md`` §4.1 so a later phase can compare
+``docs/plans/archive/schematic-layout-bends.md`` §4.1 so a later phase can compare
 before/after.
 """
 

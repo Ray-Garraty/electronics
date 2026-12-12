@@ -73,3 +73,14 @@ symbol_substitutions:
   local:ADS1115: Analog_ADC:ADS1115IDGS
   local:REF3025: Reference_Voltage:REF3025
   local:CONN_1X05: local:CONN_1X05_J1
+
+# L6 drawing-quality gates (G3). BEND-01 default is 2 bends per signal net. The
+# two feedback nets carry a recorded limit instead: an op-amp output and its
+# inverting input sit on opposite body faces, so any wire wraps the body with at
+# least four corners. `VG` also merges three source rows; 7 equals the golden
+# example. Operator relaxed the strict 2 within reason (decision LR-007).
+quality:
+  bend_max: 2
+  bend_exceptions:
+    VG: 7
+    VOUT_A: 5

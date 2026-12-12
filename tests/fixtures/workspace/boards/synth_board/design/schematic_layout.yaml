@@ -1,0 +1,7 @@
+# Acceptance fixture board: the synthetic op-amp network is compact and its
+# drawing has body-forced bends, so it declares its own quality budget. The L6
+# drawing gates are still exercised; production boards set their own budget in
+# their design/schematic_layout.yaml.
+quality:
+  bend_max: 6
+  align_max: 3

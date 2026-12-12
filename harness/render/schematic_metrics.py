@@ -6,7 +6,7 @@ from the committed KiCad schematic. The numbers are stage evidence for the
 schematic-layout-quality plan and are not a gate: the gate contract lives in
 ``docs/specs/schematic_generation.md`` and ``harness/gates/``.
 
-Rules measured here are defined in ``docs/plans/schematic-layout-bends.md`` §12:
+Rules measured here are defined in ``docs/plans/archive/schematic-layout-bends.md`` §12:
 a bend is a vertex whose incoming and outgoing directions are perpendicular,
 a straight net is one segment, and two segments of different nets are collinear
 when they share a line and their spans overlap or sit closer than the parallel
@@ -58,6 +58,7 @@ class DrawingMetrics:
     jogs: int
     u_turns: int
     parallel_overlaps: int
+    align_offsets: int
     min_segment_mm: float
     collinear_pairs: int
     straight_ratio: float
@@ -84,6 +85,7 @@ class DrawingMetrics:
             "jogs": self.jogs,
             "u_turns": self.u_turns,
             "parallel_overlaps": self.parallel_overlaps,
+            "align_offsets": self.align_offsets,
             "min_segment_mm": self.min_segment_mm,
             "collinear_pairs": self.collinear_pairs,
             "straight_ratio": self.straight_ratio,
@@ -267,6 +269,31 @@ def _parallel_overlaps(by_net: dict[str, list[Segment]]) -> int:
     return pairs
 
 
+def _align_offsets(by_net: dict[str, list[Segment]], pins: set[tuple[float, float]]) -> int:
+    """Two-pin nets whose pins are already collinear but the wire still bends.
+
+    A net that joins two aligned pins should be one straight segment; a bend
+    there is an avoidable alignment offset. Nets with more than two pins are
+    left to the bend budget.
+    """
+    offsets = 0
+    for segments in by_net.values():
+        endpoints = {_point_key(point) for segment in segments for point in segment}
+        pin_ends = sorted(endpoints & pins)
+        if len(pin_ends) != 2:
+            continue
+        (x1, y1), (x2, y2) = pin_ends
+        if x1 != x2 and y1 != y2:
+            continue
+        straight = len(segments) == 1 and {
+            _point_key(segments[0][0]),
+            _point_key(segments[0][1]),
+        } == set(pin_ends)
+        if not straight:
+            offsets += 1
+    return offsets
+
+
 def _extent(segments: list[tuple[str, Segment]]) -> tuple[float, float, float, float]:
     if not segments:
         return (0.0, 0.0, 0.0, 0.0)
@@ -305,6 +332,8 @@ def measure_drawing(drawing: Drawing) -> DrawingMetrics:
     all_lengths = [_length(segment) for _, segment in flat]
     pin_leads, avoidable_short = _short_partition(all_lengths, flat, _pin_points(drawing))
     jogs, u_turns = _jog_counts(by_net)
+    pin_points = _pin_points(drawing)
+    align_offsets = _align_offsets(by_net, pin_points)
     signal_nets = len(nets)
     straight = sum(1 for item in nets if item.straight)
     return DrawingMetrics(
@@ -323,6 +352,7 @@ def measure_drawing(drawing: Drawing) -> DrawingMetrics:
         jogs=jogs,
         u_turns=u_turns,
         parallel_overlaps=_parallel_overlaps(by_net),
+        align_offsets=align_offsets,
         min_segment_mm=round(min(all_lengths), 4) if all_lengths else 0.0,
         collinear_pairs=_collinear_pairs(flat),
         straight_ratio=round(straight / signal_nets, 4) if signal_nets else 0.0,
@@ -352,6 +382,7 @@ def format_metrics_table(metrics: DrawingMetrics) -> str:
         f"| one-grid jogs | {metrics.jogs} |",
         f"| u-turns | {metrics.u_turns} |",
         f"| same-net overlaps | {metrics.parallel_overlaps} |",
+        f"| avoidable align offsets | {metrics.align_offsets} |",
         f"| min segment mm | {metrics.min_segment_mm:g} |",
         f"| collinear different-net pairs | {metrics.collinear_pairs} |",
         f"| straight ratio | {metrics.straight_ratio:g} |",

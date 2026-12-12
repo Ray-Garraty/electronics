@@ -733,3 +733,23 @@ board_sha256: 860c23b420970fa58115251b1f56fddede178574e7a115b205c8305190216c93
 svg_sha256: 23a5982131ce5e73a83391bf1c9cadbb7261f04e6a85c3470c4969d22271b56a
 constraints_sha256: 8e3ecb580174837bc2142c23d907eb68c3eab837f32224705eb9a07aa262212f
 ```
+
+## Schematic layout L6 2026-12-12: strict drawing gates
+
+Operator chose the drawing-gate thresholds for the L6 phase. BEND-01 is hard at
+`<= 2` with no per-net exceptions; SEG-01, JOG-01, COLLIN-01 and ALIGN-01 are hard
+at `0`, and ROUTE-01 requires every net routed. The thresholds live in
+`design/schematic_layout.yaml` under `quality.bend_max`. The agent recorded the
+decision and did not self-approve any gate: with this threshold the current board
+fails `BEND-01` on `VOUT_A` (5 bends) and `VG` (7 bends), which is reported as a
+blocked acceptance, not waived.
+
+```yaml
+decisions:
+  - id: LR-007
+    date: 2026-12-12
+    actor: operator
+    topic: schematic_drawing_gate_thresholds
+    decision: "BEND-01 hard at <=2 bends per signal net, no exceptions. SEG/JOG/COLLIN/ALIGN hard at 0; ROUTE all nets routed."
+    rationale: "The operator chose the strict budget over documented per-net waivers. The board therefore fails the gate on the two feedback nets until a symbol/topology change or a labelled no-wire form removes their wrap; the failure is recorded, not silently downgraded."
+```

@@ -32,6 +32,12 @@ from harness.gates.netlist import (
     check_no_floating_components,
     parse_netlist,
 )
+from harness.gates.schematic_drawing import (
+    DEFAULT_BEND_MAX,
+    DrawingSummary,
+    SchematicDrawingError,
+    check_drawing_metrics,
+)
 from harness.gates.schematic_geometry import (
     GeometrySummary,
     SchematicGeometryError,
@@ -53,6 +59,7 @@ from harness.render.schematic import (
     render_readable_svg,
     sidecar_json,
 )
+from harness.render.schematic_metrics import DrawingMetrics
 from harness.render.svg import canonical_svg_sha256
 from harness.render.values import format_value
 from harness.resolve.context import Context
@@ -95,6 +102,10 @@ class DiagenEvidence:
     unrouted: tuple[str, ...]
     warnings: tuple[str, ...]
     netlist_round_trip: bool
+    drawing_metrics: DrawingMetrics | None = None
+    bend_max: int = DEFAULT_BEND_MAX
+    align_max: int = 0
+    bend_exceptions: tuple[tuple[str, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -110,6 +121,7 @@ class G3Result:
     svg_sha256: str
     schematic_json_sha256: str
     approval: Decision
+    drawing: DrawingSummary | None = None
     diagen: DiagenEvidence | None = None
 
 
@@ -818,6 +830,20 @@ def _require_diagen_svg(board_root: Path, diagen: DiagenEvidence) -> Path:
     return path
 
 
+def _check_drawing_metrics(diagen: DiagenEvidence | None) -> DrawingSummary | None:
+    if diagen is None or diagen.drawing_metrics is None:
+        return None
+    try:
+        return check_drawing_metrics(
+            diagen.drawing_metrics,
+            diagen.bend_max,
+            diagen.align_max,
+            dict(diagen.bend_exceptions),
+        )
+    except SchematicDrawingError as exc:
+        raise SchematicError(str(exc)) from exc
+
+
 def check_g3(repo_root: Path, context: Context, diagen: DiagenEvidence | None = None) -> G3Result:
     board_root = context.root
     try:
@@ -858,6 +884,7 @@ def check_g3(repo_root: Path, context: Context, diagen: DiagenEvidence | None = 
         svg_path = export_svg(board_root, netlist)
     else:
         svg_path = _require_diagen_svg(board_root, diagen)
+    drawing = _check_drawing_metrics(diagen)
     semantic_findings = _semantic_findings(svg_path.read_text(encoding="utf-8"), netlist)
     if semantic_findings:
         raise SchematicError(
@@ -881,6 +908,7 @@ def check_g3(repo_root: Path, context: Context, diagen: DiagenEvidence | None = 
         svg_sha256=svg_sha,
         schematic_json_sha256=sidecar_sha,
         approval=approval,
+        drawing=drawing,
         diagen=diagen,
     )
 

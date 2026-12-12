@@ -269,6 +269,21 @@ tolerance and no prose override.
    netlist, the layout or the renderer and regenerate. A check that cannot run is
    `SKIPPED_WITH_RISK` only with an explicit human override in the decision log.
 
+Drawing gates (L6). The resolved `Drawing` - the same object the KiCad exporter
+and SVG renderer consume - is measured and must satisfy all of:
+
+- BEND-01: every signal net has at most `quality.bend_max` bends (board-declared,
+  default 2), with no per-net exceptions.
+- SEG-01: no avoidable wire segment shorter than two grid units; a segment that
+  ends on a pin is a pin lead and is exempt.
+- JOG-01: no one-grid H-V-H / V-H-V step, no U-turn, no same-net overlap.
+- COLLIN-01: no collinear wires of different nets.
+- ALIGN-01: a net joining two already-collinear pins is one straight segment.
+- ROUTE-01: every wired net is fully routed.
+
+A violated drawing gate is a hard error: fix the placement, the engine or the
+renderer and regenerate; it is never waived for a single net.
+
 The canonical netlist, not the SVG, is the reference. The SVG is approved only after
 this comparison passes.
 

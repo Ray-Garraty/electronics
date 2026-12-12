@@ -124,6 +124,36 @@ def _layout_config(board_root: Path) -> dict[str, object]:
     return cast(dict[str, object], loaded) if isinstance(loaded, dict) else {}
 
 
+def _quality_limits(config: Mapping[str, object]) -> tuple[int, int, dict[str, int]]:
+    """Board-declared drawing budgets; a bad value fails closed.
+
+    ``bend_exceptions`` names a net and its documented bend limit (for a
+    geometric reason such as an op-amp feedback wrap). It is not a blanket
+    relaxation: every other net still uses ``bend_max``.
+    """
+    quality = config.get("quality")
+    table = cast(dict[str, object], quality) if isinstance(quality, dict) else {}
+
+    def limit(key: str, default: int) -> int:
+        raw = table.get(key)
+        if raw is None:
+            return default
+        if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+            raise SchematicError(f"quality.{key} must be a non-negative integer, got {raw!r}")
+        return raw
+
+    exceptions: dict[str, int] = {}
+    raw = table.get("bend_exceptions")
+    if isinstance(raw, dict):
+        for name, value in cast(dict[str, object], raw).items():
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise SchematicError(
+                    f"quality.bend_exceptions[{name!r}] must be a non-negative integer"
+                )
+            exceptions[str(name)] = value
+    return limit("bend_max", 2), limit("align_max", 0), exceptions
+
+
 def _region_membership(config: Mapping[str, object]) -> list[tuple[str, list[str]]]:
     """Resolve the ordered functional regions and their component references."""
     sheets = config.get("sheets")
@@ -388,11 +418,17 @@ def check_board(repo_root: Path, context: Context) -> G3Result:
     _verify_round_trip(build, context.root)
     (context.root / "design" / "schematic.svg").write_text(build.svg, encoding="utf-8")
     (context.root / SIDECAR_PATH).write_text(sidecar_json(build.sidecar), encoding="utf-8")
+    config = _layout_config(context.root)
+    limits = _quality_limits(config)
     evidence = DiagenEvidence(
         report_ok=True,
         unrouted=(),
         warnings=(),
         netlist_round_trip=True,
+        drawing_metrics=build.metrics,
+        bend_max=limits[0],
+        align_max=limits[1],
+        bend_exceptions=tuple(sorted(limits[2].items())),
     )
     return check_g3(repo_root, context, evidence)
 

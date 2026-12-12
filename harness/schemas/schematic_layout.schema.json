@@ -32,7 +32,11 @@
           "type": "object",
           "additionalProperties": {
             "type": "string",
-            "enum": ["pos", "neg", "gnd"]
+            "enum": [
+              "pos",
+              "neg",
+              "gnd"
+            ]
           }
         },
         "decoupling": {
@@ -67,6 +71,39 @@
             "minItems": 2,
             "maxItems": 2
           }
+        },
+        "region_layout": {
+          "type": "string",
+          "minLength": 1
+        },
+        "region_gap": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "region_row_gap": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "align_rows": {
+          "type": "boolean"
+        },
+        "bus_nets": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "unit_regions": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         }
       }
     },
@@ -75,6 +112,29 @@
       "additionalProperties": {
         "type": "string",
         "minLength": 1
+      }
+    },
+    "quality": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Hard drawing-gate budgets (L6); read by harness/gates/schematic_drawing.py.",
+      "properties": {
+        "bend_max": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "align_max": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bend_exceptions": {
+          "type": "object",
+          "description": "Named nets with a documented, geometry-justified bend limit above bend_max.",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
       }
     }
   }
