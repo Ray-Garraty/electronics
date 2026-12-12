@@ -156,6 +156,10 @@ Two crossing wires without a dot are not connected.
   for alignment.
 - Nets that cross the sheet (power, ground, buses) use power symbols and labels, not
   one long wire. A label with a single occurrence is an error.
+- A bias net that spans functional regions may be declared by the board as a
+  `bus_nets` entry. It is then routed as one trunk with orthogonal taps, never as
+  a staircase of point-to-point jogs, and the trunk is kept only when the whole
+  net routes and it adds no crossings.
 - A fully wired net carries no label. A label appears only at a block boundary, at a
   source or at a sink; it is an annotation, not a substitute for a wire.
 - A label stub is one straight segment from the anchor to its wire, never a

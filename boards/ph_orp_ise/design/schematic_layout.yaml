@@ -30,6 +30,10 @@ diagen:
   # Align each series part's output pin to the row of the IC input it feeds;
   # a conflicting upstream side keeps one reserved L. Routability-guarded.
   align_rows: true
+  # Bias nets that span regions: route them as one L-shaped trunk with
+  # orthogonal taps instead of a point-to-point detour, accepted only when it
+  # routes completely and does not add crossings (guarded re-route variant).
+  bus_nets: [VG]
   # The dual op-amp package is split by unit: unit 1 (U1A, input buffer) stays
   # in AFE, unit 2 (U1B, virtual-ground buffer) joins the lower reference line.
   unit_regions:

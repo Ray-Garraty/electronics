@@ -112,6 +112,10 @@ def build_with_layout(ckt: Circuit, opts=None):
         isinstance(raw_align, str) and raw_align.lower() in ("1", "true", "yes", "on")
     )
     opts["align_rows"] = False
+    # Declared bias nets are a guarded re-route variant (below), not a search
+    # move: searching with the trunk would change the layout the search explores.
+    raw_bus = ckt.options.get("bus_nets")
+    opts["bus_nets"] = ""
     budget = [search_budget(ckt)]
     mode = opts.get("ports") or ckt.options.get("ports") or "auto"
     has_ports = any(c.type in ("input", "output") for c in ckt.components)
@@ -158,6 +162,28 @@ def build_with_layout(ckt: Circuit, opts=None):
         # the TD-5 guard for the alignment variant.
         if aligned[1].ok and score(aligned[1]) <= score(win.best[1]):
             win.best = aligned
+    if raw_bus:
+        # Bias-bus variant (L4): same placement, one trunk with orthogonal taps.
+        # Accept only when it routes completely, does not score worse, and adds
+        # no crossings (TD-5 guard).
+        biased = _build_once(
+            ckt,
+            dict(
+                win.opts,
+                swaps=win.state[0],
+                pinswaps=win.state[1],
+                flips=win.state[2],
+                align_rows=align_rows,
+                bus_nets=raw_bus,
+                _rounds=6,
+            ),
+        )
+        if (
+            biased[1].ok
+            and score(biased[1]) <= score(win.best[1])
+            and biased[1].crossings <= win.best[1].crossings
+        ):
+            win.best = biased
     return win.best
 
 
@@ -431,7 +457,7 @@ def _build_once(ckt: Circuit, opts):
     paths, failed = router.route(
         wired,
         max_rounds=opts.get("_rounds", 6),
-        seeds=_bus_trunks(lay, pins),
+        seeds=_bus_trunks(lay, pins, blocked, stubs),
         give_up=opts.get("_give_up", False),
     )
 
@@ -471,7 +497,7 @@ def _build_once(ckt: Circuit, opts):
     return Drawing(prims, bbox, ckt.title, wires, junctions), report, lay
 
 
-def _bus_trunks(lay, pins):
+def _bus_trunks(lay, pins, blocked=(), stubs=None):
     """Vertical trunks for the bus nets of each column (see Layout._bus_nets):
     one track each, right of the channel, spanning every pin of the net that
     reaches it from either side. Tracks are ordered to cross as few source
@@ -524,7 +550,59 @@ def _bus_trunks(lay, pins):
             x = edge - 2 - j
             lo, hi = span[net]
             seeds[net] = [(x, y) for y in range(lo, hi + 1)]
+    seeds.update(_bias_trunks(lay, pins, blocked, stubs or {}))
     return seeds
+
+
+def _bias_trunks(lay, pins, blocked, stubs):
+    """One trunk for a declared bias net that otherwise becomes a point-to-point
+    detour across regions (board ``bus_nets``).
+
+    The trunk is an L: a run along the row that most pins share, then a run down
+    the column of the sink, so every pin taps it orthogonally and the net reads
+    as one bus instead of a staircase. Only a fully clear trunk is used; the
+    router falls back to its normal tree otherwise.
+    """
+    seeds = {}
+    for net in sorted(getattr(lay, "declared_bus", ())):
+        pts = [(p, d) for p, (n, d) in pins.items() if n == net]
+        if len(pts) < 3:
+            continue
+        att = [(p[0] + DIRS[d][0], p[1] + DIRS[d][1]) for p, d in pts]
+        trunk = _bias_backbone(net, att, blocked, pins, stubs)
+        if trunk:
+            seeds[net] = trunk
+    return seeds
+
+
+def _bias_backbone(net, att, blocked, pins, stubs):
+    """Pick the cheapest clear L-shaped trunk through the net's attachment
+    points. A point is usable when no body, pin or foreign stub sits on it."""
+
+    def clear(q):
+        return q not in blocked and q not in pins and stubs.get(q) in (None, net)
+
+    xs = sorted({a[0] for a in att})
+    ys = sorted({a[1] for a in att})
+    xlo = xs[0]
+    xhi = xs[-1]
+    yhi = ys[-1]
+    cand_x = sorted({x + d for x in xs for d in (-1, 0, 1) if xlo <= x + d <= xhi})
+    cand_y = sorted({y + d for y in ys for d in (-1, 0, 1)})
+    best = None
+    for bx in cand_x:
+        for by in cand_y:
+            hx0, hx1 = sorted((xlo, bx))
+            vy0, vy1 = sorted((by, yhi))
+            path = [(x, by) for x in range(hx0, hx1 + 1)]
+            path += [(bx, y) for y in range(vy0, vy1 + 1) if y != by or bx != hx1]
+            if len(path) < 2 or any(not clear(q) for q in path):
+                continue
+            cost = sum(min(abs(a[0] - q[0]) + abs(a[1] - q[1]) for q in path) for a in att)
+            key = (cost, len(path), by, bx)
+            if best is None or key < best[0]:
+                best = (key, path)
+    return best[1] if best else None
 
 
 def _box_line(body):

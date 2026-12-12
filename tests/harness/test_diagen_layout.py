@@ -301,3 +301,36 @@ def test_board_row_alignment_meets_the_l2_bend_targets() -> None:
     assert metrics.bends_of("SDA") <= 1
     assert metrics.bends <= 18
     assert any(item.net == "VIN_ELEC" and item.straight for item in metrics.nets)
+
+
+def test_synthetic_bias_net_routes_as_one_trunk() -> None:
+    lines = [
+        "title bias",
+        "option regions=src,dst",
+        "V1 vsource BIAS 0 2.5V region=src",
+        "R1 res a=BIAS b=N1 1k region=dst",
+        "R2 res a=BIAS b=N2 1k region=dst",
+        "R3 res a=N1 b=0 1k region=dst",
+        "R4 res a=N2 b=0 1k region=dst",
+    ]
+    plain = build(parse_diagen("\n".join(lines)))[0]
+    bus = build(parse_diagen("\n".join([*lines[:2], "option bus_nets=BIAS", *lines[2:]])))[0]
+
+    plain_metrics = measure_drawing(plain)
+    bus_metrics = measure_drawing(bus)
+    assert bus_metrics.bends_of("BIAS") < plain_metrics.bends_of("BIAS")
+    assert bus_metrics.crossings <= plain_metrics.crossings
+
+
+def test_board_bias_net_trunk_is_guarded() -> None:
+    """L4 on the board fixture: the declared bias trunk is rejected when it
+    cannot beat the baseline. VG already sits at the 7-bend geometric floor
+    (three source rows plus the U1B feedback wrap), so the guarded variant
+    leaves it unchanged rather than adding crossings. See the plan deviation."""
+    assert "VG" in _config()["diagen"]["bus_nets"]
+    circuit, _ = _board()
+    drawing, report = build(circuit)
+    assert report.ok, report.text()
+    metrics = measure_drawing(drawing)
+    assert metrics.bends_of("VG") == 7
+    assert metrics.crossings == 1

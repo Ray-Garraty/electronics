@@ -223,6 +223,7 @@ class Layout:
         self.opts = dict(ckt.options)
         self.opts.update({k: v for k, v in (opts or {}).items() if v is not None})
         self.hflip = self._ref_set(self.opts.get("hflip"))
+        self.declared_bus = self._ref_set(self.opts.get("bus_nets"))
         self.insts: dict[str, Inst] = {}
         self.nodes: list[Node] = []
         self.node_of: dict[str, Node] = {}

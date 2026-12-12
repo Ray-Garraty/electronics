@@ -79,6 +79,7 @@ class LayoutHints:
     decoupling: Mapping[str, str]
     no_connects: frozenset[tuple[str, str]]
     ranks: Mapping[str, int]
+    bus_nets: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -680,8 +681,16 @@ def _layout_hints(layout_config: Mapping[str, object] | None) -> LayoutHints:
             ranks[str(ref)] = int(str(value))
         except (TypeError, ValueError) as exc:
             raise DiagenAdapterError(f"rank: bad value {value!r} for {ref!r}") from exc
+    bus_nets = _names(diagen.get("bus_nets"))
     return LayoutHints(
-        regions, region_of, unit_regions, rails, decoupling, frozenset(no_connects), ranks
+        regions,
+        region_of,
+        unit_regions,
+        rails,
+        decoupling,
+        frozenset(no_connects),
+        ranks,
+        bus_nets,
     )
 
 
@@ -708,6 +717,8 @@ def _apply_diagen_options(
     hflip = _names(diagen.get("hflip"))
     if hflip:
         circuit.options["hflip"] = ",".join(hflip)
+    if hints.bus_nets:
+        circuit.options["bus_nets"] = ",".join(hints.bus_nets)
 
 
 def build_diagen_circuit(
