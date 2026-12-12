@@ -53,6 +53,11 @@ class DrawingMetrics:
     bends: int
     crossings: int
     short_segments: int
+    pin_leads: int
+    avoidable_short_segments: int
+    jogs: int
+    u_turns: int
+    parallel_overlaps: int
     min_segment_mm: float
     collinear_pairs: int
     straight_ratio: float
@@ -74,6 +79,11 @@ class DrawingMetrics:
             "bends": self.bends,
             "crossings": self.crossings,
             "short_segments": self.short_segments,
+            "pin_leads": self.pin_leads,
+            "avoidable_short_segments": self.avoidable_short_segments,
+            "jogs": self.jogs,
+            "u_turns": self.u_turns,
+            "parallel_overlaps": self.parallel_overlaps,
             "min_segment_mm": self.min_segment_mm,
             "collinear_pairs": self.collinear_pairs,
             "straight_ratio": self.straight_ratio,
@@ -184,6 +194,79 @@ def _collinear_pairs(segments: list[tuple[str, Segment]]) -> int:
     return pairs
 
 
+def _pin_points(drawing: Drawing) -> set[tuple[float, float]]:
+    return {_point_key(point) for point in drawing.pins}
+
+
+def _short_partition(
+    lengths: list[float], flat: list[tuple[str, Segment]], pins: set[tuple[float, float]]
+) -> tuple[int, int]:
+    """Split short segments into pin leads (allowed) and avoidable ones."""
+    pin_leads = avoidable = 0
+    for length, (_net, segment) in zip(lengths, flat, strict=False):
+        if length >= 2 * GRID_MM - 1e-9:
+            continue
+        if _point_key(segment[0]) in pins or _point_key(segment[1]) in pins:
+            pin_leads += 1
+        else:
+            avoidable += 1
+    return pin_leads, avoidable
+
+
+def _perpendicular(left: Segment, right: Segment) -> bool:
+    return _horizontal(left) != _horizontal(right)
+
+
+def _jog_counts(by_net: dict[str, list[Segment]]) -> tuple[int, int]:
+    """Count one-grid H-V-H (or V-H-V) steps and the U-turns among them."""
+    jogs = u_turns = 0
+    for segments in by_net.values():
+        for segment in segments:
+            a, b = segment
+            if abs(a[0] - b[0]) + abs(a[1] - b[1]) != 1:
+                continue
+            perp = [s for s in segments if s is not segment and _perpendicular(s, segment)]
+            at_a = [s for s in perp if a in s]
+            at_b = [s for s in perp if b in s]
+            if len(at_a) != 1 or len(at_b) != 1:
+                continue
+            jogs += 1
+            oa = at_a[0][1] if at_a[0][0] == a else at_a[0][0]
+            ob = at_b[0][1] if at_b[0][0] == b else at_b[0][0]
+            if a[0] == b[0]:
+                sa = (oa[0] > a[0]) - (oa[0] < a[0])
+                sb = (ob[0] > b[0]) - (ob[0] < b[0])
+            else:
+                sa = (oa[1] > a[1]) - (oa[1] < a[1])
+                sb = (ob[1] > b[1]) - (ob[1] < b[1])
+            if sa == sb and sa != 0:
+                u_turns += 1
+    return jogs, u_turns
+
+
+def _parallel_overlaps(by_net: dict[str, list[Segment]]) -> int:
+    """Same-net collinear segments that overlap (a redundant parallel path)."""
+    pairs = 0
+    for segments in by_net.values():
+        for index, left in enumerate(segments):
+            for right in segments[index + 1 :]:
+                if _horizontal(left) and _horizontal(right):
+                    if abs(left[0][1] - right[0][1]) > 1e-9:
+                        continue
+                    a0, a1 = sorted((left[0][0], left[1][0]))
+                    b0, b1 = sorted((right[0][0], right[1][0]))
+                elif _vertical(left) and _vertical(right):
+                    if abs(left[0][0] - right[0][0]) > 1e-9:
+                        continue
+                    a0, a1 = sorted((left[0][1], left[1][1]))
+                    b0, b1 = sorted((right[0][1], right[1][1]))
+                else:
+                    continue
+                if min(a1, b1) - max(a0, b0) > 1e-9:
+                    pairs += 1
+    return pairs
+
+
 def _extent(segments: list[tuple[str, Segment]]) -> tuple[float, float, float, float]:
     if not segments:
         return (0.0, 0.0, 0.0, 0.0)
@@ -220,6 +303,8 @@ def measure_drawing(drawing: Drawing) -> DrawingMetrics:
     usable_width = SHEET_WIDTH_MM - 2 * SHEET_MARGIN_MM
     usable_height = SHEET_HEIGHT_MM - 2 * SHEET_MARGIN_MM
     all_lengths = [_length(segment) for _, segment in flat]
+    pin_leads, avoidable_short = _short_partition(all_lengths, flat, _pin_points(drawing))
+    jogs, u_turns = _jog_counts(by_net)
     signal_nets = len(nets)
     straight = sum(1 for item in nets if item.straight)
     return DrawingMetrics(
@@ -233,6 +318,11 @@ def measure_drawing(drawing: Drawing) -> DrawingMetrics:
         bends=sum(item.bends for item in nets),
         crossings=_crossings(flat),
         short_segments=sum(1 for length in all_lengths if length < 2 * GRID_MM - 1e-9),
+        pin_leads=pin_leads,
+        avoidable_short_segments=avoidable_short,
+        jogs=jogs,
+        u_turns=u_turns,
+        parallel_overlaps=_parallel_overlaps(by_net),
         min_segment_mm=round(min(all_lengths), 4) if all_lengths else 0.0,
         collinear_pairs=_collinear_pairs(flat),
         straight_ratio=round(straight / signal_nets, 4) if signal_nets else 0.0,
@@ -257,6 +347,11 @@ def format_metrics_table(metrics: DrawingMetrics) -> str:
         f"| bends | {metrics.bends} |",
         f"| crossings | {metrics.crossings} |",
         f"| segments < 2 grid | {metrics.short_segments} |",
+        f"| pin leads | {metrics.pin_leads} |",
+        f"| avoidable short segments | {metrics.avoidable_short_segments} |",
+        f"| one-grid jogs | {metrics.jogs} |",
+        f"| u-turns | {metrics.u_turns} |",
+        f"| same-net overlaps | {metrics.parallel_overlaps} |",
         f"| min segment mm | {metrics.min_segment_mm:g} |",
         f"| collinear different-net pairs | {metrics.collinear_pairs} |",
         f"| straight ratio | {metrics.straight_ratio:g} |",

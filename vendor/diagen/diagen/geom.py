@@ -190,3 +190,6 @@ class Drawing:
     # callers working.
     wires: dict[str, list[list[Point]]] = field(default_factory=dict)
     junctions: list[Point] = field(default_factory=list)
+    # Wired pin points, so a consumer can tell a pin lead from an avoidable
+    # short segment without re-deriving placement. Empty for hand-built drawings.
+    pins: tuple[Point, ...] = ()

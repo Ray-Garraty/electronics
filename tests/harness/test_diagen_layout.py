@@ -322,6 +322,20 @@ def test_synthetic_bias_net_routes_as_one_trunk() -> None:
     assert bus_metrics.crossings <= plain_metrics.crossings
 
 
+def test_board_cleanup_leaves_no_jog_short_or_collinear_wire() -> None:
+    """L5: after the guarded cleanup, one-grid jogs, U-turns, redundant same-net
+    overlaps, avoidable short segments and collinear different nets are zero."""
+    circuit, _ = _board()
+    drawing, report = build(circuit)
+    assert report.ok, report.text()
+    metrics = measure_drawing(drawing)
+    assert metrics.jogs == 0
+    assert metrics.u_turns == 0
+    assert metrics.parallel_overlaps == 0
+    assert metrics.avoidable_short_segments == 0
+    assert metrics.collinear_pairs == 0
+
+
 def test_board_bias_net_trunk_is_guarded() -> None:
     """L4 on the board fixture: the declared bias trunk is rejected when it
     cannot beat the baseline. VG already sits at the 7-bend geometric floor

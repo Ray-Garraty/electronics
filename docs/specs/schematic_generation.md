@@ -148,6 +148,12 @@ Two crossing wires without a dot are not connected.
   body, text or a foreign pin.
 - Parallel wires of different nets keep a visible gap; two wires never overlap on
   the same line.
+- A segment is at least two grid units long, except a pin lead (a segment that
+  ends on a pin). A one-grid H-V-H step, a U-turn, a redundant parallel path and a
+  same-net overlap are errors; cleanup removes them only when every net still
+  connects.
+- Two wires of different nets are never collinear; they may cross only at right
+  angles without a junction dot.
 - One wire is one net. Avoid unnecessary bends; route feedback loops around their
   block.
 - Align before route. A series part feeding an IC input shares that input's row

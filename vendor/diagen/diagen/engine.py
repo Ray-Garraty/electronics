@@ -184,6 +184,31 @@ def build_with_layout(ckt: Circuit, opts=None):
             and biased[1].crossings <= win.best[1].crossings
         ):
             win.best = biased
+    win.best = _cleanup_variant(ckt, win, align_rows)
+    return win.best
+
+
+def _cleanup_variant(ckt, win, align_rows):
+    """L5: re-route the winning placement, clean it, and keep the result only
+    when every net still routes and the score and crossing count do not rise."""
+    cleaned = _build_once(
+        ckt,
+        dict(
+            win.opts,
+            swaps=win.state[0],
+            pinswaps=win.state[1],
+            flips=win.state[2],
+            align_rows=align_rows,
+            _cleanup=True,
+            _rounds=6,
+        ),
+    )
+    if (
+        cleaned[1].ok
+        and score(cleaned[1]) <= score(win.best[1])
+        and cleaned[1].crossings <= win.best[1].crossings
+    ):
+        return cleaned
     return win.best
 
 
@@ -460,6 +485,7 @@ def _build_once(ckt: Circuit, opts):
         seeds=_bus_trunks(lay, pins, blocked, stubs),
         give_up=opts.get("_give_up", False),
     )
+    paths = _apply_cleanup(paths, pins, blocked, stubs, opts)
 
     report.nets = len(wired)
     wires = {}
@@ -494,7 +520,11 @@ def _build_once(ckt: Circuit, opts):
     bbox = (bbox[0] - pad, bbox[1] - pad, bbox[2] + pad, bbox[3] + pad)
     report.width = bbox[2] - bbox[0]
     report.height = bbox[3] - bbox[1]
-    return Drawing(prims, bbox, ckt.title, wires, junctions), report, lay
+    return (
+        Drawing(prims, bbox, ckt.title, wires, junctions, tuple(sorted(pins))),
+        report,
+        lay,
+    )
 
 
 def _bus_trunks(lay, pins, blocked=(), stubs=None):
@@ -603,6 +633,178 @@ def _bias_backbone(net, att, blocked, pins, stubs):
             if best is None or key < best[0]:
                 best = (key, path)
     return best[1] if best else None
+
+
+def _apply_cleanup(paths, pins, blocked, stubs, opts):
+    if not opts.get("_cleanup"):
+        return paths
+    return _clean_paths(paths, pins, blocked, stubs)
+
+
+def _clean_paths(paths, pins, blocked, stubs):
+    """Routability-guarded cleanup of the routed trees (L5).
+
+    Collinear runs merge, overlapping parallel duplicates collapse, and a
+    one-grid step between two runs is straightened into a single bend when the
+    new span is clear. Each net is only replaced when all its pins stay
+    connected; otherwise its routed edges are kept untouched. This removes
+    JOG/U-turn clutter without ever breaking a net."""
+    pin_by_net = defaultdict(set)
+    for point, (net, _d) in pins.items():
+        pin_by_net[net].add(point)
+    foreign = set()
+    for edges in paths.values():
+        for a, b in edges:
+            for q in _span(a, b):
+                foreign.add(q)
+    out = {}
+    for net, edges in paths.items():
+        own = {q for a, b in edges for q in _span(a, b)}
+        cleaned = _clean_net(
+            net, edges, pin_by_net.get(net, set()), blocked, pins, stubs, foreign - own
+        )
+        out[net] = cleaned if cleaned is not None else edges
+    return out
+
+
+def _clean_net(net, edges, net_pins, blocked, pins, stubs, foreign):
+    segments = _segments(edges)
+    segments = _merge_runs(segments)
+    segments = _straighten_steps(net, segments, net_pins, blocked, pins, stubs, foreign)
+    segments = _merge_runs(segments)
+    cleaned = _segments_to_edges(segments)
+    if not _pins_connected(cleaned, net_pins):
+        return None
+    return cleaned
+
+
+def _segments(edges):
+    return _merge_runs([(tuple(a), tuple(b)) for a, b in edges])
+
+
+def _segments_to_edges(segments):
+    edges = []
+    for a, b in segments:
+        edges.extend(zip(_span(a, b), _span(a, b)[1:], strict=False))
+    return edges
+
+
+def _span(a, b):
+    """Every integer point from a to b inclusive."""
+    dx = (b[0] > a[0]) - (b[0] < a[0])
+    dy = (b[1] > a[1]) - (b[1] < a[1])
+    x, y = a
+    points = [(x, y)]
+    while (x, y) != b:
+        x += dx
+        y += dy
+        points.append((x, y))
+    return points
+
+
+def _merge_runs(segments):
+    """Union collinear segments that touch or overlap into maximal runs."""
+    horizontal = defaultdict(list)
+    vertical = defaultdict(list)
+    for a, b in segments:
+        if a[1] == b[1]:
+            horizontal[a[1]].append(sorted((a[0], b[0])))
+        elif a[0] == b[0]:
+            vertical[a[0]].append(sorted((a[1], b[1])))
+    merged = []
+    for y, spans in horizontal.items():
+        for lo, hi in _union(spans):
+            merged.append(((lo, y), (hi, y)))
+    for x, spans in vertical.items():
+        for lo, hi in _union(spans):
+            merged.append(((x, lo), (x, hi)))
+    return merged
+
+
+def _union(spans):
+    spans = sorted(spans)
+    runs = []
+    for lo, hi in spans:
+        if runs and lo <= runs[-1][1]:
+            runs[-1][1] = max(runs[-1][1], hi)
+        else:
+            runs.append([lo, hi])
+    return [(lo, hi) for lo, hi in runs]
+
+
+def _straighten_steps(net, segments, net_pins, blocked, pins, stubs, foreign):
+    """Replace a one-grid H(1)V(1)H(1) step with a single bend when clear."""
+    for _ in range(len(segments) + 1):
+        changed = False
+        for index, (a, b) in enumerate(segments):
+            if abs(a[0] - b[0]) + abs(a[1] - b[1]) != 1:
+                continue
+            others = segments[:index] + segments[index + 1 :]
+            ja = [seg for seg in others if _perpendicular(seg, (a, b)) and a in seg]
+            jb = [seg for seg in others if _perpendicular(seg, (a, b)) and b in seg]
+            if len(ja) != 1 or len(jb) != 1:
+                continue
+            ha, hb = ja[0], jb[0]
+            oa = ha[1] if ha[0] == a else ha[0]
+            ob = hb[1] if hb[0] == b else hb[0]
+            bend = (ob[0], a[1]) if a[0] == b[0] else (a[0], ob[1])
+            first = (oa, bend)
+            second = (bend, ob)
+            if _degenerate(first) or _degenerate(second):
+                continue
+            if not _clear_rewrite(first, second, a, b, oa, ob, net, blocked, pins, stubs, foreign):
+                continue
+            segments = [seg for seg in segments if seg not in (ha, hb, (a, b))]
+            segments += [first, second]
+            changed = True
+            break
+        if not changed:
+            break
+        segments = _merge_runs(segments)
+    return segments
+
+
+def _perpendicular(seg, jog):
+    return (seg[0][0] == seg[1][0]) != (jog[0][0] == jog[1][0])
+
+
+def _degenerate(seg):
+    return seg[0] == seg[1]
+
+
+def _clear_rewrite(first, second, a, b, oa, ob, net, blocked, pins, stubs, foreign):
+    """The new spans are clear of bodies, pins, foreign stubs and foreign wires.
+    Endpoints that already carried the net stay allowed."""
+    ends = {a, b, oa, ob}
+    for seg in (first, second):
+        for q in _span(*seg):
+            if q in ends:
+                continue
+            if q in blocked or q in pins or q in foreign:
+                return False
+            if stubs.get(q) not in (None, net):
+                return False
+    return True
+
+
+def _pins_connected(edges, net_pins):
+    if len(net_pins) < 2:
+        return True
+    adjacency = defaultdict(set)
+    for a, b in edges:
+        adjacency[a].add(b)
+        adjacency[b].add(a)
+    pins = list(net_pins)
+    if any(p not in adjacency for p in pins):
+        return False
+    seen = {pins[0]}
+    stack = [pins[0]]
+    while stack:
+        for nxt in adjacency[stack.pop()]:
+            if nxt not in seen:
+                seen.add(nxt)
+                stack.append(nxt)
+    return all(p in seen for p in pins)
 
 
 def _box_line(body):
