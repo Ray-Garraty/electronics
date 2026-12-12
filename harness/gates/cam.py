@@ -43,7 +43,7 @@ GATE = "G7"
 TEMPLATE_FILENAME = "millproject.template"
 GCODE_DIR = Path("gcode")
 MILLPROJECT_PATH = GCODE_DIR / "millproject"
-ISOLATION_PATH = GCODE_DIR / "isolation.nc"
+ISOLATION_PATH = GCODE_DIR / "isolation_top.nc"
 ISOLATION_BACK_PATH = GCODE_DIR / "isolation_back.nc"
 DRILL_PATH = GCODE_DIR / "drill.nc"
 OUTLINE_PATH = GCODE_DIR / "outline.nc"
@@ -379,7 +379,7 @@ def _pcb2gcode_command(
         "--output-dir",
         str(staging),
         "--front-output",
-        "isolation.nc",
+        "isolation_top.nc",
         "--drill-output",
         "drill.nc",
         "--outline-output",
@@ -437,7 +437,7 @@ def _run_pcb2gcode(board_root: Path, millproject: Path, source: G6Source, dialec
             detail = result.stderr.strip() or result.stdout.strip() or "unknown error"
             raise CamError(f"{GATE}: pcb2gcode failed: {detail}")
         expected = [
-            ("isolation.nc", ISOLATION_PATH),
+            ("isolation_top.nc", ISOLATION_PATH),
             ("drill.nc", DRILL_PATH),
             ("outline.nc", OUTLINE_PATH),
         ]
@@ -584,7 +584,7 @@ def _write_report(
         "| file | sha256 | min_z_mm | max_feed_mm_min | moves |",
         "|---|---|---|---|---|",
     ]
-    rows = [("gcode/isolation.nc", isolation)]
+    rows = [("gcode/isolation_top.nc", isolation)]
     if isolation_back is not None:
         rows.append(("gcode/isolation_back.nc", isolation_back))
     rows.extend([("gcode/drill.nc", drill), ("gcode/outline.nc", outline)])

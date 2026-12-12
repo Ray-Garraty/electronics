@@ -308,7 +308,7 @@ def check_g8(
     labels = {
         "board_sha256": "design/board.kicad_pcb hash",
         "constraints_sha256": "derived machine constraints hash",
-        "isolation_sha256": "gcode/isolation.nc hash",
+        "isolation_sha256": "gcode/isolation_top.nc hash",
         "drill_sha256": "gcode/drill.nc hash",
         "outline_sha256": "gcode/outline.nc hash",
         "runbook_sha256": "gcode/runbook.md hash (excluding generation timestamp)",

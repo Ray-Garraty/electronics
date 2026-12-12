@@ -204,7 +204,7 @@ def test_g8_passes_and_writes_runbook(tmp_path: Path) -> None:
     assert result.approval.gate == "G8"
     assert (root / BOARD / RUNBOOK_PATH).is_file()
     assert (root / BOARD / POSTMORTEM_PATH).is_file()
-    assert result.isolation_sha256 == _sha256(root / BOARD / "gcode" / "isolation.nc")
+    assert result.isolation_sha256 == _sha256(root / BOARD / "gcode" / "isolation_top.nc")
     text = (root / BOARD / RUNBOOK_PATH).read_text(encoding="utf-8")
     assert result.runbook_sha256 == runbook_sha256(text)
     assert TIMESTAMP_LINE_PREFIX in text
@@ -233,7 +233,7 @@ def test_runbook_has_required_sections(tmp_path: Path) -> None:
         "## 9. Подтверждение оператора (G8)",
     ):
         assert heading in text
-    assert "`gcode/isolation.nc`" in text
+    assert "`gcode/isolation_top.nc`" in text
     assert "`gcode/drill.nc`" in text
     assert "`gcode/outline.nc`" in text
     assert "Задайте область щупа" in text
@@ -265,7 +265,7 @@ def test_runbook_two_sided_adds_flip_and_back_hash() -> None:
     files = (
         RunbookFile(
             1,
-            "gcode/isolation.nc",
+            "gcode/isolation_top.nc",
             "isolation",
             "isolation V-bit",
             (0.1,),
