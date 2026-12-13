@@ -61,9 +61,9 @@ from harness.layout.placement import (
     PlacementError,
     PlacementSpec,
     distribution_nets,
-    generate_variants,
     load_feet,
     load_spec,
+    placement_candidates,
     ranked_report,
     search_moves,
 )
@@ -1640,7 +1640,7 @@ def _layout_preflight(args: argparse.Namespace) -> int:
 
 
 def _layout_loop_dry_run(board_root: Path, board: Path, run_dir: Path, spec: PlacementSpec) -> int:
-    variants = generate_variants(
+    variants = placement_candidates(
         board_root, board, spec.loop.max_variants, spec.loop.seed_base, spec=spec
     )
     feet = load_feet(board)

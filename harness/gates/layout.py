@@ -223,12 +223,29 @@ def _orientation(a: Point, b: Point, c: Point) -> float:
     return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
 
 
+def _on_segment(start: Point, end: Point, point: Point) -> bool:
+    return (
+        min(start.x, end.x) - _EPSILON <= point.x <= max(start.x, end.x) + _EPSILON
+        and min(start.y, end.y) - _EPSILON <= point.y <= max(start.y, end.y) + _EPSILON
+    )
+
+
 def _segments_intersect(a: Point, b: Point, c: Point, d: Point) -> bool:
     o1 = _orientation(a, b, c)
     o2 = _orientation(a, b, d)
     o3 = _orientation(c, d, a)
     o4 = _orientation(c, d, b)
-    return (o1 * o2 <= 0) and (o3 * o4 <= 0)
+    if ((o1 > _EPSILON and o2 < -_EPSILON) or (o1 < -_EPSILON and o2 > _EPSILON)) and (
+        (o3 > _EPSILON and o4 < -_EPSILON) or (o3 < -_EPSILON and o4 > _EPSILON)
+    ):
+        return True
+    if abs(o1) <= _EPSILON and _on_segment(a, b, c):
+        return True
+    if abs(o2) <= _EPSILON and _on_segment(a, b, d):
+        return True
+    if abs(o3) <= _EPSILON and _on_segment(c, d, a):
+        return True
+    return bool(abs(o4) <= _EPSILON and _on_segment(c, d, b))
 
 
 def _segment_distance(first: Segment, second: Segment) -> float:

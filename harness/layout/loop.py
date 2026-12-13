@@ -21,9 +21,9 @@ from harness.layout.placement import (
     LoopConfig,
     PlacementSpec,
     distribution_nets,
-    generate_variants,
     load_feet,
     load_spec,
+    placement_candidates,
     prepare_base,
     ranked_report,
     search_moves,
@@ -187,6 +187,29 @@ def _record_score(
     return route_key(_metrics(record), objective)
 
 
+def _best_clean_record(
+    path: Path, config_sha256: str, objective: str = DEFAULT_OBJECTIVE
+) -> dict[str, object] | None:
+    """Return the best clean record in the ledger, independent of completion order."""
+    best: dict[str, object] | None = None
+    best_key: tuple[tuple[float, ...], str, int] | None = None
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        record = cast(dict[str, object], json.loads(line))
+        if record.get("config_sha256") != config_sha256 or not record.get("clean"):
+            continue
+        key = (
+            _record_score(record, objective),
+            str(record["variant"]),
+            int(cast(int, record["attempt"])),
+        )
+        if best_key is None or key < best_key:
+            best_key = key
+            best = record
+    return best
+
+
 def _load_completed(
     path: Path, config_sha256: str, objective: str = DEFAULT_OBJECTIVE
 ) -> tuple[set[tuple[str, int]], dict[str, object] | None]:
@@ -225,7 +248,7 @@ def _source_for(spec: PlacementSpec, variant_source: VariantSource | None) -> Va
         return variant_source
 
     def source(board_root: Path, board_path: Path, count: int, seed_base: int) -> list[Candidate]:
-        return generate_variants(board_root, board_path, count, seed_base, spec=spec)
+        return placement_candidates(board_root, board_path, count, seed_base, spec=spec)
 
     return source
 
@@ -405,6 +428,55 @@ def _apply_batch(
     )
 
 
+def _finish_planar(
+    run_dir: Path,
+    attempts_path: Path,
+    config_sha256: str,
+    loop: LoopConfig,
+    stop_reason: str | None,
+    variants_tried: int,
+    attempts: int,
+    best_record: dict[str, object] | None,
+    best_placed: Path | None,
+    objective: str = DEFAULT_OBJECTIVE,
+) -> _PlanarOutcome:
+    clean_record = _best_clean_record(attempts_path, config_sha256, objective)
+    if clean_record is None:
+        return _PlanarOutcome(
+            None,
+            stop_reason or "attempts",
+            variants_tried,
+            attempts,
+            best_record,
+            best_placed,
+        )
+    source = Path(str(clean_record["board"]))
+    if not source.is_file():
+        raise LoopError(f"clean candidate board is missing: {source}")
+    clean_board = run_dir / "clean.kicad_pcb"
+    shutil.copy2(source, clean_board)
+    summary = LoopSummary(
+        run_dir=run_dir,
+        clean=True,
+        stopping_reason=stop_reason or "clean",
+        variants_tried=variants_tried,
+        attempts=attempts,
+        config_sha256=config_sha256,
+        seed_base=loop.seed_base,
+        clean_board=clean_board,
+        best=clean_record,
+        objective=objective,
+    )
+    return _PlanarOutcome(
+        summary,
+        stop_reason or "clean",
+        variants_tried,
+        attempts,
+        best_record,
+        best_placed,
+    )
+
+
 def _search_planar(
     board_root: Path,
     variants: list[Candidate],
@@ -490,18 +562,17 @@ def _search_planar(
                 )
             )
     index = 0
+    stop_reason: str | None = None
     with attempts_path.open("a", encoding="utf-8") as ledger:
         while index < len(tasks):
             stop = _stop_reason(deadline, completed, attempts, max_attempts)
             if stop is not None:
-                return _PlanarOutcome(
-                    None, stop, variants_tried, attempts, best_record, best_placed
-                )
+                stop_reason = stop
+                break
             budget = max_attempts - len(completed) - attempts
             if budget <= 0:
-                return _PlanarOutcome(
-                    None, "attempts", variants_tried, attempts, best_record, best_placed
-                )
+                stop_reason = "attempts"
+                break
             batch = tasks[index : index + min(workers, budget)]
             outcome = _apply_batch(
                 batch,
@@ -521,34 +592,19 @@ def _search_planar(
             best_record = outcome.best_record
             best_score = outcome.best_score
             best_placed = outcome.best_placed
-            if outcome.clean:
-                _task, record, result = min(
-                    outcome.clean,
-                    key=lambda item: (
-                        _record_score(item[1], objective),
-                        item[0].variant,
-                        item[0].attempt,
-                    ),
-                )
-                clean_board = run_dir / "clean.kicad_pcb"
-                shutil.copy2(result.board, clean_board)
-                summary = LoopSummary(
-                    run_dir=run_dir,
-                    clean=True,
-                    stopping_reason="clean",
-                    variants_tried=variants_tried,
-                    attempts=attempts,
-                    config_sha256=config_sha256,
-                    seed_base=loop.seed_base,
-                    clean_board=clean_board,
-                    best=record,
-                    objective=objective,
-                )
-                return _PlanarOutcome(
-                    summary, "clean", variants_tried, attempts, best_record, best_placed
-                )
             index += len(batch)
-    return _PlanarOutcome(None, "attempts", variants_tried, attempts, best_record, best_placed)
+    return _finish_planar(
+        run_dir,
+        attempts_path,
+        config_sha256,
+        loop,
+        stop_reason,
+        variants_tried,
+        attempts,
+        best_record,
+        best_placed,
+        objective,
+    )
 
 
 @dataclass(frozen=True)
@@ -717,6 +773,7 @@ def run_loop(
     variants = sorted(
         source(board_root, board_path, loop.max_variants, loop.seed_base),
         key=lambda candidate: (
+            0 if candidate.name == "keep" else 1,
             candidate.surrogate,
             candidate.crossings,
             candidate.hpwl,

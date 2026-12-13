@@ -184,6 +184,8 @@ class Foot:
     pad_y1: float
     center_x: float = 0.0
     center_y: float = 0.0
+    x: float = 0.0
+    y: float = 0.0
 
     def rotated(self, delta_deg: float) -> Foot:
         """Return this footprint rotated by ``delta_deg`` in the board frame."""
@@ -561,6 +563,8 @@ def load_feet(board_path: Path) -> dict[str, Foot]:
             pad_y1=pad_y1,
             center_x=module.ToMM(box.GetCenter().x - position.x),
             center_y=module.ToMM(box.GetCenter().y - position.y),
+            x=module.ToMM(position.x),
+            y=module.ToMM(position.y),
         )
     return feet
 
@@ -1599,6 +1603,58 @@ def generate_variants(
     return variants
 
 
+def current_placement_candidate(
+    board_root: Path,
+    board_path: Path,
+    spec: PlacementSpec | None = None,
+    name: str = "keep",
+) -> Candidate:
+    """Return the committed placement as a routing candidate.
+
+    The committed placement is not a generated variant: its legality belongs to
+    the promoted design and G5, not to the placement-search hard rules. Routing
+    it as a candidate keeps the search from regressing the promoted board.
+    """
+    spec = spec if spec is not None else load_spec(board_root)
+    feet = oriented_feet(spec, load_feet(board_path))
+    anchors = _pinned(spec, feet)
+    moves = {
+        ref: (foot.x, foot.y, foot.rotation) for ref, foot in feet.items() if ref not in anchors
+    }
+    rotations = {ref: move[2] for ref, move in moves.items()}
+    candidate_feet = oriented_feet(spec, feet, rotations)
+    placed = {ref: (foot.x, foot.y) for ref, foot in candidate_feet.items()}
+    exclude_nets = distribution_nets(board_root, spec)
+    surrogate = _surrogate(
+        placed, candidate_feet, exclude_nets=exclude_nets, diversity=DEFAULT_DIVERSITY
+    )
+    return Candidate(
+        name=name,
+        seed=-1,
+        moves=moves,
+        hpwl=_hpwl(placed, candidate_feet, exclude_nets=exclude_nets),
+        crossings=_crossings(placed, candidate_feet, exclude_nets=exclude_nets),
+        bends=surrogate.bends,
+        escapes=surrogate.escapes,
+        layer_conflicts=surrogate.layer_conflicts,
+        surrogate=round(surrogate.cost(DEFAULT_DIVERSITY), 6),
+        diversity=DEFAULT_DIVERSITY,
+    )
+
+
+def placement_candidates(
+    board_root: Path,
+    board_path: Path,
+    count: int,
+    seed_base: int = 0,
+    spec: PlacementSpec | None = None,
+) -> list[Candidate]:
+    """Return the committed placement followed by generated search variants."""
+    spec = spec if spec is not None else load_spec(board_root)
+    keep = current_placement_candidate(board_root, board_path, spec)
+    return [keep, *generate_variants(board_root, board_path, count, seed_base, spec=spec)]
+
+
 def _placed_for(
     spec: PlacementSpec, feet: dict[str, Foot], candidate: Candidate
 ) -> dict[str, tuple[float, float]]:
@@ -1689,6 +1745,7 @@ __all__ = [
     "PlacementSurrogate",
     "RoutingConfig",
     "Score",
+    "current_placement_candidate",
     "distribution_nets",
     "diversity_for",
     "generate_variants",
@@ -1696,6 +1753,7 @@ __all__ = [
     "load_spec",
     "oriented_feet",
     "place_variant",
+    "placement_candidates",
     "placement_surrogate",
     "prepare_base",
     "ranked_report",

@@ -820,6 +820,18 @@ schematic_json_sha256: fca0375142e0762a0239001015a536fb25bcc571ad0d035598afc84a2
 The router choice (Freerouting), the DSN-only single-GND-tie split with the
 `INV-021` boundary, deterministic parallel attempts and the SES cache are recorded
 in `docs/adr/0005-routing-tie-parallelism.md`. Operator decisions Q1..Q5
-(2026-12-13): Q1=A activate the boundary (pending G1 re-approval at RP8), Q2=B
+(2026-12-13): Q1=A activate the boundary (re-approved for G1 on 2026-12-13, below), Q2=B
 bends flag-only, Q3=A best clean in batch, Q4=A workers 3 loop / 1 CI, Q5=A new
 ADR. This log does not restate the ADR.
+
+## G1 approval 2026-12-13: INV-021 boundary
+
+```yaml
+gate: G1
+approved: true
+date: 2026-12-13
+actor: operator
+rationale: "Operator activated the TASK-9 boundary on INV-021 (x = 24.0 mm, range 0.5..21.5 mm, exactly one GND crossing) after the TASK-8 loop evidence; the committed and keep candidates cross once, while multi-crossing candidates are rejected."
+invariants_sha256: 1e467392e437e33e2ed692a75886bfee9f22c8ecd847a0af920e610728d847c0
+invariants_md_sha256: 6663647b1716b7989c26412b7c342dabb028bca2aa71c751862e9bd844045cf6
+```

@@ -165,9 +165,9 @@ def test_advisory_report_lines_carry_totals_and_nets() -> None:
 @pytest.mark.skipif(not BASELINE_BOARD.is_dir(), reason="acceptance board is absent")
 def test_promoted_baseline_snapshot() -> None:
     metrics = routing_metrics(BASELINE_BOARD)
-    assert metrics.vias == 2
-    assert metrics.length_mm == pytest.approx(297.398, abs=1e-3)
+    assert metrics.vias == 7
+    assert metrics.length_mm == pytest.approx(344.620, abs=1e-3)
     assert metrics.cycles == 0
     assert metrics.reversals == 0
-    assert metrics.bends > 0
+    assert metrics.bends == 112
     assert math.isfinite(metrics.detour_ratio)

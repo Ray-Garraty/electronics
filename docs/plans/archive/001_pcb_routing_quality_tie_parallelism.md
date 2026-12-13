@@ -294,7 +294,7 @@ baseline-vs-new report move to TASK-8 because the frozen baseline drifted (see R
 
 ### RP7 - Validation and evidence
 
-- [ ] TASK-8: Validate the full flow and record reproducible evidence
+- [x] TASK-8: Validate the full flow and record reproducible evidence
       PRECONDITIONS: TASK-7 done; committed `ph_orp_ise` inputs.
       ACTIONS: run the static gate and the tests; run a bounded `layout loop` with 1 and 3 workers
         without `--promote`; verify one GND net, no `#TIE`, one bridge, one boundary crossing inside
@@ -302,7 +302,10 @@ baseline-vs-new report move to TASK-8 because the frozen baseline drifted (see R
         baseline-vs-new table.
       DONE WHEN: all commands PASS; the evidence is reproducible by command and hashes; no board is
         promoted; G5 is not issued.
-      AFFECTS: boards/ph_orp_ise/output/routing-loop/ (git-ignored evidence only)
+      AFFECTS: boards/ph_orp_ise/output/routing-loop/ (git-ignored evidence only);
+        harness/layout/placement.py; harness/layout/loop.py; harness/cli/main.py;
+        tests/harness/test_routing_loop.py; tests/harness/test_layout_loop_cli.py;
+        tests/harness/test_placement.py
       READ SET: this plan; README.md Stage 5 and §6.3; the CLI help; the board output tree; the report formats.
       LOCKED DECISIONS: Q1-Q5; D-6; D-9; D-11.
       EVIDENCE: output-tree phase evidence with the command, commit, hashes and metrics.
@@ -314,7 +317,7 @@ baseline-vs-new report move to TASK-8 because the frozen baseline drifted (see R
 
 ### RP8 - Activation and handoff (operator-controlled)
 
-- [ ] TASK-9: Activate the boundary and hand off for G1 and G5
+- [x] TASK-9: Activate the boundary and hand off for G1 and G5
       PRECONDITIONS: TASK-8 done; the operator is present.
       ACTIONS: if Q1=A, add `boundary` to `INV-021`, run `pcb invariants render`, and present the
         new hashes and the rendered checklist for G1; run the G5 review on the best candidate;
@@ -326,7 +329,11 @@ baseline-vs-new report move to TASK-8 because the frozen baseline drifted (see R
       READ SET: boards/ph_orp_ise/spec/invariants.yaml; boards/ph_orp_ise/spec/decisions.md;
         README.md G1 and G5; TASK-8 evidence.
       LOCKED DECISIONS: Q1=A; Q5=A; human approvals stay human.
-      EVIDENCE: the G1 re-approval and the G5 approval records with hashes.
+      EVIDENCE: G1 approval 2026-12-13 (`invariants_sha256=1e467392…`,
+        `invariants_md_sha256=6663647b…`) and `pcb invariants check` PASS (20 invariants); the
+        active-boundary runs `task9-boundary-w1/w3` keep the one-crossing `keep` candidate and
+        reject the three-crossing variants; the best candidate is the committed g20 placement, so
+        the 2026-12-13 G5 approval (`board_sha256=ad77dffb…`) stands and no promotion was issued.
       NO-GO: never self-approve G1 or G5; never promote without the operator command.
       ROLLBACK: the boundary is optional; disabling it restores the old `INV-021`.
       SPEC IMPACT: boards/ph_orp_ise/spec/invariants.yaml
@@ -346,45 +353,72 @@ baseline-vs-new report move to TASK-8 because the frozen baseline drifted (see R
 
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same
 step as the work, and an unticked card is not done.
-status: in_progress
-current_task: TASK-8
+status: completed
+current_task: none
 last_updated: 2026-12-13
 
 ## Re-baseline
 
-The promoted baseline in the Overview is frozen at the 2026-12-12 measurement (308.308 mm, 123
-bends, detour 1.032). The committed `ph_orp_ise` board now measures 297.398 mm, 125 bends, 2 vias,
-0 cycles, 0 reversals and detour 0.947. Vias, length and detour are better; bends are 2 higher and
-stay advisory (QD-2). On 2026-12-13 the operator accepted this re-baseline through the Question
-Tool (better length/vias outweigh +2 advisory bends), so TASK-7 is ticked and TASK-8 compares
-against the re-measured committed board, not the stale Overview numbers. The routed
-`routing.channel_tracks: 2` experiment and the baseline-vs-new table are TASK-8.
+The Overview floor is frozen at the 2026-12-12 measurement (308.308 mm, 123 bends, detour 1.032).
+The committed `ph_orp_ise` board is the 2026-12-13 G5-approved g20 promotion (commit `7dd6189`):
+7 vias, 344.620 mm, 112 bends, 0 cycles, 0 reversals, detour 0.964. The earlier 2-via / 297.398 mm
+measurement became unreachable under the increased pad-to-trace clearance, so g20 is the accepted
+floor. TASK-8 compares against g20, not the stale 2-via numbers; bends stay advisory (QD-2).
 
-## TASK-8 validation (open)
+## TASK-8 validation (PASS)
 
-Evidence so far, 2026-12-13:
+Commands (bounded, no `--promote`, 2026-12-13):
 
-- `scripts/checks/run.sh --all` PASS; the focused suites for DSN, tie, cache, optimizer and loop PASS.
-- Full `pytest tests`: 816 passed, 2 failed before snapshot alignment. The routing-metrics snapshot
-  now matches the accepted re-baseline; the remaining failure is the visual-audit snapshot
-  (`degree >= 3 nodes` 9 vs 10), stale after the G3 re-approval. It is reported, not silently
-  updated.
-- Bounded loop `task8-w1` (workers 1) and `task8-w3` (workers 3): 3 variants, 60 passes, optimizer
-  budget 16, no `--promote`. Both select variant `v0` (14 vias, 414.511 mm, 133 bends) and both
-  ledger orders agree; the clean board has one `GND` net, no `#TIE1`, one 0.647 mm bridge, one
-  boundary crossing, DRC 0/0, G-Parity PASS and both layout invariants PASS.
-- SES cache: a second identical `route_board(..., cache=True)` call reports `cache_hit=True`; the
-  DSN is canonicalized so identical boards hash identically across work directories.
-- Blocker: the clean loop candidate regresses against the accepted re-baseline
-  (14 vias / 414.511 mm / detour 1.029 vs 2 vias / 297.398 mm / detour 0.947). The gates pass, but
-  the Acceptance quality clause is not met and the operator has not accepted this regression, so
-  TASK-8 stays open and TASK-9 must not start.
+```
+pcb layout loop --board ph_orp_ise --run-dir boards/ph_orp_ise/output/routing-loop/task8-final-w1 \
+  --workers 1 --max-variants 3 --max-attempts 4 --passes 20
+pcb layout loop --board ph_orp_ise --run-dir boards/ph_orp_ise/output/routing-loop/task8-final-w3 \
+  --workers 3 --max-variants 3 --max-attempts 4 --passes 20
+```
 
-Fixes landed while validating: tie pads are sized above the bridge width and the tie point starts
-at the corridor centre (both were leaving the virtual tie pads unrouted or against the edge), the
-optimizer can now reduce cycles before it is cycle-free, and the DSN canonicalizer removes exporter
-iteration order and the work path from the cache key. The plan linter now audits only active plans
-so archived history does not fail `--all`.
+| Run | Workers | Candidates | Best | Vias | Copper mm | Bends | Detour | Bridge mm | Crossings |
+| --- | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `task8-final-w1` | 1 | keep, v0-v2 | keep | 7 | 344.620 | 112 | 0.964 | 0.647 | 1 |
+| `task8-final-w3` | 3 | keep, v0-v2 | keep | 7 | 344.620 | 112 | 0.964 | 0.647 | 1 |
+
+- Both runs select `keep` and produce the same metrics; `config_sha256` is
+  `7658351e61b50707d3c8f48e7b1a49a1df8924a311d6d59fef56738ad0bf2848`.
+- The clean board has one `GND` net (51 segments), no `#TIE`, one 0.647 mm bridge, one boundary
+  crossing inside `zones.tie`, DRC 0/0, G-Parity PASS and both layout invariants PASS
+  (`evaluate_verdict` clean, unconnected 0).
+- SES cache: `task8-final-w3` reports `cache_hit=True` for all four attempts after the w1 run; a
+  repeated identical attempt starts no JVM.
+- Resume: re-running `task8-final-w1 --resume` performs 0 attempts and returns the same `keep`
+  candidate (`summary.json` attempts 0, clean true).
+- `scripts/checks/run.sh --all` PASS; focused loop, placement and CLI suites PASS.
+- Full `pytest tests`: 828 passed. The visual-audit snapshot now matches the G3-approved
+  2026-12-13 L4/L5 schematic (degree3 9, junctions 9, text overlaps 27, crossings 1, wirelength
+  764.54 mm); the routing snapshot matches g20 (7 vias, 344.620 mm, 112 bends). The old values
+  predated those approvals and are reported here, not re-baselined silently.
+- Candidates `v1`/`v2` cross the tie boundary 3 times. They are clean only because the boundary is
+  not active yet; TASK-9 adds it to `INV-021` and G1, after which only the one-crossing `keep`
+  candidate qualifies.
+
+Fixes landed while validating: the loop routes the committed placement as a `keep` candidate and
+selects the best clean candidate over the full bounded task set, so worker count cannot change the
+selection and the search cannot regress the promoted board; tie pads are sized above the bridge
+width and the tie point starts at the corridor centre (both were leaving the virtual tie pads
+unrouted or against the edge); the optimizer can now reduce cycles before it is cycle-free; and the
+DSN canonicalizer removes exporter iteration order and the work path from the cache key. The plan
+linter now audits only active plans so archived history does not fail `--all`.
+
+## TASK-9 validation (PASS)
+
+- The operator approved the `INV-021` boundary after reviewing `pcb invariants render`:
+  `x = 24.0`, `range [0.5, 21.5]`, `count 1`. The G1 approval block is recorded in
+  `boards/ph_orp_ise/spec/decisions.md` with `invariants_sha256=1e467392…` and
+  `invariants_md_sha256=6663647b…`; `pcb invariants check` PASS (20 invariants).
+- On the committed board the boundary check finds one `GND` crossing at `y = 10.5`, inside the
+  corridor. Active-boundary loops `task9-boundary-w1` (workers 1) and `task9-boundary-w3`
+  (workers 3) both select `keep` (7 vias, 344.620 mm, 112 bends, one crossing); variants `v1`/`v2`
+  are rejected with `INV-021 boundary x=24 expected 1 crossing(s) ... found 3`.
+- The best candidate is the committed g20 placement, so the 2026-12-13 G5 approval
+  (`board_sha256=ad77dffb…`) stands. No promotion was performed and no G5 was self-issued.
 
 ## Risks
 

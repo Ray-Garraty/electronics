@@ -162,6 +162,13 @@ def _parallel_runner(
     return _result(work, source, config, clean=attempt == 1)
 
 
+def _variant_vias_runner(
+    board_root: Path, source: Path, work: Path, config: AttemptConfig
+) -> AttemptResult:
+    vias = 5 if work.parent.name == "v0" else 2
+    return _result(work, source, config, clean=True, vias=vias, track_length_mm=10.0)
+
+
 def _tie_failing_runner(
     board_root: Path, source: Path, work: Path, config: AttemptConfig
 ) -> AttemptResult:
@@ -186,7 +193,7 @@ def _bends_runner(
     )
 
 
-def test_loop_stops_on_clean_candidate(tmp_path: Path) -> None:
+def test_loop_selects_best_clean_after_budget(tmp_path: Path) -> None:
     root = _workspace(tmp_path)
     board_root = root / BOARD
     board = board_root / "design" / "board.kicad_pcb"
@@ -201,10 +208,10 @@ def test_loop_stops_on_clean_candidate(tmp_path: Path) -> None:
     )
     assert summary.clean is True
     assert summary.stopping_reason == "clean"
-    assert summary.attempts == 1
+    assert summary.attempts == 2
     assert summary.variants_tried == 1
     assert summary.clean_board is not None and summary.clean_board.is_file()
-    assert len(calls) == 1
+    assert len(calls) == 2
     _assert_summary_schema(summary.run_dir / "summary.json")
 
 
@@ -639,6 +646,75 @@ def test_parallel_loop_matches_sequential_selection(tmp_path: Path) -> None:
     assert [
         (json.loads(line)["variant"], json.loads(line)["attempt"]) for line in sequential_lines
     ] == [(json.loads(line)["variant"], json.loads(line)["attempt"]) for line in parallel_lines]
+
+
+def test_parallel_selection_is_worker_independent(tmp_path: Path) -> None:
+    root = _workspace(tmp_path, _placement(max_variants=2, attempts=1))
+    board_root = root / BOARD
+    board = board_root / "design" / "board.kicad_pcb"
+
+    def variants(board_root: Path, board_path: Path, count: int, seed_base: int) -> list[Candidate]:
+        return [
+            Candidate(name=f"v{index}", seed=index, moves={}, hpwl=0.0, crossings=0)
+            for index in range(2)
+        ]
+
+    sequential = run_loop(
+        board_root,
+        board,
+        tmp_path / "sequential",
+        variant_source=variants,
+        attempt_runner=_variant_vias_runner,
+        workers=1,
+    )
+    parallel = run_loop(
+        board_root,
+        board,
+        tmp_path / "parallel",
+        variant_source=variants,
+        attempt_runner=_variant_vias_runner,
+        workers=2,
+    )
+    assert sequential.best is not None and parallel.best is not None
+    assert sequential.best["variant"] == parallel.best["variant"] == "v1"
+    assert sequential.best["vias"] == parallel.best["vias"] == 2
+    sequential_lines = (sequential.run_dir / "attempts.jsonl").read_text().splitlines()
+    parallel_lines = (parallel.run_dir / "attempts.jsonl").read_text().splitlines()
+    assert [
+        (json.loads(line)["variant"], json.loads(line)["attempt"]) for line in sequential_lines
+    ] == [(json.loads(line)["variant"], json.loads(line)["attempt"]) for line in parallel_lines]
+
+
+def test_resume_returns_previously_selected_clean_candidate(tmp_path: Path) -> None:
+    root = _workspace(tmp_path, _placement(max_variants=1, attempts=1))
+    board_root = root / BOARD
+    board = board_root / "design" / "board.kicad_pcb"
+    run_dir = tmp_path / "run"
+
+    def runner(board_root: Path, source: Path, work: Path, config: AttemptConfig) -> AttemptResult:
+        return _result(work, source, config, clean=True, vias=2, track_length_mm=10.0)
+
+    first = run_loop(board_root, board, run_dir, variant_source=_variant, attempt_runner=runner)
+    assert first.clean is True
+
+    def forbidden(
+        board_root: Path, source: Path, work: Path, config: AttemptConfig
+    ) -> AttemptResult:
+        raise AssertionError("resume must not repeat a logged attempt")
+
+    second = run_loop(
+        board_root,
+        board,
+        run_dir,
+        variant_source=_variant,
+        attempt_runner=forbidden,
+        resume=True,
+    )
+    assert second.clean is True
+    assert second.attempts == 0
+    assert second.best is not None and first.best is not None
+    assert second.best["variant"] == first.best["variant"]
+    assert second.clean_board is not None and second.clean_board.is_file()
 
 
 def test_parallel_loop_isolates_tie_failure(tmp_path: Path) -> None:

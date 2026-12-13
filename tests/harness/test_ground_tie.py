@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from harness.gates.invariants import Invariant, Invariants
-from harness.gates.layout import LayoutError, check_layout_invariants
+from harness.gates.layout import LayoutError, _segments_intersect, check_layout_invariants
 from harness.gates.pcb import Footprint, Pad, Pcb, Point, Segment
 
 
@@ -90,6 +90,13 @@ def test_boundary_accepts_single_crossing_inside_range() -> None:
     pcb = _pcb((_segment(0.0, 0.0, 10.0, 0.0),))
     boundary: dict[str, object] = {"axis": "x", "coordinate": 5.0, "range": [-1.0, 1.0]}
     assert check_layout_invariants(_invariant(1, boundary), pcb) == 1
+
+
+def test_collinear_separated_segments_do_not_intersect() -> None:
+    assert not _segments_intersect(
+        Point(0.0, 0.0), Point(4.0, 0.0), Point(6.0, 0.0), Point(10.0, 0.0)
+    )
+    assert _segments_intersect(Point(0.0, 0.0), Point(6.0, 0.0), Point(4.0, 0.0), Point(10.0, 0.0))
 
 
 def test_boundary_rejects_two_crossings() -> None:

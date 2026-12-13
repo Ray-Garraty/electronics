@@ -285,6 +285,7 @@ invariants:
       net: GND
       from: { ref: J1, pin: "3" }
       to: { ref: U1, pin: "4" }
+      boundary: { axis: x, coordinate: 24.0, range: [0.5, 21.5] }
     params:
       count: 1
 
