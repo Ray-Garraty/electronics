@@ -33,6 +33,7 @@ IMPLEMENTED: dict[str, str] = {
     "PLN-005": "scripts.checks.plans",
     "PLN-006": "scripts.checks.plans",
     "PLN-008": "scripts.checks.plans",
+    "PLN-009": "scripts.checks.plans",
 }
 
 CUSTOM_RULES: frozenset[str] = frozenset(
@@ -54,5 +55,6 @@ CUSTOM_RULES: frozenset[str] = frozenset(
         "PLN-005",
         "PLN-006",
         "PLN-008",
+        "PLN-009",
     }
 )

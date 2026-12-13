@@ -6,10 +6,11 @@ from scripts.checks.plans import check_naming, check_plan, discover
 
 FIX = Path(__file__).parent / "fixtures" / "plans"
 VALID = "docs/plans/024_sample.md"
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def _lint(name: str, path: str = VALID) -> tuple[list[str], list[str]]:
-    errors, advisories = check_plan(path, (FIX / name).read_text(encoding="utf-8"))
+    errors, advisories = check_plan(path, (FIX / name).read_text(encoding="utf-8"), ROOT)
     return [item.rule for item in errors], [item.rule for item in advisories]
 
 
@@ -61,6 +62,16 @@ def test_completed_in_archive_is_fine() -> None:
 def test_short_prose_is_advisory() -> None:
     _, advisories = _lint("good_plan.md")
     assert "PLN-007" in advisories
+
+
+def test_stale_reference() -> None:
+    errors, _ = _lint("bad_stale_reference.md")
+    assert "PLN-009" in errors
+
+
+def test_pending_creation_is_not_stale() -> None:
+    errors, _ = _lint("pending_reference.md")
+    assert "PLN-009" not in errors
 
 
 def test_naming() -> None:

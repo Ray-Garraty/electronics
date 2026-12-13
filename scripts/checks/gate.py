@@ -268,7 +268,8 @@ def _run_architecture_checks(layout: Layout, files: list[str], root: Path) -> No
             [python, "-m", "scripts.checks.import_layers", *layout.harness_python],
             root,
         )
-    _run_check("STY-006", [python, "-m", "scripts.checks.paths", *files], root)
+    if files:
+        _run_check("STY-006", [python, "-m", "scripts.checks.paths", *files], root)
     if layout.data:
         _run_check(
             "CFG-001/CFG-002",
@@ -282,18 +283,19 @@ def _run_architecture_checks(layout: Layout, files: list[str], root: Path) -> No
             ],
             root,
         )
-    _run_check(
-        "ARCH-002",
-        [
-            python,
-            "-m",
-            "scripts.checks.generated",
-            "--repo-root",
-            str(root),
-            *files,
-        ],
-        root,
-    )
+    if files:
+        _run_check(
+            "ARCH-002",
+            [
+                python,
+                "-m",
+                "scripts.checks.generated",
+                "--repo-root",
+                str(root),
+                *files,
+            ],
+            root,
+        )
     if layout.shell:
         _run_check(
             "ARCH-006",
@@ -386,9 +388,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         _fail_if_partially_staged(plans, dirty)
     _run_plan_checks(plans, check_all, root)
     files = [name for name in all_files if in_scope(name) and (root / name).is_file()]
-    if not files:
-        sys.stdout.write("PASS: no in-scope files to check\n")
-        return 0
     if not check_all:
         _fail_if_partially_staged(files, dirty)
     layout = classify(files)

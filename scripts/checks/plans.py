@@ -17,15 +17,29 @@ RULE_PROGRESS = "PLN-005"
 RULE_WIDTH = "PLN-006"
 RULE_BAND = "PLN-007"
 RULE_ARCHIVE = "PLN-008"
+RULE_REF = "PLN-009"
 
 _NAME = re.compile(r"^docs/plans/(?:archive/)?\d{3}_[a-z0-9_]+\.md$")
 _HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
 _TASK = re.compile(r"^\s*-\s*\[([ xX])\]\s*(TASK-\d+)\b")
 _FIELD = re.compile(r"^([a-z_]+):\s*(.*?)\s*$")
 _LIST = re.compile(r"^(?:[-*+]|\d+\.)\s")
+_BACKTICK = re.compile(r"`([^`\n]+)`")
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _STATUS = frozenset({"pending", "in_progress", "completed", "cancelled"})
 _SECTIONS = ("Overview", "Tasks", "Acceptance", "Progress")
+_TOP_LEVEL = ("harness/", "lib/", "scripts/", "tests/", "docs/", "boards/", "vendor/")
+_TOP_FILES = frozenset(
+    {
+        "README.md",
+        "AGENTS.md",
+        "opencode.json",
+        "Makefile",
+        "pyproject.toml",
+        "workspace.yaml",
+        "uv.lock",
+    }
+)
 _MAX = 120
 _TARGET = 100
 
@@ -186,7 +200,68 @@ def _status(lines: list[str]) -> str | None:
     return None
 
 
-def check_plan(path: str, text: str) -> tuple[list[Finding], list[Finding]]:
+def _is_reference(text: str) -> bool:
+    if not text or " " in text or text.endswith("/"):
+        return False
+    if any(char in text for char in "<>*{}$()#"):
+        return False
+    if "/output/" in text:
+        return False
+    return text in _TOP_FILES or text.startswith(_TOP_LEVEL)
+
+
+def _references(lines: list[str]) -> dict[str, int]:
+    refs: dict[str, int] = {}
+    for number, line in enumerate(lines, start=1):
+        for match in _BACKTICK.finditer(line):
+            ref = match.group(1)
+            if _is_reference(ref) and ref not in refs:
+                refs[ref] = number
+    return refs
+
+
+def _affects_entries(value: str) -> list[str]:
+    return [item.strip().rstrip(";") for item in value.split(";") if item.strip()]
+
+
+def _pending_affects(lines: list[str]) -> set[str]:
+    pending: set[str] = set()
+    ticked: bool | None = None
+    in_affects = False
+    label_indent = 0
+    for line in lines:
+        task = _TASK.match(line)
+        if task is not None:
+            ticked = task.group(1) in "xX"
+            in_affects = False
+            continue
+        stripped = line.strip()
+        if stripped.startswith("AFFECTS:"):
+            label_indent = len(line) - len(line.lstrip())
+            in_affects = True
+            if ticked is False:
+                pending.update(_affects_entries(stripped[len("AFFECTS:") :]))
+            continue
+        if in_affects and stripped:
+            if len(line) - len(line.lstrip()) <= label_indent:
+                in_affects = False
+                continue
+            if ticked is False:
+                pending.update(_affects_entries(stripped))
+    return pending
+
+
+def _reference_findings(path: str, lines: list[str], root: Path) -> list[Finding]:
+    pending = _pending_affects(lines)
+    errors: list[Finding] = []
+    for ref, number in _references(lines).items():
+        if ref in pending or (root / ref).exists():
+            continue
+        errors.append(Finding(RULE_REF, path, number, f"referenced path '{ref}' does not exist"))
+    return errors
+
+
+def check_plan(path: str, text: str, root: Path = Path(".")) -> tuple[list[Finding], list[Finding]]:
     lines = text.splitlines()
     errors, advisories = _content(path, text)
     naming = check_naming(path)
@@ -196,6 +271,7 @@ def check_plan(path: str, text: str) -> tuple[list[Finding], list[Finding]]:
         errors.append(
             Finding(RULE_ARCHIVE, path, 1, "completed plan must live in docs/plans/archive/")
         )
+    errors.extend(_reference_findings(path, lines, root))
     return errors, advisories
 
 
@@ -221,7 +297,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         path = root / name
         if not path.is_file():
             continue
-        found_errors, found_advisories = check_plan(name, path.read_text(encoding="utf-8"))
+        found_errors, found_advisories = check_plan(name, path.read_text(encoding="utf-8"), root)
         errors.extend(found_errors)
         advisories.extend(found_advisories)
     for item in advisories:

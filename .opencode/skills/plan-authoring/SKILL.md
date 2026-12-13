@@ -547,13 +547,15 @@ the authoring side of it and must reproduce the rule verbatim into the plan.
 
 ## 10. Validation
 
-The commit gate runs `scripts/checks/plans.py` (`PLN-001`-`PLN-008`) on the
+The commit gate runs `scripts/checks/plans.py` (`PLN-001`-`PLN-009`) on the
 staged plan documents. With no arguments the linter audits EVERY plan, including
 the legacy ones; with paths it audits only those. It enforces the flat
 `<NNN>_<slug>.md` name, the required sections, checkbox cards with `DONE WHEN`,
 unique `TASK-N`, `[x]`-derived `status`/`current_task`, the 120-character cap,
-and that a `status: completed` plan sits under `docs/plans/archive/`. The
-100-120 band is an `ADVISORY`, never a failure.
+that a `status: completed` plan sits under `docs/plans/archive/`, and that every
+repo-relative path a plan cites still exists (a missing file in an unticked
+card's `AFFECTS` is an allowed future creation). The 100-120 band is an
+`ADVISORY`, never a failure.
 
 - `make check` (staged) or `make check-all` passes for any staged change.
 - The pytest suites the plan's cards touch pass

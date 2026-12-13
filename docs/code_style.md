@@ -89,7 +89,12 @@ runner:
 2. aborts if any in-scope staged file also has unstaged modifications
    (`git diff --name-only` intersects the set), with a message to stage or
    stash. Partial staging is not supported by the gate;
-3. runs every enabled check on the staged set.
+3. runs every enabled check on the staged set. Each check selects its own inputs
+   from the staged set; a check with no matching input is a no-op for that
+   commit, never a reason to skip the checks that do have inputs. The runner has
+   no early exit keyed to a single file class (for example "no in-scope code
+   files"), because a new gate with a different selector would then be silently
+   skipped.
 
 This prevents the classic failure where a linter passes the working tree while
 the index commits a different, dirty blob.
@@ -297,6 +302,7 @@ arguments, discovers every `docs/plans/**/*.md` for a full audit.
 | `PLN-006` | No line exceeds 120 characters | ERROR | `scripts.checks.plans` |
 | `PLN-007` | Prose lines target the 100-120 band; shorter prose is reported | ADVISORY | `scripts.checks.plans` |
 | `PLN-008` | A `status: completed` plan lives under `docs/plans/archive/` | ERROR | `scripts.checks.plans` |
+| `PLN-009` | A repo-relative path cited in a plan exists, unless it is a planned file in an unticked card's `AFFECTS` | ERROR | `scripts.checks.plans` |
 
 ## 7. Semgrep policy
 
