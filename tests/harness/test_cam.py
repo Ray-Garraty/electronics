@@ -204,9 +204,13 @@ def test_g7_passes_and_writes_artifacts(tmp_path: Path) -> None:
     result = _g7(root)
     assert result.isolation.min_z_mm == pytest.approx(-0.12)
     assert result.outline.min_z_mm == pytest.approx(-1.9)
-    assert result.drill.min_z_mm == pytest.approx(-1.9)
-    assert "G81" not in result.drill.codes
-    assert "G91.1" not in result.drill.codes
+    assert len(result.drills) == 1
+    drill = result.drills[0]
+    assert drill.path.as_posix() == "gcode/drill_0p8.nc"
+    assert drill.diameter_mm == pytest.approx(0.8)
+    assert drill.lint.min_z_mm == pytest.approx(-1.9)
+    assert "G81" not in drill.lint.codes
+    assert "G91.1" not in drill.lint.codes
     assert "G64" not in result.isolation.codes
     assert "M6" not in result.isolation.codes
     assert result.dialect_id == "grbl_1_1"
@@ -218,6 +222,7 @@ def test_g7_passes_and_writes_artifacts(tmp_path: Path) -> None:
     report = (root / BOARD / REPORT_PATH).read_text(encoding="utf-8")
     assert result.constraints_sha256 in report
     assert "gcode_dialect: grbl_1_1" in report
+    assert "gcode/drill_0p8.nc" in report
     assert "board_size_mm:" in report
     assert result.dialect_sha256 in report
     assert result.mirror_axis_mm == 0.0

@@ -39,7 +39,7 @@ INVARIANTS_FIXTURES = Path(__file__).parents[1] / "fixtures" / "invariants"
 REPO_ROOT = Path(__file__).parents[2]
 BOARD = Path("boards") / "synth_board"
 BOARD_B = Path("boards") / "synth_board_b"
-_HASH = re.compile(r"([a-z_]+_sha256)=([0-9a-f]{64})")
+_HASH = re.compile(r"([a-z0-9_]+_sha256)=([0-9a-f]{64})")
 _FENCE = re.compile(r"```yaml\n.*?```\n?", re.DOTALL)
 
 SELECTED = (
@@ -329,7 +329,7 @@ def test_item_07_grbl_gcode_matches_g5(two_boards: tuple[Pipeline, Pipeline]) ->
     g7 = first.results["G7"]
     g5 = first.results["G5"]
     assert g7.constraints_sha256 == g5.constraints_sha256
-    for lint in (g7.isolation, g7.drill, g7.outline):
+    for lint in (g7.isolation, *(artifact.lint for artifact in g7.drills), g7.outline):
         assert "G81" not in lint.codes
         assert "G91.1" not in lint.codes
 

@@ -32,7 +32,7 @@ class G8Result:
     runbook_sha256: str
     postmortem_path: Path
     isolation_sha256: str
-    drill_sha256: str
+    drill_sha256: dict[str, str]
     outline_sha256: str
     approval: Decision
     isolation_back_sha256: str | None = None
@@ -97,7 +97,7 @@ def _assembly_bom(board_root: Path) -> tuple[str, tuple[tuple[str, str, int, str
 
 
 def _toolpath_bounds(g7: G7Result) -> tuple[tuple[float, float], tuple[float, float]]:
-    lints = [g7.isolation, g7.drill, g7.outline]
+    lints = [g7.isolation, *(artifact.lint for artifact in g7.drills), g7.outline]
     if g7.isolation_back is not None:
         lints.append(g7.isolation_back)
     x_bounds = (
@@ -112,7 +112,7 @@ def _toolpath_bounds(g7: G7Result) -> tuple[tuple[float, float], tuple[float, fl
 
 
 def _swept_stock_bounds(g7: G7Result) -> tuple[float, float]:
-    lints = [g7.isolation, g7.drill, g7.outline]
+    lints = [g7.isolation, *(artifact.lint for artifact in g7.drills), g7.outline]
     if g7.isolation_back is not None:
         lints.append(g7.isolation_back)
     max_x = 0.0
@@ -168,23 +168,24 @@ def _runbook_data(
             tip_mm=constraints.isolation_tip_mm,
         )
     ]
-    files.append(
-        RunbookFile(
-            order=2,
-            path=_relative(board_root, g7.drill_path),
-            operation="drill",
-            tool="drill bits",
-            diameters_mm=g7.drill.tool_diameters_mm,
-            depth_mm=limits.max_z_cut,
-            feed_mm_min=g7.settings.drill_feed_mm_min,
-            spindle_rpm=g7.settings.spindle_rpm,
-            sha256=_sha256_file(g7.drill_path),
+    for artifact in g7.drills:
+        files.append(
+            RunbookFile(
+                order=len(files) + 1,
+                path=artifact.path.as_posix(),
+                operation="drill",
+                tool="drill bits",
+                diameters_mm=(artifact.diameter_mm,),
+                depth_mm=limits.max_z_cut,
+                feed_mm_min=g7.settings.drill_feed_mm_min,
+                spindle_rpm=g7.settings.spindle_rpm,
+                sha256=_sha256_file(board_root / artifact.path),
+            )
         )
-    )
     if g7.isolation_back_path is not None:
         files.append(
             RunbookFile(
-                order=3,
+                order=len(files) + 1,
                 path=_relative(board_root, g7.isolation_back_path),
                 operation="isolation_back",
                 tool="isolation V-bit",
@@ -239,7 +240,7 @@ def _runbook_data(
         require_height_map=limits.require_height_map,
         gcode_dialect=limits.gcode_dialect,
         files=tuple(files),
-        drill_tools=tuple(sorted(g7.drill_tools, key=lambda item: item[0], reverse=True)),
+        drill_tools=tuple((artifact.diameter_mm, artifact.hole_count) for artifact in g7.drills),
         assembly_bom_path=assembly_bom_path,
         assembly_items=assembly_items,
         generated_at=generated_at,
@@ -290,18 +291,21 @@ def check_g8(
     )
     runbook = _write_runbook(board_root, render_runbook(data))
     isolation_sha = _sha256_file(g7.isolation_path)
-    drill_sha = _sha256_file(g7.drill_path)
     outline_sha = _sha256_file(g7.outline_path)
     try:
         runbook_text = runbook.read_text(encoding="utf-8")
     except OSError as exc:
         raise HandoffError(f"{GATE}: cannot read gcode/runbook.md: {exc}") from exc
     runbook_sha = runbook_sha256(runbook_text)
+    drill_sha = {
+        f"{artifact.path.stem}_sha256": _sha256_file(board_root / artifact.path)
+        for artifact in g7.drills
+    }
     hashes: dict[str, str] = {
         "board_sha256": g7.board_sha256,
         "constraints_sha256": constraints.constraints_sha256,
         "isolation_sha256": isolation_sha,
-        "drill_sha256": drill_sha,
+        **drill_sha,
         "outline_sha256": outline_sha,
         "runbook_sha256": runbook_sha,
     }
@@ -309,10 +313,11 @@ def check_g8(
         "board_sha256": "design/board.kicad_pcb hash",
         "constraints_sha256": "derived machine constraints hash",
         "isolation_sha256": "gcode/isolation_top.nc hash",
-        "drill_sha256": "gcode/drill.nc hash",
         "outline_sha256": "gcode/outline.nc hash",
         "runbook_sha256": "gcode/runbook.md hash (excluding generation timestamp)",
     }
+    for artifact in g7.drills:
+        labels[f"{artifact.path.stem}_sha256"] = f"{artifact.path.as_posix()} hash"
     isolation_back_sha: str | None = None
     if g7.isolation_back_path is not None:
         isolation_back_sha = _sha256_file(g7.isolation_back_path)

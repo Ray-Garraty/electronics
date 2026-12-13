@@ -14,7 +14,8 @@ Record the human approval as a fenced `yaml` block with `gate: G1`,
 
 After a successful mill and assembly, run `pcb handoff` and record a fenced `yaml`
 block with `gate: G8`, `approved: true`, `date`, `actor`, `rationale`,
-`board_sha256`, `constraints_sha256`, `isolation_sha256`, `drill_sha256`,
-`outline_sha256` and `runbook_sha256`. The command prints the expected hashes on
-the first run, before the approval exists.
+`board_sha256`, `constraints_sha256`, `isolation_sha256`, `drill_<size>_sha256`
+(one per drill bit file, e.g. `drill_0p4_sha256`), `outline_sha256` and
+`runbook_sha256`. The command prints the expected hashes on the first run, before
+the approval exists.
 

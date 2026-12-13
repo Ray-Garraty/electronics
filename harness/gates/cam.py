@@ -32,7 +32,7 @@ from harness.gates.machine import (
 )
 from harness.gates.pcb import BOARD_PATH
 from harness.render.cam import MillprojectError, format_number, render_millproject
-from harness.render.drill import DrillRenderError, render_safe_drill
+from harness.render.drill import DrillProgram, DrillRenderError, render_drill_files
 from harness.schemas.manifest import (
     CAM_OVERRIDES_SCHEMA,
     MANUFACTURING_MANIFEST_SCHEMA,
@@ -73,8 +73,15 @@ class G6Source:
     outline: Path
     drill: Path
     board_size_mm: tuple[float, float]
-    drill_tools: tuple[tuple[float, int], ...]
     copper_back: Path | None = None
+
+
+@dataclass(frozen=True)
+class DrillArtifact:
+    path: Path
+    diameter_mm: float
+    hole_count: int
+    lint: GcodeLint
 
 
 @dataclass(frozen=True)
@@ -84,10 +91,9 @@ class G7Result:
     millproject_path: Path
     millproject_sha256: str
     isolation_path: Path
-    drill_path: Path
+    drills: tuple[DrillArtifact, ...]
     outline_path: Path
     isolation: GcodeLint
-    drill: GcodeLint
     outline: GcodeLint
     dialect_id: str
     dialect_sha256: str
@@ -95,7 +101,6 @@ class G7Result:
     settings: CamSettings
     board_xy_mm: tuple[float, float]
     board_size_mm: tuple[float, float]
-    drill_tools: tuple[tuple[float, int], ...]
     report_path: Path
     approval: Decision
     isolation_back_path: Path | None = None
@@ -213,34 +218,7 @@ def _load_g6(board_root: Path, board_sha: str, constraints_sha: str) -> G6Source
         outline=layers["outline"],
         drill=drill,
         board_size_mm=_board_size(document),
-        drill_tools=_drill_tools(document),
     )
-
-
-def _drill_tools(document: dict[str, object]) -> tuple[tuple[float, int], ...]:
-    raw = document.get("drill")
-    if not isinstance(raw, dict):
-        raise CamError(f"{GATE}: manufacturing manifest has no drill entry")
-    drill = cast(dict[str, object], raw)
-    raw_tools = drill.get("tools")
-    if not isinstance(raw_tools, list):
-        raise CamError(f"{GATE}: manufacturing manifest drill tools are malformed")
-    tools: list[tuple[float, int]] = []
-    for item in cast(list[object], raw_tools):
-        if not isinstance(item, dict):
-            raise CamError(f"{GATE}: manufacturing manifest drill tool is malformed")
-        entry = cast(dict[str, object], item)
-        diameter = entry.get("diameter_mm")
-        hits = entry.get("hits")
-        if (
-            not isinstance(diameter, int | float)
-            or isinstance(diameter, bool)
-            or not isinstance(hits, int)
-            or isinstance(hits, bool)
-        ):
-            raise CamError(f"{GATE}: manufacturing manifest drill tool is malformed")
-        tools.append((float(diameter), hits))
-    return tuple(tools)
 
 
 def _board_size(document: dict[str, object]) -> tuple[float, float]:
@@ -453,14 +431,19 @@ def _run_pcb2gcode(board_root: Path, millproject: Path, source: G6Source, dialec
         shutil.rmtree(staging, ignore_errors=True)
 
 
-def _rewrite_drill(board_root: Path, limits: Limits, settings: CamSettings) -> None:
+DRILL_GLOB = "drill_*.nc"
+
+
+def _split_drill(
+    board_root: Path, limits: Limits, settings: CamSettings
+) -> tuple[DrillProgram, ...]:
     path = board_root / DRILL_PATH
     try:
         text = path.read_text(encoding="utf-8")
     except OSError as exc:
         raise CamError(f"{GATE}: cannot read '{DRILL_PATH}': {exc}") from exc
     try:
-        rendered = render_safe_drill(
+        programs = render_drill_files(
             text,
             z_safe_mm=limits.safe_z,
             z_change_mm=limits.z_change,
@@ -468,10 +451,22 @@ def _rewrite_drill(board_root: Path, limits: Limits, settings: CamSettings) -> N
         )
     except DrillRenderError as exc:
         raise CamError(f"{GATE}: {exc}") from exc
+    directory = board_root / GCODE_DIR
+    for stale in directory.glob(DRILL_GLOB):
+        stale.unlink()
+    for program in programs:
+        target = directory / f"drill_{program.token}.nc"
+        try:
+            target.write_text(program.text, encoding="utf-8")
+        except OSError as exc:
+            raise CamError(
+                f"{GATE}: cannot write '{target.relative_to(board_root)}': {exc}"
+            ) from exc
     try:
-        path.write_text(rendered, encoding="utf-8")
+        path.unlink()
     except OSError as exc:
-        raise CamError(f"{GATE}: cannot write '{DRILL_PATH}': {exc}") from exc
+        raise CamError(f"{GATE}: cannot remove scratch '{DRILL_PATH}': {exc}") from exc
+    return programs
 
 
 def _lint(
@@ -481,7 +476,7 @@ def _lint(
     dialect: Dialect,
     *,
     with_back: bool,
-) -> tuple[GcodeLint, GcodeLint | None, GcodeLint, GcodeLint]:
+) -> tuple[GcodeLint, GcodeLint | None, GcodeLint]:
     gcode_limits = GcodeLimits(
         max_z_cut_mm=limits.max_z_cut,
         z_safe_mm=limits.safe_z,
@@ -498,26 +493,16 @@ def _lint(
     expectations = [(ISOLATION_PATH, isolation_expectation)]
     if with_back:
         expectations.append((ISOLATION_BACK_PATH, isolation_expectation))
-    expectations.extend(
-        [
-            (
-                OUTLINE_PATH,
-                GcodeExpectation(
-                    kind="outline",
-                    depth_mm=limits.max_z_cut,
-                    diameter_mm=constraints.outline_effective_diameter_mm,
-                    max_stepdown_mm=limits.max_cut_infeed_mm,
-                ),
+    expectations.append(
+        (
+            OUTLINE_PATH,
+            GcodeExpectation(
+                kind="outline",
+                depth_mm=limits.max_z_cut,
+                diameter_mm=constraints.outline_effective_diameter_mm,
+                max_stepdown_mm=limits.max_cut_infeed_mm,
             ),
-            (
-                DRILL_PATH,
-                GcodeExpectation(
-                    kind="drill",
-                    depth_mm=limits.max_z_cut,
-                    drill_diameters_mm=constraints.drill_diameters_mm,
-                ),
-            ),
-        ]
+        )
     )
     results: list[GcodeLint] = []
     for path, expected in expectations:
@@ -530,17 +515,48 @@ def _lint(
         except GcodeError as exc:
             raise CamError(str(exc)) from exc
     if with_back:
-        return results[0], results[1], results[2], results[3]
-    return results[0], None, results[1], results[2]
+        return results[0], results[1], results[2]
+    return results[0], None, results[1]
+
+
+def _lint_drill(
+    board_root: Path,
+    limits: Limits,
+    constraints: LoadedConstraints,
+    dialect: Dialect,
+    path: Path,
+) -> GcodeLint:
+    gcode_limits = GcodeLimits(
+        max_z_cut_mm=limits.max_z_cut,
+        z_safe_mm=limits.safe_z,
+        z_change_mm=limits.z_change,
+        max_feed_xy_mm_min=limits.max_feed_xy,
+        max_feed_z_mm_min=limits.max_feed_z,
+        max_spindle_rpm=limits.max_spindle_rpm,
+    )
+    expected = GcodeExpectation(
+        kind="drill",
+        depth_mm=limits.max_z_cut,
+        drill_diameters_mm=constraints.drill_diameters_mm,
+    )
+    full = board_root / path
+    try:
+        text = full.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise CamError(f"{GATE}: cannot read '{path}': {exc}") from exc
+    try:
+        return lint_gcode(text, gcode_limits, expected, dialect)
+    except GcodeError as exc:
+        raise CamError(str(exc)) from exc
 
 
 def _board_xy(
     isolation: GcodeLint,
-    drill: GcodeLint,
+    drills: tuple[DrillArtifact, ...],
     outline: GcodeLint,
     isolation_back: GcodeLint | None = None,
 ) -> tuple[float, float]:
-    lints = [isolation, drill, outline]
+    lints = [isolation, *(artifact.lint for artifact in drills), outline]
     if isolation_back is not None:
         lints.append(isolation_back)
     min_x = min(item.min_x_mm for item in lints)
@@ -577,7 +593,7 @@ def _write_report(
     dialect: Dialect,
     isolation: GcodeLint,
     isolation_back: GcodeLint | None,
-    drill: GcodeLint,
+    drills: tuple[DrillArtifact, ...],
     outline: GcodeLint,
     mirror_axis_mm: float,
 ) -> Path:
@@ -609,7 +625,8 @@ def _write_report(
     rows = [("gcode/isolation_top.nc", isolation)]
     if isolation_back is not None:
         rows.append(("gcode/isolation_back.nc", isolation_back))
-    rows.extend([("gcode/drill.nc", drill), ("gcode/outline.nc", outline)])
+    rows.extend((artifact.path.as_posix(), artifact.lint) for artifact in drills)
+    rows.append(("gcode/outline.nc", outline))
     for name, lint in rows:
         digest = _sha256_file(board_root / name)
         lines.append(
@@ -649,18 +666,33 @@ def check_g7(repo_root: Path, board_root: Path, board_id: str, machine: str) -> 
             repo_root, machine, board_root, constraints, limits, settings, mirror_axis
         )
         _run_pcb2gcode(board_root, probe, source, dialect)
-        _, _, probe_outline, _ = _lint(board_root, limits, constraints, dialect, with_back=True)
+        _, _, probe_outline = _lint(board_root, limits, constraints, dialect, with_back=True)
         mirror_axis = (probe_outline.min_x_mm + probe_outline.max_x_mm) / 2.0
     millproject = _render_millproject(
         repo_root, machine, board_root, constraints, limits, settings, mirror_axis
     )
     _run_pcb2gcode(board_root, millproject, source, dialect)
-    _rewrite_drill(board_root, limits, settings)
+    programs = _split_drill(board_root, limits, settings)
     _check_corner_radius(constraints)
-    isolation, isolation_back, outline, drill = _lint(
+    isolation, isolation_back, outline = _lint(
         board_root, limits, constraints, dialect, with_back=source.copper_back is not None
     )
-    board_xy = _board_xy(isolation, drill, outline, isolation_back)
+    drills = tuple(
+        DrillArtifact(
+            path=GCODE_DIR / f"drill_{program.token}.nc",
+            diameter_mm=program.diameter_mm,
+            hole_count=program.hole_count,
+            lint=_lint_drill(
+                board_root,
+                limits,
+                constraints,
+                dialect,
+                GCODE_DIR / f"drill_{program.token}.nc",
+            ),
+        )
+        for program in programs
+    )
+    board_xy = _board_xy(isolation, drills, outline, isolation_back)
     _check_stock(board_xy, constraints)
     report = _write_report(
         board_root,
@@ -672,7 +704,7 @@ def check_g7(repo_root: Path, board_root: Path, board_id: str, machine: str) -> 
         dialect,
         isolation,
         isolation_back,
-        drill,
+        drills,
         outline,
         mirror_axis,
     )
@@ -685,11 +717,10 @@ def check_g7(repo_root: Path, board_root: Path, board_id: str, machine: str) -> 
         isolation_back_path=(
             board_root / ISOLATION_BACK_PATH if source.copper_back is not None else None
         ),
-        drill_path=board_root / DRILL_PATH,
+        drills=drills,
         outline_path=board_root / OUTLINE_PATH,
         isolation=isolation,
         isolation_back=isolation_back,
-        drill=drill,
         outline=outline,
         dialect_id=dialect.dialect,
         dialect_sha256=dialect.sha256,
@@ -697,7 +728,6 @@ def check_g7(repo_root: Path, board_root: Path, board_id: str, machine: str) -> 
         settings=settings,
         board_xy_mm=board_xy,
         board_size_mm=source.board_size_mm,
-        drill_tools=source.drill_tools,
         report_path=report,
         approval=approval,
         mirror_axis_mm=mirror_axis,
@@ -715,6 +745,7 @@ __all__ = [
     "REPORT_PATH",
     "CamError",
     "CamSettings",
+    "DrillArtifact",
     "G7Result",
     "check_g7",
     "load_cam_settings",

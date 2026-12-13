@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from harness.gates.gcode import GcodeExpectation, GcodeLimits, lint_gcode, load_dialect
-from harness.render.drill import DrillRenderError, render_safe_drill
+from harness.render.drill import DrillRenderError, render_drill_files
 
 REPO_ROOT = Path(__file__).parents[2]
 DIALECT = load_dialect(REPO_ROOT, "grbl_1_1")
@@ -79,8 +79,8 @@ SOURCE = (
 )
 
 
-def _render() -> str:
-    return render_safe_drill(
+def _render() -> tuple:
+    return render_drill_files(
         SOURCE,
         z_safe_mm=LIMITS.z_safe_mm,
         z_change_mm=LIMITS.z_change_mm,
@@ -88,51 +88,52 @@ def _render() -> str:
     )
 
 
-def test_reorders_tools_largest_first() -> None:
-    text = _render()
-    assert text.index("drill size 1.8mm") < text.index("drill size 0.4mm")
+def test_splits_one_program_per_diameter() -> None:
+    programs = _render()
+    assert [program.diameter_mm for program in programs] == [1.8, 0.4]
+    assert [program.token for program in programs] == ["1p8", "0p4"]
 
 
-def test_each_tool_has_install_and_probe_pauses() -> None:
-    text = _render()
-    assert text.count("M0      (Temporary machine stop.)") == 4
-    assert text.count("Change tool bit to drill size") == 2
-    assert text.count("Z-probe: touch off on copper, set Z0") == 2
+def test_each_program_declares_only_its_diameter() -> None:
+    programs = _render()
+    assert "( Bit sizes: [1.8mm] )" in programs[0].text
+    assert "( Bit sizes: [0.4mm] )" in programs[1].text
+    assert "0.4mm" not in programs[0].text
+    assert "1.8mm" not in programs[1].text
 
 
-def test_probe_precedes_safe_retract_and_drill() -> None:
-    text = _render()
-    probe = text.index("Z-probe: touch off on copper, set Z0")
-    retract = text.index("G0 Z3.00000", probe)
-    first_cut = text.index("G1 Z-1.60000", retract)
-    assert probe < retract < first_cut
+def test_programs_have_no_in_file_pauses() -> None:
+    for program in _render():
+        assert "M0" not in program.text
+        assert "Z-probe" not in program.text
+        assert "M2      (Program end.)" in program.text
 
 
-def test_moves_to_work_xy_before_probe() -> None:
-    text = _render()
-    tool = text.index("drill size 1.8mm")
-    move = text.index("G0 X5.00000 Y5.00000", tool)
-    probe = text.index("Z-probe: touch off on copper, set Z0", move)
-    assert text.index("M0      (Temporary machine stop.)", tool) < move < probe
+def test_program_retracts_to_safe_z_before_holes() -> None:
+    program = _render()[0]
+    retract = program.text.index("Retract to safe Z")
+    first_hole = program.text.index("G0 X5.00000 Y5.00000")
+    assert retract < first_hole
 
 
-def test_peck_retracts_between_steps() -> None:
-    text = _render()
+def test_peck_splits_small_drill_only() -> None:
+    small, large = _render()[1], _render()[0]
     for level in ("-0.40000", "-0.80000", "-1.20000", "-1.60000"):
-        assert f"G1 Z{level}" in text
-    assert text.count("G0 Z3.00000") > 0
+        assert f"G1 Z{level}" in small.text
+    assert "G1 Z-1.60000" in large.text
+    assert "G1 Z-0.80000" not in large.text
 
 
-def test_output_passes_gcode_lint() -> None:
-    result = lint_gcode(_render(), LIMITS, DRILL, DIALECT)
-    assert result.min_z_mm == pytest.approx(-1.6)
-    assert result.tool_diameters_mm == (0.4, 1.8)
+def test_each_program_passes_gcode_lint() -> None:
+    for program in _render():
+        result = lint_gcode(program.text, LIMITS, DRILL, DIALECT)
+        assert result.min_z_mm == pytest.approx(-1.6)
 
 
 def test_missing_diameter_is_rejected() -> None:
     broken = SOURCE.replace("(MSG, Change tool bit to drill size 0.4mm)\n", "")
     with pytest.raises(DrillRenderError, match="diameter"):
-        render_safe_drill(
+        render_drill_files(
             broken,
             z_safe_mm=LIMITS.z_safe_mm,
             z_change_mm=LIMITS.z_change_mm,
@@ -140,14 +141,14 @@ def test_missing_diameter_is_rejected() -> None:
         )
 
 
-def test_file_without_tools_is_returned_unchanged() -> None:
+def test_file_without_tools_returns_nothing() -> None:
     text = "( no drills )\nG21\nG90\nM2\n"
     assert (
-        render_safe_drill(
+        render_drill_files(
             text,
             z_safe_mm=LIMITS.z_safe_mm,
             z_change_mm=LIMITS.z_change_mm,
             feed_mm_min=50.0,
         )
-        == text
+        == ()
     )
