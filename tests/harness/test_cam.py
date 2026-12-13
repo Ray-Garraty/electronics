@@ -10,7 +10,6 @@ import pytest
 
 from harness.cli.main import main
 from harness.gates.cam import (
-    ISOLATION_PATH,
     MILLPROJECT_PATH,
     REPORT_PATH,
     CamError,
@@ -206,7 +205,7 @@ def test_g7_passes_and_writes_artifacts(tmp_path: Path) -> None:
     assert result.outline.min_z_mm == pytest.approx(-1.9)
     assert len(result.drills) == 1
     drill = result.drills[0]
-    assert drill.path.as_posix() == "gcode/drill_0p8.nc"
+    assert drill.path.as_posix() == "gcode/02_drill_0p8.nc"
     assert drill.diameter_mm == pytest.approx(0.8)
     assert drill.lint.min_z_mm == pytest.approx(-1.9)
     assert "G81" not in drill.lint.codes
@@ -216,13 +215,19 @@ def test_g7_passes_and_writes_artifacts(tmp_path: Path) -> None:
     assert result.dialect_id == "grbl_1_1"
     assert "--nog64" in result.generator_flags
     assert "--nom6" in result.generator_flags
-    assert (root / BOARD / ISOLATION_PATH).is_file()
+    assert result.isolation_path.is_file()
+    isolation_text = result.isolation_path.read_text(encoding="utf-8")
+    assert "Pass 1/3: 50% depth" in isolation_text
+    assert "Pass 2/3: 75% depth" in isolation_text
+    assert "Pass 3/3: 100% depth" in isolation_text
+    assert "V-bit 0.1 мм, 60°" in isolation_text
+    assert "Change tool bit to mill diameter" not in isolation_text
     assert (root / BOARD / MILLPROJECT_PATH).is_file()
     assert (root / BOARD / REPORT_PATH).is_file()
     report = (root / BOARD / REPORT_PATH).read_text(encoding="utf-8")
     assert result.constraints_sha256 in report
     assert "gcode_dialect: grbl_1_1" in report
-    assert "gcode/drill_0p8.nc" in report
+    assert "gcode/02_drill_0p8.nc" in report
     assert "board_size_mm:" in report
     assert result.dialect_sha256 in report
     assert result.mirror_axis_mm == 0.0
@@ -246,11 +251,12 @@ def test_g7_two_sided_exports_back_isolation(tmp_path: Path) -> None:
     assert result.isolation_back.min_z_mm == pytest.approx(-0.12)
     assert result.isolation_back.min_x_mm >= 0
     assert result.isolation_back.min_y_mm >= 0
+    assert "Pass 3/3: 100% depth" in result.isolation_back_path.read_text(encoding="utf-8")
     assert result.mirror_axis_mm == pytest.approx(
         (result.outline.min_x_mm + result.outline.max_x_mm) / 2.0
     )
     report = (root / BOARD / REPORT_PATH).read_text(encoding="utf-8")
-    assert "gcode/isolation_back.nc" in report
+    assert "gcode/03_isolation_back.nc" in report
     assert "mirror_axis_mm" in report
 
 

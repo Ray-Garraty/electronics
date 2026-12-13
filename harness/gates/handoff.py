@@ -312,8 +312,8 @@ def check_g8(
     labels = {
         "board_sha256": "design/board.kicad_pcb hash",
         "constraints_sha256": "derived machine constraints hash",
-        "isolation_sha256": "gcode/isolation_top.nc hash",
-        "outline_sha256": "gcode/outline.nc hash",
+        "isolation_sha256": f"{_relative(board_root, g7.isolation_path)} hash",
+        "outline_sha256": f"{_relative(board_root, g7.outline_path)} hash",
         "runbook_sha256": "gcode/runbook.md hash (excluding generation timestamp)",
     }
     for artifact in g7.drills:
@@ -322,7 +322,7 @@ def check_g8(
     if g7.isolation_back_path is not None:
         isolation_back_sha = _sha256_file(g7.isolation_back_path)
         hashes["isolation_back_sha256"] = isolation_back_sha
-        labels["isolation_back_sha256"] = "gcode/isolation_back.nc hash"
+        labels["isolation_back_sha256"] = f"{_relative(board_root, g7.isolation_back_path)} hash"
     try:
         approval = require_approval(board_root, "G8", hashes, GATE, labels=labels)
     except DecisionError as exc:

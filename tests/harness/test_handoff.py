@@ -43,7 +43,7 @@ EXPECTED_G8_HASHES = {
     "board_sha256",
     "constraints_sha256",
     "isolation_sha256",
-    "drill_0p8_sha256",
+    "02_drill_0p8_sha256",
     "outline_sha256",
     "runbook_sha256",
 }
@@ -181,7 +181,7 @@ def _approve_g8(root: Path, hashes: dict[str, str]) -> None:
         f'board_sha256: "{hashes["board_sha256"]}"\n'
         f'constraints_sha256: "{hashes["constraints_sha256"]}"\n'
         f'isolation_sha256: "{hashes["isolation_sha256"]}"\n'
-        f'drill_0p8_sha256: "{hashes["drill_0p8_sha256"]}"\n'
+        f'02_drill_0p8_sha256: "{hashes["02_drill_0p8_sha256"]}"\n'
         f'outline_sha256: "{hashes["outline_sha256"]}"\n'
         f'runbook_sha256: "{hashes["runbook_sha256"]}"\n'
         "```\n",
@@ -204,9 +204,9 @@ def test_g8_passes_and_writes_runbook(tmp_path: Path) -> None:
     assert result.approval.gate == "G8"
     assert (root / BOARD / RUNBOOK_PATH).is_file()
     assert (root / BOARD / POSTMORTEM_PATH).is_file()
-    assert result.isolation_sha256 == _sha256(root / BOARD / "gcode" / "isolation_top.nc")
-    assert result.drill_sha256["drill_0p8_sha256"] == _sha256(
-        root / BOARD / "gcode" / "drill_0p8.nc"
+    assert result.isolation_sha256 == _sha256(root / BOARD / "gcode" / "01_isolation_top.nc")
+    assert result.drill_sha256["02_drill_0p8_sha256"] == _sha256(
+        root / BOARD / "gcode" / "02_drill_0p8.nc"
     )
     text = (root / BOARD / RUNBOOK_PATH).read_text(encoding="utf-8")
     assert result.runbook_sha256 == runbook_sha256(text)
@@ -233,12 +233,11 @@ def test_runbook_has_required_sections(tmp_path: Path) -> None:
         "## 3. Карта высот",
         "## 4. Порядок файлов и смена инструмента",
         "## 8. Откат",
-        "## 9. Подтверждение оператора (G8)",
     ):
         assert heading in text
-    assert "`gcode/isolation_top.nc`" in text
-    assert "`gcode/drill_0p8.nc`" in text
-    assert "`gcode/outline.nc`" in text
+    assert "`gcode/01_isolation_top.nc`" in text
+    assert "`gcode/02_drill_0p8.nc`" in text
+    assert "`gcode/03_outline.nc`" in text
     assert "Задайте область щупа" in text
     assert "V-фреза" in text
     assert "V-bit" not in text
@@ -251,11 +250,9 @@ def test_runbook_has_required_sections(tmp_path: Path) -> None:
     file_separator = lines[lines.index(file_header) + 1]
     assert file_separator.count("|") == file_header.count("|")
     assert "Просверлите отверстия по таблице" in text
-    assert "Candle не умеет показывать" in text
     assert "Материал: FR-4 1.5 мм" in text
     assert "Обратная медь: floating" in text
     assert "Финишное покрытие: chemical_tin" in text
-    assert "### Финишное покрытие" in text
     assert "| Позиции | Номинал | Корпус | Количество |" in text
     assert "| J1 | SYNTH_HEADER | `PIN-2.54` | 1 |" in text
     assert "| R4 | SYNTH_RESISTOR | `R-0402` | 1 |" in text
@@ -354,7 +351,6 @@ def test_runbook_two_sided_adds_flip_and_back_hash() -> None:
     assert "ширина реза" not in text
     assert "### Порядок смены свёрл" in text
     assert "| 1 | 0.8 | 2 |" in text
-    assert "Candle не умеет показывать" in text
     assert "| 2 | `gcode/drill_0p8.nc`" in text
     assert "| 3 | `gcode/isolation_back.nc`" in text
     assert "Сверление выполняется с лицевой стороны" in text

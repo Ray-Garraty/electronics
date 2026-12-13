@@ -1,12 +1,10 @@
-"""Temporary multi-pass post-processing for V-bit isolation G-code.
+"""Multi-pass post-processing for V-bit isolation G-code.
 
-Out-of-band experiment tool (not part of the main workflow): it reads an existing
-NC file and writes a copy that re-cuts the same toolpath at several depths, with an
-M0 inspection stop between passes. Board-agnostic: it takes file paths, never edits
-inputs and never runs pipeline gates. Positive Z values (safe retract, tool-change
-height) are left untouched; every pass scales only the file's negative cutting Z.
-
-This output is not manufacturing truth. See README section 3, Stage 7 for the CAM
+The G7 CAM gate applies this to every isolation file so the V-bit removes the
+copper in shallow passes with an M0 inspection stop between them. Board-agnostic:
+it takes file text, never edits inputs and never runs pipeline gates. Positive Z
+values (safe retract, tool-change height) are left untouched; every pass scales
+only the file's negative cutting Z. See README section 3, Stage 7 for the CAM
 artifacts this tool consumes.
 """
 
@@ -25,6 +23,8 @@ _FEED = re.compile(r"[Ff](\d+(?:\.\d+)?)")
 _M0 = re.compile(r"^\s*M0(?:\s|$)", re.MULTILINE)
 _RETRACT = re.compile(r"^\s*G0*0\s+Z(-?\d+(?:\.\d+)?)\s*\(\s*retract\s*\)", re.IGNORECASE)
 _RAPID_BEGIN = "( rapid move to begin"
+
+DEFAULT_LEVELS: tuple[int, ...] = (50, 75, 100)
 
 
 def _decimals(text: str) -> int:
@@ -104,6 +104,10 @@ def _pause_block(level: int, depth: float, safe_retract: str) -> list[str]:
     ]
 
 
+def _stage_message(index: int, total: int, level: int, depth: float) -> str:
+    return f"(MSG, Pass {index}/{total}: {level}% depth, Z {depth:.5f} mm, start )"
+
+
 def multipass(text: str, levels: list[int]) -> tuple[str, list[float]]:
     lines = text.splitlines()
     body_start, body_end, tail_start, safe_retract = _find_body(lines)
@@ -116,13 +120,17 @@ def multipass(text: str, levels: list[int]) -> tuple[str, list[float]]:
 
     out = list(header)
     depths: list[float] = []
+    total = len(levels)
     for index, level in enumerate(levels):
         coefficient = level / 100.0
-        depths.append(base * coefficient)
+        depth = base * coefficient
+        depths.append(depth)
+        out.append("")
+        out.append(_stage_message(index + 1, total, level, depth))
         out.extend(_scale_line(line, coefficient) for line in body)
-        if index != len(levels) - 1:
+        if index != total - 1:
             out.append("")
-            out.extend(_pause_block(level, base * coefficient, safe_retract))
+            out.extend(_pause_block(level, depth, safe_retract))
     out.extend(tail)
 
     generated = "\n".join(out)
@@ -174,7 +182,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--levels",
-        default="50,75,100",
+        default=",".join(str(level) for level in DEFAULT_LEVELS),
         help="comma-separated percent depths, strictly increasing, ending at 100",
     )
     parser.add_argument("--out-dir", type=Path, required=True, help="directory for new NC copies")
