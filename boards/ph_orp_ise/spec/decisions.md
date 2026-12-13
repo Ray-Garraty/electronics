@@ -734,6 +734,26 @@ svg_sha256: 23a5982131ce5e73a83391bf1c9cadbb7261f04e6a85c3470c4969d22271b56a
 constraints_sha256: 8e3ecb580174837bc2142c23d907eb68c3eab837f32224705eb9a07aa262212f
 ```
 
+## G5 g20 promotion 2026-12-13
+
+Operator accepted candidate `g20` from the placement and routing search and
+instructed promotion. The candidate is re-routed under the increased pad-to-trace
+clearance; it routes to 7 wire-link vias at 344.620 mm, 112 bends, detour 0.964,
+0 DRC errors and 0 unconnected, with one GND net, no `#TIE`, one star-tie bridge
+and the layout invariants passing. Recorded at the operator's explicit acceptance;
+the agent did not self-approve.
+
+```yaml
+gate: G5
+approved: true
+date: 2026-12-13
+actor: operator
+rationale: "Operator accepted candidate g20 and instructed promotion. It routes to 7 wire-link vias at 344.620 mm copper, 112 bends, detour 0.964, 0 DRC errors, 0 unconnected, with a single GND net, one star-tie bridge, no #TIE and all layout invariants passing. The earlier 2-via baseline is unreachable under the increased pad-to-trace clearance; this is the best vias-then-length candidate found."
+board_sha256: ad77dffbc5098ab782fe6da14d0fdbea4343133739e2a13868ba78e811a6dd32
+svg_sha256: d7ca7538685496f2cbff04c49f12d15587ead1a994b3a0f519ea6b4f39c406fe
+constraints_sha256: 8e3ecb580174837bc2142c23d907eb68c3eab837f32224705eb9a07aa262212f
+```
+
 ## Schematic layout L6 2026-12-12: strict drawing gates
 
 Operator chose the drawing-gate thresholds for the L6 phase. BEND-01 is hard at
