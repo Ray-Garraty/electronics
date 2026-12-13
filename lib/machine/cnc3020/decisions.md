@@ -8,7 +8,7 @@ retained. `millproject.template` is implemented; see CAM and process.
 
 See `inventory.yaml`. Shank diameter is 3.175 mm for every tool (not stored).
 
-- Isolation default: V-bit 20°, tip 0.1 mm.
+- Isolation default: V-bit 25°, tip 0.1 mm.
 - Outline default: corn 2.0 mm; alternatives corn 1.0 / 1.5 / 2.5 / 3.0 mm.
 - Drills: 0.3–1.2 mm in 0.1 mm steps.
 
@@ -88,3 +88,8 @@ a project needs something else.
 - 2026-12-13: operator migrated the G-code sender from Universal GCode Sender
   (UGS) to Candle v11. Probing and height-map compensation stay sender-side; the
   generated runbook now references Candle's Height map panel.
+
+- 2026-12-13: operator replaced the physical isolation V-bit: now 25° with a
+  0.1 mm tip (was 20°). The inventory default `vbit_25_0.1` reflects the actual
+  tool. G0/G5/G7 evidence must be regenerated because the derived effective
+  isolation diameter and clearance change.

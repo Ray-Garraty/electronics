@@ -3,12 +3,20 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from harness.render.cam import format_number
 from scripts.postprocessing.gcode_soft_plunge import APPROACH_MM, SLOW_FEED_MM_MIN
 
-TIMESTAMP_LINE_PREFIX = "- Время генерации (UTC): "
+TIMESTAMP_LINE_PREFIX = "- Сгенерирован: "
+_TIMESTAMP_ZONE = ZoneInfo("Europe/Moscow")
 _TIMESTAMP_LINE = re.compile(rf"^{re.escape(TIMESTAMP_LINE_PREFIX)}.*\n?", re.MULTILINE)
+
+
+def format_generated_at(moment: datetime) -> str:
+    """Render generation time in ru-RU format (Moscow time)."""
+    return moment.astimezone(_TIMESTAMP_ZONE).strftime("%d.%m.%Y, %H:%M:%S")
 
 
 @dataclass(frozen=True)
@@ -364,6 +372,7 @@ __all__ = [
     "TIMESTAMP_LINE_PREFIX",
     "RunbookData",
     "RunbookFile",
+    "format_generated_at",
     "normalize_runbook_text",
     "render_runbook",
     "runbook_sha256",

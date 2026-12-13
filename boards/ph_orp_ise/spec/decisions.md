@@ -827,3 +827,22 @@ rationale: "Operator activated the TASK-9 boundary on INV-021 (x = 24.0 mm, rang
 invariants_sha256: 1e467392e437e33e2ed692a75886bfee9f22c8ecd847a0af920e610728d847c0
 invariants_md_sha256: 6663647b1716b7989c26412b7c342dabb028bca2aa71c751862e9bd844045cf6
 ```
+
+## G5 re-approval 2026-12-13: isolation V-bit 25°
+
+Operator replaced the physical isolation V-bit with a 25° / 0.1 mm tip tool (was
+20°). The derived effective isolation diameter and clearance grow from 0.142318 mm
+to 0.153207 mm. G5 was re-run under the new constraints: G-Lib, parity, effective
+minima, layout invariants and DRC all pass (0 DRC errors, 0 unconnected). Recorded
+at the operator's explicit approval; the agent did not self-approve.
+
+```yaml
+gate: G5
+approved: true
+date: 2026-12-13
+actor: operator
+rationale: "Operator replaced the isolation V-bit with 25 deg / 0.1 mm tip and instructed regeneration. Re-derived constraints give a 0.153207 mm effective isolation diameter; G-Lib, parity, effective minima, layout invariants and DRC pass with 0 errors and 0 unconnected. No layout change; only the tool geometry and constraints hash changed."
+board_sha256: ad77dffbc5098ab782fe6da14d0fdbea4343133739e2a13868ba78e811a6dd32
+svg_sha256: d7ca7538685496f2cbff04c49f12d15587ead1a994b3a0f519ea6b4f39c406fe
+constraints_sha256: eee037c02067485d8bc20b3e7865f6bf65d09149202f2cca35bc0e925645a670
+```

@@ -11,7 +11,13 @@ from harness.gates.cam import CamError, G7Result, check_g7
 from harness.gates.constraints import ConstraintsError, LoadedConstraints, load_constraints
 from harness.gates.fabrication import BOM_PATH
 from harness.gates.machine import Limits, MachineError, load_limits, profile_paths
-from harness.render.handoff import RunbookData, RunbookFile, render_runbook, runbook_sha256
+from harness.render.handoff import (
+    RunbookData,
+    RunbookFile,
+    format_generated_at,
+    render_runbook,
+    runbook_sha256,
+)
 
 RUNBOOK_PATH = Path("gcode") / "runbook.md"
 POSTMORTEM_PATH = Path("reports") / "postmortem.md"
@@ -256,7 +262,7 @@ def generate_handoff(
     assembly_bom_path, assembly_items = _assembly_bom(board_root)
     x_bounds, y_bounds = _toolpath_bounds(g7)
     _check_origin(x_bounds, y_bounds, constraints)
-    generated_at = datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    generated_at = format_generated_at(datetime.now(UTC))
     data = _runbook_data(
         g7,
         constraints,

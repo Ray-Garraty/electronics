@@ -4,7 +4,7 @@
 - board: ph_orp_ise
 - board_sha256: ad77dffbc5098ab782fe6da14d0fdbea4343133739e2a13868ba78e811a6dd32
 - netlist_sha256: a5dbd896027eac90e5a464a8778ef64b7150e277c603d03839d7d689581f6414
-- constraints_sha256: 8e3ecb580174837bc2142c23d907eb68c3eab837f32224705eb9a07aa262212f
+- constraints_sha256: eee037c02067485d8bc20b3e7865f6bf65d09149202f2cca35bc0e925645a670
 - drc_errors: 0
 - drc_warnings: 64
 
@@ -14,7 +14,7 @@
 |---|---|---|---|
 | board | 0.25 | 0.2 | 0.4 |
 | netclass Default | 0.25 | 0.2 | 0.4 |
-| custom rules | 0.142318 | 0.2 | 0.4 |
+| custom rules | 0.153207 | 0.2 | 0.4 |
 
 ## DRC justifications
 

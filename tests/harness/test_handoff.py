@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -25,6 +26,7 @@ from harness.render.handoff import (
     TIMESTAMP_LINE_PREFIX,
     RunbookData,
     RunbookFile,
+    format_generated_at,
     render_runbook,
     runbook_sha256,
 )
@@ -157,6 +159,11 @@ def _handoff(root: Path) -> HandoffResult:
         "synth_mill",
         "milled_single_sided",
     )
+
+
+def test_generated_at_uses_ru_ru_moscow_time() -> None:
+    moment = datetime(2026, 12, 13, 12, 6, 43, tzinfo=UTC)
+    assert format_generated_at(moment) == "13.12.2026, 15:06:43"
 
 
 def test_handoff_writes_runbook(tmp_path: Path) -> None:
@@ -295,11 +302,11 @@ def test_runbook_two_sided_adds_flip_and_back_hash() -> None:
         drill_tools=((0.8, 2),),
         assembly_bom_path="fabrication/bom_assembly.csv",
         assembly_items=(),
-        generated_at="2026-12-11T12:47:00Z",
+        generated_at="11.12.2026, 15:47:00",
     )
     text = render_runbook(data)
-    assert f"{TIMESTAMP_LINE_PREFIX}2026-12-11T12:47:00Z" in text
-    later = render_runbook(replace(data, generated_at="2027-01-02T03:04:05Z"))
+    assert f"{TIMESTAMP_LINE_PREFIX}11.12.2026, 15:47:00" in text
+    later = render_runbook(replace(data, generated_at="02.01.2027, 06:04:05"))
     assert later != text
     assert runbook_sha256(later) == runbook_sha256(text)
     assert "gcode/isolation_back.nc" in text
