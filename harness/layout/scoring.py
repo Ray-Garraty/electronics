@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 ENGINE_VERSION = "routing-engine-v1"
 DEFAULT_OBJECTIVE = "vias_then_length"
-OBJECTIVES = ("vias_then_length", "length_then_vias")
+OBJECTIVES = ("vias_then_length", "length_then_vias", "vias_then_length_then_bends")
 
 
 class ScoringError(Exception):
@@ -30,6 +30,7 @@ class RouteMetrics:
     vias: int
     track_length_mm: float
     tracks_on_bcu: int
+    bends: int = 0
 
 
 def route_key(metrics: RouteMetrics, objective: str = DEFAULT_OBJECTIVE) -> tuple[float, ...]:
@@ -56,6 +57,18 @@ def route_key(metrics: RouteMetrics, objective: str = DEFAULT_OBJECTIVE) -> tupl
             0.0,
             metrics.track_length_mm,
             float(metrics.vias),
+            float(metrics.tracks_on_bcu),
+        )
+    if objective == "vias_then_length_then_bends":
+        return (
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            float(metrics.vias),
+            metrics.track_length_mm,
+            float(metrics.bends),
             float(metrics.tracks_on_bcu),
         )
     return (

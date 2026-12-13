@@ -13,7 +13,8 @@
     "config_sha256",
     "seed_base",
     "clean_board",
-    "best"
+    "best",
+    "objective"
   ],
   "properties": {
     "clean": {
@@ -67,6 +68,13 @@
           "type": "null"
         }
       ]
+    },
+    "objective": {
+      "enum": [
+        "vias_then_length",
+        "length_then_vias",
+        "vias_then_length_then_bends"
+      ]
     }
   },
   "$defs": {
@@ -102,7 +110,10 @@
         "bridge_mm",
         "boundary_crossings",
         "workers",
-        "cache_hit"
+        "cache_hit",
+        "bends",
+        "optimizer_accepted",
+        "optimizer_rejected"
       ],
       "properties": {
         "variant": {
@@ -231,6 +242,18 @@
         },
         "cache_hit": {
           "type": "boolean"
+        },
+        "bends": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "optimizer_accepted": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "optimizer_rejected": {
+          "type": "integer",
+          "minimum": 0
         }
       }
     }

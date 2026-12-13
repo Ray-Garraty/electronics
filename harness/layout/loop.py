@@ -32,6 +32,7 @@ from harness.layout.preflight import preflight_board
 from harness.layout.scoring import (
     DEFAULT_OBJECTIVE,
     ENGINE_VERSION,
+    OBJECTIVES,
     RouteMetrics,
     route_key,
 )
@@ -68,6 +69,7 @@ class LoopSummary:
     best: dict[str, object] | None
     escalated: bool = False
     escalation_attempts: int = 0
+    objective: str = DEFAULT_OBJECTIVE
 
 
 def _schedule(
@@ -80,6 +82,7 @@ def _schedule(
     allow_vias: bool = False,
     optimize: bool = True,
     optimize_budget: int = 16,
+    cache: bool = True,
 ) -> AttemptConfig:
     step = passes[index % len(passes)] + (index // len(passes)) * 10
     selection = selections[index % len(selections)]
@@ -91,6 +94,7 @@ def _schedule(
         allow_vias=allow_vias,
         optimize=optimize,
         optimize_budget=optimize_budget,
+        cache=cache,
     )
 
 
@@ -150,6 +154,9 @@ def _record(
         "bridge_mm": round(result.bridge_mm, 3),
         "boundary_crossings": result.boundary_crossings,
         "cache_hit": result.cache_hit,
+        "bends": result.bends,
+        "optimizer_accepted": result.optimizer_accepted,
+        "optimizer_rejected": result.optimizer_rejected,
         "relevant_violations": _relevant(result),
         "ignored_violations": len(result.errors) + len(result.warnings) - len(_relevant(result)),
         "verdict_reasons": list(result.verdict.reasons) if result.verdict else [],
@@ -170,6 +177,7 @@ def _metrics(record: dict[str, object]) -> RouteMetrics:
         vias=int(cast(int, record["vias"])),
         track_length_mm=float(cast(float, record.get("track_length_mm", 0.0))),
         tracks_on_bcu=int(cast(int, record["tracks_on_bcu"])),
+        bends=int(cast(int, record.get("bends", 0))),
     )
 
 
@@ -180,7 +188,7 @@ def _record_score(
 
 
 def _load_completed(
-    path: Path, config_sha256: str
+    path: Path, config_sha256: str, objective: str = DEFAULT_OBJECTIVE
 ) -> tuple[set[tuple[str, int]], dict[str, object] | None]:
     completed: set[tuple[str, int]] = set()
     best_record: dict[str, object] | None = None
@@ -195,7 +203,7 @@ def _load_completed(
                 f"the current {config_sha256}"
             )
         completed.add((str(record["variant"]), int(cast(int, record["attempt"]))))
-        score = _record_score(record)
+        score = _record_score(record, objective)
         if best_score is None or score < best_score:
             best_score = score
             best_record = record
@@ -234,6 +242,7 @@ def _write_summary(run_dir: Path, summary: LoopSummary) -> None:
         "best": summary.best,
         "escalated": summary.escalated,
         "escalation_attempts": summary.escalation_attempts,
+        "objective": summary.objective,
     }
     (run_dir / "summary.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
@@ -360,6 +369,7 @@ def _apply_batch(
     best_record: dict[str, object] | None,
     best_score: tuple[float, ...] | None,
     best_placed: Path | None,
+    objective: str = DEFAULT_OBJECTIVE,
 ) -> _BatchOutcome:
     clean: list[tuple[_AttemptTask, dict[str, object], AttemptResult]] = []
     for task, result in zip(batch, results, strict=True):
@@ -379,7 +389,7 @@ def _apply_batch(
         ledger.write(json.dumps(record) + "\n")
         ledger.flush()
         attempts += 1
-        score = _record_score(record)
+        score = _record_score(record, objective)
         if best_score is None or score < best_score:
             best_score = score
             best_record = record
@@ -415,6 +425,8 @@ def _search_planar(
     optimize: bool = True,
     optimize_budget: int = 16,
     workers: int = 1,
+    cache: bool = True,
+    objective: str = DEFAULT_OBJECTIVE,
 ) -> _PlanarOutcome:
     attempts = 0
     variants_tried = 0
@@ -471,6 +483,7 @@ def _search_planar(
                         allow_vias=loop.allow_vias,
                         optimize=optimize,
                         optimize_budget=optimize_budget,
+                        cache=cache,
                     ),
                     crossings=candidate.crossings,
                     hpwl=candidate.hpwl,
@@ -502,6 +515,7 @@ def _search_planar(
                 best_record,
                 best_score,
                 best_placed,
+                objective,
             )
             attempts = outcome.attempts
             best_record = outcome.best_record
@@ -511,7 +525,7 @@ def _search_planar(
                 _task, record, result = min(
                     outcome.clean,
                     key=lambda item: (
-                        _record_score(item[1]),
+                        _record_score(item[1], objective),
                         item[0].variant,
                         item[0].attempt,
                     ),
@@ -528,6 +542,7 @@ def _search_planar(
                     seed_base=loop.seed_base,
                     clean_board=clean_board,
                     best=record,
+                    objective=objective,
                 )
                 return _PlanarOutcome(
                     summary, "clean", variants_tried, attempts, best_record, best_placed
@@ -557,6 +572,8 @@ def _run_escalation(
     optimize: bool = True,
     optimize_budget: int = 16,
     workers: int = 1,
+    cache: bool = True,
+    objective: str = DEFAULT_OBJECTIVE,
 ) -> _EscalationOutcome:
     esc_dir = run_dir / "escalation"
     esc_dir.mkdir(parents=True, exist_ok=True)
@@ -590,6 +607,7 @@ def _run_escalation(
                 allow_vias=True,
                 optimize=optimize,
                 optimize_budget=optimize_budget,
+                cache=cache,
             ),
             crossings=crossings,
             hpwl=hpwl,
@@ -625,7 +643,7 @@ def _run_escalation(
                 ledger.write(json.dumps(record) + "\n")
                 ledger.flush()
                 attempts += 1
-                score = _record_score(record)
+                score = _record_score(record, objective)
                 if best_score is None or score < best_score:
                     best_score = score
                     best_esc = record
@@ -647,6 +665,11 @@ def _run_escalation(
     return _EscalationOutcome(attempts, stopping, best_esc, None)
 
 
+def _validate_objective(objective: str) -> None:
+    if objective not in OBJECTIVES:
+        raise LoopError(f"unknown objective '{objective}'")
+
+
 def run_loop(
     board_root: Path,
     board_path: Path,
@@ -659,9 +682,12 @@ def run_loop(
     optimize: bool = True,
     optimize_budget: int = 16,
     workers: int = 1,
+    cache: bool = True,
+    objective: str = DEFAULT_OBJECTIVE,
 ) -> LoopSummary:
     if workers < 1:
         raise LoopError("workers must be >= 1")
+    _validate_objective(objective)
     spec = spec if spec is not None else load_spec(board_root)
     loop = spec.loop
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -677,11 +703,11 @@ def run_loop(
     completed: set[tuple[str, int]] = set()
     best_record: dict[str, object] | None = None
     if resume and attempts_path.is_file():
-        completed, best_record = _load_completed(attempts_path, config_sha256)
+        completed, best_record = _load_completed(attempts_path, config_sha256, objective)
     else:
         attempts_path.write_text("", encoding="utf-8")
     max_attempts = loop.max_attempts or loop.max_variants * loop.attempts_per_variant
-    best_score = _record_score(best_record) if best_record is not None else None
+    best_score = _record_score(best_record, objective) if best_record is not None else None
     best_placed: Path | None = None
     if best_record is not None:
         best_placed = _recorded_source(best_record, run_dir)
@@ -760,6 +786,8 @@ def run_loop(
         optimize=optimize,
         optimize_budget=optimize_budget,
         workers=workers,
+        cache=cache,
+        objective=objective,
     )
     if planar.clean_summary is not None:
         _write_summary(run_dir, planar.clean_summary)
@@ -786,6 +814,8 @@ def run_loop(
             optimize=optimize,
             optimize_budget=optimize_budget,
             workers=workers,
+            cache=cache,
+            objective=objective,
         )
         escalated = True
         escalation_attempts = outcome.attempts
@@ -802,6 +832,7 @@ def run_loop(
                 best=outcome.best,
                 escalated=True,
                 escalation_attempts=escalation_attempts,
+                objective=objective,
             )
             _write_summary(run_dir, summary)
             return summary
@@ -820,6 +851,7 @@ def run_loop(
         best=best_record,
         escalated=escalated,
         escalation_attempts=escalation_attempts,
+        objective=objective,
     )
     _write_summary(run_dir, summary)
     return summary

@@ -69,6 +69,7 @@ from harness.layout.placement import (
 )
 from harness.layout.preflight import preflight_board
 from harness.layout.route import drc_counts, route_board
+from harness.layout.scoring import OBJECTIVES
 from harness.layout.search import load_candidates, search_placements
 from harness.layout.single_layer import (
     AttemptConfig,
@@ -351,6 +352,9 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="N",
         help="maximum accepted optimizer changes (default: 16)",
     )
+    layout_route.add_argument(
+        "--no-cache", action="store_true", help="bypass the content-addressed SES cache"
+    )
     layout_place = layout_commands.add_parser(
         "place", help="move footprints and optionally strip the existing routing"
     )
@@ -389,6 +393,9 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="N",
         help="parallel routing workers (default: 3, or 1 when CI is set)",
+    )
+    layout_search.add_argument(
+        "--no-cache", action="store_true", help="bypass the content-addressed SES cache"
     )
     layout_tracks = layout_commands.add_parser(
         "tracks", help="add track segments from a JSON list to the board"
@@ -469,6 +476,15 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="N",
         help="parallel routing workers (default: 3, or 1 when CI is set)",
+    )
+    layout_loop.add_argument(
+        "--no-cache", action="store_true", help="bypass the content-addressed SES cache"
+    )
+    layout_loop.add_argument(
+        "--objective",
+        choices=OBJECTIVES,
+        default=None,
+        help="ranking objective for the attempt ledger (default: vias_then_length)",
     )
 
     layout_preflight = layout_commands.add_parser(
@@ -1401,7 +1417,14 @@ def _layout_route(args: argparse.Namespace) -> int:
     work = context.root / "design" / "reports" / "layout_route"
     routed = work / "routed.kicad_pcb"
     try:
-        result = route_board(board, context.root, work, passes=args.passes, output_path=routed)
+        result = route_board(
+            board,
+            context.root,
+            work,
+            passes=args.passes,
+            output_path=routed,
+            cache=not args.no_cache,
+        )
         widen_tracks(routed, machine_min_width(context.root))
         snap_dangling_ends(routed, routed)
         optimizer: str = ""
@@ -1502,6 +1525,7 @@ def _layout_search(args: argparse.Namespace) -> int:
             report_path=report,
             best_path=best,
             workers=args.workers if args.workers is not None else _default_workers(),
+            cache=not args.no_cache,
         )
     except LayoutToolError as exc:
         return _fail(str(exc))
@@ -1721,6 +1745,10 @@ def _layout_loop(args: argparse.Namespace) -> int:
             optimize=not args.no_optimize,
             optimize_budget=(args.optimize_budget if args.optimize_budget is not None else 16),
             workers=args.workers if args.workers is not None else _default_workers(),
+            cache=not args.no_cache,
+            objective=(
+                cast(str, args.objective) if args.objective is not None else DEFAULT_OBJECTIVE
+            ),
         )
     except (PlacementError, LoopError, SingleLayerError, LayoutToolError, ValueError) as exc:
         return _fail(str(exc))

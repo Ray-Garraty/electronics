@@ -21,6 +21,7 @@ def _metrics(
     vias: int = 0,
     track_length_mm: float = 0.0,
     tracks_on_bcu: int = 0,
+    bends: int = 0,
 ) -> RouteMetrics:
     return RouteMetrics(
         clean=clean,
@@ -31,6 +32,7 @@ def _metrics(
         vias=vias,
         track_length_mm=track_length_mm,
         tracks_on_bcu=tracks_on_bcu,
+        bends=bends,
     )
 
 
@@ -65,6 +67,19 @@ def test_length_first_objective_ranks_length_before_vias() -> None:
     shorter = _metrics(vias=2, track_length_mm=10.0)
     fewer_vias = _metrics(vias=1, track_length_mm=100.0)
     assert route_key(shorter, "length_then_vias") < route_key(fewer_vias, "length_then_vias")
+
+
+def test_bends_objective_breaks_a_via_and_length_tie() -> None:
+    smoother = _metrics(vias=1, track_length_mm=100.0, bends=4)
+    bent = _metrics(vias=1, track_length_mm=100.0, bends=9)
+    objective = "vias_then_length_then_bends"
+    assert route_key(smoother, objective) < route_key(bent, objective)
+
+
+def test_default_objective_ignores_bends() -> None:
+    smoother = _metrics(vias=1, track_length_mm=100.0, bends=4)
+    bent = _metrics(vias=1, track_length_mm=100.0, bends=9)
+    assert route_key(smoother) == route_key(bent)
 
 
 def test_unclean_orders_by_unconnected_then_violations() -> None:

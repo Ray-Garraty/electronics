@@ -126,7 +126,8 @@ uncertainty: med
 ## Tasks
 
 Each card is isolated: a fresh agent reads only the card, its `READ SET`, and the cited sections.
-Cards RP0-RP5 are done; RP6-RP8 carry the remaining work.
+Cards RP0-RP5 are done. The RP6 code is landed; its routed two-channel experiment and the
+baseline-vs-new report move to TASK-8 because the frozen baseline drifted (see Re-baseline).
 
 ### RP0 - Operator decisions and decision record
 
@@ -250,16 +251,16 @@ Cards RP0-RP5 are done; RP6-RP8 carry the remaining work.
         ignore corrupt entries; record `cache_hit` in the ledger; add `--no-cache`.
       DONE WHEN: a hit avoids the router; a config or DSN change invalidates the entry; a corrupt
         entry is rebuilt; repeated identical attempts start no JVM; the tests are green.
-      AFFECTS: harness/layout/route.py; harness/layout/single_layer.py; harness/layout/scoring.py;
-        harness/cli/main.py; tests/harness/test_routing_loop.py
+      AFFECTS: harness/layout/route.py; harness/layout/single_layer.py; harness/layout/ses_cache.py;
+        harness/cli/main.py; tests/harness/test_ses_cache.py; tests/harness/test_routing_loop.py
       READ SET: harness/layout/route.py; harness/layout/single_layer.py; harness/layout/scoring.py;
         harness/cli/main.py; tests/harness/test_routing_loop.py.
       LOCKED DECISIONS: D-9; D-11.
-      EVIDENCE: tests/harness/test_routing_loop.py.
+      EVIDENCE: tests/harness/test_ses_cache.py and test_routing_loop.py.
       NO-GO: never serve a stale result after a DSN or config change.
       ROLLBACK: pass `--no-cache`.
       SPEC IMPACT: none
-      VERIFICATION: .venv/bin/pytest tests/harness/test_routing_loop.py -q
+      VERIFICATION: .venv/bin/pytest tests/harness/test_ses_cache.py tests/harness/test_routing_loop.py -q
       VALIDATES: none
 
 ### RP6 - Quality tuning
@@ -281,7 +282,8 @@ Cards RP0-RP5 are done; RP6-RP8 carry the remaining work.
         tests/harness/test_route_optimizer.py; tests/harness/test_layout_scoring.py;
         tests/harness/test_placement_quality.py.
       LOCKED DECISIONS: Q2=B; D-12; the baseline in "Promoted baseline".
-      EVIDENCE: the tests plus a baseline-vs-new report under the output tree.
+      EVIDENCE: tests/harness/test_layout_scoring.py and test_routing_loop.py; the attempt ledger
+        records bends and optimizer counts. The routed two-channel experiment is TASK-8.
       NO-GO: no hard gate on bends or `detour_ratio`; no board area change.
       ROLLBACK: restore the previous budget and objective; a placement change is board data and
         needs G5 if it is promoted.
@@ -346,6 +348,15 @@ step as the work, and an unticked card is not done.
 status: in_progress
 current_task: TASK-7
 last_updated: 2026-12-13
+
+## Re-baseline
+
+The promoted baseline in the Overview is frozen at the 2026-12-12 measurement (308.308 mm, 123
+bends, detour 1.032). The committed `ph_orp_ise` board now measures 297.398 mm, 125 bends, 2 vias,
+0 cycles, 0 reversals and detour 0.947. Vias, length and detour are better; bends are 2 higher and
+stay advisory (QD-2), so the difference is explained but needs operator acceptance before TASK-7
+can be ticked. The routed `routing.channel_tracks: 2` experiment and the baseline-vs-new table move
+to TASK-8 and compare against this re-measured committed board, not the stale Overview numbers.
 
 ## Risks
 

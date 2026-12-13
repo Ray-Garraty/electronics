@@ -10,7 +10,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
+from harness.gates.pcb import parse_pcb
 from harness.layout import ses_cache
+from harness.layout.metrics import compute_routing_metrics
 from harness.layout.optimize import optimize_board
 from harness.layout.route import export_dsn, import_ses
 from harness.layout.tie import (
@@ -74,6 +76,9 @@ class AttemptResult:
     bridge_mm: float = 0.0
     boundary_crossings: int = 0
     cache_hit: bool = False
+    bends: int = 0
+    optimizer_accepted: int = 0
+    optimizer_rejected: int = 0
     verdict: AttemptVerdict | None = None
 
 
@@ -417,6 +422,7 @@ def run_attempt(
     widened = widen_tracks(routed, min_width)
     snap_dangling_ends(routed, routed)
     root = repo_root if repo_root is not None else board_root.parents[1]
+    optimizer = None
     if config.optimize and config.optimize_budget > 0:
 
         def verify(candidate: Path) -> bool:
@@ -432,13 +438,14 @@ def run_attempt(
             except VerdictError:
                 return False
 
-        optimize_board(
+        optimizer = optimize_board(
             routed,
             routed,
             verify=verify,
             budget=config.optimize_budget,
         )
     audit = audit_single_layer(routed, min_width, min_annular)
+    routing_metrics = compute_routing_metrics(parse_pcb(routed.read_text(encoding="utf-8")))
     if audit.annular_violations:
         raise SingleLayerError(
             f"{audit.annular_violations} via(s) violate the {min_annular:g} mm process annular ring"
@@ -477,6 +484,9 @@ def run_attempt(
         bridge_mm=bridge_mm,
         boundary_crossings=boundary_crossings,
         cache_hit=cache_hit,
+        bends=routing_metrics.bends,
+        optimizer_accepted=optimizer.accepted if optimizer is not None else 0,
+        optimizer_rejected=optimizer.rejected if optimizer is not None else 0,
         verdict=verdict,
     )
 

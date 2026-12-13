@@ -88,6 +88,7 @@ class _SearchTask:
     board_root: Path
     work_dir: Path
     passes: int
+    cache: bool = True
 
 
 def _search_one(task: _SearchTask) -> SearchResult:
@@ -96,7 +97,14 @@ def _search_one(task: _SearchTask) -> SearchResult:
     placed = candidate_dir / "placed.kicad_pcb"
     apply_placement(task.board, task.candidate.moves, placed)
     routed = candidate_dir / "routed.kicad_pcb"
-    route = route_board(placed, task.board_root, candidate_dir / "route", task.passes, routed)
+    route = route_board(
+        placed,
+        task.board_root,
+        candidate_dir / "route",
+        task.passes,
+        routed,
+        cache=task.cache,
+    )
     errors, warnings, unconnected = drc_counts(routed, task.board_root, candidate_dir)
     return SearchResult(
         candidate=task.candidate,
@@ -125,6 +133,7 @@ def search_placements(
     report_path: Path | None = None,
     best_path: Path | None = None,
     workers: int = 1,
+    cache: bool = True,
 ) -> list[SearchResult]:
     if workers < 1:
         raise LayoutToolError("workers must be >= 1")
@@ -143,6 +152,7 @@ def search_placements(
             board_root=board_root,
             work_dir=work_dir,
             passes=passes,
+            cache=cache,
         )
         for candidate in candidates
     ]

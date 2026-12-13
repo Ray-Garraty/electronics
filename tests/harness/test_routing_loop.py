@@ -131,6 +131,7 @@ def _result(
     vias: int = 0,
     tracks_on_bcu: int = 0,
     track_length_mm: float = 0.0,
+    bends: int = 0,
 ) -> AttemptResult:
     work_dir.mkdir(parents=True, exist_ok=True)
     board = work_dir / "routed.kicad_pcb"
@@ -149,6 +150,7 @@ def _result(
         log=work_dir / "freerouting.log",
         board=board,
         track_length_mm=track_length_mm,
+        bends=bends,
     )
 
 
@@ -167,6 +169,21 @@ def _tie_failing_runner(
     if attempt == 0:
         raise TieError("no legal tie point")
     return _result(work, source, config, clean=True)
+
+
+def _bends_runner(
+    board_root: Path, source: Path, work: Path, config: AttemptConfig
+) -> AttemptResult:
+    attempt = int(work.name.rsplit("_", 1)[1])
+    return _result(
+        work,
+        source,
+        config,
+        clean=True,
+        vias=1,
+        track_length_mm=10.0,
+        bends=9 if attempt == 0 else 4,
+    )
 
 
 def test_loop_stops_on_clean_candidate(tmp_path: Path) -> None:
@@ -642,3 +659,32 @@ def test_parallel_loop_isolates_tie_failure(tmp_path: Path) -> None:
     assert summary.clean is True
     failures = json.loads((summary.run_dir / "tie_failures.json").read_text())
     assert failures[0]["attempt"] == 0
+
+
+def test_bends_objective_selects_the_smoother_candidate(tmp_path: Path) -> None:
+    root = _workspace(tmp_path)
+    board_root = root / BOARD
+    board = board_root / "design" / "board.kicad_pcb"
+    (board_root / "design" / "placement.yaml").write_text(
+        _placement(max_variants=1, attempts=2), encoding="utf-8"
+    )
+    default = run_loop(
+        board_root,
+        board,
+        tmp_path / "default",
+        variant_source=_variant,
+        attempt_runner=_bends_runner,
+        workers=2,
+    )
+    bent = run_loop(
+        board_root,
+        board,
+        tmp_path / "bent",
+        variant_source=_variant,
+        attempt_runner=_bends_runner,
+        workers=2,
+        objective="vias_then_length_then_bends",
+    )
+    assert default.best is not None and bent.best is not None
+    assert default.best["attempt"] == 0
+    assert bent.best["attempt"] == 1
