@@ -753,3 +753,30 @@ decisions:
     decision: "BEND-01 hard at <=2 bends per signal net, no exceptions. SEG/JOG/COLLIN/ALIGN hard at 0; ROUTE all nets routed."
     rationale: "The operator chose the strict budget over documented per-net waivers. The board therefore fails the gate on the two feedback nets until a symbol/topology change or a labelled no-wire form removes their wrap; the failure is recorded, not silently downgraded."
 ```
+
+**Superseded 2026-12-13 by LR-008.** The operator relaxed the strict no-exception
+budget within reason: the two feedback nets keep documented per-net limits, and all
+other drawing gates stay strict.
+
+```yaml
+decisions:
+  - id: LR-008
+    date: 2026-12-13
+    actor: operator
+    topic: schematic_drawing_gate_thresholds
+    decision: "BEND-01 defaults to <=2 bends per signal net; accept the recorded exceptions VG<=7 and VOUT_A<=5 because the op-amp feedback nets wrap the body with at least four corners. SEG/JOG/COLLIN/ALIGN stay hard at 0; ROUTE all nets routed."
+    rationale: "Operator relaxed the strict budget within reason: the two feedback nets cannot meet <=2 without a symbol/topology change, and the exceptions match the golden reference. Every other drawing gate remains strict, with no further waivers."
+    supersedes: [LR-007]
+```
+
+## G1 approval 2026-12-13
+
+```yaml
+gate: G1
+approved: true
+date: 2026-12-13
+actor: operator
+rationale: "Operator added the 1 mm copper-to-mounting-hole clearance (INV-022, now covering tracks, pads and vias) and approved the regenerated invariant checklist before re-running G3 and the routing loop."
+invariants_sha256: 018552cdb14cebfbae4f43c4b7675a7acd8f47d90df73adf288f0b72a92a37f9
+invariants_md_sha256: 0a38a0d406a723fe17f5b6dded54fc665193b2dbbc60a0b2eb4992770d11d39e
+```

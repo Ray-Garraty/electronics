@@ -10,6 +10,7 @@ from harness.layout.route import (
     DsnSettings,
     _dsn_settings,
     apply_dsn_constraints,
+    enforce_mounting_hole_keepout,
     export_dsn,
 )
 from harness.layout.single_layer import audit_single_layer
@@ -140,6 +141,26 @@ def test_apply_dsn_constraints_insets_boundary_and_via() -> None:
     assert "Via[0-1]_1200:400_um" not in output
     assert "(circle F.Cu 1400)" in output
     assert "(circle B.Cu 1400)" in output
+
+
+KEEPOUTS = '      (keepout "" (circle F.Cu 3500))\n      (keepout "" (circle B.Cu 3500))\n'
+
+
+def test_mounting_hole_keepout_widens_to_pad_plus_clearance() -> None:
+    output = enforce_mounting_hole_keepout(KEEPOUTS, hole_diameter_um=3000, clearance_um=1000)
+    assert "(circle F.Cu 5000)" in output
+    assert "(circle B.Cu 5000)" in output
+
+
+def test_mounting_hole_keepout_never_shrinks() -> None:
+    source = '      (keepout "" (circle F.Cu 6000))\n'
+    output = enforce_mounting_hole_keepout(source, hole_diameter_um=3000, clearance_um=1000)
+    assert "(circle F.Cu 6000)" in output
+
+
+def test_mounting_hole_keepout_requires_a_keepout() -> None:
+    with pytest.raises(LayoutToolError, match="no mounting-hole keepout"):
+        enforce_mounting_hole_keepout(DSN, hole_diameter_um=3000, clearance_um=1000)
 
 
 def test_non_rectangular_boundary_is_rejected() -> None:

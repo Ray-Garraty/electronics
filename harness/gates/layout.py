@@ -8,7 +8,7 @@ from typing import cast
 
 from harness.gates.invariants import Invariant, Invariants
 from harness.gates.machine import MachineConstraints
-from harness.gates.pcb import Pad, Pcb, Point, Segment, Via, Zone
+from harness.gates.pcb import Footprint, Pad, Pcb, Point, Segment, Via, Zone
 from harness.render.machine import render_rules
 
 GATE = "G5"
@@ -683,6 +683,66 @@ def _rect_circle_gap(bbox: tuple[float, float, float, float], centre: Point) -> 
     return math.hypot(dx, dy)
 
 
+def _clearance_short(gap: float, radius: float, min_clearance: float) -> bool:
+    return gap + _EPSILON < radius + min_clearance
+
+
+def _footprint_hole_violations(
+    invariant_id: str,
+    footprint: Footprint,
+    holes: list[tuple[Point, float]],
+    min_clearance: float,
+) -> list[str]:
+    if footprint.bbox is None:
+        raise LayoutError(
+            f"{GATE}: invariant {invariant_id} cannot measure footprint "
+            f"'{footprint.reference}' (no courtyard or pads)"
+        )
+    found: list[str] = []
+    for centre, radius in holes:
+        if _clearance_short(_rect_circle_gap(footprint.bbox, centre), radius, min_clearance):
+            found.append(f"courtyard {footprint.reference}")
+            break
+    for pad in footprint.pads:
+        pad_bbox = (
+            pad.position.x - pad.size[0] / 2.0,
+            pad.position.y - pad.size[1] / 2.0,
+            pad.position.x + pad.size[0] / 2.0,
+            pad.position.y + pad.size[1] / 2.0,
+        )
+        for centre, radius in holes:
+            if _clearance_short(_rect_circle_gap(pad_bbox, centre), radius, min_clearance):
+                found.append(f"pad {footprint.reference}.{pad.number}")
+                break
+    return found
+
+
+def _track_hole_violations(
+    segments: tuple[Segment, ...], holes: list[tuple[Point, float]], min_clearance: float
+) -> list[str]:
+    found: list[str] = []
+    for segment in segments:
+        for centre, radius in holes:
+            gap = _point_segment_distance(centre, segment.start, segment.end)
+            if _clearance_short(gap - segment.width / 2.0, radius, min_clearance):
+                found.append(f"track {segment.net or '-'}")
+                break
+    return found
+
+
+def _via_hole_violations(
+    vias: tuple[Via, ...], holes: list[tuple[Point, float]], min_clearance: float
+) -> list[str]:
+    found: list[str] = []
+    for via in vias:
+        for centre, radius in holes:
+            gap = math.hypot(via.position.x - centre.x, via.position.y - centre.y)
+            if _clearance_short(gap - via.diameter / 2.0, radius, min_clearance):
+                found.append(f"via {via.net or '-'}")
+                break
+    return found
+
+
 def _check_mounting_hole_clearance(invariant: Invariant, pcb: Pcb) -> None:
     raw = invariant.params.get("min_clearance_mm", 0.0)
     min_clearance = _number(raw, f"invariant {invariant.id} min_clearance_mm")
@@ -696,24 +756,16 @@ def _check_mounting_hole_clearance(invariant: Invariant, pcb: Pcb) -> None:
     }
     violations: list[str] = []
     for footprint in pcb.footprints:
-        if footprint.reference in hole_refs:
-            continue
-        if footprint.bbox is None:
-            raise LayoutError(
-                f"{GATE}: invariant {invariant.id} cannot measure footprint "
-                f"'{footprint.reference}' (no courtyard or pads)"
+        if footprint.reference not in hole_refs:
+            violations.extend(
+                _footprint_hole_violations(invariant.id, footprint, holes, min_clearance)
             )
-        for centre, radius in holes:
-            gap = _rect_circle_gap(footprint.bbox, centre)
-            if gap + _EPSILON < radius + min_clearance:
-                violations.append(
-                    f"{footprint.reference} at ({footprint.position.x:g},{footprint.position.y:g})"
-                )
-                break
+    violations.extend(_track_hole_violations(pcb.segments, holes, min_clearance))
+    violations.extend(_via_hole_violations(pcb.vias, holes, min_clearance))
     if violations:
         raise LayoutError(
-            f"{GATE}: invariant {invariant.id} found component(s) overlapping a "
-            f"mounting hole: {', '.join(sorted(violations))}"
+            f"{GATE}: invariant {invariant.id} found copper or courtyards closer than "
+            f"{min_clearance:g} mm to a mounting hole: {', '.join(sorted(set(violations)))}"
         )
 
 

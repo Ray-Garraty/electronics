@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
+from harness.gates.invariants import InvariantsError, load_invariants
+from harness.gates.pcb import PcbError, parse_pcb
 from harness.layout.board import strip_routing
 from harness.layout.tools import LayoutToolError, load_board, pcbnew, save_board
 
@@ -17,6 +19,7 @@ DSN_ROUNDING_MARGIN_MM = 0.001
 _OUTCOME = re.compile(r"final score: [0-9.]+ \((\d+) unrouted and (\d+) violations\)")
 _BOUNDARY = re.compile(r"(\(boundary\s*\(path pcb 0\s+)([^)]*)(\)\s*\))", re.DOTALL)
 _VIA = re.compile(r'\(via\s+"([^"]+)"\)')
+_KEEPOUT_CIRCLE = re.compile(r'(\(keepout "" \(circle (?:F|B)\.Cu )(\d+)(\))')
 
 
 @dataclass(frozen=True)
@@ -294,6 +297,56 @@ def apply_dsn_constraints(
     return _replace_via_padstack(text, via.group(1), new_name, via_diameter_um)
 
 
+def _mounting_hole_clearance_mm(board_root: Path) -> float:
+    try:
+        invariants = load_invariants(board_root)
+    except InvariantsError:
+        return 0.0
+    for invariant in invariants.items:
+        if invariant.check != "mounting_hole_clearance":
+            continue
+        raw = invariant.params.get("min_clearance_mm", 0.0)
+        if isinstance(raw, int | float) and not isinstance(raw, bool):
+            return float(raw)
+    return 0.0
+
+
+def _mounting_hole_keepout(board_path: Path, board_root: Path) -> tuple[int, int] | None:
+    clearance_mm = _mounting_hole_clearance_mm(board_root)
+    if clearance_mm <= 0.0:
+        return None
+    try:
+        pcb = parse_pcb(board_path.read_text(encoding="utf-8"))
+    except (OSError, PcbError):
+        return None
+    diameters = {
+        round(max(pad.size) * 1000.0)
+        for footprint in pcb.footprints
+        if footprint.value == "MountingHole" or footprint.reference.startswith("#H")
+        for pad in footprint.pads
+    }
+    if not diameters:
+        return None
+    if len(diameters) != 1:
+        raise LayoutToolError(
+            "mounting holes have mixed diameters; cannot size one routing keepout"
+        )
+    return diameters.pop(), round(clearance_mm * 1000.0)
+
+
+def enforce_mounting_hole_keepout(text: str, *, hole_diameter_um: int, clearance_um: int) -> str:
+    target = hole_diameter_um + 2 * clearance_um
+
+    def replace(match: re.Match[str]) -> str:
+        existing = int(match.group(2))
+        return f"{match.group(1)}{max(existing, target)}{match.group(3)}"
+
+    updated, count = _KEEPOUT_CIRCLE.subn(replace, text)
+    if count == 0:
+        raise LayoutToolError("DSN has no mounting-hole keepout to widen")
+    return updated
+
+
 def _configure(board: Any, board_root: Path) -> tuple[float, float]:
     module = pcbnew()
     clearance, width = _effective(board_root)
@@ -323,6 +376,12 @@ def export_dsn(board_path: Path, dsn_path: Path, board_root: Path) -> Path:
         via_diameter_um=round(settings.via_diameter_mm * 1000.0),
         via_drill_um=round(settings.via_drill_mm * 1000.0),
     )
+    keepout = _mounting_hole_keepout(board_path, board_root)
+    if keepout is not None:
+        hole_um, clearance_um = keepout
+        text = enforce_mounting_hole_keepout(
+            text, hole_diameter_um=hole_um, clearance_um=clearance_um
+        )
     dsn_path.write_text(text, encoding="utf-8")
     return dsn_path
 

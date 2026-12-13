@@ -78,7 +78,7 @@ symbol_substitutions:
 # two feedback nets carry a recorded limit instead: an op-amp output and its
 # inverting input sit on opposite body faces, so any wire wraps the body with at
 # least four corners. `VG` also merges three source rows; 7 equals the golden
-# example. Operator relaxed the strict 2 within reason (decision LR-007).
+# example. Operator relaxed the strict 2 within reason (decision LR-008).
 quality:
   bend_max: 2
   bend_exceptions:

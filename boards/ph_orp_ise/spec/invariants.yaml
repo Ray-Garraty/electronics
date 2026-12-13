@@ -290,9 +290,9 @@ invariants:
 
   - id: INV-022
     ts_clause: "TS §4.1"
-    statement: "No component courtyard overlaps a mounting hole; the mechanical holes are kept free of parts under every placement."
+    statement: "No component courtyard, track, pad or via comes within the stated clearance of a mounting hole; the mechanical holes are kept free of parts and copper."
     phase: layout
     check: mounting_hole_clearance
     target: {}
     params:
-      min_clearance_mm: 0.0
+      min_clearance_mm: 1.0
