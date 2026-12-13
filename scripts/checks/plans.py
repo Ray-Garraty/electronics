@@ -1,0 +1,233 @@
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+from typing import cast
+
+from scripts.checks.findings import Finding, report
+
+RULE_NAME = "PLN-001"
+RULE_SECTIONS = "PLN-002"
+RULE_TASKS = "PLN-003"
+RULE_IDS = "PLN-004"
+RULE_PROGRESS = "PLN-005"
+RULE_WIDTH = "PLN-006"
+RULE_BAND = "PLN-007"
+RULE_ARCHIVE = "PLN-008"
+
+_NAME = re.compile(r"^docs/plans/(?:archive/)?\d{3}_[a-z0-9_]+\.md$")
+_HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
+_TASK = re.compile(r"^\s*-\s*\[([ xX])\]\s*(TASK-\d+)\b")
+_FIELD = re.compile(r"^([a-z_]+):\s*(.*?)\s*$")
+_LIST = re.compile(r"^(?:[-*+]|\d+\.)\s")
+_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_STATUS = frozenset({"pending", "in_progress", "completed", "cancelled"})
+_SECTIONS = ("Overview", "Tasks", "Acceptance", "Progress")
+_MAX = 120
+_TARGET = 100
+
+
+def check_naming(path: str) -> Finding | None:
+    if _NAME.match(path) is not None:
+        return None
+    return Finding(
+        RULE_NAME,
+        path,
+        1,
+        "plan must be docs/plans/<NNN>_<slug>.md or docs/plans/archive/<NNN>_<slug>.md",
+    )
+
+
+def _section(lines: list[str], name: str) -> tuple[int, int] | None:
+    start: int | None = None
+    for index, line in enumerate(lines):
+        match = _HEADING.match(line)
+        if match is None:
+            continue
+        level = len(match.group(1))
+        title = match.group(2).strip()
+        if start is None:
+            if level == 2 and title == name:
+                start = index + 1
+            continue
+        if level <= 2:
+            return (start, index)
+    return None if start is None else (start, len(lines))
+
+
+def _tasks(lines: list[str], bounds: tuple[int, int]) -> list[tuple[int, str, bool]]:
+    start, end = bounds
+    found: list[tuple[int, str, bool]] = []
+    for index in range(start, end):
+        match = _TASK.match(lines[index])
+        if match is not None:
+            found.append((index, match.group(2), match.group(1) in "xX"))
+    return found
+
+
+def _has_done_when(lines: list[str], index: int, stop: int) -> bool:
+    return any("DONE WHEN:" in line for line in lines[index:stop])
+
+
+def _progress_findings(
+    path: str,
+    lines: list[str],
+    bounds: tuple[int, int],
+    tasks: list[tuple[int, str, bool]],
+) -> list[Finding]:
+    fields: dict[str, str] = {}
+    for line in lines[bounds[0] : bounds[1]]:
+        match = _FIELD.match(line)
+        if match is not None:
+            fields[match.group(1)] = match.group(2)
+    errors: list[Finding] = []
+    status = fields.get("status", "")
+    current = fields.get("current_task", "")
+    if status not in _STATUS:
+        errors.append(Finding(RULE_PROGRESS, path, bounds[0], f"invalid status '{status}'"))
+    done = all(ticked for _, _, ticked in tasks)
+    if tasks:
+        if done and status != "completed":
+            errors.append(
+                Finding(
+                    RULE_PROGRESS, path, bounds[0], "all cards are [x], status is not completed"
+                )
+            )
+        if not done and status == "completed":
+            errors.append(
+                Finding(RULE_PROGRESS, path, bounds[0], "status completed but a card is [ ]")
+            )
+        first = next((task_id for _, task_id, ticked in tasks if not ticked), None)
+        if first is not None and current != first:
+            errors.append(Finding(RULE_PROGRESS, path, bounds[0], f"current_task must be {first}"))
+    last = fields.get("last_updated", "")
+    if last and _DATE.match(last) is None:
+        errors.append(
+            Finding(RULE_PROGRESS, path, bounds[0], f"last_updated '{last}' is not YYYY-MM-DD")
+        )
+    return errors
+
+
+def _band_findings(path: str, lines: list[str]) -> list[Finding]:
+    short = 0
+    fenced = False
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            fenced = not fenced
+            continue
+        if fenced or not stripped:
+            continue
+        if stripped.startswith(("#", "|", ">")) or _LIST.match(stripped) is not None:
+            continue
+        if len(line) < _TARGET:
+            short += 1
+    if short == 0:
+        return []
+    return [Finding(RULE_BAND, path, 1, f"{short} prose line(s) below {_TARGET} chars")]
+
+
+def _section_errors(path: str, bounds: dict[str, tuple[int, int] | None]) -> list[Finding]:
+    return [
+        Finding(RULE_SECTIONS, path, 1, f"missing '## {name}' section")
+        for name, found in bounds.items()
+        if found is None
+    ]
+
+
+def _task_errors(path: str, lines: list[str], bounds: tuple[int, int] | None) -> list[Finding]:
+    tasks = _tasks(lines, bounds) if bounds is not None else []
+    if not tasks:
+        return [Finding(RULE_TASKS, path, 1, "no '- [ ] TASK-N' cards under '## Tasks'")]
+    errors: list[Finding] = []
+    counts: dict[str, int] = {}
+    stop = bounds[1] if bounds is not None else len(lines)
+    for position, (index, task_id, _ticked) in enumerate(tasks):
+        end = tasks[position + 1][0] if position + 1 < len(tasks) else stop
+        if not _has_done_when(lines, index, end):
+            errors.append(
+                Finding(RULE_TASKS, path, index + 1, f"{task_id} has no DONE WHEN clause")
+            )
+        counts[task_id] = counts.get(task_id, 0) + 1
+    for task_id, count in counts.items():
+        if count > 1:
+            errors.append(Finding(RULE_IDS, path, 1, f"{task_id} appears {count} times"))
+    return errors
+
+
+def _content(path: str, text: str) -> tuple[list[Finding], list[Finding]]:
+    lines = text.splitlines()
+    bounds = {name: _section(lines, name) for name in _SECTIONS}
+    errors = _section_errors(path, bounds)
+    errors.extend(_task_errors(path, lines, bounds["Tasks"]))
+    progress_bounds = bounds["Progress"]
+    if progress_bounds is not None:
+        tasks = _tasks(lines, bounds["Tasks"]) if bounds["Tasks"] is not None else []
+        errors.extend(_progress_findings(path, lines, progress_bounds, tasks))
+    for number, line in enumerate(lines, start=1):
+        if len(line) > _MAX:
+            errors.append(
+                Finding(RULE_WIDTH, path, number, f"line is {len(line)} chars (max {_MAX})")
+            )
+    return errors, _band_findings(path, lines)
+
+
+def _status(lines: list[str]) -> str | None:
+    bounds = _section(lines, "Progress")
+    if bounds is None:
+        return None
+    for line in lines[bounds[0] : bounds[1]]:
+        match = _FIELD.match(line)
+        if match is not None and match.group(1) == "status":
+            return match.group(2)
+    return None
+
+
+def check_plan(path: str, text: str) -> tuple[list[Finding], list[Finding]]:
+    lines = text.splitlines()
+    errors, advisories = _content(path, text)
+    naming = check_naming(path)
+    if naming is not None:
+        errors.insert(0, naming)
+    if _status(lines) == "completed" and not path.startswith("docs/plans/archive/"):
+        errors.append(
+            Finding(RULE_ARCHIVE, path, 1, "completed plan must live in docs/plans/archive/")
+        )
+    return errors, advisories
+
+
+def discover(root: Path) -> list[str]:
+    base = root / "docs" / "plans"
+    if not base.is_dir():
+        return []
+    return sorted(
+        path.relative_to(root).as_posix() for path in base.rglob("*.md") if path.is_file()
+    )
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Plan document commit check")
+    parser.add_argument("--root", default=".")
+    parser.add_argument("files", nargs="*")
+    args = parser.parse_args(argv)
+    root = Path(cast(str, args.root))
+    names = cast(list[str], args.files) or discover(root)
+    errors: list[Finding] = []
+    advisories: list[Finding] = []
+    for name in names:
+        path = root / name
+        if not path.is_file():
+            continue
+        found_errors, found_advisories = check_plan(name, path.read_text(encoding="utf-8"))
+        errors.extend(found_errors)
+        advisories.extend(found_advisories)
+    for item in advisories:
+        sys.stderr.write(f"ADVISORY: {item.path}:{item.line}: {item.rule}: {item.message}\n")
+    return report(errors)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

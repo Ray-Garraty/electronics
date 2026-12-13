@@ -99,6 +99,16 @@ gaps; never mask a missing critical dependency.
   PASS/FAIL only, fails closed on missing tool/library/package.
 - Comments cite the spec section, not a date, status, or one-off task.
 - Don't create documentation files unless asked.
+- A plan card is done only when its `- [x]` is ticked in the same step as the
+  work; the checkbox is the single source of truth for completion, and an
+  unticked card is not done.
+
+## Skills
+
+- `plan-authoring` (`.opencode/skills/plan-authoring/SKILL.md`): load ONLY when
+  authoring or editing a plan under `docs/plans/`. NEVER load it when implementing
+  work from an already-authored plan — execution follows the plan and `README.md`,
+  not the authoring rules.
 
 ## Repo shape
 

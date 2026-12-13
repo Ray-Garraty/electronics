@@ -276,8 +276,27 @@ rule and the rule is named by `README.md` or this document. Then:
   delete it. Never accumulate waivers to keep a brittle rule alive.
 
 The custom checks allowed today are `ARCH-001`, the shared comment checker
-(`CMT-001` / `CMT-002`), `ARCH-004` and `ARCH-006`. `ARCH-004` is added before
-the first harness layer exists (§4.5), so that layer cannot arrive without it.
+(`CMT-001` / `CMT-002`), `ARCH-004`, `ARCH-006` and the plan linter
+(`PLN-001`-`PLN-008`). `ARCH-004` is added before the first harness layer exists
+(§4.5), so that layer cannot arrive without it.
+
+### 6.6 Plan documents
+
+The authoring rules live in `.opencode/skills/plan-authoring/` and `AGENTS.md`;
+this catalog owns only what a linter can enforce. `scripts.checks.plans` accepts
+explicit plan paths (the commit hook passes the staged set) or, with no
+arguments, discovers every `docs/plans/**/*.md` for a full audit.
+
+| ID | Rule | Level | Enforced by |
+|---|---|---|---|
+| `PLN-001` | A plan is `docs/plans/<NNN>_<slug>.md` or `docs/plans/archive/<NNN>_<slug>.md`; no bundle directories | ERROR | `scripts.checks.plans` |
+| `PLN-002` | A plan carries `## Overview`, `## Tasks`, `## Acceptance`, `## Progress` | ERROR | `scripts.checks.plans` |
+| `PLN-003` | Every `TASK-N` is a checkbox card with a `DONE WHEN:` clause | ERROR | `scripts.checks.plans` |
+| `PLN-004` | `TASK-N` ids are unique | ERROR | `scripts.checks.plans` |
+| `PLN-005` | `status` / `current_task` agree with the `[x]` ticks; the tick is the SSOT | ERROR | `scripts.checks.plans` |
+| `PLN-006` | No line exceeds 120 characters | ERROR | `scripts.checks.plans` |
+| `PLN-007` | Prose lines target the 100-120 band; shorter prose is reported | ADVISORY | `scripts.checks.plans` |
+| `PLN-008` | A `status: completed` plan lives under `docs/plans/archive/` | ERROR | `scripts.checks.plans` |
 
 ## 7. Semgrep policy
 

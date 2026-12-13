@@ -12,6 +12,7 @@ from typing import cast
 
 IN_SCOPE_ROOTS = ("harness/", "lib/", "scripts/", "tests/")
 IN_SCOPE_FILES = frozenset({"pyproject.toml", "uv.lock", "opencode.json"})
+PLAN_PREFIX = "docs/plans/"
 PYTHON_SUFFIXES = (".py", ".pyi")
 SHELL_SUFFIXES = (".sh", ".bash")
 DATA_SUFFIXES = (".yaml", ".yml", ".json")
@@ -78,6 +79,10 @@ def _git_paths(git: str, root: Path, args: list[str]) -> list[str]:
 
 def in_scope(path: str) -> bool:
     return path.startswith(IN_SCOPE_ROOTS) or path in IN_SCOPE_FILES
+
+
+def is_plan(path: str) -> bool:
+    return path.startswith(PLAN_PREFIX) and path.endswith(".md")
 
 
 def is_python(path: str) -> bool:
@@ -360,10 +365,26 @@ def _run_external_config_checks(files: list[str], root: Path) -> None:
         _run_check("CFG-004", [_which("uv"), "lock", "--check"], root)
 
 
+def _run_plan_checks(plans: list[str], check_all: bool, root: Path) -> None:
+    base = [sys.executable, "-m", "scripts.checks.plans", "--root", str(root)]
+    if check_all:
+        _run_check("PLN-001/PLN-008", base, root)
+    elif plans:
+        _run_check("PLN-001/PLN-008", [*base, *plans], root)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     check_all = _parse_mode(argv)
     root = repo_root()
     all_files, dirty = _collect_files(check_all, root)
+    plans = (
+        []
+        if check_all
+        else [name for name in all_files if is_plan(name) and (root / name).is_file()]
+    )
+    if not check_all:
+        _fail_if_partially_staged(plans, dirty)
+    _run_plan_checks(plans, check_all, root)
     files = [name for name in all_files if in_scope(name) and (root / name).is_file()]
     if not files:
         sys.stdout.write("PASS: no in-scope files to check\n")

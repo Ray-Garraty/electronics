@@ -6,6 +6,7 @@ from scripts.checks.gate import (
     _board_has_circuit_inputs,
     classify,
     in_scope,
+    is_plan,
     is_shell,
     targeted_tests,
 )
@@ -22,6 +23,13 @@ def test_scope() -> None:
 def test_shell_detection() -> None:
     assert is_shell("scripts/git-hooks/pre-commit")
     assert is_shell("scripts/provision/dev_pc/toolchain.sh")
+
+
+def test_plan_detection() -> None:
+    assert is_plan("docs/plans/024_sample.md")
+    assert is_plan("docs/plans/archive/024_sample.md")
+    assert not is_plan("docs/plans/024_sample.txt")
+    assert not is_plan("docs/specs/schematic_generation.md")
 
 
 def test_classify() -> None:

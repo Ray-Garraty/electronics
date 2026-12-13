@@ -1,0 +1,77 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from scripts.checks.plans import check_naming, check_plan, discover
+
+FIX = Path(__file__).parent / "fixtures" / "plans"
+VALID = "docs/plans/024_sample.md"
+
+
+def _lint(name: str, path: str = VALID) -> tuple[list[str], list[str]]:
+    errors, advisories = check_plan(path, (FIX / name).read_text(encoding="utf-8"))
+    return [item.rule for item in errors], [item.rule for item in advisories]
+
+
+def test_good_plan_passes() -> None:
+    errors, _ = _lint("good_plan.md")
+    assert errors == []
+
+
+def test_missing_progress() -> None:
+    errors, _ = _lint("bad_missing_progress.md")
+    assert "PLN-002" in errors
+
+
+def test_no_done_when() -> None:
+    errors, _ = _lint("bad_no_done_when.md")
+    assert "PLN-003" in errors
+
+
+def test_duplicate_task() -> None:
+    errors, _ = _lint("bad_duplicate_task.md")
+    assert "PLN-004" in errors
+
+
+def test_status_drift() -> None:
+    errors, _ = _lint("bad_status_drift.md")
+    assert "PLN-005" in errors
+
+
+def test_current_task_drift() -> None:
+    errors, _ = _lint("bad_current_task.md")
+    assert "PLN-005" in errors
+
+
+def test_line_too_long() -> None:
+    errors, _ = _lint("bad_long_line.md")
+    assert "PLN-006" in errors
+
+
+def test_completed_must_be_archived() -> None:
+    errors, _ = _lint("bad_archive_placement.md")
+    assert "PLN-008" in errors
+
+
+def test_completed_in_archive_is_fine() -> None:
+    errors, _ = _lint("bad_archive_placement.md", "docs/plans/archive/024_sample.md")
+    assert "PLN-008" not in errors
+
+
+def test_short_prose_is_advisory() -> None:
+    _, advisories = _lint("good_plan.md")
+    assert "PLN-007" in advisories
+
+
+def test_naming() -> None:
+    assert check_naming("docs/plans/024_sample.md") is None
+    assert check_naming("docs/plans/archive/024_sample.md") is None
+    assert check_naming("docs/plans/sample.md") is not None
+    assert check_naming("docs/plans/nested/024_sample.md") is not None
+
+
+def test_discover(tmp_path: Path) -> None:
+    (tmp_path / "docs" / "plans" / "archive").mkdir(parents=True)
+    (tmp_path / "docs" / "plans" / "024_a.md").write_text("", encoding="utf-8")
+    (tmp_path / "docs" / "plans" / "archive" / "023_b.md").write_text("", encoding="utf-8")
+    assert discover(tmp_path) == ["docs/plans/024_a.md", "docs/plans/archive/023_b.md"]

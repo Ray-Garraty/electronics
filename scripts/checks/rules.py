@@ -26,6 +26,13 @@ IMPLEMENTED: dict[str, str] = {
     "CFG-003": "opencode debug config",
     "CFG-004": "uv lock --check",
     "CFG-005": "scripts.checks.generated",
+    "PLN-001": "scripts.checks.plans",
+    "PLN-002": "scripts.checks.plans",
+    "PLN-003": "scripts.checks.plans",
+    "PLN-004": "scripts.checks.plans",
+    "PLN-005": "scripts.checks.plans",
+    "PLN-006": "scripts.checks.plans",
+    "PLN-008": "scripts.checks.plans",
 }
 
 CUSTOM_RULES: frozenset[str] = frozenset(
@@ -40,5 +47,12 @@ CUSTOM_RULES: frozenset[str] = frozenset(
         "DSG-001",
         "CFG-001",
         "CFG-002",
+        "PLN-001",
+        "PLN-002",
+        "PLN-003",
+        "PLN-004",
+        "PLN-005",
+        "PLN-006",
+        "PLN-008",
     }
 )
