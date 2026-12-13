@@ -780,3 +780,17 @@ rationale: "Operator added the 1 mm copper-to-mounting-hole clearance (INV-022, 
 invariants_sha256: 018552cdb14cebfbae4f43c4b7675a7acd8f47d90df73adf288f0b72a92a37f9
 invariants_md_sha256: 0a38a0d406a723fe17f5b6dded54fc665193b2dbbc60a0b2eb4992770d11d39e
 ```
+
+## G3 approval 2026-12-13
+
+```yaml
+gate: G3
+approved: true
+date: 2026-12-13
+actor: operator
+rationale: "Operator approved the current schematic after the bend-layout L4/L5 work, with BEND-01 relaxed per LR-008 (VG<=7, VOUT_A<=5) and all other drawing gates strict; G-Lib, ERC and geometry pass."
+schematic_sha256: d68b7950b696282c3e2d6b5eb5351ef76fb559133cc501da2573c4fc8958c145
+netlist_sha256: a5dbd896027eac90e5a464a8778ef64b7150e277c603d03839d7d689581f6414
+svg_sha256: fd35c6024e40c5f97c71aa2ddcd5e018b7b7d59a620e37b642f7c219423b5d56
+schematic_json_sha256: fca0375142e0762a0239001015a536fb25bcc571ad0d035598afc84a26e247c9
+```

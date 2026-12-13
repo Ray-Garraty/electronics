@@ -11,6 +11,13 @@ not belong here.
   Unavailable gate → `SKIPPED_WITH_RISK` + explicit human override only.
 - **No silent assumptions**: numeric/protocol/sourcing ambiguity → Question Tool,
   not an invented default.
+- **Questions only via the runtime Question Tool**: never ask the operator in
+  prose. Options, approvals and ambiguities go through the Question Tool; if it
+  is unavailable, stop and report the missing capability.
+- **New instructions never cancel old ones**: a new user instruction adds to the
+  existing requirements and agreements, it does not replace them. Never silently
+  forget prior requirements or decisions. If unsure what still applies, stop and
+  ask via the Question Tool before acting.
 - **Human approvals stay human**: invariants, BOM/sourcing, fabrication data
   (README §3). Not self-issued.
 - **Evidence over invention**: component params from datasheets/vendor data; every
