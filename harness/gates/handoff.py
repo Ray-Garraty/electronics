@@ -239,7 +239,7 @@ def _runbook_data(
         require_height_map=limits.require_height_map,
         gcode_dialect=limits.gcode_dialect,
         files=tuple(files),
-        drill_tools=g7.drill_tools,
+        drill_tools=tuple(sorted(g7.drill_tools, key=lambda item: item[0], reverse=True)),
         assembly_bom_path=assembly_bom_path,
         assembly_items=assembly_items,
         generated_at=generated_at,

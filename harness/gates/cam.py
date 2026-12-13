@@ -32,6 +32,7 @@ from harness.gates.machine import (
 )
 from harness.gates.pcb import BOARD_PATH
 from harness.render.cam import MillprojectError, format_number, render_millproject
+from harness.render.drill import DrillRenderError, render_safe_drill
 from harness.schemas.manifest import (
     CAM_OVERRIDES_SCHEMA,
     MANUFACTURING_MANIFEST_SCHEMA,
@@ -452,6 +453,27 @@ def _run_pcb2gcode(board_root: Path, millproject: Path, source: G6Source, dialec
         shutil.rmtree(staging, ignore_errors=True)
 
 
+def _rewrite_drill(board_root: Path, limits: Limits, settings: CamSettings) -> None:
+    path = board_root / DRILL_PATH
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise CamError(f"{GATE}: cannot read '{DRILL_PATH}': {exc}") from exc
+    try:
+        rendered = render_safe_drill(
+            text,
+            z_safe_mm=limits.safe_z,
+            z_change_mm=limits.z_change,
+            feed_mm_min=settings.drill_feed_mm_min,
+        )
+    except DrillRenderError as exc:
+        raise CamError(f"{GATE}: {exc}") from exc
+    try:
+        path.write_text(rendered, encoding="utf-8")
+    except OSError as exc:
+        raise CamError(f"{GATE}: cannot write '{DRILL_PATH}': {exc}") from exc
+
+
 def _lint(
     board_root: Path,
     limits: Limits,
@@ -633,6 +655,7 @@ def check_g7(repo_root: Path, board_root: Path, board_id: str, machine: str) -> 
         repo_root, machine, board_root, constraints, limits, settings, mirror_axis
     )
     _run_pcb2gcode(board_root, millproject, source, dialect)
+    _rewrite_drill(board_root, limits, settings)
     _check_corner_radius(constraints)
     isolation, isolation_back, outline, drill = _lint(
         board_root, limits, constraints, dialect, with_back=source.copper_back is not None
