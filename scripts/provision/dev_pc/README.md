@@ -75,8 +75,8 @@ Env overrides:
 
 ## What is NOT provisioned
 
-- **Universal GCode Sender** — operator-side, installed/used by the human at
-  Stage 9.
+- **Candle v11** — operator-side GRBL sender, installed/used by the human at
+  Stage 9; replaces Universal GCode Sender (UGS).
 - **FlatCAM** — optional legacy fallback; skip unless needed.
 - **KiCad project libraries / footprints** — pulled by the design stage, not a
   toolchain dependency.

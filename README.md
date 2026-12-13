@@ -288,7 +288,7 @@ inputs at the ledger commit and refuses a dirty working tree.
 ## 5. Toolchain
 Roles only — versions, install order and pins are owned by the provisioning scripts:
 KiCad suite + CLI, KiCad MCP bridge, vendored schematic/layout engine, SPICE
-simulator, autorouter (Java), CAM generator, G-code sender (operator-side), Python
+simulator, autorouter (Java), CAM generator, Candle G-code sender (operator-side), Python
 + package manager, Java.
 
 Before S0 run check-deps → git-ignored matrix (tool, version, path,

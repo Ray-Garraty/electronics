@@ -44,7 +44,7 @@ min_copper_width_mm: 0.2
 - Horizontal feeds default to `max_feed_xy` = 350; lower per board via
   `cam_overrides`.
 - Spindle `S` is GRBL PWM 0–1000, not rpm: `S = round(rpm / 12000 * 1000)`.
-- Height map and probing are handled by UGS, not the harness.
+- Height map and probing are handled by Candle v11, not the harness.
 - 2026-12-11: `millproject.template` added using the limits and plunge feeds above.
   `pcb gcode` renders `mirror-axis` from the outline centre so the flipped back
   toolpath is non-negative and aligned with the registration holes.
@@ -53,7 +53,7 @@ min_copper_width_mm: 0.2
 
 - Remove `stock_xy_mm`: stock is a per-run physical choice, never stored; the
   board-fit check is dropped. G-code is board-relative and stock-agnostic.
-- Remove `require_height_map`: UGS owns probing and height compensation.
+- Remove `require_height_map`: Candle v11 owns probing and height compensation.
 - Remove `default_z_work`: `z_work` is derived by the harness from bit geometry,
   copper thickness and trace gap; `max_z_work` is the safety cap.
 - Add `spindle_s_max`; G7 checks `S` in `1..spindle_s_max`, not rpm.
@@ -81,3 +81,7 @@ a project needs something else.
   does not deflect the board or move it relative to the spoil board. The CAM
   model currently has one global `drill_feed`; per-diameter feeds are a later
   model change.
+
+- 2026-12-13: operator migrated the G-code sender from Universal GCode Sender
+  (UGS) to Candle v11. Probing and height-map compensation stay sender-side; the
+  generated runbook now references Candle's Height map panel.
