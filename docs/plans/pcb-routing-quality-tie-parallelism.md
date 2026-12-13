@@ -1,7 +1,9 @@
 # PCB Routing Quality, Single GND Tie and Parallel Search Plan
 
 Document type: implementation plan
-Status: draft (awaiting operator approval; no phase started)
+Status: active — RP0–RP4 implemented; RP5 partial (cache core landed, `--no-cache`
+CLI and cache tests pending); RP6–RP8 not started. Operator decisions Q1–Q5 are
+recorded in `docs/adr/0005-routing-tie-parallelism.md`.
 Last updated: 2026-12-13
 Normative sources: `README.md` (Stage 5, G-Lib, G-Parity, G5, §4.2, §6.3, §6.7);
 `AGENTS.md`; `docs/code_style.md`. On conflict, `README.md` wins and this plan is
@@ -79,6 +81,23 @@ should be given **one card**, not the whole repository.
 
 If a phase needs a file outside its Read set, stop and add the file to this plan
 first. Do not start an open-ended repository exploration.
+
+### Implementation progress (2026-12-13)
+
+This table records what is already landed, not a re-audit of §4. A later agent
+reads the phase card for the remaining work; it does not redo a `done` phase.
+
+| Phase | Status | Evidence |
+| --- | --- | --- |
+| RP0 | done | `docs/adr/0005-routing-tie-parallelism.md`; `boards/ph_orp_ise/spec/decisions.md` "Routing tie and parallelism 2026-12-13"; Q1–Q5 = A, B, A, A, A |
+| RP1 | done | optional `boundary` in `single_ground_tie.target.schema.json`; checker in `harness/gates/layout.py`; README §6.7 row; `tests/harness/test_ground_tie.py` |
+| RP2 | done | `harness/layout/tie.py`; `tests/harness/test_tie_split.py` |
+| RP3 | done | split/restore in `route_board` and `run_attempt`; tie/bridge/crossing evidence in `loop.py`; `tests/harness/test_attempt_verdict.py`, `test_tie_split.py` |
+| RP4 | done | `--workers` on `layout loop`/`layout search`; spawned batch execution in `loop.py`/`search.py`; deterministic selection tests in `tests/harness/test_routing_loop.py` |
+| RP5 | partial | `harness/layout/ses_cache.py` and its use in `route.py`/`single_layer.py`; `cache_hit` in the attempt ledger. Missing: `--no-cache` CLI and the hit/invalidate/corrupt tests |
+| RP6 | not started | — |
+| RP7 | not started | only the focused phase tests have run; no `ph_orp_ise` validation run/evidence |
+| RP8 | not started | `INV-021` still has no `boundary`; G1 not re-approved |
 
 ## 1. Purpose
 
@@ -316,18 +335,21 @@ the agent.
 - D-12: Bends become a ranking tie-break only behind an explicit objective/flag;
   the default objective stays `vias_then_length` until the operator decides.
 
-### 6.3 Operator decisions required at RP0 (do not self-answer)
+### 6.3 Operator decisions (answered at RP0, 2026-12-13)
 
-- Q1: Activate `boundary` on `INV-021` now (A; requires re-approving G1 after
-  `pcb invariants render`) or keep the check as a capability and rely on
-  `zones.tie` for the bridge location (B).
-- Q2: Make bends a ranking tie-break by default, only behind a flag, or not at
-  all.
-- Q3: Parallel selection: best clean candidate in the batch (A) or first clean in
-  deterministic variant order (B).
-- Q4: Default workers: 3 for loop/search and 1 for CI (A) or `min(3, cpu)` (B).
-- Q5: Record the router/parallelism decisions as a new ADR, only in the board
-  decision log, or both.
+Recorded in `docs/adr/0005-routing-tie-parallelism.md` and the board decision log;
+later phases cite those IDs instead of re-asking.
+
+- Q1 = A: activate `boundary` on `INV-021`, applied only at RP8 and requiring G1
+  re-approval after `pcb invariants render`.
+- Q2 = B: bends are a flag-only ranking tie-break; the default objective stays
+  `vias_then_length`.
+- Q3 = A: parallel selection is the best clean candidate in the batch, ranked by
+  `route_key` with a deterministic `(variant, attempt)` tie-break.
+- Q4 = A: `--workers 3` for interactive `layout loop`/`layout search`, 1 when `CI`
+  is set; no nested worker pools.
+- Q5 = A: the router/parallelism decision is recorded as ADR 0005; the board
+  decision log points to it and does not restate it.
 
 ## 7. Contract deltas
 
@@ -690,12 +712,9 @@ the only remaining actions are operator G1/G5 and promotion.
 
 ## 13. Open questions
 
-- Q1: activate `boundary` on `INV-021` (A, requires G1) or capability only (B)?
-- Q2: bends as a ranking tie-break: default, flag, or not at all?
-- Q3: parallel selection: best clean in batch (A) or first clean in order (B)?
-- Q4: default workers: 3 loop / 1 CI (A) or `min(3, cpu)` (B)?
-- Q5: record the router/parallelism decisions as a new ADR, only in the board
-  decision log, or both?
+The RP0 questions are answered (Q1–Q5 in §6.3 and ADR 0005). No question is open
+at the time of writing. New ambiguity during a phase goes through the Question
+Tool, not an invented default.
 
 ## Appendix A — Session topics to phases
 

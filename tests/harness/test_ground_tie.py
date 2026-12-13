@@ -7,13 +7,13 @@ from harness.gates.layout import LayoutError, check_layout_invariants
 from harness.gates.pcb import Footprint, Pad, Pcb, Point, Segment
 
 
-def _pad(reference: str, x: float) -> Footprint:
+def _pad(reference: str, x: float, y: float = 0.0) -> Footprint:
     return Footprint(
         reference=reference,
         lib_id="local:TEST",
-        position=Point(x, 0.0),
+        position=Point(x, y),
         pads=(
-            Pad(number="1", net="GND", position=Point(x, 0.0), size=(1.0, 1.0), through_hole=False),
+            Pad(number="1", net="GND", position=Point(x, y), size=(1.0, 1.0), through_hole=False),
         ),
     )
 
@@ -38,7 +38,14 @@ def _pcb(segments: tuple[Segment, ...]) -> Pcb:
     )
 
 
-def _invariant(count: int) -> Invariants:
+def _invariant(count: int, boundary: dict[str, object] | None = None) -> Invariants:
+    target: dict[str, object] = {
+        "net": "GND",
+        "from": {"ref": "A1", "pin": "1"},
+        "to": {"ref": "A2", "pin": "1"},
+    }
+    if boundary is not None:
+        target["boundary"] = boundary
     return Invariants(
         schema_version=1,
         items=(
@@ -48,11 +55,7 @@ def _invariant(count: int) -> Invariants:
                 statement="one tie trace",
                 phase="layout",
                 check="single_ground_tie",
-                target={
-                    "net": "GND",
-                    "from": {"ref": "A1", "pin": "1"},
-                    "to": {"ref": "A2", "pin": "1"},
-                },
+                target=target,
                 params={"count": count},
             ),
         ),
@@ -81,3 +84,46 @@ def test_single_ground_tie_rejects_disconnected() -> None:
     pcb = _pcb((_segment(0.0, 0.0, 4.0, 0.0), _segment(10.0, 0.0, 10.0, 4.0)))
     with pytest.raises(LayoutError, match="expected 1 copper trace"):
         check_layout_invariants(_invariant(1), pcb)
+
+
+def test_boundary_accepts_single_crossing_inside_range() -> None:
+    pcb = _pcb((_segment(0.0, 0.0, 10.0, 0.0),))
+    boundary: dict[str, object] = {"axis": "x", "coordinate": 5.0, "range": [-1.0, 1.0]}
+    assert check_layout_invariants(_invariant(1, boundary), pcb) == 1
+
+
+def test_boundary_rejects_two_crossings() -> None:
+    pcb = Pcb(
+        footprints=(_pad("A1", 0.0, 0.0), _pad("A2", 0.0, 2.0)),
+        segments=(
+            _segment(0.0, 0.0, 10.0, 0.0),
+            _segment(10.0, 0.0, 10.0, 2.0),
+            _segment(10.0, 2.0, 0.0, 2.0),
+        ),
+        vias=(),
+        zones=(),
+        outline=(),
+    )
+    boundary: dict[str, object] = {"axis": "x", "coordinate": 5.0, "range": [-1.0, 3.0]}
+    with pytest.raises(LayoutError, match="found 2"):
+        check_layout_invariants(_invariant(1, boundary), pcb)
+
+
+def test_boundary_rejects_crossing_outside_range() -> None:
+    pcb = _pcb((_segment(0.0, 0.0, 10.0, 0.0),))
+    boundary: dict[str, object] = {"axis": "x", "coordinate": 5.0, "range": [5.0, 10.0]}
+    with pytest.raises(LayoutError, match="outside range"):
+        check_layout_invariants(_invariant(1, boundary), pcb)
+
+
+def test_boundary_rejects_no_crossing() -> None:
+    pcb = Pcb(
+        footprints=(_pad("A1", 0.0, 0.0), _pad("A2", 0.0, 10.0)),
+        segments=(_segment(0.0, 0.0, 0.0, 10.0),),
+        vias=(),
+        zones=(),
+        outline=(),
+    )
+    boundary: dict[str, object] = {"axis": "x", "coordinate": 5.0, "range": [-1.0, 1.0]}
+    with pytest.raises(LayoutError, match="found 0"):
+        check_layout_invariants(_invariant(1, boundary), pcb)

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import time
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,7 @@ from harness.layout.preflight import (
     check_routing_preflight,
 )
 from harness.layout.single_layer import AttemptConfig, AttemptResult
+from harness.layout.tie import TieError
 from harness.schemas.manifest import ROUTING_LOOP_SUMMARY_SCHEMA, validation_errors
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "workspace"
@@ -148,6 +150,23 @@ def _result(
         board=board,
         track_length_mm=track_length_mm,
     )
+
+
+def _parallel_runner(
+    board_root: Path, source: Path, work: Path, config: AttemptConfig
+) -> AttemptResult:
+    attempt = int(work.name.rsplit("_", 1)[1])
+    time.sleep(0.05)
+    return _result(work, source, config, clean=attempt == 1)
+
+
+def _tie_failing_runner(
+    board_root: Path, source: Path, work: Path, config: AttemptConfig
+) -> AttemptResult:
+    attempt = int(work.name.rsplit("_", 1)[1])
+    if attempt == 0:
+        raise TieError("no legal tie point")
+    return _result(work, source, config, clean=True)
 
 
 def test_loop_stops_on_clean_candidate(tmp_path: Path) -> None:
@@ -570,3 +589,56 @@ def test_resume_uses_recorded_routing_source(tmp_path: Path) -> None:
     )
     assert seen
     assert seen[0] == custom
+
+
+def test_parallel_loop_matches_sequential_selection(tmp_path: Path) -> None:
+    root = _workspace(tmp_path)
+    board_root = root / BOARD
+    board = board_root / "design" / "board.kicad_pcb"
+    (board_root / "design" / "placement.yaml").write_text(
+        _placement(max_variants=1, attempts=2), encoding="utf-8"
+    )
+    sequential = run_loop(
+        board_root,
+        board,
+        tmp_path / "sequential",
+        variant_source=_variant,
+        attempt_runner=_parallel_runner,
+        workers=1,
+    )
+    parallel = run_loop(
+        board_root,
+        board,
+        tmp_path / "parallel",
+        variant_source=_variant,
+        attempt_runner=_parallel_runner,
+        workers=2,
+    )
+    assert sequential.clean is True and parallel.clean is True
+    assert sequential.best is not None and parallel.best is not None
+    assert sequential.best["attempt"] == parallel.best["attempt"] == 1
+    sequential_lines = (sequential.run_dir / "attempts.jsonl").read_text().splitlines()
+    parallel_lines = (parallel.run_dir / "attempts.jsonl").read_text().splitlines()
+    assert [
+        (json.loads(line)["variant"], json.loads(line)["attempt"]) for line in sequential_lines
+    ] == [(json.loads(line)["variant"], json.loads(line)["attempt"]) for line in parallel_lines]
+
+
+def test_parallel_loop_isolates_tie_failure(tmp_path: Path) -> None:
+    root = _workspace(tmp_path)
+    board_root = root / BOARD
+    board = board_root / "design" / "board.kicad_pcb"
+    (board_root / "design" / "placement.yaml").write_text(
+        _placement(max_variants=1, attempts=2), encoding="utf-8"
+    )
+    summary = run_loop(
+        board_root,
+        board,
+        tmp_path / "parallel",
+        variant_source=_variant,
+        attempt_runner=_tie_failing_runner,
+        workers=2,
+    )
+    assert summary.clean is True
+    failures = json.loads((summary.run_dir / "tie_failures.json").read_text())
+    assert failures[0]["attempt"] == 0

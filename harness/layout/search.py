@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import json
+import multiprocessing
 import re
 import shutil
 from collections.abc import Mapping
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
@@ -79,6 +81,42 @@ def _slug(name: str) -> str:
     return _NAME.sub("_", name).strip("_") or "candidate"
 
 
+@dataclass(frozen=True)
+class _SearchTask:
+    candidate: Candidate
+    board: Path
+    board_root: Path
+    work_dir: Path
+    passes: int
+
+
+def _search_one(task: _SearchTask) -> SearchResult:
+    candidate_dir = task.work_dir / _slug(task.candidate.name)
+    candidate_dir.mkdir(parents=True, exist_ok=True)
+    placed = candidate_dir / "placed.kicad_pcb"
+    apply_placement(task.board, task.candidate.moves, placed)
+    routed = candidate_dir / "routed.kicad_pcb"
+    route = route_board(placed, task.board_root, candidate_dir / "route", task.passes, routed)
+    errors, warnings, unconnected = drc_counts(routed, task.board_root, candidate_dir)
+    return SearchResult(
+        candidate=task.candidate,
+        route=route,
+        errors=errors,
+        warnings=warnings,
+        unconnected=unconnected,
+        board_path=routed,
+    )
+
+
+def _run_search_batch(tasks: list[_SearchTask], workers: int) -> list[SearchResult]:
+    if workers <= 1 or len(tasks) == 1:
+        return [_search_one(task) for task in tasks]
+    context = multiprocessing.get_context("spawn")
+    with ProcessPoolExecutor(max_workers=min(workers, len(tasks)), mp_context=context) as pool:
+        futures = [pool.submit(_search_one, task) for task in tasks]
+        return [future.result() for future in futures]
+
+
 def search_placements(
     board_root: Path,
     candidates: list[Candidate],
@@ -86,7 +124,10 @@ def search_placements(
     work_dir: Path,
     report_path: Path | None = None,
     best_path: Path | None = None,
+    workers: int = 1,
 ) -> list[SearchResult]:
+    if workers < 1:
+        raise LayoutToolError("workers must be >= 1")
     board_root = board_root.resolve()
     board = board_root / "design" / "board.kicad_pcb"
     if not board.is_file():
@@ -95,25 +136,17 @@ def search_placements(
     if work_dir.exists():
         shutil.rmtree(work_dir)
     work_dir.mkdir(parents=True)
-    results: list[SearchResult] = []
-    for candidate in candidates:
-        candidate_dir = work_dir / _slug(candidate.name)
-        candidate_dir.mkdir(parents=True)
-        placed = candidate_dir / "placed.kicad_pcb"
-        apply_placement(board, candidate.moves, placed)
-        routed = candidate_dir / "routed.kicad_pcb"
-        route = route_board(placed, board_root, candidate_dir / "route", passes, routed)
-        errors, warnings, unconnected = drc_counts(routed, board_root, candidate_dir)
-        results.append(
-            SearchResult(
-                candidate=candidate,
-                route=route,
-                errors=errors,
-                warnings=warnings,
-                unconnected=unconnected,
-                board_path=routed,
-            )
+    tasks = [
+        _SearchTask(
+            candidate=candidate,
+            board=board,
+            board_root=board_root,
+            work_dir=work_dir,
+            passes=passes,
         )
+        for candidate in candidates
+    ]
+    results = _run_search_batch(tasks, workers)
     if report_path is not None:
         report_path = report_path.resolve()
         report_path.parent.mkdir(parents=True, exist_ok=True)

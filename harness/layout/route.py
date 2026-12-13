@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -11,10 +12,19 @@ from typing import Any, cast
 
 from harness.gates.invariants import InvariantsError, load_invariants
 from harness.gates.pcb import PcbError, parse_pcb
+from harness.layout import ses_cache
 from harness.layout.board import strip_routing
+from harness.layout.tie import (
+    count_boundary_crossings,
+    load_tie_spec,
+    restore_tie,
+    split_tie,
+    tie_signature,
+)
 from harness.layout.tools import LayoutToolError, load_board, pcbnew, save_board
 
 FREEROUTING_TIMEOUT_SECONDS = 900
+ROUTE_TRANSFORM_VERSION = "route-board-dsn-v1"
 DSN_ROUNDING_MARGIN_MM = 0.001
 _OUTCOME = re.compile(r"final score: [0-9.]+ \((\d+) unrouted and (\d+) violations\)")
 _BOUNDARY = re.compile(r"(\(boundary\s*\(path pcb 0\s+)([^)]*)(\)\s*\))", re.DOTALL)
@@ -31,6 +41,11 @@ class RouteResult:
     passes: int
     unrouted: int
     violations: int
+    tie_split: bool = False
+    tie_nets: tuple[str, str] | None = None
+    bridge_mm: float = 0.0
+    boundary_crossings: int = 0
+    cache_hit: bool = False
 
 
 @dataclass(frozen=True)
@@ -433,12 +448,46 @@ def import_ses(board_path: Path, ses_path: Path, output_path: Path) -> Path:
     return output_path
 
 
+def _dsn_sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _route_cached(
+    board_root: Path,
+    key: str,
+    dsn_path: Path,
+    ses_path: Path,
+    log_path: Path,
+    passes: int,
+    cache: bool,
+) -> tuple[int, int, bool]:
+    if not cache:
+        unrouted, violations = run_freerouting(dsn_path, ses_path, passes, log_path)
+        return unrouted, violations, False
+    cached = ses_cache.load_ses(board_root, key)
+    result = ses_cache.load_result(board_root, key)
+    if cached is not None and result is not None:
+        shutil.copy2(cached, ses_path)
+        return result.unrouted, result.violations, True
+    with ses_cache.key_lock(board_root, key):
+        cached = ses_cache.load_ses(board_root, key)
+        result = ses_cache.load_result(board_root, key)
+        if cached is not None and result is not None:
+            shutil.copy2(cached, ses_path)
+            return result.unrouted, result.violations, True
+        unrouted, violations = run_freerouting(dsn_path, ses_path, passes, log_path)
+        ses_cache.store_ses(board_root, key, ses_path)
+        ses_cache.store_result(board_root, key, unrouted, violations)
+        return unrouted, violations, False
+
+
 def route_board(
     board_path: Path,
     board_root: Path,
     work_dir: Path,
     passes: int = 60,
     output_path: Path | None = None,
+    cache: bool = True,
 ) -> RouteResult:
     board_path = board_path.resolve()
     board_root = board_root.resolve()
@@ -447,12 +496,36 @@ def route_board(
     work_dir.mkdir(parents=True, exist_ok=True)
     unrouted_board = work_dir / "unrouted.kicad_pcb"
     strip_routing(board_path, unrouted_board)
+    tie_spec = load_tie_spec(board_root)
+    tie = None
+    routing_source = unrouted_board
+    if tie_spec is not None:
+        routing_source = work_dir / "split.kicad_pcb"
+        tie = split_tie(unrouted_board, routing_source, tie_spec)
     dsn_path = work_dir / "board.dsn"
     ses_path = work_dir / "board.ses"
     log_path = work_dir / "freerouting.log"
-    export_dsn(unrouted_board, dsn_path, board_root)
-    unrouted, violations = run_freerouting(dsn_path, ses_path, passes, log_path)
-    import_ses(unrouted_board, ses_path, output_path)
+    export_dsn(routing_source, dsn_path, board_root)
+    key = ses_cache.cache_key(
+        _dsn_sha256(dsn_path),
+        passes,
+        "sequential",
+        ROUTE_TRANSFORM_VERSION,
+        tie_signature(tie),
+    )
+    unrouted, violations, cache_hit = _route_cached(
+        board_root, key, dsn_path, ses_path, log_path, passes, cache
+    )
+    routed_split = work_dir / "routed_split.kicad_pcb"
+    import_ses(routing_source, ses_path, routed_split)
+    bridge_mm = 0.0
+    boundary_crossings = 0
+    if tie is not None:
+        bridge_mm = restore_tie(routed_split, output_path, tie)
+        boundary_crossings = count_boundary_crossings(output_path, tie)
+    else:
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(routed_split, output_path)
     return RouteResult(
         board_path=output_path,
         dsn_path=dsn_path,
@@ -461,6 +534,11 @@ def route_board(
         passes=passes,
         unrouted=unrouted,
         violations=violations,
+        tie_split=tie is not None,
+        tie_nets=tie.nets if tie is not None else None,
+        bridge_mm=bridge_mm,
+        boundary_crossings=boundary_crossings,
+        cache_hit=cache_hit,
     )
 
 

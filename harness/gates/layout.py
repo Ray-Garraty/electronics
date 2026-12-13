@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
@@ -517,6 +518,164 @@ def _edge_disjoint_paths(adjacency: list[list[int]], source: int, sink: int) -> 
         flow += 1
 
 
+def _boundary_spec(invariant: Invariant) -> tuple[str, float, float, float] | None:
+    raw = invariant.target.get("boundary")
+    if raw is None:
+        return None
+    record = _mapping(raw, f"invariant {invariant.id} boundary")
+    axis = record.get("axis")
+    if axis not in {"x", "y"}:
+        raise LayoutError(f"{GATE}: invariant {invariant.id} boundary.axis must be 'x' or 'y'")
+    coordinate = _number(record.get("coordinate"), f"invariant {invariant.id} boundary.coordinate")
+    raw_range = record.get("range")
+    if not isinstance(raw_range, list):
+        raise LayoutError(
+            f"{GATE}: invariant {invariant.id} boundary.range must be a two-number list"
+        )
+    values = cast(list[object], raw_range)
+    if len(values) != 2:
+        raise LayoutError(
+            f"{GATE}: invariant {invariant.id} boundary.range must be a two-number list"
+        )
+    low = _number(values[0], f"invariant {invariant.id} boundary.range[0]")
+    high = _number(values[1], f"invariant {invariant.id} boundary.range[1]")
+    if low > high:
+        raise LayoutError(
+            f"{GATE}: invariant {invariant.id} boundary.range minimum {low:g} exceeds {high:g}"
+        )
+    return cast(str, axis), coordinate, low, high
+
+
+def _line_side(value: float, coordinate: float) -> int:
+    if abs(value - coordinate) <= _EPSILON:
+        return 0
+    return 1 if value > coordinate else -1
+
+
+def _shortest_path(adjacency: list[list[int]], source: int, sink: int) -> list[int] | None:
+    previous: dict[int, int | None] = {source: None}
+    queue = [source]
+    while queue:
+        node = queue.pop(0)
+        if node == sink:
+            break
+        for neighbour in adjacency[node]:
+            if neighbour not in previous:
+                previous[neighbour] = node
+                queue.append(neighbour)
+    if sink not in previous:
+        return None
+    path: list[int] = []
+    node: int | None = sink
+    while node is not None:
+        path.append(node)
+        node = previous[node]
+    path.reverse()
+    return path
+
+
+def _segment_boundary(
+    segment: Segment, axis: str, coordinate: float
+) -> tuple[Point | None, tuple[tuple[float, float], int] | None]:
+    start_value = segment.start.x if axis == "x" else segment.start.y
+    end_value = segment.end.x if axis == "x" else segment.end.y
+    start_side = _line_side(start_value, coordinate)
+    end_side = _line_side(end_value, coordinate)
+    if start_side * end_side < 0:
+        fraction = (coordinate - start_value) / (end_value - start_value)
+        other = (
+            segment.start.y + fraction * (segment.end.y - segment.start.y)
+            if axis == "x"
+            else segment.start.x + fraction * (segment.end.x - segment.start.x)
+        )
+        point = Point(coordinate, other) if axis == "x" else Point(other, coordinate)
+        return point, None
+    if start_side == 0 and end_side != 0:
+        return None, ((round(segment.start.x, 6), round(segment.start.y, 6)), end_side)
+    if end_side == 0 and start_side != 0:
+        return None, ((round(segment.end.x, 6), round(segment.end.y, 6)), start_side)
+    return None, None
+
+
+def _check_boundary_points(
+    points: list[Point],
+    axis: str,
+    coordinate: float,
+    low: float,
+    high: float,
+    count: int,
+    invariant: Invariant,
+) -> None:
+    net = invariant.target.get("net")
+    if len(points) != count:
+        raise LayoutError(
+            f"{GATE}: invariant {invariant.id} boundary {axis}={coordinate:g} expected {count} "
+            f"crossing(s) of net '{net}', found {len(points)}"
+        )
+    other_axis = "y" if axis == "x" else "x"
+    for point in points:
+        value = point.y if axis == "x" else point.x
+        if value < low - _EPSILON or value > high + _EPSILON:
+            raise LayoutError(
+                f"{GATE}: invariant {invariant.id} boundary crossing at {other_axis}={value:g} "
+                f"is outside range [{low:g}, {high:g}]"
+            )
+
+
+def boundary_crossing_points(
+    segments: Iterable[Segment], axis: str, coordinate: float
+) -> list[Point]:
+    points: list[Point] = []
+    on_line: dict[tuple[float, float], set[int]] = {}
+    for segment in segments:
+        point, endpoint = _segment_boundary(segment, axis, coordinate)
+        if point is not None:
+            points.append(point)
+        if endpoint is not None:
+            key, side = endpoint
+            on_line.setdefault(key, set()).add(side)
+    points.extend(
+        Point(x, y) for (x, y), sides in sorted(on_line.items()) if -1 in sides and 1 in sides
+    )
+    return points
+
+
+def _boundary_crossings(
+    items: list[tuple[Pad | Segment | Via | Zone, str | None, str | None]],
+    path: list[int],
+    axis: str,
+    coordinate: float,
+    low: float,
+    high: float,
+    count: int,
+    invariant: Invariant,
+) -> None:
+    segments: list[Segment] = []
+    for index in path:
+        item, _, _ = items[index]
+        if isinstance(item, Zone):
+            raise LayoutError(
+                f"{GATE}: invariant {invariant.id} boundary check does not support copper "
+                f"zones on net '{invariant.target.get('net')}'"
+            )
+        if isinstance(item, Segment):
+            segments.append(item)
+    points = boundary_crossing_points(segments, axis, coordinate)
+    _check_boundary_points(points, axis, coordinate, low, high, count, invariant)
+
+
+def _copper_adjacency(
+    items: list[tuple[Pad | Segment | Via | Zone, str | None, str | None]],
+) -> list[list[int]]:
+    adjacency: list[list[int]] = [[] for _ in items]
+    for first in range(len(items)):
+        for second in range(first + 1, len(items)):
+            if _touching(items[first][0], items[second][0]):
+                adjacency[first].append(second)
+                adjacency[second].append(first)
+    return adjacency
+
+
 def _check_single_ground_tie(invariant: Invariant, pcb: Pcb) -> None:
     net = invariant.target.get("net")
     count = invariant.params.get("count")
@@ -533,12 +692,7 @@ def _check_single_ground_tie(invariant: Invariant, pcb: Pcb) -> None:
     sink = _pad_node(items, invariant.target.get("to"), "to", invariant)
     if source == sink:
         raise LayoutError(f"{GATE}: invariant {invariant.id} from and to must differ")
-    adjacency: list[list[int]] = [[] for _ in items]
-    for first in range(len(items)):
-        for second in range(first + 1, len(items)):
-            if _touching(items[first][0], items[second][0]):
-                adjacency[first].append(second)
-                adjacency[second].append(first)
+    adjacency = _copper_adjacency(items)
     paths = _edge_disjoint_paths(adjacency, source, sink)
     if paths != count:
         raise LayoutError(
@@ -546,6 +700,17 @@ def _check_single_ground_tie(invariant: Invariant, pcb: Pcb) -> None:
             f"'{net}' {invariant.target.get('from')} and {invariant.target.get('to')}, "
             f"found {paths}"
         )
+    boundary = _boundary_spec(invariant)
+    if boundary is None:
+        return
+    axis, coordinate, low, high = boundary
+    path = _shortest_path(adjacency, source, sink)
+    if path is None:
+        raise LayoutError(
+            f"{GATE}: invariant {invariant.id} has no copper path between "
+            f"{invariant.target.get('from')} and {invariant.target.get('to')}"
+        )
+    _boundary_crossings(items, path, axis, coordinate, low, high, count, invariant)
 
 
 def _segment_graph(
@@ -799,6 +964,7 @@ __all__ = [
     "LayoutError",
     "Minima",
     "NetclassMinima",
+    "boundary_crossing_points",
     "check_effective_minima",
     "check_layout_invariants",
 ]

@@ -794,3 +794,12 @@ netlist_sha256: a5dbd896027eac90e5a464a8778ef64b7150e277c603d03839d7d689581f6414
 svg_sha256: fd35c6024e40c5f97c71aa2ddcd5e018b7b7d59a620e37b642f7c219423b5d56
 schematic_json_sha256: fca0375142e0762a0239001015a536fb25bcc571ad0d035598afc84a26e247c9
 ```
+
+## Routing tie and parallelism 2026-12-13
+
+The router choice (Freerouting), the DSN-only single-GND-tie split with the
+`INV-021` boundary, deterministic parallel attempts and the SES cache are recorded
+in `docs/adr/0005-routing-tie-parallelism.md`. Operator decisions Q1..Q5
+(2026-12-13): Q1=A activate the boundary (pending G1 re-approval at RP8), Q2=B
+bends flag-only, Q3=A best clean in batch, Q4=A workers 3 loop / 1 CI, Q5=A new
+ADR. This log does not restate the ADR.

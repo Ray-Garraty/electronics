@@ -152,6 +152,12 @@ placement intent (board-owned: anchors, zones, keepouts, grouping, ring corridor
        same G-Parity/DRC/invariants + human G5 before promotion
 ```
 
+The star-ground single tie is authored by a deterministic DSN-only split/restore:
+a working copy splits the tie net into two temporary nets around the declared
+boundary, the router connects each side, and a restore renames them back and
+authors exactly one bridge track. The committed design source is never edited, and
+a candidate contains no temporary net and no virtual tie footprint.
+
 The loop never relaxes a gate, never switches layers silently, never replaces the
 human G5. Orientation search: placement fixed, brute-force absolute orientations of
 the named refs in fixed steps (90° → 4/part), same deterministic single-threaded
@@ -347,6 +353,12 @@ invariants render · invariants check · bom check · datasheet check
 
 `AGENTS.md` is one-page orientation pointing here; it restates nothing.
 
+`layout loop` and `layout search` accept `--workers N`: each worker routes one
+structurally distinct attempt with one Freerouting thread. The default is 3, or 1
+when `CI` is set; the parent selects the best clean candidate by the declared
+objective with a deterministic `(variant, attempt)` tie-break, so completion order
+never changes the result.
+
 ### 6.6 Schemas
 Board, workspace, inventory, limits, invariants, variants, dialects each have a JSON
 schema under the harness. Validation runs before every stage. Validators and docs
@@ -370,6 +382,7 @@ unused optional written as null.
 | `net_membership` | `{net}` | `includes: PinRef[], excludes: PinRef[], allow_extra: bool` | includes on net, excludes off net; `allow_extra: false` ⇒ exact pin set |
 | `component_on_net` | `{net}` | `allowed_refs: Ref[], required_refs: Ref[], exact: bool` | required present; exact ⇒ ref set equals allowed, else allowed is an upper bound |
 | `single_tie_point` | `{groups: NetRef[], near: Ref\|null}` | `count: int ≥ 1` | nets joined at exactly count copper locations; near restricts to that ref's keepout |
+| `single_ground_tie` | `{net, from, to, boundary?: {axis, coordinate, range}}` | `count: int ≥ 1` | exactly count edge-disjoint copper paths between the from/to pads; with boundary, the connecting path crosses line `axis=coordinate` exactly count times, each crossing inside `range` |
 | `geometry_ring` | `{around_net, ring_net, closure: bool}` | `gap_mm: > 0` | closed/open copper loop on ring_net enclosing around_net with radial clearance ≥ gap |
 | `net_isolation` | `{nets: NetRef[]} ≥2` | `min_gap_mm: ≥ 0` | no conductive path; > 0 also enforces spacing |
 

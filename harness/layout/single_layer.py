@@ -10,8 +10,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
+from harness.layout import ses_cache
 from harness.layout.optimize import optimize_board
 from harness.layout.route import export_dsn, import_ses
+from harness.layout.tie import (
+    count_boundary_crossings,
+    load_tie_spec,
+    restore_tie,
+    split_tie,
+    tie_signature,
+)
 from harness.layout.tools import load_board, pcbnew, save_board
 from harness.layout.topology import snap_dangling_ends
 
@@ -39,6 +47,7 @@ class AttemptConfig:
     allow_vias: bool = False
     optimize: bool = True
     optimize_budget: int = 16
+    cache: bool = True
 
 
 @dataclass(frozen=True)
@@ -60,6 +69,11 @@ class AttemptResult:
     dsn_sha256: str = ""
     transform_version: str = TRANSFORM_VERSION
     track_length_mm: float = 0.0
+    tie_split: bool = False
+    tie_nets: tuple[str, str] | None = None
+    bridge_mm: float = 0.0
+    boundary_crossings: int = 0
+    cache_hit: bool = False
     verdict: AttemptVerdict | None = None
 
 
@@ -326,6 +340,32 @@ def audit_single_layer(
     )
 
 
+def _routed_ses(
+    board_root: Path,
+    key: str,
+    routing_dsn: Path,
+    ses: Path,
+    log: Path,
+    config: AttemptConfig,
+    router: Callable[[Path, Path, Path, AttemptConfig], None] | None,
+) -> bool:
+    if not config.cache:
+        (router or _freerouting)(routing_dsn, ses, log, config)
+        return False
+    cached = ses_cache.load_ses(board_root, key)
+    if cached is not None:
+        shutil.copy2(cached, ses)
+        return True
+    with ses_cache.key_lock(board_root, key):
+        cached = ses_cache.load_ses(board_root, key)
+        if cached is not None:
+            shutil.copy2(cached, ses)
+            return True
+        (router or _freerouting)(routing_dsn, ses, log, config)
+        ses_cache.store_ses(board_root, key, ses)
+        return False
+
+
 def run_attempt(
     board_root: Path,
     source_board: Path,
@@ -339,7 +379,13 @@ def run_attempt(
     from harness.layout.verdict import VerdictError, evaluate_verdict
 
     work_dir.mkdir(parents=True, exist_ok=True)
-    dsn = export_dsn(source_board, work_dir / "board.dsn", board_root)
+    tie_spec = load_tie_spec(board_root)
+    tie = None
+    routing_source = source_board
+    if tie_spec is not None:
+        routing_source = work_dir / "split.kicad_pcb"
+        tie = split_tie(source_board, routing_source, tie_spec)
+    dsn = export_dsn(routing_source, work_dir / "board.dsn", board_root)
     if config.allow_bcu:
         routing_dsn = dsn
         transform_version = TWO_LAYER_TRANSFORM_VERSION
@@ -348,9 +394,24 @@ def run_attempt(
         transform_version = TRANSFORM_VERSION
     ses = work_dir / "board.ses"
     log = work_dir / "freerouting.log"
-    (router or _freerouting)(routing_dsn, ses, log, config)
+    cache_key = ses_cache.cache_key(
+        dsn_sha256(routing_dsn),
+        config.passes,
+        config.selection,
+        transform_version,
+        tie_signature(tie),
+    )
+    cache_hit = _routed_ses(board_root, cache_key, routing_dsn, ses, log, config, router)
+    routed_split = work_dir / "routed_split.kicad_pcb"
+    import_ses(routing_source, ses, routed_split)
     routed = work_dir / "routed.kicad_pcb"
-    import_ses(source_board, ses, routed)
+    bridge_mm = 0.0
+    boundary_crossings = 0
+    if tie is not None:
+        bridge_mm = restore_tie(routed_split, routed, tie)
+        boundary_crossings = count_boundary_crossings(routed, tie)
+    else:
+        routed = routed_split
     min_width = machine_min_width(board_root)
     min_annular = machine_min_annular_ring(board_root)
     widened = widen_tracks(routed, min_width)
@@ -411,6 +472,11 @@ def run_attempt(
         dsn_sha256=dsn_sha256(routing_dsn),
         transform_version=transform_version,
         track_length_mm=audit.track_length_mm,
+        tie_split=tie is not None,
+        tie_nets=tie.nets if tie is not None else None,
+        bridge_mm=bridge_mm,
+        boundary_crossings=boundary_crossings,
+        cache_hit=cache_hit,
         verdict=verdict,
     )
 

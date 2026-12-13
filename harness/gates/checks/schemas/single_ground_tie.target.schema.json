@@ -39,6 +39,27 @@
           "minLength": 1
         }
       }
+    },
+    "boundary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["axis", "coordinate", "range"],
+      "properties": {
+        "axis": {
+          "enum": ["x", "y"]
+        },
+        "coordinate": {
+          "type": "number"
+        },
+        "range": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "number"
+          }
+        }
+      }
     }
   }
 }

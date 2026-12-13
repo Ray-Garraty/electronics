@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import multiprocessing
 import shutil
 import time
 from collections.abc import Callable
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import cast
+from typing import TextIO, cast
 
 from harness.gates.constraints import ConstraintsError, LoadedConstraints, load_constraints
 from harness.gates.invariants import Invariants, InvariantsError, load_invariants
@@ -124,6 +126,7 @@ def _record(
     attempt: int,
     config_sha256: str,
     routing_source: Path,
+    workers: int = 1,
 ) -> dict[str, object]:
     return {
         "variant": variant,
@@ -132,6 +135,7 @@ def _record(
         "passes": result.config.passes,
         "selection": result.config.selection,
         "threads": result.config.threads,
+        "workers": workers,
         "unconnected": result.unconnected,
         "track_width": result.track_width,
         "tracks_on_bcu": result.tracks_on_bcu,
@@ -141,6 +145,11 @@ def _record(
         "track_length_mm": round(result.track_length_mm, 3),
         "dsn_sha256": result.dsn_sha256,
         "transform_version": result.transform_version,
+        "tie_split": result.tie_split,
+        "tie_nets": list(result.tie_nets) if result.tie_nets is not None else None,
+        "bridge_mm": round(result.bridge_mm, 3),
+        "boundary_crossings": result.boundary_crossings,
+        "cache_hit": result.cache_hit,
         "relevant_violations": _relevant(result),
         "ignored_violations": len(result.errors) + len(result.warnings) - len(_relevant(result)),
         "verdict_reasons": list(result.verdict.reasons) if result.verdict else [],
@@ -281,6 +290,111 @@ def _ring_context(
     return (invariants, constraints, ring)
 
 
+@dataclass(frozen=True)
+class _AttemptTask:
+    variant: str
+    attempt: int
+    runner: AttemptRunner
+    board_root: Path
+    routing_source: Path
+    work: Path
+    config: AttemptConfig
+    crossings: int = 0
+    hpwl: float = 0.0
+
+
+@dataclass(frozen=True)
+class _AttemptFailure:
+    variant: str
+    attempt: int
+    reason: str
+
+
+def _execute_attempt(task: _AttemptTask) -> AttemptResult | _AttemptFailure:
+    try:
+        return task.runner(task.board_root, task.routing_source, task.work, task.config)
+    except Exception as exc:  # a failed worker is a recorded failed attempt
+        return _AttemptFailure(task.variant, task.attempt, f"{type(exc).__name__}: {exc}")
+
+
+def _run_batch(tasks: list[_AttemptTask], workers: int) -> list[AttemptResult | _AttemptFailure]:
+    if workers <= 1 or len(tasks) == 1:
+        return [_execute_attempt(task) for task in tasks]
+    context = multiprocessing.get_context("spawn")
+    with ProcessPoolExecutor(max_workers=min(workers, len(tasks)), mp_context=context) as pool:
+        futures = [pool.submit(_execute_attempt, task) for task in tasks]
+        return [future.result() for future in futures]
+
+
+def _stop_reason(
+    deadline: float,
+    completed: set[tuple[str, int]],
+    attempts: int,
+    max_attempts: int,
+) -> str | None:
+    if time.monotonic() >= deadline:
+        return "runtime"
+    if len(completed) + attempts >= max_attempts:
+        return "attempts"
+    return None
+
+
+@dataclass(frozen=True)
+class _BatchOutcome:
+    attempts: int
+    best_record: dict[str, object] | None
+    best_score: tuple[float, ...] | None
+    best_placed: Path | None
+    clean: tuple[tuple[_AttemptTask, dict[str, object], AttemptResult], ...]
+
+
+def _apply_batch(
+    batch: list[_AttemptTask],
+    results: list[AttemptResult | _AttemptFailure],
+    ledger: TextIO,
+    run_dir: Path,
+    config_sha256: str,
+    workers: int,
+    tie_failures: list[dict[str, object]],
+    attempts: int,
+    best_record: dict[str, object] | None,
+    best_score: tuple[float, ...] | None,
+    best_placed: Path | None,
+) -> _BatchOutcome:
+    clean: list[tuple[_AttemptTask, dict[str, object], AttemptResult]] = []
+    for task, result in zip(batch, results, strict=True):
+        if isinstance(result, _AttemptFailure):
+            tie_failures.append(
+                {"variant": task.variant, "attempt": task.attempt, "reason": result.reason}
+            )
+            (run_dir / "tie_failures.json").write_text(
+                json.dumps(tie_failures, indent=2) + "\n", encoding="utf-8"
+            )
+            continue
+        record = _record(
+            result, task.variant, task.attempt, config_sha256, task.routing_source, workers
+        )
+        record["crossings"] = task.crossings
+        record["hpwl"] = round(task.hpwl, 2)
+        ledger.write(json.dumps(record) + "\n")
+        ledger.flush()
+        attempts += 1
+        score = _record_score(record)
+        if best_score is None or score < best_score:
+            best_score = score
+            best_record = record
+            best_placed = task.routing_source
+        if result.clean:
+            clean.append((task, record, result))
+    return _BatchOutcome(
+        attempts=attempts,
+        best_record=best_record,
+        best_score=best_score,
+        best_placed=best_placed,
+        clean=tuple(clean),
+    )
+
+
 def _search_planar(
     board_root: Path,
     variants: list[Candidate],
@@ -300,96 +414,126 @@ def _search_planar(
     *,
     optimize: bool = True,
     optimize_budget: int = 16,
+    workers: int = 1,
 ) -> _PlanarOutcome:
     attempts = 0
     variants_tried = 0
-    stopping = "attempts"
     topology_failures: list[dict[str, object]] = []
+    tie_failures: list[dict[str, object]] = []
     ring_context = _ring_context(board_root, spec)
-    with attempts_path.open("a", encoding="utf-8") as ledger:
-        for candidate in variants:
-            variants_tried += 1
-            variant_dir = run_dir / "variants" / candidate.name
-            variant_dir.mkdir(parents=True, exist_ok=True)
-            placed = variant_dir / "placed.kicad_pcb"
-            apply_placement(base, candidate.moves, placed)
-            routing_source = placed
-            if ring_context is not None:
-                invariants, constraints, _ring = ring_context
-                routing_source = variant_dir / "placed_ring.kicad_pcb"
-                try:
-                    tie_component = spec.tie.component if spec.tie is not None else None
-                    tie_nets = spec.tie.nets if spec.tie is not None else ()
-                    author_topology(
-                        placed,
-                        routing_source,
-                        invariants,
-                        constraints.min_width_mm,
-                        constraints.min_clearance_mm,
-                        spec.edge_clearance,
-                        tie_component,
-                        tie_nets,
-                    )
-                except TopologyError as exc:
-                    topology_failures.append({"variant": candidate.name, "reason": str(exc)})
-                    (run_dir / "topology.json").write_text(
-                        json.dumps(topology_failures, indent=2) + "\n", encoding="utf-8"
-                    )
-                    continue
-            for attempt in range(loop.attempts_per_variant):
-                if time.monotonic() >= deadline:
-                    stopping = "runtime"
-                    return _PlanarOutcome(
-                        None, stopping, variants_tried, attempts, best_record, best_placed
-                    )
-                if (candidate.name, attempt) in completed:
-                    continue
-                if len(completed) + attempts >= max_attempts:
-                    stopping = "attempts"
-                    return _PlanarOutcome(
-                        None, stopping, variants_tried, attempts, best_record, best_placed
-                    )
-                config = _schedule(
-                    loop.passes,
-                    loop.selections,
-                    loop.threads,
-                    attempt,
-                    allow_bcu=loop.allow_bcu,
-                    allow_vias=loop.allow_vias,
-                    optimize=optimize,
-                    optimize_budget=optimize_budget,
+    tasks: list[_AttemptTask] = []
+    for candidate in variants:
+        variants_tried += 1
+        variant_dir = run_dir / "variants" / candidate.name
+        variant_dir.mkdir(parents=True, exist_ok=True)
+        placed = variant_dir / "placed.kicad_pcb"
+        apply_placement(base, candidate.moves, placed)
+        routing_source = placed
+        if ring_context is not None:
+            invariants, constraints, _ring = ring_context
+            routing_source = variant_dir / "placed_ring.kicad_pcb"
+            try:
+                tie_component = spec.tie.component if spec.tie is not None else None
+                tie_nets = spec.tie.nets if spec.tie is not None else ()
+                author_topology(
+                    placed,
+                    routing_source,
+                    invariants,
+                    constraints.min_width_mm,
+                    constraints.min_clearance_mm,
+                    spec.edge_clearance,
+                    tie_component,
+                    tie_nets,
                 )
-                work = variant_dir / f"attempt_{attempt:02d}"
-                result = runner(board_root, routing_source, work, config)
-                record = _record(result, candidate.name, attempt, config_sha256, routing_source)
-                record["crossings"] = candidate.crossings
-                record["hpwl"] = round(candidate.hpwl, 2)
-                ledger.write(json.dumps(record) + "\n")
-                ledger.flush()
-                attempts += 1
-                score = _record_score(record)
-                if best_score is None or score < best_score:
-                    best_score = score
-                    best_record = record
-                    best_placed = routing_source
-                if result.clean:
-                    clean_board = run_dir / "clean.kicad_pcb"
-                    shutil.copy2(result.board, clean_board)
-                    summary = LoopSummary(
-                        run_dir=run_dir,
-                        clean=True,
-                        stopping_reason="clean",
-                        variants_tried=variants_tried,
-                        attempts=attempts,
-                        config_sha256=config_sha256,
-                        seed_base=loop.seed_base,
-                        clean_board=clean_board,
-                        best=record,
-                    )
-                    return _PlanarOutcome(
-                        summary, "clean", variants_tried, attempts, best_record, best_placed
-                    )
-    return _PlanarOutcome(None, stopping, variants_tried, attempts, best_record, best_placed)
+            except TopologyError as exc:
+                topology_failures.append({"variant": candidate.name, "reason": str(exc)})
+                (run_dir / "topology.json").write_text(
+                    json.dumps(topology_failures, indent=2) + "\n", encoding="utf-8"
+                )
+                continue
+        for attempt in range(loop.attempts_per_variant):
+            if (candidate.name, attempt) in completed:
+                continue
+            tasks.append(
+                _AttemptTask(
+                    variant=candidate.name,
+                    attempt=attempt,
+                    runner=runner,
+                    board_root=board_root,
+                    routing_source=routing_source,
+                    work=variant_dir / f"attempt_{attempt:02d}",
+                    config=_schedule(
+                        loop.passes,
+                        loop.selections,
+                        loop.threads,
+                        attempt,
+                        allow_bcu=loop.allow_bcu,
+                        allow_vias=loop.allow_vias,
+                        optimize=optimize,
+                        optimize_budget=optimize_budget,
+                    ),
+                    crossings=candidate.crossings,
+                    hpwl=candidate.hpwl,
+                )
+            )
+    index = 0
+    with attempts_path.open("a", encoding="utf-8") as ledger:
+        while index < len(tasks):
+            stop = _stop_reason(deadline, completed, attempts, max_attempts)
+            if stop is not None:
+                return _PlanarOutcome(
+                    None, stop, variants_tried, attempts, best_record, best_placed
+                )
+            budget = max_attempts - len(completed) - attempts
+            if budget <= 0:
+                return _PlanarOutcome(
+                    None, "attempts", variants_tried, attempts, best_record, best_placed
+                )
+            batch = tasks[index : index + min(workers, budget)]
+            outcome = _apply_batch(
+                batch,
+                _run_batch(batch, workers),
+                ledger,
+                run_dir,
+                config_sha256,
+                workers,
+                tie_failures,
+                attempts,
+                best_record,
+                best_score,
+                best_placed,
+            )
+            attempts = outcome.attempts
+            best_record = outcome.best_record
+            best_score = outcome.best_score
+            best_placed = outcome.best_placed
+            if outcome.clean:
+                _task, record, result = min(
+                    outcome.clean,
+                    key=lambda item: (
+                        _record_score(item[1]),
+                        item[0].variant,
+                        item[0].attempt,
+                    ),
+                )
+                clean_board = run_dir / "clean.kicad_pcb"
+                shutil.copy2(result.board, clean_board)
+                summary = LoopSummary(
+                    run_dir=run_dir,
+                    clean=True,
+                    stopping_reason="clean",
+                    variants_tried=variants_tried,
+                    attempts=attempts,
+                    config_sha256=config_sha256,
+                    seed_base=loop.seed_base,
+                    clean_board=clean_board,
+                    best=record,
+                )
+                return _PlanarOutcome(
+                    summary, "clean", variants_tried, attempts, best_record, best_placed
+                )
+            index += len(batch)
+    return _PlanarOutcome(None, "attempts", variants_tried, attempts, best_record, best_placed)
 
 
 @dataclass(frozen=True)
@@ -412,6 +556,7 @@ def _run_escalation(
     *,
     optimize: bool = True,
     optimize_budget: int = 16,
+    workers: int = 1,
 ) -> _EscalationOutcome:
     esc_dir = run_dir / "escalation"
     esc_dir.mkdir(parents=True, exist_ok=True)
@@ -424,15 +569,19 @@ def _run_escalation(
     clean_score: tuple[float, ...] | None = None
     stopping = "escalation_attempts"
     attempts = 0
+    tie_failures: list[dict[str, object]] = []
     best_variant = str(best_record["variant"])
     crossings = int(cast(int, best_record.get("crossings", 0)))
     hpwl = float(cast(float, best_record.get("hpwl", 0.0)))
-    with esc_attempts_path.open("a", encoding="utf-8") as ledger:
-        for attempt in range(escalation.max_attempts):
-            if time.monotonic() >= deadline:
-                stopping = "escalation_runtime"
-                break
-            config = _schedule(
+    tasks = [
+        _AttemptTask(
+            variant=best_variant,
+            attempt=attempt,
+            runner=runner,
+            board_root=board_root,
+            routing_source=best_placed,
+            work=esc_dir / f"attempt_{attempt:02d}",
+            config=_schedule(
                 escalation.passes,
                 escalation.selections,
                 threads,
@@ -441,24 +590,54 @@ def _run_escalation(
                 allow_vias=True,
                 optimize=optimize,
                 optimize_budget=optimize_budget,
-            )
-            result = runner(board_root, best_placed, esc_dir / f"attempt_{attempt:02d}", config)
-            record = _record(result, best_variant, attempt, config_sha256, best_placed)
-            record["crossings"] = crossings
-            record["hpwl"] = hpwl
-            ledger.write(json.dumps(record) + "\n")
-            ledger.flush()
-            attempts += 1
-            score = _record_score(record)
-            if best_score is None or score < best_score:
-                best_score = score
-                best_esc = record
-            if result.clean and (clean_score is None or score < clean_score):
-                clean_score = score
-                clean_record = record
-            if result.clean and result.vias <= 1:
+            ),
+            crossings=crossings,
+            hpwl=hpwl,
+        )
+        for attempt in range(escalation.max_attempts)
+    ]
+    index = 0
+    with esc_attempts_path.open("a", encoding="utf-8") as ledger:
+        while index < len(tasks):
+            if time.monotonic() >= deadline:
+                stopping = "escalation_runtime"
+                break
+            batch = tasks[index : index + workers]
+            results = _run_batch(batch, workers)
+            escalated = False
+            for task, result in zip(batch, results, strict=True):
+                if isinstance(result, _AttemptFailure):
+                    tie_failures.append({"attempt": task.attempt, "reason": result.reason})
+                    (esc_dir / "tie_failures.json").write_text(
+                        json.dumps(tie_failures, indent=2) + "\n", encoding="utf-8"
+                    )
+                    continue
+                record = _record(
+                    result,
+                    best_variant,
+                    task.attempt,
+                    config_sha256,
+                    best_placed,
+                    workers,
+                )
+                record["crossings"] = crossings
+                record["hpwl"] = hpwl
+                ledger.write(json.dumps(record) + "\n")
+                ledger.flush()
+                attempts += 1
+                score = _record_score(record)
+                if best_score is None or score < best_score:
+                    best_score = score
+                    best_esc = record
+                if result.clean and (clean_score is None or score < clean_score):
+                    clean_score = score
+                    clean_record = record
+                if result.clean and result.vias <= 1:
+                    escalated = True
+            if escalated:
                 stopping = "escalated_clean"
                 break
+            index += len(batch)
     if clean_record is not None:
         clean_board = run_dir / "clean.kicad_pcb"
         shutil.copy2(str(clean_record["board"]), clean_board)
@@ -479,7 +658,10 @@ def run_loop(
     resume: bool = False,
     optimize: bool = True,
     optimize_budget: int = 16,
+    workers: int = 1,
 ) -> LoopSummary:
+    if workers < 1:
+        raise LoopError("workers must be >= 1")
     spec = spec if spec is not None else load_spec(board_root)
     loop = spec.loop
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -577,6 +759,7 @@ def run_loop(
         deadline,
         optimize=optimize,
         optimize_budget=optimize_budget,
+        workers=workers,
     )
     if planar.clean_summary is not None:
         _write_summary(run_dir, planar.clean_summary)
@@ -602,6 +785,7 @@ def run_loop(
             runner,
             optimize=optimize,
             optimize_budget=optimize_budget,
+            workers=workers,
         )
         escalated = True
         escalation_attempts = outcome.attempts

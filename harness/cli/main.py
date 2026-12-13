@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -382,6 +383,13 @@ def _build_parser() -> argparse.ArgumentParser:
         "--report", metavar="PATH", help="JSON report (default: design/reports/layout_search.json)"
     )
     layout_search.add_argument("--best", metavar="PATH", help="copy the best routed board here")
+    layout_search.add_argument(
+        "--workers",
+        type=int,
+        default=None,
+        metavar="N",
+        help="parallel routing workers (default: 3, or 1 when CI is set)",
+    )
     layout_tracks = layout_commands.add_parser(
         "tracks", help="add track segments from a JSON list to the board"
     )
@@ -454,6 +462,13 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="N",
         help="maximum accepted optimizer changes per attempt (override loop.optimize_budget)",
+    )
+    layout_loop.add_argument(
+        "--workers",
+        type=int,
+        default=None,
+        metavar="N",
+        help="parallel routing workers (default: 3, or 1 when CI is set)",
     )
 
     layout_preflight = layout_commands.add_parser(
@@ -656,6 +671,10 @@ def _build_parser() -> argparse.ArgumentParser:
 def _fail(message: str) -> int:
     sys.stderr.write(f"FAIL: {message}\n")
     return 1
+
+
+def _default_workers() -> int:
+    return 1 if os.environ.get("CI") else 3
 
 
 def _record_gate(
@@ -1482,6 +1501,7 @@ def _layout_search(args: argparse.Namespace) -> int:
             work_dir=work,
             report_path=report,
             best_path=best,
+            workers=args.workers if args.workers is not None else _default_workers(),
         )
     except LayoutToolError as exc:
         return _fail(str(exc))
@@ -1700,6 +1720,7 @@ def _layout_loop(args: argparse.Namespace) -> int:
             resume=bool(args.resume),
             optimize=not args.no_optimize,
             optimize_budget=(args.optimize_budget if args.optimize_budget is not None else 16),
+            workers=args.workers if args.workers is not None else _default_workers(),
         )
     except (PlacementError, LoopError, SingleLayerError, LayoutToolError, ValueError) as exc:
         return _fail(str(exc))

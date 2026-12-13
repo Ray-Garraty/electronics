@@ -16,7 +16,9 @@
     "best"
   ],
   "properties": {
-    "clean": { "type": "boolean" },
+    "clean": {
+      "type": "boolean"
+    },
     "stopping_reason": {
       "enum": [
         "clean",
@@ -27,17 +29,43 @@
         "escalation_runtime"
       ]
     },
-    "variants_tried": { "type": "integer", "minimum": 0 },
-    "attempts": { "type": "integer", "minimum": 0 },
-    "config_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
-    "seed_base": { "type": "integer", "minimum": 0 },
-    "clean_board": { "type": ["string", "null"] },
-    "escalated": { "type": "boolean" },
-    "escalation_attempts": { "type": "integer", "minimum": 0 },
+    "variants_tried": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "attempts": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "config_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "seed_base": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "clean_board": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "escalated": {
+      "type": "boolean"
+    },
+    "escalation_attempts": {
+      "type": "integer",
+      "minimum": 0
+    },
     "best": {
       "anyOf": [
-        { "$ref": "#/$defs/attempt" },
-        { "type": "null" }
+        {
+          "$ref": "#/$defs/attempt"
+        },
+        {
+          "type": "null"
+        }
       ]
     }
   },
@@ -68,38 +96,142 @@
         "board",
         "routing_source",
         "crossings",
-        "hpwl"
+        "hpwl",
+        "tie_split",
+        "tie_nets",
+        "bridge_mm",
+        "boundary_crossings",
+        "workers",
+        "cache_hit"
       ],
       "properties": {
-        "variant": { "type": "string", "minLength": 1 },
-        "attempt": { "type": "integer", "minimum": 0 },
-        "config_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
-        "passes": { "type": "integer", "minimum": 1 },
-        "selection": { "type": "string", "minLength": 1 },
-        "threads": { "type": "integer", "minimum": 1 },
-        "unconnected": { "type": "integer", "minimum": 0 },
-        "track_width": { "type": "integer", "minimum": 0 },
-        "tracks_on_bcu": { "type": "integer", "minimum": 0 },
-        "vias": { "type": "integer", "minimum": 0 },
-        "widened": { "type": "integer", "minimum": 0 },
-        "sub_width": { "type": "integer", "minimum": 0 },
-        "track_length_mm": { "type": "number", "minimum": 0 },
-        "dsn_sha256": { "type": "string" },
-        "transform_version": { "type": "string", "minLength": 1 },
+        "variant": {
+          "type": "string",
+          "minLength": 1
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "config_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "passes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "selection": {
+          "type": "string",
+          "minLength": 1
+        },
+        "threads": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "unconnected": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "track_width": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tracks_on_bcu": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "vias": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "widened": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sub_width": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "track_length_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "dsn_sha256": {
+          "type": "string"
+        },
+        "transform_version": {
+          "type": "string",
+          "minLength": 1
+        },
         "relevant_violations": {
           "type": "array",
-          "items": { "type": "string" }
+          "items": {
+            "type": "string"
+          }
         },
-        "ignored_violations": { "type": "integer", "minimum": 0 },
+        "ignored_violations": {
+          "type": "integer",
+          "minimum": 0
+        },
         "verdict_reasons": {
           "type": "array",
-          "items": { "type": "string" }
+          "items": {
+            "type": "string"
+          }
         },
-        "clean": { "type": "boolean" },
-        "board": { "type": "string", "minLength": 1 },
-        "routing_source": { "type": "string", "minLength": 1 },
-        "crossings": { "type": "integer", "minimum": 0 },
-        "hpwl": { "type": "number", "minimum": 0 }
+        "clean": {
+          "type": "boolean"
+        },
+        "board": {
+          "type": "string",
+          "minLength": 1
+        },
+        "routing_source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "crossings": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "hpwl": {
+          "type": "number",
+          "minimum": 0
+        },
+        "tie_split": {
+          "type": "boolean"
+        },
+        "tie_nets": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bridge_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "boundary_crossings": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "workers": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "cache_hit": {
+          "type": "boolean"
+        }
       }
     }
   }

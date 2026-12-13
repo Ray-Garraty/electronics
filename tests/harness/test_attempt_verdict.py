@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from harness.gates.pcb import parse_pcb
 from harness.layout.board import strip_routing
 from harness.layout.single_layer import AttemptConfig, run_attempt
 from harness.layout.verdict import AttemptVerdict, VerdictItem, _width_item, evaluate_verdict
@@ -98,3 +99,22 @@ def test_run_attempt_with_fake_router_records_bad_verdict(tmp_path: Path) -> Non
     assert result.unconnected > 0
     assert {item.gate for item in result.verdict.items} == GATES
     assert result.verdict.reasons
+
+
+def test_run_attempt_splits_and_restores_the_ground_tie(tmp_path: Path) -> None:
+    board_root = _board().parents[1]
+    result = run_attempt(
+        board_root,
+        _stripped(tmp_path),
+        tmp_path / "work",
+        AttemptConfig(passes=10, selection="sequential", threads=1, optimize=False),
+        router=_fake_router(BAD_SES),
+    )
+    assert result.tie_split is True
+    assert result.tie_nets == ("GND_TIE_A", "GND_TIE_B")
+    assert result.bridge_mm > 0
+    assert result.boundary_crossings >= 1
+    pcb = parse_pcb(result.board.read_text(encoding="utf-8"))
+    assert pcb.footprint("#TIE1") is None
+    pads = pcb.net_pads()
+    assert not any(name in pads for name in result.tie_nets or ())
