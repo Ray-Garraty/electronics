@@ -14,7 +14,7 @@ LIMITS = GcodeLimits(
     max_z_cut_mm=-1.6,
     z_safe_mm=3.0,
     z_change_mm=25.0,
-    max_feed_xy_mm_min=350.0,
+    max_feed_xy_mm_min=200.0,
     max_feed_z_mm_min=200.0,
     max_spindle_rpm=12000,
 )

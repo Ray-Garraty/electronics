@@ -74,7 +74,7 @@ def test_scaling_matches_scale_gcode_z() -> None:
         "G01 Z-0.12000",
         "G01 X1.0 Y2.0 Z-0.12 ( comment Z-9 )",
         "G00 Z3.00000 ( retract )",
-        "G01 Z-0.100 F350",
+        "G01 Z-0.100 F200",
         "; Z-0.5 in a semicolon comment",
     ]
     for line in lines:

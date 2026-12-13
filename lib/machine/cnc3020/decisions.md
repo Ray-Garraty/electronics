@@ -17,7 +17,7 @@ See `inventory.yaml`. Shank diameter is 3.175 mm for every tool (not stored).
 ```yaml
 machine: "CNC3020 / GRBL 1.1 / ATmega328P"
 units: mm
-max_feed_xy: 350
+max_feed_xy: 200
 max_feed_z: 200
 safe_z: 3.0
 z_change: 25.0
@@ -34,6 +34,9 @@ min_copper_width_mm: 0.2
 - 2026-12-09: operator lowered `min_copper_width_mm` from 0.4 to 0.2 so a
   0.5 mm-pitch part (VSSOP-10) can fan out at the derived 0.142 mm clearance.
   This is a process decision; G0/G5/G7 evidence must be regenerated.
+- 2026-12-13: operator lowered `max_feed_xy` to 200 because the isolation
+  V-bit tip breaks at the previous horizontal feed. G0/G7/G8 evidence must be
+  regenerated.
 
 ## CAM and process
 
@@ -41,7 +44,7 @@ min_copper_width_mm: 0.2
   `max_cut_infeed_mm: 0.54`.
 - Plunge feeds: isolation `mill-vertfeed` 80, outline `cut-vertfeed` 80;
   `drill-feed` 200.
-- Horizontal feeds default to `max_feed_xy` = 350; lower per board via
+- Horizontal feeds default to `max_feed_xy` = 200; lower per board via
   `cam_overrides`.
 - Spindle `S` is GRBL PWM 0–1000, not rpm: `S = round(rpm / 12000 * 1000)`.
 - Height map and probing are handled by Candle v11, not the harness.

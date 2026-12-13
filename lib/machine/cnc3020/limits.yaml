@@ -2,7 +2,7 @@
 # Agreed values and model changes: lib/machine/cnc3020/decisions.md.
 machine: CNC3020 / GRBL 1.1 / ATmega328P
 units: mm
-max_feed_xy: 350
+max_feed_xy: 200
 max_feed_z: 200
 safe_z: 3.0
 z_change: 25.0

@@ -88,6 +88,10 @@ the split or ask for a password. Verify with `toolchain.sh verify`, then repair
 gaps; never mask a missing critical dependency.
 
 ## Working rules
+- **Log every user instruction verbatim, immediately.** Before acting on a user
+  message, append its full text verbatim to a temporary, git-untracked log at
+  `/tmp/opencode/user_instructions.log`. The log is an audit trail, not a spec;
+  it is never committed and never staged.
 - Evidence in stage artifacts, not chat.
 - Never hand-edit generated artifacts or committed design sources (schematic, PCB).
   Change inputs/SSOT and regenerate; if the generator can't express the change,

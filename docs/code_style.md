@@ -252,6 +252,11 @@ review.
 | `CFG-003` | A staged `opencode.json` loads like startup | ERROR | `opencode debug config` |
 | `CFG-004` | `uv.lock` is consistent with `pyproject.toml` | ERROR | `uv lock --check` (or equivalent locked check) |
 | `CFG-005` | No generated artifact is committed through a rename or add | ERROR | `ARCH-002` |
+| `PROC-001` | No active feed setting or G-code feed word equals the forbidden XY value; the isolation V-bit cap is 200 mm/min | ERROR | `scripts.checks.feeds` |
+
+`PROC-001` is worth its cost: a too-high isolation feed breaks the V-bit tip,
+which is an operator-owned consumable. It matches only feed words, feed settings
+and feed prose, so coordinates and hashes never trip it.
 
 ### 6.4 Drift and single-source-of-truth checks
 
@@ -281,7 +286,7 @@ rule and the rule is named by `README.md` or this document. Then:
   delete it. Never accumulate waivers to keep a brittle rule alive.
 
 The custom checks allowed today are `ARCH-001`, the shared comment checker
-(`CMT-001` / `CMT-002`), `ARCH-004`, `ARCH-006` and the plan linter
+(`CMT-001` / `CMT-002`), `ARCH-004`, `ARCH-006`, `PROC-001` and the plan linter
 (`PLN-001`-`PLN-008`). `ARCH-004` is added before the first harness layer exists
 (§4.5), so that layer cannot arrive without it.
 
