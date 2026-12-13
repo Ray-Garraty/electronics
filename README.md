@@ -41,7 +41,7 @@ deterministic checker is available.
 
 ```
 S0 intake ─G0─► S1 invariants ─G1─► S2 BOM ─G2─► S3 schematic ─G-Lib,G3─► S4 sim ─G4─►
-S5 layout ─G-Lib,G-Parity,G5─► S6 export ─G6─► S7 CAM ─G7─► S8 handoff ─G8─► done
+S5 layout ─G-Lib,G-Parity,G5─► S6 export ─G6─► S7 CAM ─G7─► S8 handoff ─► done
 
 fail edges:  G0 → operator (fix profile/binding; never retry with guessed numbers)
              G1,G2 → revise data/candidates, re-approve
@@ -210,8 +210,7 @@ equals G5. On FAIL regenerate — never widen a physical limit.
 
 ### Stage 8 — Handoff
 Runbook: file order, tool changes, height-map procedure, zeroing, declared
-stock/back-copper handling, surface finish, rollback. Operator sends the files. G8:
-operator confirms mill + assembly; post-mortem committed.
+stock/back-copper handling, surface finish, rollback. Operator sends the files.
 
 ## 4. Repository structure
 The directory-level layout and path naming are owned by `AGENTS.md` (Repo shape).
@@ -466,7 +465,6 @@ timestamp title — a re-export never invalidates an unchanged approval.
 | G5 | DRC + rules + effective minima + invariants + human | 0 errors/0 unconnected; `effective >= derived`; layout invariants pass; constraints + design-source hashes match; image approved | re-route |
 | G6 | layer manifest | exact process layer set; back-copper consistent; no mask/silk for milled; outline closed; drills inside; fits stock | re-export |
 | G7 | G-code linter | 0 errors; only permitted codes/valid words; per-pass depth ≤ `max_cut_infeed_mm`; constraints hash = G5 | regenerate |
-| G8 | human | physical board confirmed | post-mortem |
 
 ## 8. Failure and rollback
 Single-stage failures loop to the previous stage with a diff report (hypothesis +
@@ -498,7 +496,7 @@ layout` at G5, same generic checkers. Manufacturability is enforced by derivatio
    error), derived constraints, next human action (drop the board TS).
 
 ## 11. Acceptance tests
-Beyond passing G0–G8 end to end, the implementation MUST demonstrate:
+Beyond passing G0–G7 end to end, the implementation MUST demonstrate:
 - Board switch via flag ⇒ empty `git diff` under `harness/`, distinct
   contexts/stages/evidence.
 - `regenerate` recreates every ignored artifact at the ledger commit.

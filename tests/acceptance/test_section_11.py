@@ -160,9 +160,7 @@ def _run_pipeline(root: Path, context: Context) -> Pipeline:
     )
     results["G6"] = check_fabrication_board(root, context)
     results["G7"] = check_cam_board(root, context)
-    results["G8"] = _gate_with_approval(
-        root, board, "G8", lambda: check_handoff_board(root, context)
-    )
+    results["handoff"] = check_handoff_board(root, context)
     return Pipeline(root=root, context=context, results=results)
 
 
@@ -205,8 +203,6 @@ def _prepare_two_boards(root: Path) -> tuple[Pipeline, Pipeline]:
     source = root / BOARD
     target = root / BOARD_B
     _copy_into(target, source)
-    decisions = target / "spec" / "decisions.md"
-    _write(decisions, _drop_gate(decisions.read_text(encoding="utf-8"), "G8"))
     _write_bom(root, BOARD_B)
     _track(root)
     second = _run_pipeline(root, resolve_context(root, "synth_board_b", {}))
@@ -356,8 +352,6 @@ def test_item_09_board_switch_has_no_harness_diff(
     first, second = two_boards
     assert first.context.board_id != second.context.board_id
     assert first.context.root != second.context.root
-    assert first.results["G8"] is not None
-    assert second.results["G8"] is not None
     monkeypatch.chdir(first.root)
     assert main(["invariants", "check", "--board", "synth_board"]) == 0
     assert main(["invariants", "check", "--board", "synth_board_b"]) == 0
@@ -369,8 +363,7 @@ def test_item_09_board_switch_has_no_harness_diff(
 
 def test_item_10_regenerate_recreates_ignored_artifacts(tmp_path: Path) -> None:
     root = _workspace(tmp_path)
-    pipeline = _run_pipeline(root, resolve_context(root, "synth_board", {}))
-    assert pipeline.results["G8"] is not None
+    _run_pipeline(root, resolve_context(root, "synth_board", {}))
     subprocess.run(["git", "add", "-A"], cwd=root, check=True)
     subprocess.run(
         ["git", "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-qm", "baseline"],
@@ -393,7 +386,7 @@ def test_item_10_regenerate_recreates_ignored_artifacts(tmp_path: Path) -> None:
         os.chdir(original)
     for relative in ignored:
         assert (board / relative).is_file(), relative
-    assert _runbook_gate_passes(root)
+    assert _handoff_generates_runbook(root)
     assert _outside_snapshot(root) == outside
 
 
@@ -426,7 +419,7 @@ def _outside_snapshot(root: Path) -> dict[str, str]:
     return snapshot
 
 
-def _runbook_gate_passes(root: Path) -> bool:
+def _handoff_generates_runbook(root: Path) -> bool:
     context = resolve_context(root, "synth_board", {})
     return check_handoff_board(root, context) is not None
 

@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass
 
 from harness.render.cam import format_number
+from scripts.postprocessing.gcode_soft_plunge import APPROACH_MM, SLOW_FEED_MM_MIN
 
 TIMESTAMP_LINE_PREFIX = "- Время генерации (UTC): "
 _TIMESTAMP_LINE = re.compile(rf"^{re.escape(TIMESTAMP_LINE_PREFIX)}.*\n?", re.MULTILINE)
@@ -57,6 +58,8 @@ class RunbookData:
     assembly_bom_path: str
     assembly_items: tuple[tuple[str, str, int, str], ...]
     generated_at: str = ""
+    slow_plunge_feed_mm_min: float = SLOW_FEED_MM_MIN
+    slow_plunge_approach_mm: float = APPROACH_MM
 
 
 def _diameters(values: tuple[float, ...]) -> str:
@@ -274,7 +277,9 @@ def render_runbook(data: RunbookData) -> str:
         f"- Максимальная глубина реза: {format_number(data.max_z_cut_mm)} мм",
         f"- Шпиндель: {data.spindle_rpm} об/мин",
         f"- Подача XY: {format_number(data.max_feed_xy_mm_min)} мм/мин",
-        f"- Подача Z: {format_number(data.max_feed_z_mm_min)} мм/мин",
+        f"- Предел подачи Z: {format_number(data.max_feed_z_mm_min)} мм/мин",
+        f"- Медленный вход V-фрезы: {format_number(data.slow_plunge_feed_mm_min)} мм/мин "
+        f"от Z+{format_number(data.slow_plunge_approach_mm)} мм",
         f"- Диалект G-code для GRBL: `{data.gcode_dialect}`",
         f"- Карта высот обязательна: {'да' if data.require_height_map else 'нет'}",
         "",

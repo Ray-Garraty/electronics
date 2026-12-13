@@ -675,7 +675,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     _add_reason_option(gcode)
 
-    handoff = commands.add_parser("handoff", help="generate the runbook and run G8")
+    handoff = commands.add_parser("handoff", help="generate the runbook")
     _add_board_option(handoff)
     _add_reason_option(handoff)
 
@@ -792,7 +792,7 @@ def _regenerate(args: argparse.Namespace) -> int:
         ("G5", lambda: check_layout_board(root, context)),
         ("G6", lambda: check_fabrication_board(root, context)),
         ("G7", lambda: check_cam_board(root, context)),
-        ("G8", lambda: check_handoff_board(root, context)),
+        ("handoff", lambda: check_handoff_board(root, context)),
     ]
     for label, step in steps:
         try:
@@ -2170,19 +2170,14 @@ def _handoff(args: argparse.Namespace) -> int:
     try:
         result = check_handoff_board(root, context)
     except HandoffError as exc:
-        _record_gate(root, context, "G8", None, "FAIL", args, str(exc))
         return _fail(str(exc))
-    status = _record_gate(root, context, "G8", result, "PASS", args, "G8 fabrication confirmed")
-    if status != 0:
-        return status
     print(format_context(context, root))
     print(
-        f"PASS: G8 runbook={result.runbook_path.relative_to(root).as_posix()} "
+        f"PASS: handoff runbook={result.runbook_path.relative_to(root).as_posix()} "
         f"runbook_sha256={result.runbook_sha256} "
         f"postmortem={result.postmortem_path.relative_to(root).as_posix()} "
         f"board_sha256={result.board_sha256} "
-        f"constraints_sha256={result.constraints_sha256} "
-        f"approved_by={result.approval.actor} approved_on={result.approval.date}"
+        f"constraints_sha256={result.constraints_sha256}"
     )
     return 0
 

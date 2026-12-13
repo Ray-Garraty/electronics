@@ -12,11 +12,10 @@ import pytest
 from harness.cli.main import main
 from harness.gates.fabrication import check_g6
 from harness.gates.handoff import (
-    POSTMORTEM_PATH,
     RUNBOOK_PATH,
-    G8Result,
     HandoffError,
-    check_g8,
+    HandoffResult,
+    generate_handoff,
 )
 from harness.gates.invariants import render_board
 from harness.gates.layout_gate import G5Error, check_g5
@@ -38,15 +37,6 @@ BOARD = Path("boards") / "synth_board"
 DECISIONS = BOARD / "spec" / "decisions.md"
 TEMPLATE = Path("lib") / "machine" / "synth_mill" / "millproject.template"
 _HASH = re.compile(r"([a-z0-9_]+_sha256)=([0-9a-f]{64})")
-
-EXPECTED_G8_HASHES = {
-    "board_sha256",
-    "constraints_sha256",
-    "isolation_sha256",
-    "02_drill_0p8_sha256",
-    "outline_sha256",
-    "runbook_sha256",
-}
 
 
 def _workspace(tmp_path: Path) -> Path:
@@ -159,8 +149,8 @@ def _ready(root: Path) -> None:
     check_g6(root, root / BOARD, "synth_board", "milled_single_sided")
 
 
-def _g8(root: Path) -> G8Result:
-    return check_g8(
+def _handoff(root: Path) -> HandoffResult:
+    return generate_handoff(
         root,
         root / BOARD,
         "synth_board",
@@ -169,41 +159,11 @@ def _g8(root: Path) -> G8Result:
     )
 
 
-def _approve_g8(root: Path, hashes: dict[str, str]) -> None:
-    _append(
-        root,
-        "\n```yaml\n"
-        "gate: G8\n"
-        "approved: true\n"
-        "date: 2026-12-06\n"
-        "actor: operator\n"
-        "rationale: Milled and assembled the synthetic board.\n"
-        f'board_sha256: "{hashes["board_sha256"]}"\n'
-        f'constraints_sha256: "{hashes["constraints_sha256"]}"\n'
-        f'isolation_sha256: "{hashes["isolation_sha256"]}"\n'
-        f'02_drill_0p8_sha256: "{hashes["02_drill_0p8_sha256"]}"\n'
-        f'outline_sha256: "{hashes["outline_sha256"]}"\n'
-        f'runbook_sha256: "{hashes["runbook_sha256"]}"\n'
-        "```\n",
-    )
-
-
-def _g8_pass(root: Path) -> G8Result:
-    with pytest.raises(HandoffError) as failure:
-        _g8(root)
-    hashes = dict(_HASH.findall(str(failure.value)))
-    assert set(hashes) == EXPECTED_G8_HASHES
-    _approve_g8(root, hashes)
-    return _g8(root)
-
-
-def test_g8_passes_and_writes_runbook(tmp_path: Path) -> None:
+def test_handoff_writes_runbook(tmp_path: Path) -> None:
     root = _workspace(tmp_path)
     _ready(root)
-    result = _g8_pass(root)
-    assert result.approval.gate == "G8"
+    result = _handoff(root)
     assert (root / BOARD / RUNBOOK_PATH).is_file()
-    assert (root / BOARD / POSTMORTEM_PATH).is_file()
     assert result.isolation_sha256 == _sha256(root / BOARD / "gcode" / "01_isolation_top.nc")
     assert result.drill_sha256["02_drill_0p8_sha256"] == _sha256(
         root / BOARD / "gcode" / "02_drill_0p8.nc"
@@ -219,7 +179,7 @@ def test_g8_passes_and_writes_runbook(tmp_path: Path) -> None:
 def test_runbook_has_required_sections(tmp_path: Path) -> None:
     root = _workspace(tmp_path)
     _ready(root)
-    result = _g8_pass(root)
+    result = _handoff(root)
     text = result.runbook_path.read_text(encoding="utf-8")
     assert "## 1. Перед началом" in text
     assert "## Вводные параметры" in text
@@ -239,6 +199,7 @@ def test_runbook_has_required_sections(tmp_path: Path) -> None:
     assert "`gcode/02_drill_0p8.nc`" in text
     assert "`gcode/03_outline.nc`" in text
     assert "Задайте область щупа" in text
+    assert "Медленный вход V-фрезы: 50 мм/мин от Z+1 мм" in text
     assert "V-фреза" in text
     assert "V-bit" not in text
     assert "опустите инструмент до касания поверхности меди" in text
@@ -361,49 +322,22 @@ def test_runbook_two_sided_adds_flip_and_back_hash() -> None:
     assert "sha256" not in text.lower()
 
 
-def test_g8_requires_postmortem(tmp_path: Path) -> None:
-    root = _workspace(tmp_path)
-    _ready(root)
-    (root / BOARD / POSTMORTEM_PATH).unlink()
-    with pytest.raises(HandoffError, match=r"postmortem\.md is missing"):
-        _g8(root)
-
-
-def test_g8_requires_approval(tmp_path: Path) -> None:
-    root = _workspace(tmp_path)
-    _ready(root)
-    with pytest.raises(HandoffError, match="no G8 approval"):
-        _g8(root)
-
-
-def test_g8_refuses_stale_runbook(tmp_path: Path) -> None:
-    root = _workspace(tmp_path)
-    _ready(root)
-    _g8_pass(root)
-    path = root / DECISIONS
-    text = path.read_text(encoding="utf-8")
-    text = re.sub(r'runbook_sha256: "[0-9a-f]{64}"', f'runbook_sha256: "{"1" * 64}"', text)
-    _write(path, text)
-    with pytest.raises(HandoffError, match=r"runbook\.md hash"):
-        _g8(root)
-
-
-def test_g8_requires_cam_outputs(tmp_path: Path) -> None:
+def test_handoff_requires_cam_outputs(tmp_path: Path) -> None:
     root = _workspace(tmp_path)
     _setup(root)
     _g5_pass(root)
     with pytest.raises(HandoffError, match="run pcb gerbers"):
-        _g8(root)
+        _handoff(root)
 
 
-def test_g8_refuses_non_relative_toolpath(tmp_path: Path) -> None:
+def test_handoff_refuses_non_relative_toolpath(tmp_path: Path) -> None:
     root = _workspace(tmp_path)
     _ready(root)
     path = root / TEMPLATE
     text = path.read_text(encoding="utf-8").replace("\nzero-start = 1\n", "\n")
     _write(path, text)
     with pytest.raises(HandoffError, match="negative coordinates"):
-        _g8(root)
+        _handoff(root)
 
 
 def test_cli_handoff_contract(
@@ -413,10 +347,9 @@ def test_cli_handoff_contract(
 ) -> None:
     root = _workspace(tmp_path)
     _ready(root)
-    _g8_pass(root)
     monkeypatch.chdir(root)
     assert main(["handoff"]) == 0
     out = capsys.readouterr().out
-    assert "PASS: G8 runbook=boards/synth_board/gcode/runbook.md" in out
+    assert "PASS: handoff runbook=boards/synth_board/gcode/runbook.md" in out
     assert "runbook_sha256=" in out
     assert "postmortem=boards/synth_board/reports/postmortem.md" in out

@@ -1,7 +1,6 @@
 # Postmortem
 
-Record the fabrication result for the next iteration. Re-run `pcb handoff` and
-approve G8 only after a successful mill and assembly.
+Record the fabrication result for the next iteration.
 
 ## What shipped
 

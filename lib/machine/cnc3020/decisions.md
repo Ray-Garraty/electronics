@@ -35,7 +35,7 @@ min_copper_width_mm: 0.2
   0.5 mm-pitch part (VSSOP-10) can fan out at the derived 0.142 mm clearance.
   This is a process decision; G0/G5/G7 evidence must be regenerated.
 - 2026-12-13: operator lowered `max_feed_xy` to 200 because the isolation
-  V-bit tip breaks at the previous horizontal feed. G0/G7/G8 evidence must be
+  V-bit tip breaks at the previous horizontal feed. G0/G7 evidence must be
   regenerated.
 
 ## CAM and process

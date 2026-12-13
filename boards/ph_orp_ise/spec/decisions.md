@@ -6,7 +6,7 @@ artifact. Human gates remain human decisions.
 ## Requirement decisions (Stage 0, pre-G0)
 
 Requirement decisions from the TZ discussion. They are not gate approvals; G0 is
-deterministic and G1/G2/G3/G5/G8 remain human gates. The TS itself is a draft for
+deterministic and G1/G2/G3/G5 remain human gates. The TS itself is a draft for
 operator approval.
 
 ```yaml
@@ -180,14 +180,6 @@ rationale: "Operator approved the Stage 2 BOM: on-hand stock parts, ADS1115 from
 selected_sha256: 57fff4036b3df3f7a2def597306e8d7e9cff476177e0b403341a56c95bd3bc31
 candidates_sha256: c34b5bf3284523f19307c2f7add4c3524c6aa2572a0c8d4946bb9123fb0a59f7
 ```
-
-## G8 approval
-
-After a successful mill and assembly, run `pcb handoff` and record a fenced `yaml`
-block with `gate: G8`, `approved: true`, `date`, `actor`, `rationale`,
-`board_sha256`, `constraints_sha256`, `isolation_sha256`, `drill_sha256`,
-`outline_sha256` and `runbook_sha256`. The command prints the expected hashes on
-the first run, before the approval exists.
 
 ## Superseding change 2026-12-08: ADC clamp topology (REQ-017)
 

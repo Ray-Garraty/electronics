@@ -9,6 +9,6 @@ material:
   back_copper: floating
   surface_finish: chemical_tin
 cam_overrides: { z_work: -0.12 }
-human_gates: [G1, G2, G3, G5, G8]
+human_gates: [G1, G2, G3, G5]
 local_parts: []
 stage: 0

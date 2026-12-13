@@ -25,7 +25,6 @@ EVIDENCE: Mapping[str, Path] = {
     "G5": Path("reports") / "drc_report.md",
     "G6": Path("fabrication") / "manufacturing_manifest.json",
     "G7": Path("gcode") / "cam_report.md",
-    "G8": Path("gcode") / "runbook.md",
 }
 
 

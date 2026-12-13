@@ -222,6 +222,8 @@ def test_g7_passes_and_writes_artifacts(tmp_path: Path) -> None:
     assert "Pass 3/3: 100% depth" in isolation_text
     assert "V-bit 0.1 мм, 60°" in isolation_text
     assert "Change tool bit to mill diameter" not in isolation_text
+    assert "G01 Z1.00000" in isolation_text
+    assert "G01 F50.00000" in isolation_text
     assert (root / BOARD / MILLPROJECT_PATH).is_file()
     assert (root / BOARD / REPORT_PATH).is_file()
     report = (root / BOARD / REPORT_PATH).read_text(encoding="utf-8")
