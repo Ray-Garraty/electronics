@@ -437,9 +437,17 @@ def _measure(path: Path) -> _Measure:
     return _Measure(metrics=compute_routing_metrics(pcb), segments=len(pcb.segments))
 
 
-def _accepts(before: _Measure, after: _Measure) -> bool:
-    if after.metrics.cycles > 0 or after.metrics.reversals > 0:
+def _has_cycles(metrics: RoutingMetrics) -> bool:
+    return metrics.cycles > 0 or metrics.reversals > 0
+
+
+def _closer_to_cycle_free(before: RoutingMetrics, after: RoutingMetrics) -> bool:
+    if after.reversals > before.reversals or after.cycles > before.cycles:
         return False
+    return after.cycles < before.cycles or after.reversals < before.reversals
+
+
+def _accepts_clean(before: _Measure, after: _Measure) -> bool:
     if after.metrics.vias > before.metrics.vias:
         return False
     if after.metrics.length_mm > before.metrics.length_mm + ACCEPT_TOLERANCE_MM:
@@ -451,6 +459,14 @@ def _accepts(before: _Measure, after: _Measure) -> bool:
     if after.metrics.bends < before.metrics.bends:
         return True
     return after.segments < before.segments
+
+
+def _accepts(before: _Measure, after: _Measure) -> bool:
+    if _has_cycles(before.metrics):
+        return _closer_to_cycle_free(before.metrics, after.metrics)
+    if _has_cycles(after.metrics):
+        return False
+    return _accepts_clean(before, after)
 
 
 def optimize_board(

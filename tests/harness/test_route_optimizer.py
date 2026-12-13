@@ -112,6 +112,26 @@ def test_closed_loop_loses_one_edge(tmp_path: Path) -> None:
     assert len(_segments(result.board_path)) <= 2
 
 
+def test_multiple_cycles_are_all_removed(tmp_path: Path) -> None:
+    board = _board(
+        tmp_path,
+        [
+            _track((0, 0), (10, 0)),
+            _track((10, 0), (5, 5)),
+            _track((5, 5), (0, 0)),
+            _track((20, 0), (30, 0)),
+            _track((30, 0), (25, 5)),
+            _track((25, 5), (20, 0)),
+        ],
+    )
+    before = _metrics(board)
+    assert before.cycles == 2
+    result = _run(board, tmp_path)
+    assert result.accepted >= 2
+    assert result.after.cycles == 0
+    assert result.after.reversals == 0
+
+
 def test_dogleg_is_tautened_to_one_segment(tmp_path: Path) -> None:
     board = _board(
         tmp_path,
@@ -201,6 +221,21 @@ def test_zero_budget_is_a_no_op(tmp_path: Path) -> None:
     result = _run(board, tmp_path, budget=0)
     assert result.accepted == 0
     assert len(_segments(result.board_path)) == 2
+
+
+def test_optimizer_reaches_no_progress_before_budget(tmp_path: Path) -> None:
+    board = _board(
+        tmp_path,
+        [
+            _track((0, 0), (5, 0)),
+            _track((5, 0), (10, 0)),
+            _track((0, 10), (5, 10)),
+        ],
+    )
+    first = _run(board, tmp_path / "first", budget=100)
+    assert 0 < first.accepted < 100
+    second = _run(first.board_path, tmp_path / "second", budget=100)
+    assert second.accepted == 0
 
 
 @pytest.mark.skipif(not BASELINE_BOARD.is_file(), reason="acceptance board is absent")

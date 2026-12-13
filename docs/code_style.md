@@ -290,7 +290,9 @@ The custom checks allowed today are `ARCH-001`, the shared comment checker
 The authoring rules live in `.opencode/skills/plan-authoring/` and `AGENTS.md`;
 this catalog owns only what a linter can enforce. `scripts.checks.plans` accepts
 explicit plan paths (the commit hook passes the staged set) or, with no
-arguments, discovers every `docs/plans/**/*.md` for a full audit.
+arguments, discovers every active `docs/plans/*.md` for a full audit. Archived
+plans are frozen history: they are checked only when the commit hook passes an
+explicitly staged archive path, never by the automatic full audit.
 
 | ID | Rule | Level | Enforced by |
 |---|---|---|---|

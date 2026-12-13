@@ -377,6 +377,106 @@ def _configure(board: Any, board_root: Path) -> tuple[float, float]:
     return clearance, width
 
 
+_DSN_TOKEN = re.compile(r'\s*(?:([()])|("(?:[^"\\]|\\.)*")|([^\s()"]+))')
+
+
+def _dsn_tokens(text: str) -> list[str]:
+    tokens: list[str] = []
+    position = 0
+    while position < len(text):
+        match = _DSN_TOKEN.match(text, position)
+        if match is None:
+            position += 1
+            continue
+        tokens.append(match.group(1) or match.group(2) or match.group(3))
+        position = match.end()
+    return tokens
+
+
+def _dsn_tree(tokens: list[str]) -> list[object]:
+    stack: list[list[object]] = [[]]
+    for item in tokens:
+        if item == "(":
+            stack.append([])
+        elif item == ")":
+            if len(stack) == 1:
+                raise LayoutToolError("DSN has unbalanced parentheses")
+            node = stack.pop()
+            stack[-1].append(node)
+        else:
+            stack[-1].append(item)
+    if len(stack) != 1 or len(stack[0]) != 1:
+        raise LayoutToolError("DSN must contain exactly one top-level node")
+    return cast(list[object], stack[0][0])
+
+
+def _dsn_emit(node: object) -> str:
+    if isinstance(node, str):
+        return node
+    return "(" + " ".join(_dsn_emit(child) for child in cast(list[object], node)) + ")"
+
+
+def _dsn_sort_blocks(children: list[object], head: str) -> None:
+    slots = [
+        index
+        for index, child in enumerate(children)
+        if isinstance(child, list) and child and child[0] == head
+    ]
+    blocks = sorted((children[index] for index in slots), key=_dsn_emit)
+    for index, block in zip(slots, blocks, strict=True):
+        children[index] = block
+
+
+def _dsn_sort_net(children: list[object]) -> None:
+    for child in children:
+        if isinstance(child, list) and child and child[0] == "pins":
+            pins = cast(list[object], child)
+            pins[1:] = sorted(pins[1:], key=_dsn_emit)
+
+
+def _dsn_sort_class(children: list[object]) -> list[object]:
+    atoms = [c for c in children if isinstance(c, str)]
+    lists = [c for c in children if not isinstance(c, str)]
+    if atoms:
+        atoms = [atoms[0], *sorted(atoms[1:])]
+    return [*atoms, *lists]
+
+
+def _dsn_canonical(node: object) -> object:
+    if isinstance(node, str):
+        return node
+    items = cast(list[object], node)
+    if not items:
+        return []
+    head = items[0]
+    children = [_dsn_canonical(child) for child in items[1:]]
+    if head == "placement":
+        _dsn_sort_blocks(children, "component")
+    elif head == "library":
+        _dsn_sort_blocks(children, "image")
+    elif head == "component":
+        _dsn_sort_blocks(children, "place")
+    elif head == "network":
+        _dsn_sort_blocks(children, "net")
+    elif head == "net":
+        _dsn_sort_net(children)
+    elif head == "image":
+        _dsn_sort_blocks(children, "pin")
+    elif head == "class":
+        children = _dsn_sort_class(children)
+    return [head, *children]
+
+
+def canonicalize_dsn(text: str) -> str:
+    """Make the DSN byte-identical for identical boards, independent of its path."""
+    quoted = text.replace('(string_quote ")', "(string_quote QUOTE)")
+    tree = _dsn_tree(_dsn_tokens(quoted))
+    if tree and tree[0] == "pcb" and len(tree) > 1:
+        tree[1] = '"board.dsn"'
+    result = _dsn_emit(_dsn_canonical(tree))
+    return result.replace("(string_quote QUOTE)", '(string_quote ")')
+
+
 def export_dsn(board_path: Path, dsn_path: Path, board_root: Path) -> Path:
     module = pcbnew()
     board = load_board(board_path)
@@ -397,7 +497,7 @@ def export_dsn(board_path: Path, dsn_path: Path, board_root: Path) -> Path:
         text = enforce_mounting_hole_keepout(
             text, hole_diameter_um=hole_um, clearance_um=clearance_um
         )
-    dsn_path.write_text(text, encoding="utf-8")
+    dsn_path.write_text(canonicalize_dsn(text), encoding="utf-8")
     return dsn_path
 
 

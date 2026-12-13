@@ -85,4 +85,8 @@ def test_discover(tmp_path: Path) -> None:
     (tmp_path / "docs" / "plans" / "archive").mkdir(parents=True)
     (tmp_path / "docs" / "plans" / "024_a.md").write_text("", encoding="utf-8")
     (tmp_path / "docs" / "plans" / "archive" / "023_b.md").write_text("", encoding="utf-8")
-    assert discover(tmp_path) == ["docs/plans/024_a.md", "docs/plans/archive/023_b.md"]
+    assert discover(tmp_path) == ["docs/plans/024_a.md"]
+    assert discover(tmp_path, include_archive=True) == [
+        "docs/plans/024_a.md",
+        "docs/plans/archive/023_b.md",
+    ]

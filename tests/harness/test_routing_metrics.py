@@ -166,7 +166,7 @@ def test_advisory_report_lines_carry_totals_and_nets() -> None:
 def test_promoted_baseline_snapshot() -> None:
     metrics = routing_metrics(BASELINE_BOARD)
     assert metrics.vias == 2
-    assert metrics.length_mm == pytest.approx(308.308, abs=1e-3)
+    assert metrics.length_mm == pytest.approx(297.398, abs=1e-3)
     assert metrics.cycles == 0
     assert metrics.reversals == 0
     assert metrics.bends > 0

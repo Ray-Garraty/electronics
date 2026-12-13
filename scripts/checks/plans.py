@@ -275,13 +275,19 @@ def check_plan(path: str, text: str, root: Path = Path(".")) -> tuple[list[Findi
     return errors, advisories
 
 
-def discover(root: Path) -> list[str]:
+def discover(root: Path, *, include_archive: bool = False) -> list[str]:
     base = root / "docs" / "plans"
     if not base.is_dir():
         return []
-    return sorted(
-        path.relative_to(root).as_posix() for path in base.rglob("*.md") if path.is_file()
-    )
+    found: list[str] = []
+    for path in base.rglob("*.md"):
+        if not path.is_file():
+            continue
+        name = path.relative_to(root).as_posix()
+        if not include_archive and name.startswith("docs/plans/archive/"):
+            continue
+        found.append(name)
+    return sorted(found)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

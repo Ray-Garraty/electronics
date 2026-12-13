@@ -282,12 +282,21 @@ def _corridor(spec: TieSpec) -> tuple[float, float]:
     return low, high
 
 
-def _point_is_legal(pcb: Pcb, point: Point, spec: TieSpec) -> bool:
+def _tie_pad_size(spec: TieSpec) -> float:
+    return max(2.0 * spec.min_width_mm, spec.min_width_mm + 2.0 * spec.clearance_mm)
+
+
+def _tie_pad_offset(spec: TieSpec, pad_size: float) -> float:
+    return pad_size / 2.0 + spec.clearance_mm / 2.0 + PAD_GAP_MARGIN_MM
+
+
+def _point_is_legal(pcb: Pcb, point: Point, spec: TieSpec, half: float) -> bool:
     x_min, y_min, x_max, y_max = _outline_bbox(pcb)
-    edge = spec.edge_clearance_mm
-    if not (x_min + edge <= point.x <= x_max - edge and y_min + edge <= point.y <= y_max - edge):
+    margin = spec.edge_clearance_mm + half
+    if not (
+        x_min + margin <= point.x <= x_max - margin and y_min + margin <= point.y <= y_max - margin
+    ):
         return False
-    half = spec.min_width_mm / 2.0
     for footprint in pcb.footprints:
         for pad in footprint.pads:
             required = spec.clearance_mm + max(pad.size) / 2.0 + half
@@ -300,6 +309,18 @@ def _point_is_legal(pcb: Pcb, point: Point, spec: TieSpec) -> bool:
     for via in pcb.vias:
         required = spec.clearance_mm + via.diameter / 2.0 + half
         if math.hypot(point.x - via.position.x, point.y - via.position.y) < required - _EPSILON:
+            return False
+    return True
+
+
+def _tie_point_is_legal(
+    pcb: Pcb, point: Point, spec: TieSpec, pad_size: float, offset: float
+) -> bool:
+    half = pad_size / 2.0
+    if not _point_is_legal(pcb, point, spec, half):
+        return False
+    for pad in _tie_pad_offsets((point.x, point.y), spec.boundary, offset):
+        if not _point_is_legal(pcb, Point(*pad), spec, half):
             return False
     return True
 
@@ -320,19 +341,25 @@ def find_tie_point(board_path: Path, spec: TieSpec) -> tuple[float, float] | Non
             "intersect the tie corridor"
         )
     step = spec.grid_mm if spec.grid_mm > _EPSILON else DEFAULT_GRID_MM
-    index = 0
-    while True:
-        value = low + index * step
-        if value > high + _EPSILON:
-            return None
-        point = (
-            Point(spec.boundary.coordinate, value)
-            if spec.boundary.axis == "x"
-            else Point(value, spec.boundary.coordinate)
-        )
-        if _point_is_legal(pcb, point, spec):
-            return (point.x, point.y)
-        index += 1
+    count = int((high - low) / step + _EPSILON)
+    center = round(((low + high) / 2.0 - low) / step)
+    center = max(0, min(count, center))
+    pad_size = _tie_pad_size(spec)
+    offset = _tie_pad_offset(spec, pad_size)
+    for delta in range(count + 1):
+        indices = (center,) if delta == 0 else (center + delta, center - delta)
+        for index in indices:
+            if index < 0 or index > count:
+                continue
+            value = low + index * step
+            point = (
+                Point(spec.boundary.coordinate, value)
+                if spec.boundary.axis == "x"
+                else Point(value, spec.boundary.coordinate)
+            )
+            if _tie_point_is_legal(pcb, point, spec, pad_size, offset):
+                return (point.x, point.y)
+    return None
 
 
 def _to_point(position: Any, module: Any) -> Point:
@@ -406,6 +433,7 @@ def _add_tie_footprint(
     footprint = module.FOOTPRINT(board)
     footprint.SetReference(TIE_FOOTPRINT)
     footprint.SetValue("TIE")
+    footprint.SetFPID(module.LIB_ID("local", "TIE"))
     footprint.SetPosition(module.VECTOR2I_MM(*point))
     pads = _tie_pad_offsets(point, boundary, offset)
     for number, net, position in (("1", nets[0], pads[0]), ("2", nets[1], pads[1])):
@@ -456,8 +484,8 @@ def split_tie(board_path: Path, output_path: Path, spec: TieSpec) -> TiePlacemen
     if nets[0] is None or nets[1] is None:
         raise TieError("G5: temporary tie nets could not be created")
     _assign_tie_copper(board, module, spec.net, nets, spec.boundary)
-    pad_size = spec.min_width_mm
-    offset = pad_size / 2.0 + spec.clearance_mm / 2.0 + PAD_GAP_MARGIN_MM
+    pad_size = _tie_pad_size(spec)
+    offset = _tie_pad_offset(spec, pad_size)
     pads = _tie_pad_offsets(point, spec.boundary, offset)
     _add_tie_footprint(board, module, point, spec.boundary, nets, pad_size, offset)
     save_board(board, output_path)

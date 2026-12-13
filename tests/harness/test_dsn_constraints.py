@@ -10,6 +10,7 @@ from harness.layout.route import (
     DsnSettings,
     _dsn_settings,
     apply_dsn_constraints,
+    canonicalize_dsn,
     enforce_mounting_hole_keepout,
     export_dsn,
 )
@@ -215,3 +216,57 @@ def test_export_dsn_applies_derived_constraints(tmp_path: Path) -> None:
     settings = _dsn_settings(root)
     assert f"Via[0-1]_{round(settings.via_diameter_mm * 1000)}:400_um" in text
     assert f"(circle F.Cu {round(settings.via_diameter_mm * 1000)})" in text
+
+
+def test_canonicalize_dsn_sorts_variable_order() -> None:
+    first = """(pcb "one.dsn"
+  (parser
+    (string_quote ")
+  )
+  (placement
+    (component "x" (place R2 0 0 front 0 (PN R2)))
+    (component "x" (place R1 0 0 front 0 (PN R1)))
+  )
+  (network
+    (net B (pins R2-1 R1-1))
+    (net A (pins R1-2))
+  )
+)"""
+    second = """(pcb "two.dsn"
+  (parser
+    (string_quote ")
+  )
+  (placement
+    (component "x" (place R1 0 0 front 0 (PN R1)))
+    (component "x" (place R2 0 0 front 0 (PN R2)))
+  )
+  (network
+    (net A (pins R1-2))
+    (net B (pins R1-1 R2-1))
+  )
+)"""
+    assert canonicalize_dsn(first) == canonicalize_dsn(second)
+
+
+def test_export_dsn_is_independent_of_its_path(tmp_path: Path) -> None:
+    root = tmp_path / "board"
+    design = root / "design"
+    design.mkdir(parents=True)
+    shutil.copy2(FIXTURE_BOARD, design / "board.kicad_pcb")
+    shutil.copy2(FIXTURE_PROJECT, design / "board.kicad_pro")
+    (design / "machine_constraints.json").write_text(
+        json.dumps(
+            {
+                "derived": {
+                    "min_clearance_mm": 0.142,
+                    "min_width_mm": 0.2,
+                    "min_annular_ring_mm": 0.4,
+                    "drill_diameters_mm": [0.3, 0.4, 0.5],
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    first = export_dsn(design / "board.kicad_pcb", tmp_path / "a" / "board.dsn", root)
+    second = export_dsn(design / "board.kicad_pcb", tmp_path / "b" / "board.dsn", root)
+    assert first.read_bytes() == second.read_bytes()

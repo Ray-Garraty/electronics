@@ -265,7 +265,7 @@ baseline-vs-new report move to TASK-8 because the frozen baseline drifted (see R
 
 ### RP6 - Quality tuning
 
-- [ ] TASK-7: Raise the optimizer budget, wire the optional bends tie-break and test a two-channel placement
+- [x] TASK-7: Raise the optimizer budget, wire the optional bends tie-break and test a two-channel placement
       PRECONDITIONS: TASK-6 done; TASK-8 is not started.
       ACTIONS: expose or raise the optimizer budget and run it to no-progress within the bound; add
         an opt-in bends tie-break behind Q2 (the default stays `vias_then_length`); try
@@ -283,7 +283,8 @@ baseline-vs-new report move to TASK-8 because the frozen baseline drifted (see R
         tests/harness/test_placement_quality.py.
       LOCKED DECISIONS: Q2=B; D-12; the baseline in "Promoted baseline".
       EVIDENCE: tests/harness/test_layout_scoring.py and test_routing_loop.py; the attempt ledger
-        records bends and optimizer counts. The routed two-channel experiment is TASK-8.
+        records bends and optimizer counts. The optimizer reaches no-progress before the bound
+        (test_optimizer_reaches_no_progress_before_budget). The routed two-channel experiment is TASK-8.
       NO-GO: no hard gate on bends or `detour_ratio`; no board area change.
       ROLLBACK: restore the previous budget and objective; a placement change is board data and
         needs G5 if it is promoted.
@@ -346,7 +347,7 @@ baseline-vs-new report move to TASK-8 because the frozen baseline drifted (see R
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same
 step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-7
+current_task: TASK-8
 last_updated: 2026-12-13
 
 ## Re-baseline
@@ -354,9 +355,36 @@ last_updated: 2026-12-13
 The promoted baseline in the Overview is frozen at the 2026-12-12 measurement (308.308 mm, 123
 bends, detour 1.032). The committed `ph_orp_ise` board now measures 297.398 mm, 125 bends, 2 vias,
 0 cycles, 0 reversals and detour 0.947. Vias, length and detour are better; bends are 2 higher and
-stay advisory (QD-2), so the difference is explained but needs operator acceptance before TASK-7
-can be ticked. The routed `routing.channel_tracks: 2` experiment and the baseline-vs-new table move
-to TASK-8 and compare against this re-measured committed board, not the stale Overview numbers.
+stay advisory (QD-2). On 2026-12-13 the operator accepted this re-baseline through the Question
+Tool (better length/vias outweigh +2 advisory bends), so TASK-7 is ticked and TASK-8 compares
+against the re-measured committed board, not the stale Overview numbers. The routed
+`routing.channel_tracks: 2` experiment and the baseline-vs-new table are TASK-8.
+
+## TASK-8 validation (open)
+
+Evidence so far, 2026-12-13:
+
+- `scripts/checks/run.sh --all` PASS; the focused suites for DSN, tie, cache, optimizer and loop PASS.
+- Full `pytest tests`: 816 passed, 2 failed before snapshot alignment. The routing-metrics snapshot
+  now matches the accepted re-baseline; the remaining failure is the visual-audit snapshot
+  (`degree >= 3 nodes` 9 vs 10), stale after the G3 re-approval. It is reported, not silently
+  updated.
+- Bounded loop `task8-w1` (workers 1) and `task8-w3` (workers 3): 3 variants, 60 passes, optimizer
+  budget 16, no `--promote`. Both select variant `v0` (14 vias, 414.511 mm, 133 bends) and both
+  ledger orders agree; the clean board has one `GND` net, no `#TIE1`, one 0.647 mm bridge, one
+  boundary crossing, DRC 0/0, G-Parity PASS and both layout invariants PASS.
+- SES cache: a second identical `route_board(..., cache=True)` call reports `cache_hit=True`; the
+  DSN is canonicalized so identical boards hash identically across work directories.
+- Blocker: the clean loop candidate regresses against the accepted re-baseline
+  (14 vias / 414.511 mm / detour 1.029 vs 2 vias / 297.398 mm / detour 0.947). The gates pass, but
+  the Acceptance quality clause is not met and the operator has not accepted this regression, so
+  TASK-8 stays open and TASK-9 must not start.
+
+Fixes landed while validating: tie pads are sized above the bridge width and the tie point starts
+at the corridor centre (both were leaving the virtual tie pads unrouted or against the edge), the
+optimizer can now reduce cycles before it is cycle-free, and the DSN canonicalizer removes exporter
+iteration order and the work path from the cache key. The plan linter now audits only active plans
+so archived history does not fail `--all`.
 
 ## Risks
 

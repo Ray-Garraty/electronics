@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import shutil
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -140,6 +141,27 @@ def test_split_fails_when_no_legal_tie_point(tmp_path: Path) -> None:
             tmp_path / "split.kicad_pcb",
             _spec(TieBoundary("x", 100.0, 0.5, 39.5)),
         )
+
+
+def test_tie_pads_leave_room_for_the_bridge(tmp_path: Path) -> None:
+    board = _stripped_board(tmp_path)
+    spec = _spec(TieBoundary("x", 30.0, 0.5, 39.5))
+    placement = split_tie(board, tmp_path / "split.kicad_pcb", spec)
+    assert placement.pad_size_mm > placement.width_mm
+    assert placement.pad_size_mm >= placement.width_mm + 2 * spec.clearance_mm - 1e-9
+    tie = parse_pcb((tmp_path / "split.kicad_pcb").read_text(encoding="utf-8")).footprint("#TIE1")
+    assert tie is not None
+    assert all(max(pad.size) == pytest.approx(placement.pad_size_mm) for pad in tie.pads)
+
+
+def test_tie_point_prefers_the_corridor_center(tmp_path: Path) -> None:
+    board = _stripped_board(tmp_path)
+    spec = replace(
+        _spec(TieBoundary("x", 30.0, 0.5, 39.5)),
+        zone=(28.0, 10.0, 32.0, 30.0),
+    )
+    placement = split_tie(board, tmp_path / "split.kicad_pcb", spec)
+    assert placement.tie_point == pytest.approx((30.0, 20.0))
 
 
 def test_load_tie_spec_derives_boundary_from_zone(tmp_path: Path) -> None:
