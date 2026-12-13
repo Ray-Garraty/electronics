@@ -3,7 +3,7 @@
 - Status: Accepted (operator decisions Q1..Q5 recorded 2026-12-13)
 - Date: 2026-12-13
 - Scope: Stage 5 PCB layout, routing attempts, single GND tie, parallel search, SES cache
-- Related: `docs/plans/pcb-routing-quality-tie-parallelism.md` (sequencing, phase
+- Related: `docs/plans/001_pcb_routing_quality_tie_parallelism.md` (sequencing, phase
   cards, estimates, frozen evidence); `README.md` (Stage 5, §4.2, §6.3, §6.7, G5);
   `docs/adr/0004-routing-quality.md` (advisory metrics, bounded optimizer);
   `boards/ph_orp_ise/spec/decisions.md` (2026-12-10 ground-topology decision,
