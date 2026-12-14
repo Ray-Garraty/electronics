@@ -1,7 +1,7 @@
 # CNC Sender Phase 1: Diagnostics-First Core and Contracts
 
 Document type: implementation plan
-Status: in_progress
+Status: completed
 Last updated: 2026-12-14
 Normative sources: `README.md` (§3 pipeline, §5 toolchain, §6 data contracts, §7 gates, §9 enforcement);
 `AGENTS.md`; `docs/code_style.md`. On conflict, `README.md` wins and this file is wrong.
@@ -353,8 +353,8 @@ Each item gets its own flat numbered plan; this list is orientation only.
       LOCKED DECISIONS: D-4; D-6; D-10; D-11; D-12.
       EVIDENCE: pytest output; the two-run digest hash; the measured 100 MiB -> digest size and RSS recorded
         in the card; `make check-all` PASS.
-      MEASURED: 2026-12-14, 104,880,300-byte / 529,489-event stream -> 130,976-byte digest,
-        30,540 KiB peak RSS, 10.85 s wall; two CLI runs byte-identical.
+      MEASURED: 2026-12-14, 104,880,300-byte / 529,489-event stream -> 130,975-byte canonical
+        digest (130,976 as a CLI line), 30,740 KiB peak RSS, 10.41 s wall; two runs byte-identical.
       LIVE: 2026-12-14 on /dev/ttyUSB0: preflight PASS, digest 4,361 bytes, two runs byte-identical,
         states Idle + the auto-unlocked Alarm baseline sample.
       NO-GO: do not use an LLM in the reducer; do not load the whole archive into memory; do not drop error
@@ -365,7 +365,7 @@ Each item gets its own flat numbered plan; this list is orientation only.
 
 ### Closing
 
-- [ ] TASK-11: Run the closing adversarial evidence and update the ADR
+- [x] TASK-11: Run the closing adversarial evidence and update the ADR
       PRECONDITIONS: TASK-1 through TASK-10 ticked.
       ACTIONS: re-run the TASK-1 spikes on scratch; prove determinism (two runs byte-identical after
         normalization), fail-closed (a malformed event, a missing code or a baseline gap yields FAIL),
@@ -373,12 +373,15 @@ Each item gets its own flat numbered plan; this list is orientation only.
         (a second opener is locked out; the CLI cannot open a port) and actor presence on commands; update
         `docs/adr/0007_diagnostics_first_sender.md` with the measured numbers and the confirmed roadmap.
       DONE WHEN: every probe is GREEN on scratch and recorded AND `make check-all` exits 0 AND
-        `.venv/bin/python -m scripts.checks.plans docs/plans/003_cnc_sender_diagnostics_core.md` exits 0 AND
+        `.venv/bin/python -m scripts.checks.plans docs/plans/archive/003_cnc_sender_diagnostics_core.md`
+        exits 0 AND
         no plan line exceeds 120 characters.
       AFFECTS: docs/adr/0007_diagnostics_first_sender.md
       READ SET: this plan's `## Acceptance`; `scripts/checks/plans.py`; `Makefile`.
       LOCKED DECISIONS: D-1; D-4; D-5; D-10; D-11; D-12.
       EVIDENCE: the scratch probe log and the `make check-all` PASS in the card session.
+      PROBES: `/tmp/opencode/task11/RESULTS.md` and `results.json`: determinism, fail-closed,
+        stale-state replay, 100 MiB budget, single-owner, actors and read-only live probes GREEN.
       NO-GO: do not report a scratch GREEN as a hardware PASS; do not tick a card on intent.
       ROLLBACK: none; verification only, plus the ADR note.
       VERIFICATION: the commands in DONE WHEN.
@@ -411,6 +414,6 @@ Each item gets its own flat numbered plan; this list is orientation only.
 ## Progress
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same step as
 the work, and an unticked card is not done.
-status: in_progress
-current_task: TASK-11
+status: completed
+current_task: none
 last_updated: 2026-12-14
