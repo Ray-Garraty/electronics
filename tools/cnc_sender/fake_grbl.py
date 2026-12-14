@@ -180,12 +180,20 @@ class FakeGrbl:
         if self._unsupported(line):
             self._send("error:20")
             return
-        if self._pauses(line):
-            self._state = "Hold"
-            self._m0_pending = True
-            self._m0_resumed = False
+        if self._handle_pause(line):
             return
         self._send("ok")
+
+    def _handle_pause(self, line: str) -> bool:
+        if not self._pauses(line):
+            return False
+        if self._check_mode:
+            self._send("ok")
+            return True
+        self._state = "Hold"
+        self._m0_pending = True
+        self._m0_resumed = False
+        return True
 
     def _command(self, line: str) -> bool:
         if line == "$C":

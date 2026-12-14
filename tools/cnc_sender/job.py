@@ -3,17 +3,22 @@
 The plan binds the exact file bytes, removes ``(MSG, ...)`` comments from the
 wire text, skips blank and comment-only lines, and marks ``M0`` code lines as
 pause points. MSG text becomes an operator alert; it never reaches the
-transport (plan 004 D-1/D-8).
+transport (plan 004 D-1/D-8). ``run_job`` streams that plan with Grbl's simple
+send-response protocol, pausing on ``M0`` and stopping on operator request.
 """
 
 from __future__ import annotations
 
 import re
+import time
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
 from harness.common.gcode_contract import load_message_markers
 from harness.common.hashing import sha256_bytes
+from tools.cnc_sender import preflight
+from tools.cnc_sender.session import Session, SessionError
 
 _COMMENT = re.compile(r"\(([^)]*)\)")
 _M0 = re.compile(r"(?:^|\s)M00?(?=\s|$)")
@@ -117,12 +122,298 @@ def _classify(raw: str, prefix: str, line_no: int) -> tuple[str, str, bool, tupl
     return LINE_CODE, wire, pauses, tuple(alerts)
 
 
+_ACTION_ALIASES: Mapping[str, str] = {
+    "!": "pause",
+    "~": "resume",
+    "?": "status",
+    "q": "stop",
+    "pause": "pause",
+    "resume": "resume",
+    "status": "status",
+    "stop": "stop",
+}
+_HOLD_POLL_SECONDS = 0.2
+_RESUME_POLL_SECONDS = 0.2
+_HOLD_TIMEOUT_SECONDS = 30.0
+
+
+class Control:
+    """Operator input for a running job (plan 004 D-2).
+
+    ``poll`` returns ``"pause"``, ``"resume"``, ``"status"``, ``"stop"`` or
+    ``None``; the raw ``! ~ ? q`` characters are accepted too. ``status``
+    renders the projection when the operator asks for it.
+    """
+
+    def __init__(
+        self,
+        poll: Callable[[], str | None] | None = None,
+        *,
+        on_status: Callable[[], None] | None = None,
+    ) -> None:
+        self._poll = poll
+        self._on_status = on_status
+
+    def poll(self) -> str | None:
+        if self._poll is None:
+            return None
+        raw = self._poll()
+        return None if raw is None else _ACTION_ALIASES.get(raw)
+
+    def status(self) -> None:
+        if self._on_status is not None:
+            self._on_status()
+
+
+@dataclass(frozen=True)
+class JobResult:
+    outcome: str
+    reason: str
+    file_sha256: str
+    line_count: int
+    lines_sent: int
+    lines_skipped: int
+    last_line_no: int
+    check_mode: bool
+
+
+class _InterruptError(Exception):
+    """The operator asked to stop the job."""
+
+
+class _FailedError(Exception):
+    """The stream cannot continue safely."""
+
+
+class _Runner:
+    def __init__(
+        self,
+        session: Session,
+        plan: JobPlan,
+        control: Control,
+        actor: str,
+        check_mode: bool,
+        on_alert: Callable[[str], None] | None,
+    ) -> None:
+        self._session = session
+        self._plan = plan
+        self._control = control
+        self._actor = actor
+        self._check_mode = check_mode
+        self._on_alert = on_alert
+        self._alert_index = 0
+        self._paused = False
+        self._stopping = False
+        self._resume_requested = False
+        self._lines_sent = 0
+        self._last_line_no = 0
+        self._lines_skipped = plan.line_count - len(plan.wire_lines)
+
+    def run(self) -> JobResult:
+        report = preflight.run(self._session, actor=self._actor)
+        if not report.ok:
+            failed = ", ".join(check.name for check in report.failed)
+            return self._finish("rejected", f"preflight failed: {failed}")
+        self._emit(
+            "job_start",
+            {
+                "file_sha256": self._plan.sha256,
+                "line_count": self._plan.line_count,
+                "check_mode": self._check_mode,
+                "lines_skipped": self._lines_skipped,
+            },
+        )
+        outcome = "completed"
+        reason = ""
+        try:
+            if self._check_mode:
+                self._session.command("$C", actor=self._actor, subsystem="job")
+            self._stream()
+            if self._check_mode:
+                self._session.soft_reset("check_done", actor=self._actor)
+        except _InterruptError:
+            self._session.soft_reset("job_stop", actor=self._actor)
+            self._emit("job_abort", {"reason": "operator_stop"})
+            outcome, reason = "aborted", "operator_stop"
+        except _FailedError as exc:
+            outcome, reason = "failed", str(exc)
+        if outcome == "completed":
+            self._emit_alerts(self._plan.line_count + 1)
+        return self._finish(outcome, reason)
+
+    def _stream(self) -> None:
+        for line in self._plan.wire_lines:
+            self._emit_alerts(line.line_no)
+            self._maybe_pause()
+            if line.pauses and not self._check_mode:
+                self._pause_for_tool_change(line)
+            else:
+                self._send_line(line)
+                self._maybe_pause()
+
+    def _send_line(self, line: JobLine) -> None:
+        try:
+            responses = self._session.command(
+                line.text,
+                actor=self._actor,
+                subsystem="job",
+                metadata={"line_no": line.line_no, "file_sha256": self._plan.sha256},
+                on_poll=self._on_poll,
+            )
+        except SessionError as exc:
+            raise _FailedError(str(exc)) from exc
+        self._lines_sent += 1
+        self._last_line_no = line.line_no
+        error = next(
+            (response for response in responses if response.startswith(("error:", "ALARM:"))),
+            None,
+        )
+        if error is not None:
+            raise _FailedError(error)
+
+    def _pause_for_tool_change(self, line: JobLine) -> None:
+        self._paused = False
+        self._session.send_unacked(
+            line.text,
+            actor=self._actor,
+            subsystem="job",
+            metadata={"line_no": line.line_no, "file_sha256": self._plan.sha256},
+        )
+        self._lines_sent += 1
+        self._last_line_no = line.line_no
+        self._wait_for_hold()
+        self._emit("job_pause", {"reason": "tool_change", "line_no": line.line_no})
+        self._wait_for_resume()
+        self._session.realtime(b"~", actor=self._actor)
+        self._query()
+        self._emit("job_resume", {"reason": "tool_change", "line_no": line.line_no})
+
+    def _wait_for_hold(self) -> None:
+        deadline = time.monotonic() + _HOLD_TIMEOUT_SECONDS
+        while self._session.machine.state != "Hold":
+            if time.monotonic() >= deadline:
+                raise _FailedError("M0 did not enter Hold")
+            self._query()
+            time.sleep(_HOLD_POLL_SECONDS)
+
+    def _maybe_pause(self) -> None:
+        if not self._paused:
+            return
+        self._paused = False
+        self._emit("job_pause", {"reason": "operator"})
+        self._wait_for_resume()
+        self._session.realtime(b"~", actor=self._actor)
+        self._query()
+        self._emit("job_resume", {"reason": "operator"})
+
+    def _wait_for_resume(self) -> None:
+        while not self._resume_requested:
+            self._poll_control()
+            if self._resume_requested:
+                break
+            time.sleep(_RESUME_POLL_SECONDS)
+        self._resume_requested = False
+
+    def _query(self) -> tuple[str, ...]:
+        try:
+            return self._session.command(
+                "?",
+                actor=self._actor,
+                subsystem="job",
+                on_poll=self._on_poll,
+            )
+        except SessionError as exc:
+            raise _FailedError(str(exc)) from exc
+
+    def _on_poll(self) -> None:
+        self._poll_control()
+
+    def _poll_control(self) -> None:
+        action = self._control.poll()
+        if action is None:
+            return
+        if action == "pause":
+            if not self._paused:
+                self._session.realtime(b"!", actor=self._actor)
+                self._paused = True
+        elif action == "resume":
+            self._resume_requested = True
+        elif action == "status":
+            self._control.status()
+        elif action == "stop":
+            if not self._stopping:
+                self._stopping = True
+                self._session.realtime(b"!", actor=self._actor)
+            raise _InterruptError
+
+    def _emit_alerts(self, line_no: int) -> None:
+        while self._alert_index < len(self._plan.alerts):
+            alert = self._plan.alerts[self._alert_index]
+            if alert.line_no > line_no:
+                return
+            self._emit(
+                "alert",
+                {"text": alert.text, "source": "file", "line_no": alert.line_no},
+            )
+            if self._on_alert is not None:
+                self._on_alert(alert.text)
+            self._alert_index += 1
+
+    def _emit(self, event_type: str, payload: Mapping[str, object]) -> None:
+        self._session.record(
+            event_type,
+            subsystem="job",
+            payload=payload,
+            actor=self._actor,
+        )
+
+    def _finish(self, outcome: str, reason: str) -> JobResult:
+        payload: dict[str, object] = {
+            "outcome": outcome,
+            "reason": reason,
+            "file_sha256": self._plan.sha256,
+            "line_count": self._plan.line_count,
+            "lines_sent": self._lines_sent,
+            "lines_skipped": self._lines_skipped,
+            "last_line_no": self._last_line_no,
+            "check_mode": self._check_mode,
+        }
+        self._emit("job_end", payload)
+        return JobResult(
+            outcome=outcome,
+            reason=reason,
+            file_sha256=self._plan.sha256,
+            line_count=self._plan.line_count,
+            lines_sent=self._lines_sent,
+            lines_skipped=self._lines_skipped,
+            last_line_no=self._last_line_no,
+            check_mode=self._check_mode,
+        )
+
+
+def run_job(
+    session: Session,
+    plan: JobPlan,
+    *,
+    control: Control | None = None,
+    actor: str = "job",
+    check_mode: bool = False,
+    on_alert: Callable[[str], None] | None = None,
+) -> JobResult:
+    """Stream ``plan`` through an open session with pause/resume/stop control."""
+    runner = _Runner(session, plan, control or Control(), actor, check_mode, on_alert)
+    return runner.run()
+
+
 __all__ = [
     "LINE_BLANK",
     "LINE_CODE",
     "LINE_COMMENT",
+    "Control",
     "JobAlert",
     "JobLine",
     "JobPlan",
     "JobPlanError",
+    "JobResult",
+    "run_job",
 ]

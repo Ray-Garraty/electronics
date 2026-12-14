@@ -221,7 +221,7 @@ the NC already carries. The future GUI consumes the same `alert` events.
       VERIFICATION: the pytest command and the event-order assertion.
       VALIDATES: ADR 0007 D-10; Grbl 1.1 reset behaviour.
 
-- [ ] TASK-5: Implement the send-response streamer with pause, resume and stop
+- [x] TASK-5: Implement the send-response streamer with pause, resume and stop
       PRECONDITIONS: TASK-1 done; TASK-3 done; TASK-4 done; `make check-all` PASS.
       ACTIONS: extend `tools/cnc_sender/job.py` with `Control` and `run_job()`:
         run preflight, emit `preflight` and reject on a non-OK report; emit
@@ -397,5 +397,5 @@ the NC already carries. The future GUI consumes the same `alert` events.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick
 it in the same step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-5
+current_task: TASK-6
 last_updated: 2026-12-14
