@@ -69,7 +69,9 @@ min_copper_width_mm: 0.2
 - Horizontal feeds default to `max_feed_xy` = 200; lower per board via
   `cam_overrides`.
 - Spindle `S` is GRBL PWM 0–1000, not rpm: `S = round(rpm / 12000 * 1000)`.
-- Height map and probing are handled by Candle v11, not the harness.
+- Height map and probing are the sender's job, not the harness. Candle or
+  `pcb-sender` both write and read the interoperable `candle map v3` `.map`
+  file; neither producer is privileged (plan 005 D-1/D-11).
 - 2026-12-11: `millproject.template` added using the limits and plunge feeds above.
   `pcb gcode` renders `mirror-axis` from the outline centre so the flipped back
   toolpath is non-negative and aligned with the registration holes.
@@ -78,7 +80,8 @@ min_copper_width_mm: 0.2
 
 - Remove `stock_xy_mm`: stock is a per-run physical choice, never stored; the
   board-fit check is dropped. G-code is board-relative and stock-agnostic.
-- Remove `require_height_map`: Candle v11 owns probing and height compensation.
+- Keep `require_height_map`: it records that a height map is required; Candle or
+  `pcb-sender` produces the shared `candle map v3` file (plan 005 D-11).
 - Remove `default_z_work`: `z_work` is derived by the harness from bit geometry,
   copper thickness and trace gap; `max_z_work` is the safety cap.
 - Add `spindle_s_max`; G7 checks `S` in `1..spindle_s_max`, not rpm.
@@ -109,9 +112,17 @@ a project needs something else.
 
 - 2026-12-13: operator migrated the G-code sender from Universal GCode Sender
   (UGS) to Candle v11. Probing and height-map compensation stay sender-side; the
-  generated runbook now references Candle's Height map panel.
+  runbook then referenced Candle's Height map panel. Superseded by the 2026-12-14
+  compatible-file decision below.
 
 - 2026-12-13: operator replaced the physical isolation V-bit: now 25° with a
   0.1 mm tip (was 20°). The inventory default `vbit_25_0.1` reflects the actual
   tool. G0/G5/G7 evidence must be regenerated because the derived effective
   isolation diameter and clearance change.
+
+- 2026-12-14: operator fixed the height-map contract as an interoperable file,
+  not a producer: Candle (`0c28124`) or `pcb-sender` both read and write the same
+  `candle map v3` `.map` (plan 005 D-1). The CNC3020 uses the bit as the probe
+  (D-2), and height compensation is a pre-warp of a derived job plan, not a live
+  Z mutation (D-3). `require_height_map` stays; the generated runbook names both
+  producers and applies the file with `pcb-sender job run --map`.

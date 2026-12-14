@@ -302,7 +302,7 @@ CNC3020 is connected, exactly like plan 004 TASK-8. The GUI, arcs, jog and MCP s
       VERIFICATION: the pytest command and the golden digest comparison.
       VALIDATES: ADR 0007 D-4; AGENTS evidence-over-invention.
 
-- [ ] TASK-8: Make the generated runbook and the machine decision log sender-neutral
+- [x] TASK-8: Make the generated runbook and the machine decision log sender-neutral
       PRECONDITIONS: TASK-6 done; `make check-all` PASS.
       ACTIONS: rewrite `_height_map` in `harness/render/handoff.py` to say that either Candle
         or `pcb-sender` creates a `candle map v3` `.map`, to re-zero Z at the map reference,
@@ -411,5 +411,5 @@ CNC3020 is connected, exactly like plan 004 TASK-8. The GUI, arcs, jog and MCP s
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the
 same step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-8
+current_task: TASK-9
 last_updated: 2026-12-14

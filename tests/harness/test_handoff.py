@@ -206,6 +206,14 @@ def test_runbook_has_required_sections(tmp_path: Path) -> None:
     assert "`gcode/02_drill_0p8.nc`" in text
     assert "`gcode/03_outline.nc`" in text
     assert "Задайте область щупа" in text
+    assert "Candle" in text
+    assert "pcb-sender" in text
+    assert "candle map v3" in text
+    assert "`.map`" in text
+    assert "pcb-sender job run" in text
+    assert "опорной точке карты" in text
+    assert "В Candle откройте панель" not in text
+    assert "Use Height Map" not in text
     assert "Медленный вход V-фрезы: 50 мм/мин от Z+1 мм" in text
     assert "V-фреза" in text
     assert "V-bit" not in text
@@ -327,6 +335,11 @@ def test_runbook_two_sided_adds_flip_and_back_hash() -> None:
     assert text.count("Минимальная рекомендуемая заготовка") == 1
     assert "100 x 70" not in text
     assert "sha256" not in text.lower()
+    assert "Candle" in text
+    assert "pcb-sender" in text
+    assert "candle map v3" in text
+    assert "pcb-sender job run" in text
+    assert "Use Height Map" not in text
 
 
 def test_handoff_requires_cam_outputs(tmp_path: Path) -> None:
