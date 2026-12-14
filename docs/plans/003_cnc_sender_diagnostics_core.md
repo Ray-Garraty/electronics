@@ -161,7 +161,7 @@ Each item gets its own flat numbered plan; this list is orientation only.
       VERIFICATION: the pytest pair, `make check-all`, and the `rg` control.
       VALIDATES: `docs/code_style.md` §11.7 (gate-first).
 
-- [ ] TASK-3: Create the `tools/cnc_sender/` package, optional extra, entry point and ADR
+- [x] TASK-3: Create the `tools/cnc_sender/` package, optional extra, entry point and ADR
       PRECONDITIONS: TASK-2 done; `make check-all` PASS.
       ACTIONS: add `tools/cnc_sender/__init__.py` and `tools/cnc_sender/__main__.py` with a `main()` that
         prints a version and exits 0; add a `sender` optional dependency extra with `pyserial` and a
@@ -171,8 +171,8 @@ Each item gets its own flat numbered plan; this list is orientation only.
       DONE WHEN: `uv sync --extra sender` exits 0 AND `.venv/bin/pcb-sender --version` exits 0 AND
         `uv lock --check` exits 0 AND `make check-all` exits 0 AND
         `rg -c 'cnc_sender' pyproject.toml` is greater than 0.
-      AFFECTS: tools/cnc_sender/__init__.py; tools/cnc_sender/__main__.py; pyproject.toml; uv.lock;
-        docs/adr/0007_diagnostics_first_sender.md; README.md
+      AFFECTS: tools/__init__.py; tools/cnc_sender/__init__.py; tools/cnc_sender/__main__.py;
+        pyproject.toml; uv.lock; docs/adr/0007_diagnostics_first_sender.md; README.md
       READ SET: `pyproject.toml`; `README.md` §5; `docs/adr/0006-per-bit-drill-files-for-candle.md`
         (ADR style); `AGENTS.md` Repo shape.
       LOCKED DECISIONS: D-1; D-2; D-4; D-5; D-6.
@@ -405,5 +405,5 @@ Each item gets its own flat numbered plan; this list is orientation only.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same step as
 the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-3
+current_task: TASK-4
 last_updated: 2026-12-14
