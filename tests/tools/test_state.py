@@ -270,3 +270,62 @@ def test_probe_projection_reaches_running_then_completed() -> None:
     assert "completed" in statuses
     assert statuses.index("running") < statuses.index("completed")
     assert statuses[-1] == "failed"
+
+
+def _motion_event(seq: int, event_type: str, payload: dict[str, object]) -> Event:
+    return Event(
+        seq=seq,
+        ts=FIXED_TS,
+        actor="motion",
+        type=event_type,
+        subsystem="motion",
+        payload=payload,
+    )
+
+
+def test_motion_events_project_into_motion_state() -> None:
+    events = [
+        _motion_event(1, "jog_start", {"axis": "X", "direction": 1, "step": 1.0, "feed": 200}),
+        _motion_event(
+            2,
+            "jog_end",
+            {"outcome": "completed", "position": [1.0, 0.0, 0.0], "state": "Idle"},
+        ),
+        _motion_event(3, "work_zero", {"old_g54_x": 0.0, "new_g54_x": 1.0}),
+        _motion_event(4, "goto_work_start", {"safe_z": 3.0, "position": [1.0, 0.0, 0.0]}),
+        _motion_event(5, "goto_work_end", {"outcome": "completed", "position": [0.0, 0.0, 3.0]}),
+        _motion_event(6, "z_probe_start", {"safe_z_mm": 5.0}),
+        _motion_event(
+            7,
+            "z_probe_end",
+            {"contact": [0.0, 0.0, 2.0], "g92": "[G92:0.000,0.000,2.000]"},
+        ),
+        _motion_event(8, "home_start", {"position": [0.0, 0.0, 3.0], "wco": [0.0, 0.0, 0.0]}),
+        _motion_event(
+            9,
+            "home_end",
+            {"duration_s": 1.5, "position": [0.0, 0.0, 0.0], "wco": [0.0, 0.0, 0.0]},
+        ),
+        _motion_event(10, "limit_hit", {"axis": "Z", "direction": 1, "code": "ALARM:1"}),
+        _motion_event(11, "home_fail", {"code": "ALARM:1", "reason": "homing alarm"}),
+        _motion_event(12, "z_probe_fail", {"reason": "no contact"}),
+    ]
+    machine = project_events(events, responses=RESPONSES)
+    motion = machine.motion
+    assert motion.jogs == 1
+    assert motion.homes == 1
+    assert motion.probes == 1
+    assert motion.limit_hits == 1
+    assert motion.failures == 2
+    assert motion.action == "probe-z"
+    assert motion.status == "failed"
+    assert motion.limit is not None
+    assert motion.limit.axis == "Z"
+    assert motion.limit.code == "ALARM:1"
+    assert motion.code == "ALARM:1"
+    assert motion.contact == (0.0, 0.0, 2.0)
+    assert motion.g92 == "[G92:0.000,0.000,2.000]"
+    after_home = project_events(events[:9], responses=RESPONSES).motion
+    assert after_home.action == "home"
+    assert after_home.duration_s == 1.5
+    assert after_home.homes == 1

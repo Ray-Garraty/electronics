@@ -104,6 +104,38 @@ class TransformState:
 
 
 @dataclass(frozen=True)
+class MotionLimit:
+    axis: str | None = None
+    direction: int | None = None
+    code: str | None = None
+    position: tuple[float, ...] | None = None
+
+
+@dataclass(frozen=True)
+class MotionState:
+    status: str = "idle"
+    action: str | None = None
+    axis: str | None = None
+    direction: int | None = None
+    step: float | None = None
+    feed: float | None = None
+    outcome: str | None = None
+    reason: str | None = None
+    code: str | None = None
+    duration_s: float | None = None
+    position: tuple[float, ...] | None = None
+    wco: tuple[float, ...] | None = None
+    limit: MotionLimit | None = None
+    contact: tuple[float, float, float] | None = None
+    g92: str | None = None
+    jogs: int = 0
+    homes: int = 0
+    probes: int = 0
+    limit_hits: int = 0
+    failures: int = 0
+
+
+@dataclass(frozen=True)
 class MachineState:
     state: str = "Unknown"
     substate: int | None = None
@@ -122,6 +154,7 @@ class MachineState:
     probe: ProbeState = field(default_factory=ProbeState)
     map: MapState = field(default_factory=MapState)
     transform: TransformState = field(default_factory=TransformState)
+    motion: MotionState = field(default_factory=MotionState)
     alerts: tuple[Alert, ...] = ()
     preflight: tuple[CheckSummary, ...] | None = None
     preflight_ok: bool | None = None
@@ -164,6 +197,7 @@ class _Accumulator:
     probe: ProbeState = field(default_factory=ProbeState)
     map: MapState = field(default_factory=MapState)
     transform: TransformState = field(default_factory=TransformState)
+    motion: MotionState = field(default_factory=MotionState)
     alerts: list[Alert] = field(default_factory=list[Alert])
     preflight: tuple[CheckSummary, ...] | None = None
     preflight_ok: bool | None = None
@@ -196,6 +230,23 @@ def _as_numbers(value: object, count: int) -> tuple[float, ...] | None:
         return None
     numbers: list[float] = []
     for item in items:
+        if not isinstance(item, int | float) or isinstance(item, bool):
+            return None
+        numbers.append(float(item))
+    return tuple(numbers)
+
+
+def _as_float(value: object) -> float | None:
+    if not isinstance(value, int | float) or isinstance(value, bool):
+        return None
+    return float(value)
+
+
+def _as_coords(value: object) -> tuple[float, ...] | None:
+    if not isinstance(value, list):
+        return None
+    numbers: list[float] = []
+    for item in cast(list[object], value):
         if not isinstance(item, int | float) or isinstance(item, bool):
             return None
         numbers.append(float(item))
@@ -546,6 +597,212 @@ def _on_transform(
     return protocol
 
 
+def _motion_position(event: Event) -> tuple[float, ...] | None:
+    return _as_coords(event.payload.get("position"))
+
+
+def _on_jog_start(
+    acc: _Accumulator, protocol: GrblProtocol, event: Event, responses: GrblResponses | None
+) -> GrblProtocol:
+    acc.motion = replace(
+        acc.motion,
+        status="running",
+        action="jog",
+        axis=_as_str(event.payload.get("axis")),
+        direction=_as_int(event.payload.get("direction")),
+        step=_as_float(event.payload.get("step")),
+        feed=_as_float(event.payload.get("feed")),
+        outcome=None,
+        reason=None,
+        position=_motion_position(event),
+        jogs=acc.motion.jogs + 1,
+    )
+    return protocol
+
+
+def _on_jog_end(
+    acc: _Accumulator, protocol: GrblProtocol, event: Event, responses: GrblResponses | None
+) -> GrblProtocol:
+    outcome = _as_str(event.payload.get("outcome"))
+    status = "limit" if outcome == "limit" else (outcome or "completed")
+    acc.motion = replace(
+        acc.motion,
+        status=status,
+        action="jog",
+        outcome=outcome,
+        reason=_as_str(event.payload.get("reason")),
+        position=_motion_position(event),
+    )
+    return protocol
+
+
+def _on_jog_cancel(
+    acc: _Accumulator, protocol: GrblProtocol, event: Event, responses: GrblResponses | None
+) -> GrblProtocol:
+    acc.motion = replace(
+        acc.motion,
+        status="cancelled",
+        action="jog",
+        outcome="cancelled",
+        position=_motion_position(event),
+    )
+    return protocol
+
+
+def _on_limit_hit(
+    acc: _Accumulator, protocol: GrblProtocol, event: Event, responses: GrblResponses | None
+) -> GrblProtocol:
+    position = _motion_position(event)
+    acc.motion = replace(
+        acc.motion,
+        status="limit",
+        code=_as_str(event.payload.get("code")),
+        position=position,
+        limit=MotionLimit(
+            axis=_as_str(event.payload.get("axis")),
+            direction=_as_int(event.payload.get("direction")),
+            code=_as_str(event.payload.get("code")),
+            position=position,
+        ),
+        limit_hits=acc.motion.limit_hits + 1,
+    )
+    return protocol
+
+
+def _on_work_zero(
+    acc: _Accumulator, protocol: GrblProtocol, event: Event, responses: GrblResponses | None
+) -> GrblProtocol:
+    acc.motion = replace(
+        acc.motion,
+        status="completed",
+        action="work-zero",
+        outcome="completed",
+        position=_motion_position(event),
+    )
+    return protocol
+
+
+def _on_goto_work_start(
+    acc: _Accumulator, protocol: GrblProtocol, event: Event, responses: GrblResponses | None
+) -> GrblProtocol:
+    acc.motion = replace(
+        acc.motion,
+        status="running",
+        action="goto-work",
+        outcome=None,
+        position=_motion_position(event),
+    )
+    return protocol
+
+
+def _on_goto_work_end(
+    acc: _Accumulator, protocol: GrblProtocol, event: Event, responses: GrblResponses | None
+) -> GrblProtocol:
+    outcome = _as_str(event.payload.get("outcome")) or "completed"
+    acc.motion = replace(
+        acc.motion,
+        status=outcome,
+        action="goto-work",
+        outcome=outcome,
+        reason=_as_str(event.payload.get("reason")),
+        position=_motion_position(event),
+    )
+    return protocol
+
+
+def _on_z_probe_start(
+    acc: _Accumulator, protocol: GrblProtocol, event: Event, responses: GrblResponses | None
+) -> GrblProtocol:
+    acc.motion = replace(
+        acc.motion,
+        status="running",
+        action="probe-z",
+        outcome=None,
+        position=_motion_position(event),
+    )
+    return protocol
+
+
+def _on_z_probe_end(
+    acc: _Accumulator, protocol: GrblProtocol, event: Event, responses: GrblResponses | None
+) -> GrblProtocol:
+    acc.motion = replace(
+        acc.motion,
+        status="completed",
+        action="probe-z",
+        outcome="completed",
+        contact=cast(
+            tuple[float, float, float] | None, _as_numbers(event.payload.get("contact"), 3)
+        ),
+        g92=_as_str(event.payload.get("g92")),
+        position=_motion_position(event),
+        probes=acc.motion.probes + 1,
+    )
+    return protocol
+
+
+def _on_z_probe_fail(
+    acc: _Accumulator, protocol: GrblProtocol, event: Event, responses: GrblResponses | None
+) -> GrblProtocol:
+    acc.motion = replace(
+        acc.motion,
+        status="failed",
+        action="probe-z",
+        outcome="failed",
+        reason=_as_str(event.payload.get("reason")),
+        failures=acc.motion.failures + 1,
+    )
+    return protocol
+
+
+def _on_home_start(
+    acc: _Accumulator, protocol: GrblProtocol, event: Event, responses: GrblResponses | None
+) -> GrblProtocol:
+    acc.motion = replace(
+        acc.motion,
+        status="running",
+        action="home",
+        outcome=None,
+        position=_motion_position(event),
+        wco=_as_coords(event.payload.get("wco")),
+    )
+    return protocol
+
+
+def _on_home_end(
+    acc: _Accumulator, protocol: GrblProtocol, event: Event, responses: GrblResponses | None
+) -> GrblProtocol:
+    acc.motion = replace(
+        acc.motion,
+        status="completed",
+        action="home",
+        outcome="completed",
+        duration_s=_as_float(event.payload.get("duration_s")),
+        position=_motion_position(event),
+        wco=_as_coords(event.payload.get("wco")),
+        homes=acc.motion.homes + 1,
+    )
+    return protocol
+
+
+def _on_home_fail(
+    acc: _Accumulator, protocol: GrblProtocol, event: Event, responses: GrblResponses | None
+) -> GrblProtocol:
+    acc.motion = replace(
+        acc.motion,
+        status="failed",
+        action="home",
+        outcome="failed",
+        reason=_as_str(event.payload.get("reason")),
+        code=_as_str(event.payload.get("code")),
+        duration_s=_as_float(event.payload.get("duration_s")),
+        position=_motion_position(event),
+        wco=_as_coords(event.payload.get("wco")),
+        failures=acc.motion.failures + 1,
+    )
+    return protocol
+
+
 def _reset_machine(acc: _Accumulator) -> None:
     acc.state = "Unknown"
     acc.substate = None
@@ -561,6 +818,7 @@ def _reset_machine(acc: _Accumulator) -> None:
     acc.last_error = None
     acc.messages.clear()
     acc.alarms.clear()
+    acc.motion = MotionState()
 
 
 def _on_session_start(
@@ -609,6 +867,19 @@ _EVENT_HANDLERS: dict[str, Handler] = {
     "probe_end": _on_probe_end,
     "probe_fail": _on_probe_fail,
     "transform_applied": _on_transform,
+    "jog_start": _on_jog_start,
+    "jog_end": _on_jog_end,
+    "jog_cancel": _on_jog_cancel,
+    "limit_hit": _on_limit_hit,
+    "work_zero": _on_work_zero,
+    "goto_work_start": _on_goto_work_start,
+    "goto_work_end": _on_goto_work_end,
+    "z_probe_start": _on_z_probe_start,
+    "z_probe_end": _on_z_probe_end,
+    "z_probe_fail": _on_z_probe_fail,
+    "home_start": _on_home_start,
+    "home_end": _on_home_end,
+    "home_fail": _on_home_fail,
 }
 
 
@@ -639,6 +910,7 @@ def project_events(
         probe=acc.probe,
         map=acc.map,
         transform=acc.transform,
+        motion=acc.motion,
         alerts=tuple(acc.alerts),
         preflight=acc.preflight,
         preflight_ok=acc.preflight_ok,
@@ -666,6 +938,8 @@ __all__ = [
     "LineError",
     "MachineState",
     "MapState",
+    "MotionLimit",
+    "MotionState",
     "ProbeState",
     "TransformState",
     "project_events",

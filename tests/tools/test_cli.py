@@ -38,7 +38,7 @@ def test_snapshot_contains_hashes_and_state(capsys: pytest.CaptureFixture[str]) 
     payload = json.loads(capsys.readouterr().out)
     assert payload["event_count"] == 33
     assert payload["last_seq"] == 33
-    assert payload["schema_version"] == 3
+    assert payload["schema_version"] == 4
     assert len(payload["journal_sha256"]) == 64
     assert set(payload["contracts"]) == {"grbl_responses", "msg_markers"}
     assert payload["machine"]["state"] == "Idle"
@@ -48,6 +48,8 @@ def test_snapshot_contains_hashes_and_state(capsys: pytest.CaptureFixture[str]) 
     assert payload["machine"]["probe"]["status"] == "idle"
     assert payload["machine"]["map"]["sha256"] is None
     assert payload["machine"]["transform"]["segments"] == 0
+    assert payload["machine"]["motion"]["status"] == "idle"
+    assert payload["machine"]["motion"]["status"] == "idle"
 
 
 def test_snapshot_can_skip_hashes(capsys: pytest.CaptureFixture[str]) -> None:
@@ -95,7 +97,7 @@ def test_status_prints_a_no_hash_snapshot(capsys: pytest.CaptureFixture[str]) ->
     assert cli.main(["status", "--journal", str(GOLDEN)]) == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload["event_count"] == 33
-    assert payload["schema_version"] == 3
+    assert payload["schema_version"] == 4
     assert "journal_sha256" not in payload
     assert "contracts" not in payload
     assert payload["machine"]["state"] == "Idle"
@@ -443,3 +445,179 @@ def test_probe_run_borders_the_job_with_the_profile_margin(
     payload = json.loads(capsys.readouterr().out)
     assert payload["border"] == [-2.0, -2.0, 14.0, 9.0]
     assert out.is_file()
+
+
+LIMITS = Path(__file__).parents[2] / "lib" / "machine" / "cnc3020" / "limits.yaml"
+
+
+def _machine_payload(capsys: pytest.CaptureFixture[str]) -> dict[str, object]:
+    return json.loads(capsys.readouterr().out)
+
+
+def test_machine_home_runs_and_prints_json(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = FakeGrbl()
+    monkeypatch.setattr(session_module, "_default_transport", lambda port, baud: fake)
+    journal = tmp_path / "journal.jsonl"
+    assert cli.main(["machine", "home", "--journal", str(journal), "--port", "fake"]) == 0
+    payload = _machine_payload(capsys)
+    assert payload["command"] == "home"
+    assert payload["outcome"] == "completed"
+    assert payload["motion"]["action"] == "home"
+    assert payload["motion"]["homes"] == 1
+    types = [event.type for event in read_events(journal)]
+    assert "home_start" in types
+    assert "home_end" in types
+
+
+def test_machine_jog_runs_and_prints_json(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = FakeGrbl()
+    monkeypatch.setattr(session_module, "_default_transport", lambda port, baud: fake)
+    journal = tmp_path / "journal.jsonl"
+    argv = [
+        "machine",
+        "jog",
+        "--axis",
+        "X",
+        "--step",
+        "1",
+        "--limits",
+        str(LIMITS),
+        "--journal",
+        str(journal),
+        "--port",
+        "fake",
+    ]
+    assert cli.main(argv) == 0
+    payload = _machine_payload(capsys)
+    assert payload["command"] == "jog"
+    assert payload["outcome"] == "completed"
+    assert payload["motion"]["jogs"] == 1
+    assert "$J=G91 X+1.000 F200" in fake.written
+    negative = list(argv)
+    negative[negative.index("1")] = "-0.1"
+    fake_negative = FakeGrbl()
+    monkeypatch.setattr(session_module, "_default_transport", lambda port, baud: fake_negative)
+    assert cli.main(negative) == 0
+    capsys.readouterr()
+    assert "$J=G91 X-0.100 F200" in fake_negative.written
+
+
+def test_machine_work_zero_runs_and_prints_json(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = FakeGrbl()
+    fake.write(b"G0 X10 Y5\n")
+    fake.read()
+    monkeypatch.setattr(session_module, "_default_transport", lambda port, baud: fake)
+    journal = tmp_path / "journal.jsonl"
+    argv = ["machine", "work-zero", "--journal", str(journal), "--port", "fake"]
+    assert cli.main(argv) == 0
+    payload = _machine_payload(capsys)
+    assert payload["command"] == "work-zero"
+    assert payload["motion"]["action"] == "work-zero"
+    assert "G10 L20 P1 X0 Y0" in fake.written
+
+
+def test_machine_goto_work_runs_and_prints_json(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = FakeGrbl()
+    monkeypatch.setattr(session_module, "_default_transport", lambda port, baud: fake)
+    journal = tmp_path / "journal.jsonl"
+    argv = [
+        "machine",
+        "goto-work",
+        "--limits",
+        str(LIMITS),
+        "--journal",
+        str(journal),
+        "--port",
+        "fake",
+    ]
+    assert cli.main(argv) == 0
+    payload = _machine_payload(capsys)
+    assert payload["command"] == "goto-work"
+    assert payload["motion"]["action"] == "goto-work"
+    assert "G0 Z3.000" in fake.written
+    assert "G0 X0 Y0" in fake.written
+
+
+def test_machine_probe_z_runs_and_prints_contact(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = FakeGrbl()
+    fake.set_probe_surface(lambda x, y: 2.0)
+    monkeypatch.setattr(session_module, "_default_transport", lambda port, baud: fake)
+    journal = tmp_path / "journal.jsonl"
+    argv = [
+        "machine",
+        "probe-z",
+        "--probing",
+        str(PROBING),
+        "--journal",
+        str(journal),
+        "--port",
+        "fake",
+    ]
+    assert cli.main(argv) == 0
+    payload = _machine_payload(capsys)
+    assert payload["command"] == "probe-z"
+    assert payload["contact"] == 2.0
+    assert payload["motion"]["probes"] == 1
+    assert "G92 Z0" in fake.written
+
+
+def test_machine_raise_z_runs_and_records_the_limit(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = FakeGrbl()
+    fake.set_pins("Z")
+    monkeypatch.setattr(session_module, "_default_transport", lambda port, baud: fake)
+    journal = tmp_path / "journal.jsonl"
+    argv = [
+        "machine",
+        "raise-z",
+        "--limits",
+        str(LIMITS),
+        "--journal",
+        str(journal),
+        "--port",
+        "fake",
+    ]
+    assert cli.main(argv) == 0
+    payload = _machine_payload(capsys)
+    assert payload["command"] == "raise-z"
+    assert payload["motion"]["limit_hits"] == 1
+    assert not any(line.startswith("$J=G91 Z") for line in fake.written)
+
+
+def test_machine_rejects_a_non_idle_state(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = FakeGrbl()
+    fake.set_state("Hold")
+    monkeypatch.setattr(session_module, "_default_transport", lambda port, baud: fake)
+    journal = tmp_path / "journal.jsonl"
+    argv = [
+        "machine",
+        "jog",
+        "--axis",
+        "X",
+        "--step",
+        "1",
+        "--limits",
+        str(LIMITS),
+        "--journal",
+        str(journal),
+        "--port",
+        "fake",
+    ]
+    assert cli.main(argv) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith("pcb-sender: ")
+    assert "Idle" in captured.err

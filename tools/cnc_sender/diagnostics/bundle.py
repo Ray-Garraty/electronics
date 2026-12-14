@@ -13,7 +13,7 @@ from tools.cnc_sender.events import Event, read_events
 from tools.cnc_sender.session import Session
 from tools.cnc_sender.state import MachineState
 
-SNAPSHOT_SCHEMA_VERSION = 3
+SNAPSHOT_SCHEMA_VERSION = 4
 
 
 def sha256_stream(path: Path, chunk_size: int = 1 << 20) -> str:
@@ -107,6 +107,40 @@ def _transform_summary(machine: MachineState) -> dict[str, object]:
     }
 
 
+def _motion_summary(machine: MachineState) -> dict[str, object]:
+    motion = machine.motion
+    limit = None
+    if motion.limit is not None:
+        limit = {
+            "axis": motion.limit.axis,
+            "direction": motion.limit.direction,
+            "code": motion.limit.code,
+            "position": None if motion.limit.position is None else list(motion.limit.position),
+        }
+    return {
+        "status": motion.status,
+        "action": motion.action,
+        "axis": motion.axis,
+        "direction": motion.direction,
+        "step": motion.step,
+        "feed": motion.feed,
+        "outcome": motion.outcome,
+        "reason": motion.reason,
+        "code": motion.code,
+        "duration_s": motion.duration_s,
+        "position": None if motion.position is None else list(motion.position),
+        "wco": None if motion.wco is None else list(motion.wco),
+        "limit": limit,
+        "contact": None if motion.contact is None else list(motion.contact),
+        "g92": motion.g92,
+        "jogs": motion.jogs,
+        "homes": motion.homes,
+        "probes": motion.probes,
+        "limit_hits": motion.limit_hits,
+        "failures": motion.failures,
+    }
+
+
 def _machine_summary(machine: MachineState) -> dict[str, object]:
     last_error = None
     if machine.last_error is not None:
@@ -149,6 +183,7 @@ def _machine_summary(machine: MachineState) -> dict[str, object]:
         "probe": _probe_summary(machine),
         "map": _map_summary(machine),
         "transform": _transform_summary(machine),
+        "motion": _motion_summary(machine),
         "alerts": _alert_summary(machine),
         "preflight": _preflight_summary(machine),
         "preflight_ok": machine.preflight_ok,

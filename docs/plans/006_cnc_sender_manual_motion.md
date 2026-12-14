@@ -276,7 +276,7 @@ homes or reboots on its own. The deliverable is a tested headless core and CLI; 
         journal of the limit test has no `line_sent` line equal to `$H` (control: the same test sees `$X`).
       VALIDATES: D-2; D-3; D-4; D-6.
 
-- [ ] TASK-9: Project motion events, extend the snapshot and expose the CLI
+- [x] TASK-9: Project motion events, extend the snapshot and expose the CLI
       PRECONDITIONS: TASK-4 through TASK-8 done; `make check-all` PASS.
       ACTIONS: add the motion event types to `events.py` and their handlers plus a `MotionState` to `state.py`;
         bump `SNAPSHOT_SCHEMA_VERSION` to 4 in `diagnostics/bundle.py`; add `pcb-sender machine

@@ -11,7 +11,7 @@ import sys
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import TextIO
+from typing import TextIO, cast
 
 from harness.common.gcode_contract import GcodeError
 from tools.cnc_sender import __version__, preflight
@@ -26,9 +26,11 @@ from tools.cnc_sender.diagnostics.digest import (
 from tools.cnc_sender.events import EventError, read_events
 from tools.cnc_sender.heightmap import TransformResult, transform_plan
 from tools.cnc_sender.job import Control, JobPlan, JobPlanError, JobResult, run_job
+from tools.cnc_sender.limits_config import LimitsConfig, load_limits_config
 from tools.cnc_sender.mapfile import CandleMap, load_map
+from tools.cnc_sender.motion import goto_work_xy, home, jog, raise_z, set_work_xy_zero
 from tools.cnc_sender.preflight import PreflightReport
-from tools.cnc_sender.probe import Border, ProbeResult, build_probe_plan, run_probe
+from tools.cnc_sender.probe import Border, ProbeResult, build_probe_plan, probe_z, run_probe
 from tools.cnc_sender.probe_config import ProbeConfig, load_probe_config
 from tools.cnc_sender.serial_io import DEFAULT_BAUD
 from tools.cnc_sender.session import Session, SessionError
@@ -253,6 +255,135 @@ def _run_probe(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _machine_payload(
+    journal: Path, command: str, outcome: str, **fields: object
+) -> dict[str, object]:
+    payload: dict[str, object] = {"command": command, "outcome": outcome}
+    payload.update(fields)
+    snapshot_payload = snapshot(journal, repo_root=_find_repo_root(), include_hashes=False)
+    machine = cast(dict[str, object], snapshot_payload["machine"])
+    payload["motion"] = machine["motion"]
+    return payload
+
+
+def _machine_request_error(
+    command: str,
+    *,
+    limits_path: str | None,
+    probing_path: str | None,
+    axis: str | None,
+    step: float | None,
+) -> str | None:
+    if command in {"jog", "goto-work", "raise-z"} and limits_path is None:
+        return f"machine {command} requires --limits"
+    if command == "probe-z" and probing_path is None:
+        return "machine probe-z requires --probing"
+    if command == "jog" and (axis is None or step is None):
+        return "machine jog requires --axis and --step"
+    if command == "jog" and step == 0:
+        return "machine jog --step must be non-zero"
+    return None
+
+
+def _machine_jog(args: argparse.Namespace, session: Session, limits: LimitsConfig | None) -> str:
+    if limits is None:
+        raise ValueError("machine jog requires --limits")
+    direction = 1 if args.step > 0 else -1
+    return jog(
+        session,
+        args.axis,
+        direction,
+        abs(args.step),
+        args.feed,
+        limits,
+        actor=args.actor,
+    )
+
+
+def _machine_goto_work(
+    args: argparse.Namespace, session: Session, limits: LimitsConfig | None
+) -> None:
+    if limits is None:
+        raise ValueError("machine goto-work requires --limits")
+    goto_work_xy(session, limits.safe_z, actor=args.actor)
+
+
+def _machine_probe_z(
+    args: argparse.Namespace, session: Session, probing: ProbeConfig | None
+) -> dict[str, object]:
+    if probing is None:
+        raise ValueError("machine probe-z requires --probing")
+    return {"contact": probe_z(session, probing, actor=args.actor)}
+
+
+def _machine_raise_z(
+    args: argparse.Namespace, session: Session, limits: LimitsConfig | None
+) -> None:
+    if limits is None:
+        raise ValueError("machine raise-z requires --limits")
+    raise_z(
+        session,
+        limits,
+        step=1.0 if args.step is None else args.step,
+        actor=args.actor,
+    )
+
+
+def _run_machine_action(
+    args: argparse.Namespace,
+    session: Session,
+    command: str,
+    limits: LimitsConfig | None,
+    probing: ProbeConfig | None,
+) -> tuple[str, dict[str, object]]:
+    if command == "home":
+        home(session, actor=args.actor)
+        return "completed", {}
+    if command == "jog":
+        return _machine_jog(args, session, limits), {}
+    if command == "work-zero":
+        set_work_xy_zero(session, actor=args.actor)
+        return "completed", {}
+    if command == "goto-work":
+        _machine_goto_work(args, session, limits)
+        return "completed", {}
+    if command == "probe-z":
+        return "completed", _machine_probe_z(args, session, probing)
+    if command == "raise-z":
+        _machine_raise_z(args, session, limits)
+        return "completed", {}
+    raise ValueError(f"unknown machine command '{command}'")
+
+
+def _run_machine(args: argparse.Namespace) -> int:
+    command = args.machine_command
+    if command is None:
+        return _fail("a machine command is required")
+    limits_path = getattr(args, "limits", None)
+    probing_path = getattr(args, "probing", None)
+    axis = getattr(args, "axis", None)
+    step = getattr(args, "step", None)
+    request_error = _machine_request_error(
+        command,
+        limits_path=limits_path,
+        probing_path=probing_path,
+        axis=axis,
+        step=step,
+    )
+    if request_error is not None:
+        return _fail(request_error)
+    journal = _journal(args)
+    try:
+        limits = load_limits_config(Path(limits_path)) if limits_path is not None else None
+        probing = load_probe_config(Path(probing_path)) if probing_path is not None else None
+        with open_session(journal, port=args.port, baud=args.baud) as session:
+            outcome, fields = _run_machine_action(args, session, command, limits, probing)
+    except (OSError, EventError, SessionError, GcodeError, ValueError) as exc:
+        return _fail(exc)
+    print(canonical_json(_machine_payload(journal, command, outcome, **fields)))
+    return EXIT_OK
+
+
 def _exit_code(outcome: str) -> int:
     return {
         "completed": EXIT_OK,
@@ -431,6 +562,43 @@ def _parser() -> argparse.ArgumentParser:
         help="explicit probing border",
     )
     _add_connection_options(probe_run, actor="probe")
+    machine = commands.add_parser("machine", help="drive the machine by hand")
+    machine_commands = machine.add_subparsers(dest="machine_command")
+    home_parser = machine_commands.add_parser("home", help="run one explicit full homing cycle")
+    _add_connection_options(home_parser, actor="motion")
+    jog_parser = machine_commands.add_parser("jog", help="send one discrete jog")
+    jog_parser.add_argument("--limits", default=None, help="machine limits YAML")
+    jog_parser.add_argument("--axis", choices=("X", "Y", "Z"), default=None, help="jog axis")
+    jog_parser.add_argument(
+        "--step",
+        type=float,
+        default=None,
+        help="signed step: 0.01, 0.1, 1 or 10 mm; the sign selects the direction",
+    )
+    jog_parser.add_argument(
+        "--feed", type=float, default=None, help="feed mm/min (default: profile cap)"
+    )
+    _add_connection_options(jog_parser, actor="motion")
+    work_zero = machine_commands.add_parser("work-zero", help="set G54 X0 Y0 at the current point")
+    _add_connection_options(work_zero, actor="motion")
+    goto_work = machine_commands.add_parser(
+        "goto-work", help="raise Z and move to the G54 X0 Y0 origin"
+    )
+    goto_work.add_argument("--limits", default=None, help="machine limits YAML")
+    _add_connection_options(goto_work, actor="motion")
+    probe_z_parser = machine_commands.add_parser(
+        "probe-z", help="probe one Z contact and set a temporary Z0"
+    )
+    probe_z_parser.add_argument("--probing", default=None, help="probing profile YAML")
+    _add_connection_options(probe_z_parser, actor="motion")
+    raise_z_parser = machine_commands.add_parser(
+        "raise-z", help="jog Z upward to the upper limit switch"
+    )
+    raise_z_parser.add_argument("--limits", default=None, help="machine limits YAML")
+    raise_z_parser.add_argument(
+        "--step", type=float, default=1.0, help="bounded upward jog step in mm"
+    )
+    _add_connection_options(raise_z_parser, actor="motion")
     return parser
 
 
@@ -452,6 +620,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _run_map(args)
     if args.command == "probe":
         return _run_probe(args)
+    if args.command == "machine":
+        return _run_machine(args)
     parser.print_help()
     return EXIT_FAILURE
 
