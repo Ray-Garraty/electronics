@@ -1,0 +1,4 @@
+{"data":"G1 X10","direction":"tx"}
+{"data":"error:20\r\n","direction":"rx"}
+{"data":"?","direction":"tx"}
+{"data":"<Idle|MPos:0.000,0.000,0.000|FS:0,0>\r\n","direction":"rx"}

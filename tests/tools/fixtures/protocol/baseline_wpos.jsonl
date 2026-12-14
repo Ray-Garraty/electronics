@@ -1,0 +1,19 @@
+{"data":"$I","direction":"tx"}
+{"data":"[VER:1.1f.20170801:]\r\n","direction":"rx"}
+{"data":"[OPT:V,15,128]\r\n","direction":"rx"}
+{"data":"ok\r\n","direction":"rx"}
+{"data":"$$","direction":"tx"}
+{"data":"$0=10\r\n","direction":"rx"}
+{"data":"$6=1\r\n","direction":"rx"}
+{"data":"$10=2\r\n","direction":"rx"}
+{"data":"$20=1\r\n","direction":"rx"}
+{"data":"$22=1\r\n","direction":"rx"}
+{"data":"ok\r\n","direction":"rx"}
+{"data":"$#","direction":"tx"}
+{"data":"[G54:-113.755,-93.575,-30.730]\r\n","direction":"rx"}
+{"data":"ok\r\n","direction":"rx"}
+{"data":"$G","direction":"tx"}
+{"data":"[GC:G0 G54 G17 G21 G90 G94 M5 M9 T0 F0 S0]\r\n","direction":"rx"}
+{"data":"ok\r\n","direction":"rx"}
+{"data":"?","direction":"tx"}
+{"data":"<Idle|WPos:-113.755,-93.575,-30.730|Bf:15,128|FS:0,0|WCO:-113.755,-93.575,-30.730>\r\n","direction":"rx"}

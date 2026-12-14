@@ -101,9 +101,19 @@ class TranscriptTransport:
     def digest(self) -> str:
         return transcript_digest(self._trace)
 
+    def _buffer_pending_rx(self) -> None:
+        while self._index < len(self._records):
+            record = self._records[self._index]
+            if record.direction != "rx":
+                break
+            self._rx.extend(record.data.encode("utf-8"))
+            self._trace.append(record)
+            self._index += 1
+
     def write(self, data: bytes) -> None:
         if self._closed:
             raise TransportError("transcript transport is closed")
+        self._buffer_pending_rx()
         text = data.decode("utf-8", errors="replace").strip("\r\n")
         self._trace.append(TranscriptRecord("tx", text))
         if self._index >= len(self._records):
@@ -117,13 +127,7 @@ class TranscriptTransport:
         if self._closed:
             raise TransportError("transcript transport is closed")
         if not self._rx:
-            while self._index < len(self._records):
-                record = self._records[self._index]
-                if record.direction != "rx":
-                    break
-                self._rx.extend(record.data.encode("utf-8"))
-                self._trace.append(record)
-                self._index += 1
+            self._buffer_pending_rx()
         data = bytes(self._rx)
         self._rx.clear()
         return data

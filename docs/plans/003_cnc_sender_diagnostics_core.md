@@ -284,7 +284,7 @@ Each item gets its own flat numbered plan; this list is orientation only.
       VERIFICATION: the pytest command, the provenance control and the replay hash comparison.
       VALIDATES: `AGENTS.md` DRY and deterministic gates.
 
-- [ ] TASK-8: Implement the Grbl protocol parser and the state projection
+- [x] TASK-8: Implement the Grbl protocol parser and the state projection
       PRECONDITIONS: TASK-7 done; `make check-all` PASS.
       ACTIONS: add `tools/cnc_sender/protocol.py` (parse `ok`, `error:N`, `ALARM:N`, `<State|...>`,
         `[MSG:...]`, `$$`, `$I`, `$G` and `Pn:`) and `tools/cnc_sender/state.py` (project Idle, Run, Hold,
@@ -385,6 +385,9 @@ Each item gets its own flat numbered plan; this list is orientation only.
   `1.1f`/`1.1h` clone) via Candle, capture `$I`, `$$` (`$6`, `$10`) and confirm whether `(MSG, ...)`
   echoes as `[MSG:...]` and how `M0` behaves; record as vendor data with `source:`. Phase 1 stays green
   without it; D-3 is updated from the result.
+  - Read-only live capture (operator-authorized, 2026-12-14): Grbl `1.1f.20170801`, `$6=0`, `$10=1`,
+    `$20=0`, `$22=1`; `(MSG, sender probe)` returns only `ok`, no `[MSG:...]` echo. `M0` was not
+    exercised. The D-3 update is pending an operator decision; the NC stays vanilla-Grbl-valid.
 
 ## Acceptance
 - `make check-all` exits 0 over the changed tree, including the extended `tools/` gate scope.
@@ -405,5 +408,5 @@ Each item gets its own flat numbered plan; this list is orientation only.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same step as
 the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-8
+current_task: TASK-9
 last_updated: 2026-12-14

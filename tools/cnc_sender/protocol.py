@@ -1,0 +1,402 @@
+"""Grbl 1.1 response parsing and command/response correlation.
+
+The parser is deliberately stateless about the machine: it turns one received
+line into a typed value. ``GrblProtocol`` adds the two pieces of session state
+Grbl requires, the active ``$`` settings and a FIFO of lines already sent, so an
+``ok`` or ``error:N`` is attributed to the exact line that produced it.
+"""
+
+from __future__ import annotations
+
+import re
+from collections import deque
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from types import MappingProxyType
+from typing import TypeAlias
+
+from harness.common.gcode_contract import GrblResponses, ResponseDiagnostic
+
+ERROR_CODE = re.compile(r"^(error|ALARM):([0-9]+)$")
+SETTING_LINE = re.compile(r"^\$([0-9]+)=(.+)$")
+VERSION_LINE = re.compile(r"^\[VER:([^\]]*)\]$")
+OPTION_LINE = re.compile(r"^\[OPT:([^\]]*)\]$")
+MODAL_LINE = re.compile(r"^\[GC:([^\]]*)\]$")
+MESSAGE_LINE = re.compile(r"^\[MSG:([^\]]*)\]$")
+STATUS_LINE = re.compile(r"^<([^>]*)>$")
+
+STATES = frozenset({"Idle", "Run", "Hold", "Jog", "Alarm", "Door", "Check", "Home", "Sleep"})
+
+
+class ProtocolError(Exception):
+    """A received line of a known type is malformed."""
+
+
+@dataclass(frozen=True)
+class BufferState:
+    blocks_available: int
+    rx_bytes_available: int
+
+
+@dataclass(frozen=True)
+class Overrides:
+    feed: int
+    rapid: int
+    spindle: int
+
+
+@dataclass(frozen=True)
+class StatusReport:
+    raw: str
+    state: str
+    substate: int | None
+    position_kind: str | None
+    position: tuple[float, ...] | None
+    wco: tuple[float, ...] | None
+    buffer: BufferState | None
+    pins: frozenset[str]
+    overrides: Overrides | None
+    feed: float | None
+    spindle: float | None
+    fields: Mapping[str, str]
+
+    @property
+    def probe_triggered(self) -> bool:
+        return "P" in self.pins
+
+
+@dataclass(frozen=True)
+class Ack:
+    corr_id: str | None
+    line: str | None
+
+
+@dataclass(frozen=True)
+class ErrorResponse:
+    kind: str
+    number: int
+    code: str
+    diagnostic: ResponseDiagnostic | None
+    corr_id: str | None
+    line: str | None
+
+    @property
+    def known(self) -> bool:
+        return self.diagnostic is not None
+
+
+@dataclass(frozen=True)
+class SettingLine:
+    key: int
+    value: float
+    raw: str
+
+
+@dataclass(frozen=True)
+class VersionInfo:
+    version: str | None
+    options: str | None
+
+
+@dataclass(frozen=True)
+class ModalState:
+    words: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Message:
+    text: str
+
+
+ParsedLine: TypeAlias = (
+    StatusReport | Ack | ErrorResponse | SettingLine | VersionInfo | ModalState | Message
+)
+
+
+@dataclass(frozen=True)
+class GrblSettings:
+    values: Mapping[int, float] = field(default_factory=lambda: MappingProxyType({}))
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "values", MappingProxyType(dict(self.values)))
+
+    @classmethod
+    def empty(cls) -> GrblSettings:
+        return cls()
+
+    @classmethod
+    def from_lines(cls, lines: Iterable[str]) -> GrblSettings:
+        settings = cls.empty()
+        for line in lines:
+            parsed = parse_setting_line(line)
+            if parsed is not None:
+                settings = settings.with_setting(parsed.key, parsed.value)
+        return settings
+
+    def with_setting(self, key: int, value: float) -> GrblSettings:
+        values = dict(self.values)
+        values[key] = value
+        return GrblSettings(values=values)
+
+    def get_int(self, key: int) -> int | None:
+        value = self.values.get(key)
+        return None if value is None else int(value)
+
+    @property
+    def status_report_mask(self) -> int:
+        return self.get_int(10) or 0
+
+    @property
+    def position_kind(self) -> str:
+        return "MPos" if self.status_report_mask & 0b1 else "WPos"
+
+    @property
+    def reports_buffer(self) -> bool:
+        return bool(self.status_report_mask & 0b10)
+
+    @property
+    def probe_inverted(self) -> bool:
+        return bool(self.get_int(6) or 0)
+
+    @property
+    def soft_limits_enabled(self) -> bool:
+        return bool(self.get_int(20) or 0)
+
+    @property
+    def homing_enabled(self) -> bool:
+        return bool(self.get_int(22) or 0)
+
+
+def _floats(value: str, label: str) -> tuple[float, ...]:
+    try:
+        return tuple(float(part) for part in value.split(",") if part != "")
+    except ValueError as exc:
+        raise ProtocolError(f"{label} is not a numeric list: {value!r}") from exc
+
+
+def _ints(value: str, label: str, expected: int) -> tuple[int, ...]:
+    try:
+        parts = tuple(int(part) for part in value.split(",") if part != "")
+    except ValueError as exc:
+        raise ProtocolError(f"{label} is not an integer list: {value!r}") from exc
+    if len(parts) != expected:
+        raise ProtocolError(f"{label} must have {expected} values, got {value!r}")
+    return parts
+
+
+@dataclass
+class _StatusParts:
+    position_kind: str | None = None
+    position: tuple[float, ...] | None = None
+    wco: tuple[float, ...] | None = None
+    buffer: BufferState | None = None
+    pins: frozenset[str] = frozenset()
+    overrides: Overrides | None = None
+    feed: float | None = None
+    spindle: float | None = None
+    extras: dict[str, str] = field(default_factory=dict[str, str])
+
+
+def _parse_status_field(parts: _StatusParts, token: str) -> None:
+    key, separator, value = token.partition(":")
+    if not separator:
+        raise ProtocolError(f"status field has no value: {token!r}")
+    if key in {"MPos", "WPos"}:
+        parts.position_kind = key
+        parts.position = _floats(value, key)
+    elif key == "WCO":
+        parts.wco = _floats(value, key)
+    elif key == "Bf":
+        blocks, rx_bytes = _ints(value, key, 2)
+        parts.buffer = BufferState(blocks_available=blocks, rx_bytes_available=rx_bytes)
+    elif key == "Pn":
+        parts.pins = frozenset(value)
+    elif key == "Ov":
+        feed_value, rapid, spindle_value = _ints(value, key, 3)
+        parts.overrides = Overrides(feed=feed_value, rapid=rapid, spindle=spindle_value)
+    elif key == "FS":
+        values = _floats(value, key)
+        if len(values) != 2:
+            raise ProtocolError(f"FS must have two values: {value!r}")
+        parts.feed, parts.spindle = values
+    elif key == "F":
+        parts.feed = _floats(value, key)[0]
+    else:
+        parts.extras[key] = value
+
+
+def _parse_state_text(state_text: str) -> tuple[str, int | None]:
+    state, separator, substate_text = state_text.partition(":")
+    if not state:
+        raise ProtocolError(f"status report has no machine state: {state_text!r}")
+    if not separator:
+        return state, None
+    try:
+        return state, int(substate_text)
+    except ValueError as exc:
+        raise ProtocolError(f"status substate is not an integer: {state_text!r}") from exc
+
+
+def parse_status(line: str) -> StatusReport:
+    match = STATUS_LINE.fullmatch(line)
+    if match is None:
+        raise ProtocolError(f"not a status report: {line!r}")
+    state_text, _, rest = match.group(1).partition("|")
+    state, substate = _parse_state_text(state_text)
+    parts = _StatusParts()
+    for token in rest.split("|") if rest else ():
+        _parse_status_field(parts, token)
+    return StatusReport(
+        raw=line,
+        state=state,
+        substate=substate,
+        position_kind=parts.position_kind,
+        position=parts.position,
+        wco=parts.wco,
+        buffer=parts.buffer,
+        pins=parts.pins,
+        overrides=parts.overrides,
+        feed=parts.feed,
+        spindle=parts.spindle,
+        fields=MappingProxyType(parts.extras),
+    )
+
+
+def parse_setting_line(line: str) -> SettingLine | None:
+    match = SETTING_LINE.fullmatch(line)
+    if match is None:
+        return None
+    try:
+        value = float(match.group(2))
+    except ValueError as exc:
+        raise ProtocolError(f"setting value is not numeric: {line!r}") from exc
+    return SettingLine(key=int(match.group(1)), value=value, raw=line)
+
+
+def is_comment_or_empty(line: str) -> bool:
+    stripped = line.strip()
+    return not stripped or stripped.startswith(("(", ";"))
+
+
+@dataclass(frozen=True)
+class PendingCommand:
+    corr_id: str
+    line: str
+
+
+class CommandTracker:
+    """FIFO of sent lines awaiting an ``ok`` or error response."""
+
+    def __init__(self) -> None:
+        self._pending: deque[PendingCommand] = deque()
+
+    def push(self, corr_id: str, line: str) -> None:
+        self._pending.append(PendingCommand(corr_id=corr_id, line=line))
+
+    def pop(self) -> PendingCommand | None:
+        return self._pending.popleft() if self._pending else None
+
+    def complete(self, corr_id: str) -> PendingCommand | None:
+        if self._pending and self._pending[0].corr_id == corr_id:
+            return self._pending.popleft()
+        return None
+
+    def clear(self) -> None:
+        self._pending.clear()
+
+    def __len__(self) -> int:
+        return len(self._pending)
+
+
+class GrblProtocol:
+    """Parse received lines and correlate terminal responses to sent lines."""
+
+    def __init__(self, responses: GrblResponses | None = None) -> None:
+        self._responses = responses
+        self._settings = GrblSettings.empty()
+        self._tracker = CommandTracker()
+
+    @property
+    def settings(self) -> GrblSettings:
+        return self._settings
+
+    @property
+    def tracker(self) -> CommandTracker:
+        return self._tracker
+
+    def push_sent(self, corr_id: str, line: str) -> None:
+        self._tracker.push(corr_id, line)
+
+    def complete(self, corr_id: str) -> PendingCommand | None:
+        return self._tracker.complete(corr_id)
+
+    def abandon(self, corr_id: str) -> PendingCommand | None:
+        return self._tracker.complete(corr_id)
+
+    def classify(self, kind: str, number: int) -> ResponseDiagnostic | None:
+        if self._responses is None:
+            return None
+        return self._responses.responses.get(f"{kind}:{number}")
+
+    def consume(self, line: str) -> ParsedLine | None:
+        if line == "ok":
+            pending = self._tracker.pop()
+            return Ack(
+                corr_id=None if pending is None else pending.corr_id,
+                line=None if pending is None else pending.line,
+            )
+        error_match = ERROR_CODE.fullmatch(line)
+        if error_match is not None:
+            pending = self._tracker.pop()
+            kind = error_match.group(1)
+            number = int(error_match.group(2))
+            return ErrorResponse(
+                kind=kind,
+                number=number,
+                code=f"{kind}:{number}",
+                diagnostic=self.classify(kind, number),
+                corr_id=None if pending is None else pending.corr_id,
+                line=None if pending is None else pending.line,
+            )
+        if line.startswith("<"):
+            return parse_status(line)
+        message_match = MESSAGE_LINE.fullmatch(line)
+        if message_match is not None:
+            return Message(message_match.group(1))
+        modal_match = MODAL_LINE.fullmatch(line)
+        if modal_match is not None:
+            return ModalState(words=tuple(modal_match.group(1).split()))
+        version_match = VERSION_LINE.fullmatch(line)
+        if version_match is not None:
+            return VersionInfo(version=version_match.group(1), options=None)
+        option_match = OPTION_LINE.fullmatch(line)
+        if option_match is not None:
+            return VersionInfo(version=None, options=option_match.group(1))
+        setting = parse_setting_line(line)
+        if setting is not None:
+            self._settings = self._settings.with_setting(setting.key, setting.value)
+            return setting
+        return None
+
+
+__all__ = [
+    "STATES",
+    "Ack",
+    "BufferState",
+    "CommandTracker",
+    "ErrorResponse",
+    "GrblProtocol",
+    "GrblSettings",
+    "Message",
+    "ModalState",
+    "Overrides",
+    "ParsedLine",
+    "PendingCommand",
+    "ProtocolError",
+    "SettingLine",
+    "StatusReport",
+    "VersionInfo",
+    "is_comment_or_empty",
+    "parse_setting_line",
+    "parse_status",
+]

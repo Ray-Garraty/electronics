@@ -7,10 +7,15 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
-from typing import cast
 
 from harness.common.gcode_contract import GrblResponses, load_grbl_responses
-from tools.cnc_sender.events import Event, EventLog, read_events
+from tools.cnc_sender.events import EventLog, read_events
+from tools.cnc_sender.protocol import (
+    ErrorResponse,
+    GrblProtocol,
+    ParsedLine,
+    StatusReport,
+)
 from tools.cnc_sender.serial_io import (
     DEFAULT_BAUD,
     ENV_PORT,
@@ -18,6 +23,7 @@ from tools.cnc_sender.serial_io import (
     open_serial,
     resolve_port,
 )
+from tools.cnc_sender.state import project_events
 from tools.cnc_sender.transport import SerialTransport, Transport
 
 TransportFactory = Callable[[str, int], Transport]
@@ -49,37 +55,6 @@ def _is_terminal(line: str, status: bool) -> bool:
     return line == "ok" or line.startswith(("error:", "ALARM:"))
 
 
-def _error_code(responses: tuple[str, ...] | list[str]) -> str | None:
-    for line in responses:
-        if line.startswith(("error:", "ALARM:")):
-            return line
-    return None
-
-
-def _parse_state(responses: tuple[str, ...]) -> str | None:
-    for line in responses:
-        if line.startswith("<") and line.endswith(">"):
-            return line[1:-1].split("|", 1)[0]
-    return None
-
-
-def _event_baseline(event: Event) -> tuple[str, tuple[str, ...]] | None:
-    if event.type != "ack":
-        return None
-    line = event.payload.get("line")
-    response = event.payload.get("response")
-    if not isinstance(line, str) or not isinstance(response, list):
-        return None
-    return line, tuple(str(item) for item in cast(list[object], response))
-
-
-def _event_error(event: Event) -> str | None:
-    if event.type != "line_error":
-        return None
-    code = event.payload.get("code")
-    return code if isinstance(code, str) else None
-
-
 class Session:
     """Single owner of the transport and the append-only journal."""
 
@@ -103,6 +78,7 @@ class Session:
         self._timeout = timeout
         self._max_queue = max_queue
         self._responses: GrblResponses = load_grbl_responses(repo_root)
+        self._protocol = GrblProtocol(self._responses)
         self._log: EventLog | None = None
         self._transport: Transport | None = None
         self._lock_fd: int | None = None
@@ -157,6 +133,7 @@ class Session:
             corr_id=corr_id,
             payload={"line": text, "bytes": len(payload)},
         )
+        self._protocol.push_sent(corr_id, text)
         transport.write(payload)
         return self._read(text, corr_id, resolved_actor, subsystem)
 
@@ -165,15 +142,24 @@ class Session:
         status = text.strip() == "?"
         framer = SerialLineFramer()
         responses: list[str] = []
+        parsed: list[ParsedLine | None] = []
         deadline = time.monotonic() + self._timeout
         while True:
             chunk = transport.read(0.05)
             for line in framer.feed(chunk):
                 responses.append(line)
+                response = self._protocol.consume(line)
+                parsed.append(response)
                 if _is_terminal(line, status):
-                    self._emit_terminal(tuple(responses), text, corr_id, actor, subsystem)
+                    if status:
+                        self._protocol.complete(corr_id)
+                    self._emit_terminal(tuple(responses), parsed, text, corr_id, actor, subsystem)
+                    self._emit_buffer(parsed, corr_id, actor)
                     return tuple(responses)
+                if isinstance(response, StatusReport) and response.buffer is not None:
+                    self._emit_buffer((response,), corr_id, actor)
             if time.monotonic() >= deadline:
+                self._protocol.abandon(corr_id)
                 log.append(
                     "transport_error",
                     subsystem="transport",
@@ -189,14 +175,18 @@ class Session:
     def _emit_terminal(
         self,
         responses: tuple[str, ...],
+        parsed: list[ParsedLine | None],
         text: str,
         corr_id: str,
         actor: str,
         subsystem: str,
     ) -> None:
         log, _ = self._require_open()
-        code = _error_code(responses)
-        if code is None:
+        error = next(
+            (item for item in parsed if isinstance(item, ErrorResponse)),
+            None,
+        )
+        if error is None:
             log.append(
                 "ack",
                 subsystem=subsystem,
@@ -205,18 +195,14 @@ class Session:
                 payload={"line": text, "response": list(responses)},
             )
             return
+        diagnostic = error.diagnostic
         payload: dict[str, object] = {
             "line": text,
-            "code": code,
+            "code": error.code,
             "response": list(responses),
+            "cause": "unknown" if diagnostic is None else diagnostic.cause,
+            "checks": [] if diagnostic is None else list(diagnostic.checks),
         }
-        diagnostic = self._responses.responses.get(code)
-        if diagnostic is None:
-            payload["cause"] = "unknown"
-            payload["checks"] = []
-        else:
-            payload["cause"] = diagnostic.cause
-            payload["checks"] = list(diagnostic.checks)
         log.append(
             "line_error",
             subsystem=subsystem,
@@ -224,6 +210,26 @@ class Session:
             corr_id=corr_id,
             payload=payload,
         )
+
+    def _emit_buffer(
+        self,
+        parsed: tuple[ParsedLine | None, ...] | list[ParsedLine | None],
+        corr_id: str,
+        actor: str,
+    ) -> None:
+        for item in parsed:
+            if isinstance(item, StatusReport) and item.buffer is not None:
+                self._emit(
+                    "buffer_accounting",
+                    subsystem="stream",
+                    actor=actor,
+                    corr_id=corr_id,
+                    payload={
+                        "blocks_available": item.buffer.blocks_available,
+                        "rx_bytes_available": item.buffer.rx_bytes_available,
+                        "state": item.state,
+                    },
+                )
 
     def realtime(self, byte: bytes, *, actor: str | None = None) -> None:
         log, transport = self._require_open()
@@ -264,30 +270,13 @@ class Session:
         if self._log is not None:
             self._log.flush()
         events = list(read_events(self._journal_path))
-        baseline: dict[str, tuple[str, ...]] = {}
-        state = "Unknown"
-        last_error: str | None = None
-        for event in events:
-            error = _event_error(event)
-            if error is not None:
-                last_error = error
-            entry = _event_baseline(event)
-            if entry is not None:
-                line, lines = entry
-                if line in _BASELINE_COMMANDS:
-                    baseline[line] = lines
-                if line == "?":
-                    parsed = _parse_state(lines)
-                    if parsed is not None:
-                        state = parsed
-            if event.type == "gap":
-                state = "Unknown"
+        machine = project_events(events, responses=self._responses)
         return SessionProjection(
             event_count=len(events),
             last_seq=events[-1].seq if events else 0,
-            state=state,
-            baseline=baseline,
-            last_error=last_error,
+            state=machine.state,
+            baseline=machine.baseline,
+            last_error=None if machine.last_error is None else machine.last_error.code,
         )
 
     def release(self) -> None:

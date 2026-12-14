@@ -1,0 +1,4 @@
+{"data":"G38.2 Z-1","direction":"tx"}
+{"data":"ALARM:5\r\n","direction":"rx"}
+{"data":"?","direction":"tx"}
+{"data":"<Alarm|MPos:0.000,0.000,0.000|FS:0,0>\r\n","direction":"rx"}

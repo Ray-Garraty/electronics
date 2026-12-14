@@ -1,0 +1,5 @@
+{"data":"\u0018","direction":"tx"}
+{"data":"Grbl 1.1f ['$' for help]\r\n","direction":"rx"}
+{"data":"[MSG:'$H'|'$X' to unlock]\r\n","direction":"rx"}
+{"data":"?","direction":"tx"}
+{"data":"<Alarm|MPos:0.000,0.000,0.000|FS:0,0>\r\n","direction":"rx"}

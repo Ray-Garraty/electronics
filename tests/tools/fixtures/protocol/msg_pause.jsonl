@@ -1,0 +1,6 @@
+{"data":"(MSG, pause before tool change)","direction":"tx"}
+{"data":"ok\r\n","direction":"rx"}
+{"data":"M0","direction":"tx"}
+{"data":"ok\r\n","direction":"rx"}
+{"data":"?","direction":"tx"}
+{"data":"<Hold:0|MPos:0.000,0.000,0.000|FS:0,0>\r\n","direction":"rx"}

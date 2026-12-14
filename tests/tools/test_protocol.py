@@ -1,0 +1,173 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from harness.common.gcode_contract import load_grbl_responses
+from tools.cnc_sender.protocol import (
+    Ack,
+    ErrorResponse,
+    GrblProtocol,
+    GrblSettings,
+    Message,
+    ModalState,
+    ProtocolError,
+    StatusReport,
+    VersionInfo,
+    is_comment_or_empty,
+    parse_status,
+)
+
+REPO_ROOT = Path(__file__).parents[2]
+
+
+def _protocol() -> GrblProtocol:
+    return GrblProtocol(load_grbl_responses(REPO_ROOT))
+
+
+def test_ok_correlates_to_the_oldest_sent_line() -> None:
+    protocol = _protocol()
+    protocol.push_sent("c1", "G4 P0")
+    protocol.push_sent("c2", "G0 X1")
+    first = protocol.consume("ok")
+    second = protocol.consume("ok")
+    assert first == Ack(corr_id="c1", line="G4 P0")
+    assert second == Ack(corr_id="c2", line="G0 X1")
+    assert len(protocol.tracker) == 0
+
+
+def test_comments_and_empty_lines_are_tracked_and_acked() -> None:
+    protocol = _protocol()
+    protocol.push_sent("c1", "(comment)")
+    protocol.push_sent("c2", "")
+    assert is_comment_or_empty("(comment)")
+    assert is_comment_or_empty("; comment")
+    assert is_comment_or_empty("")
+    assert protocol.consume("ok") == Ack(corr_id="c1", line="(comment)")
+    assert protocol.consume("ok") == Ack(corr_id="c2", line="")
+
+
+def test_error_is_classified_and_correlated() -> None:
+    protocol = _protocol()
+    protocol.push_sent("c1", "M6")
+    parsed = protocol.consume("error:20")
+    assert isinstance(parsed, ErrorResponse)
+    assert parsed.code == "error:20"
+    assert parsed.known is True
+    assert parsed.corr_id == "c1"
+    assert parsed.line == "M6"
+    assert parsed.diagnostic is not None
+    assert "unsupported" in parsed.diagnostic.cause
+
+
+def test_unknown_error_code_is_not_guessed() -> None:
+    protocol = _protocol()
+    protocol.push_sent("c1", "G0 X1")
+    parsed = protocol.consume("error:99")
+    assert isinstance(parsed, ErrorResponse)
+    assert parsed.code == "error:99"
+    assert parsed.known is False
+    assert parsed.diagnostic is None
+    assert parsed.corr_id == "c1"
+
+
+def test_alarm_codes_are_classified() -> None:
+    protocol = _protocol()
+    for number in (4, 5):
+        protocol.push_sent(f"c{number}", "G38.2 Z-1")
+        parsed = protocol.consume(f"ALARM:{number}")
+        assert isinstance(parsed, ErrorResponse)
+        assert parsed.kind == "ALARM"
+        assert parsed.known is True
+        assert parsed.diagnostic is not None
+        checks = " ".join(parsed.diagnostic.checks)
+        assert "probe" in parsed.diagnostic.cause.lower()
+        if number == 4:
+            assert "$6" in checks
+        else:
+            assert "search depth" in checks
+
+
+def test_status_report_parses_position_buffer_pins_and_overrides() -> None:
+    status = parse_status(
+        "<Run|MPos:1.000,2.000,3.000|Bf:12,110|FS:500,1000|Pn:PX|"
+        "Ov:100,90,80|WCO:-1.000,-2.000,-3.000>"
+    )
+    assert status.state == "Run"
+    assert status.substate is None
+    assert status.position_kind == "MPos"
+    assert status.position == (1.0, 2.0, 3.0)
+    assert status.wco == (-1.0, -2.0, -3.0)
+    assert status.buffer is not None
+    assert status.buffer.blocks_available == 12
+    assert status.buffer.rx_bytes_available == 110
+    assert status.pins == frozenset({"P", "X"})
+    assert status.probe_triggered is True
+    assert status.overrides is not None
+    assert status.overrides.feed == 100
+    assert status.feed == 500.0
+    assert status.spindle == 1000.0
+
+
+def test_status_report_parses_wpos_and_substate() -> None:
+    status = parse_status("<Hold:0|WPos:-1.000,0.000,2.000|FS:0,0>")
+    assert status.state == "Hold"
+    assert status.substate == 0
+    assert status.position_kind == "WPos"
+    assert status.position == (-1.0, 0.0, 2.0)
+    assert status.probe_triggered is False
+
+
+def test_settings_select_position_and_probe_polarity() -> None:
+    protocol = _protocol()
+    for line in ("$6=1", "$10=2", "$20=1", "$22=1"):
+        protocol.consume(line)
+    settings = protocol.settings
+    assert settings.position_kind == "WPos"
+    assert settings.reports_buffer is True
+    assert settings.probe_inverted is True
+    assert settings.soft_limits_enabled is True
+    assert settings.homing_enabled is True
+    protocol.consume("$10=1")
+    assert protocol.settings.position_kind == "MPos"
+    assert protocol.settings.reports_buffer is False
+
+
+def test_settings_can_be_loaded_from_a_printout() -> None:
+    settings = GrblSettings.from_lines(["$6=0", "$10=1", "ok", "not a setting"])
+    assert settings.get_int(6) == 0
+    assert settings.get_int(10) == 1
+
+
+def test_message_version_and_modal_lines_parse() -> None:
+    protocol = _protocol()
+    assert protocol.consume("[MSG:Caution: Unlocked]") == Message("Caution: Unlocked")
+    assert protocol.consume("[VER:1.1f.20170801:]") == VersionInfo(
+        version="1.1f.20170801:", options=None
+    )
+    assert protocol.consume("[OPT:V,15,128]") == VersionInfo(version=None, options="V,15,128")
+    assert protocol.consume("[GC:G0 G54 G17]") == ModalState(words=("G0", "G54", "G17"))
+
+
+def test_status_can_be_completed_without_an_ok() -> None:
+    protocol = _protocol()
+    protocol.push_sent("c1", "?")
+    parsed = protocol.consume("<Idle|MPos:0.000,0.000,0.000|FS:0,0>")
+    assert isinstance(parsed, StatusReport)
+    pending = protocol.complete("c1")
+    assert pending is not None
+    assert pending.line == "?"
+    assert len(protocol.tracker) == 0
+
+
+def test_malformed_status_fails_closed() -> None:
+    with pytest.raises(ProtocolError, match="Bf"):
+        parse_status("<Idle|MPos:0,0,0|Bf:x,1>")
+    with pytest.raises(ProtocolError, match="status report"):
+        parse_status("<Idle|MPos:0,0,0")
+
+
+def test_unrecognized_line_returns_none() -> None:
+    protocol = _protocol()
+    assert protocol.consume("Grbl 1.1f ['$' for help]") is None

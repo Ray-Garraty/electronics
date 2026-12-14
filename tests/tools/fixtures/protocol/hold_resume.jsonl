@@ -1,0 +1,8 @@
+{"data":"!","direction":"tx"}
+{"data":"?","direction":"tx"}
+{"data":"<Hold:0|MPos:0.000,0.000,0.000|FS:500,1000>\r\n","direction":"rx"}
+{"data":"~","direction":"tx"}
+{"data":"?","direction":"tx"}
+{"data":"<Run|MPos:1.000,0.000,0.000|FS:500,1000>\r\n","direction":"rx"}
+{"data":"?","direction":"tx"}
+{"data":"<Idle|MPos:2.000,0.000,0.000|FS:0,0>\r\n","direction":"rx"}
