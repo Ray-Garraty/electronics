@@ -215,7 +215,7 @@ CNC3020 is connected, exactly like plan 004 TASK-8. The GUI, arcs, jog and MCP s
       VERIFICATION: the pytest command; `rg -n 'probing' harness/schemas`.
       VALIDATES: AGENTS no-silent-assumptions; plan 005 D-5.
 
-- [ ] TASK-5: Implement the probe planner and runner on the existing session
+- [x] TASK-5: Implement the probe planner and runner on the existing session
       PRECONDITIONS: TASK-4 done; `make check-all` PASS.
       ACTIONS: add the `probe_start`, `probe_point`, `probe_end` and `probe_fail` types to
         `tools/cnc_sender/events.py`; add `tools/cnc_sender/probe.py` with `ProbePlan`,
@@ -411,5 +411,5 @@ CNC3020 is connected, exactly like plan 004 TASK-8. The GUI, arcs, jog and MCP s
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the
 same step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-5
+current_task: TASK-6
 last_updated: 2026-12-14

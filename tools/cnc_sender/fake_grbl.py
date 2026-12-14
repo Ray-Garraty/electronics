@@ -71,7 +71,6 @@ _PARAMETERS = (
 _SIMPLE_RESPONSES: dict[str, tuple[str, ...]] = {
     "$I": ("[VER:1.1h.20190825:]", "[OPT:V,15,128]", "ok"),
     "$$": (*_SETTINGS, "ok"),
-    "$#": (*_PARAMETERS, "ok"),
     "$G": ("[GC:G0 G54 G17 G21 G90 G94 M5 M9 T0 F0 S0]", "ok"),
 }
 

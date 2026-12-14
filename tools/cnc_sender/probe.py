@@ -266,6 +266,7 @@ def _write_map(
 def _consume_probe(
     session: Session,
     actor: str,
+    responses: tuple[str, ...],
     step: ProbeStep,
     values: list[list[float]],
     reference_z: float | None,
@@ -275,7 +276,7 @@ def _consume_probe(
     point = step.point
     if point is None:
         raise ProbeError("a probe step has no point")
-    result = _prb(_command(session, actor, step))
+    result = _prb(responses)
     if result is None:
         result = _prb(_command(session, actor, ProbeStep("fallback", "$#")))
     if result is None:
@@ -329,7 +330,7 @@ def _consume_step(
         raise ProbeError(f"probe line '{step.line}' returned {error}")
     if step.kind != "probe":
         return reference_z, done
-    return _consume_probe(session, actor, step, values, reference_z, done, plan)
+    return _consume_probe(session, actor, responses, step, values, reference_z, done, plan)
 
 
 def run_probe(
