@@ -129,7 +129,7 @@ merge.
 
 ### Dead-code sweep
 
-- [ ] TASK-4: Delete dead gate symbols
+- [x] TASK-4: Delete dead gate symbols
       PRECONDITIONS: TASK-3 done; `make check-all` passes.
       ACTIONS: remove `geometry_findings` from `harness/gates/schematic_geometry.py` (the internal
         `_geometry_findings` stays, it is used by `check_schematic_geometry`); remove `NETLIST_CHECKS`
@@ -248,5 +248,5 @@ merge.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same
 step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-4
+current_task: TASK-5
 last_updated: 2026-12-14

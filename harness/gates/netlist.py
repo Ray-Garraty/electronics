@@ -19,7 +19,6 @@ from harness.gates.sexpr import (
 
 GATE = "G3"
 NETLIST_PATH = Path("design") / "netlist.net"
-NETLIST_CHECKS = frozenset({"net_membership", "component_on_net", "net_isolation"})
 
 PinKey = tuple[str, str]
 
@@ -321,7 +320,6 @@ def load_netlist(board_root: Path) -> Netlist:
 
 
 __all__ = [
-    "NETLIST_CHECKS",
     "NETLIST_PATH",
     "Netlist",
     "NetlistError",

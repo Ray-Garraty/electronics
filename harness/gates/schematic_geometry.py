@@ -432,24 +432,6 @@ def _junction_nodes(
     return nodes
 
 
-def geometry_findings(text: str) -> list[str]:
-    """All geometry/readability findings, without raising (candidate scoring)."""
-    root = _parse(text)
-    lib_symbols = first_child(root, "lib_symbols")
-    if lib_symbols is None:
-        return [f"{GATE}: schematic has no lib_symbols block"]
-    lib_pins = _lib_pins(lib_symbols)
-    pins = _placed_pins(root, lib_pins)
-    return _geometry_findings(
-        root,
-        lib_symbols,
-        pins,
-        _wires(root),
-        _positions(root, "junction"),
-        _labels(root),
-    )
-
-
 def _geometry_findings(
     root: Node,
     lib_symbols: Node,
