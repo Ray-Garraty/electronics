@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QTimer, Signal
+from PySide6.QtCore import QByteArray, QSettings, QTimer, Signal
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QMainWindow,
+    QMessageBox,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -23,6 +25,7 @@ from tools.cnc_sender.gui.manual_panel import ManualPanel
 from tools.cnc_sender.gui.status_panel import StatusPanel
 from tools.cnc_sender.job import JobPlan, JobResult
 from tools.cnc_sender.mapfile import CandleMap
+from tools.cnc_sender.serial_io import DEFAULT_BAUD
 from tools.cnc_sender.state import MachineState
 
 
@@ -38,9 +41,17 @@ class MainWindow(QMainWindow):
     busy_changed = Signal(bool)
     heightmap_requested = Signal()
 
-    def __init__(self, controller: SenderController, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        controller: SenderController,
+        parent: QWidget | None = None,
+        *,
+        settings: QSettings | None = None,
+    ) -> None:
         super().__init__(parent)
         self.controller = controller
+        self._settings = settings if settings is not None else QSettings()
+        self.error_dialog: Callable[[str], None] | None = None
         self.setWindowTitle("pcb-sender — CNC control panel")
         self.resize(1000, 720)
         self.connection_panel = ConnectionPanel()
@@ -64,9 +75,10 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
         self._wire_controller()
         self._wire_panels()
+        self._restore_settings()
         self._timer = QTimer(self)
         self._timer.setInterval(1000)
-        self._timer.timeout.connect(self.controller.refresh)
+        self._timer.timeout.connect(self._refresh_status)
         self._timer.start()
 
     def _wire_controller(self) -> None:
@@ -86,7 +98,7 @@ class MainWindow(QMainWindow):
         self.alert_received.connect(lambda text: self.log_panel.append(f"ALERT: {text}"))
         self.alert_received.connect(self.job_panel.add_alert)
         self.log_received.connect(self.log_panel.append)
-        self.error_received.connect(lambda text: self.log_panel.append(f"ОШИБКА: {text}"))
+        self.error_received.connect(self._on_error)
         self.job_loaded.connect(self._apply_job_loaded)
         self.job_finished.connect(self.job_panel.update_result)
         self.map_ready.connect(self._apply_map_ready)
@@ -110,6 +122,38 @@ class MainWindow(QMainWindow):
             lambda path: self.controller.load_map_file(Path(path))
         )
         self.heightmap_requested.connect(self.heightmap_panel.request_probe)
+
+    def _refresh_status(self) -> None:
+        if self.controller.connected:
+            self.controller.refresh()
+
+    def _on_error(self, text: str) -> None:
+        self.log_panel.append(f"ОШИБКА: {text}")
+        if self.error_dialog is not None:
+            self.error_dialog(text)
+        else:
+            QMessageBox.critical(self, "Ошибка", text)
+
+    def _restore_settings(self) -> None:
+        geometry = self._settings.value("window/geometry")
+        if isinstance(geometry, QByteArray):
+            self.restoreGeometry(geometry)
+        port = self._settings.value("connection/port")
+        baud = _setting_int(self._settings.value("connection/baud"), DEFAULT_BAUD)
+        self.connection_panel.set_selection(port if isinstance(port, str) else "", baud)
+        grid_x = _setting_int(self._settings.value("heightmap/grid_x"), 0)
+        grid_y = _setting_int(self._settings.value("heightmap/grid_y"), 0)
+        if grid_x >= 2 and grid_y >= 2:
+            self.heightmap_panel.set_grid_points(grid_x, grid_y)
+
+    def _save_settings(self) -> None:
+        self._settings.setValue("window/geometry", self.saveGeometry())
+        self._settings.setValue("connection/port", self.connection_panel.selected_port())
+        self._settings.setValue("connection/baud", self.connection_panel.selected_baud())
+        grid_x, grid_y = self.heightmap_panel.grid_points()
+        self._settings.setValue("heightmap/grid_x", grid_x)
+        self._settings.setValue("heightmap/grid_y", grid_y)
+        self._settings.sync()
 
     def _apply_progress(self, kind: str, done: int, total: int) -> None:
         self.status_panel.set_progress(kind, done, total)
@@ -192,8 +236,22 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt override
         self._timer.stop()
+        self._save_settings()
         self.controller.shutdown()
         super().closeEvent(event)
+
+
+def _setting_int(value: object, default: int) -> int:
+    if isinstance(value, bool):
+        return default
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        try:
+            return int(value)
+        except ValueError:
+            return default
+    return default
 
 
 __all__ = ["MainWindow"]

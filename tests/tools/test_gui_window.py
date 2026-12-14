@@ -10,16 +10,21 @@ import pytest
 
 pytest.importorskip("PySide6")
 
+from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication, QPushButton
 
 from tools.cnc_sender.fake_grbl import FakeGrbl
 from tools.cnc_sender.gui.controller import SenderController
 from tools.cnc_sender.gui.window import MainWindow
+from tools.cnc_sender.job import JobPlan
+from tools.cnc_sender.mapfile import load_map
 from tools.cnc_sender.session import Session
 from tools.cnc_sender.state import MachineState
 
 REPO_ROOT = Path(__file__).parents[2]
 FIXED_TS = "2026-12-14T00:00:00+00:00"
+JOBS = Path(__file__).parent / "fixtures" / "jobs"
+MAPS = Path(__file__).parent / "fixtures" / "maps"
 
 
 @pytest.fixture(scope="module")
@@ -27,6 +32,77 @@ def app() -> Iterator[QApplication]:
     existing = QApplication.instance()
     application = existing if isinstance(existing, QApplication) else QApplication([])
     yield application
+
+
+class FakeController:
+    def __init__(self) -> None:
+        self.connected = False
+        self.refresh_calls = 0
+        self.calls: list[str] = []
+
+    def refresh(self) -> None:
+        self.refresh_calls += 1
+
+    def shutdown(self) -> None:
+        self.calls.append("shutdown")
+
+    def connect(self, port: str, baud: int) -> None:
+        self.calls.append("connect")
+
+    def disconnect(self) -> None:
+        self.calls.append("disconnect")
+
+    def preflight(self) -> None:
+        self.calls.append("preflight")
+
+    def home(self) -> None:
+        self.calls.append("home")
+
+    def goto_work(self) -> None:
+        self.calls.append("goto_work")
+
+    def probe_z(self) -> None:
+        self.calls.append("probe_z")
+
+    def set_work_zero(self) -> None:
+        self.calls.append("set_work_zero")
+
+    def raise_z(self) -> None:
+        self.calls.append("raise_z")
+
+    def jog(self, axis: str, direction: int) -> None:
+        self.calls.append(f"jog:{axis}:{direction}")
+
+    def cancel_jog(self) -> None:
+        self.calls.append("cancel_jog")
+
+    def send_command(self, text: str) -> None:
+        self.calls.append(f"command:{text}")
+
+    def load_job(self, path: Path) -> None:
+        self.calls.append(f"load:{path}")
+
+    def start_job(self, *, check_mode: bool = False, use_map: bool = False) -> None:
+        self.calls.append("start")
+
+    def pause_job(self) -> None:
+        self.calls.append("pause")
+
+    def resume_job(self) -> None:
+        self.calls.append("resume")
+
+    def stop_job(self) -> None:
+        self.calls.append("stop")
+
+    def build_heightmap(self, grid_x: int, grid_y: int, map_path: Path) -> None:
+        self.calls.append("heightmap")
+
+    def load_map_file(self, path: Path) -> None:
+        self.calls.append(f"map:{path}")
+
+
+def _settings(tmp_path: Path) -> QSettings:
+    return QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
 
 
 def _controller(tmp_path: Path) -> SenderController:
@@ -65,5 +141,75 @@ def test_status_signal_updates_the_projection_label(app: QApplication, tmp_path:
         assert window.status_panel.state_text == "Idle"
         window.busy_changed.emit(True)
         app.processEvents()
+    finally:
+        window.close()
+
+
+def test_panels_update_from_the_controller_signals(app: QApplication, tmp_path: Path) -> None:
+    controller = FakeController()
+    controller.connected = True
+    window = MainWindow(controller, settings=_settings(tmp_path))
+    try:
+        plan = JobPlan.from_path(JOBS / "heightmap_linear.nc", repo_root=REPO_ROOT)
+        window.job_loaded.emit(plan)
+        app.processEvents()
+        assert plan.path.name in window.job_panel.file_label.text()
+        window.status_received.emit(MachineState(state="Idle"))
+        app.processEvents()
+        assert window.manual_panel.macro_buttons["home"].isEnabled()
+        window.progress_received.emit("job", 3, 10)
+        window.progress_received.emit("map", 4, 6)
+        app.processEvents()
+        assert window.job_panel.progress.value() == 3
+        assert window.heightmap_panel.progress.value() == 4
+        window.map_ready.emit(load_map(MAPS / "candle_v3_3x2_lf.map"))
+        app.processEvents()
+        assert window.heightmap_panel.table.rowCount() == 2
+        assert window.job_panel.use_map.isEnabled()
+        window.busy_changed.emit(True)
+        app.processEvents()
+        assert not window.manual_panel.macro_buttons["home"].isEnabled()
+    finally:
+        window.close()
+
+
+def test_settings_persist_port_baud_and_grid_points(app: QApplication, tmp_path: Path) -> None:
+    first = MainWindow(FakeController(), settings=_settings(tmp_path))
+    first.connection_panel.set_selection("/dev/ttyUSB9", 250000)
+    first.heightmap_panel.set_grid_points(4, 5)
+    first.close()
+    second = MainWindow(FakeController(), settings=_settings(tmp_path))
+    try:
+        assert second.connection_panel.selected_port() == "/dev/ttyUSB9"
+        assert second.connection_panel.selected_baud() == 250000
+        assert second.heightmap_panel.grid_points() == (4, 5)
+    finally:
+        second.close()
+
+
+def test_controller_errors_are_logged_and_sent_to_the_dialog(
+    app: QApplication, tmp_path: Path
+) -> None:
+    window = MainWindow(FakeController(), settings=_settings(tmp_path))
+    errors: list[str] = []
+    window.error_dialog = errors.append
+    try:
+        window.error_received.emit("boom")
+        app.processEvents()
+        assert errors == ["boom"]
+        assert "ОШИБКА: boom" in window.log_panel.text()
+    finally:
+        window.close()
+
+
+def test_the_status_refresh_is_gated_by_connection(app: QApplication, tmp_path: Path) -> None:
+    controller = FakeController()
+    window = MainWindow(controller, settings=_settings(tmp_path))
+    try:
+        window._refresh_status()
+        assert controller.refresh_calls == 0
+        controller.connected = True
+        window._refresh_status()
+        assert controller.refresh_calls == 1
     finally:
         window.close()

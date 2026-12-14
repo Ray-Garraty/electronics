@@ -67,6 +67,20 @@ class ConnectionPanel(QGroupBox):
         if current:
             self._port.setCurrentText(current)
 
+    def selected_port(self) -> str:
+        return self._port.currentText().strip()
+
+    def selected_baud(self) -> int:
+        try:
+            return int(self._baud.currentText().strip())
+        except ValueError:
+            return DEFAULT_BAUD
+
+    def set_selection(self, port: str, baud: int) -> None:
+        if port:
+            self._port.setCurrentText(port)
+        self._baud.setCurrentText(str(baud))
+
     def set_connected(self, connected: bool) -> None:
         self._connected = connected
         self._apply_state()
@@ -81,12 +95,7 @@ class ConnectionPanel(QGroupBox):
         self._preflight.setEnabled(self._connected and not self._busy)
 
     def _emit_connect(self) -> None:
-        port = self._port.currentText().strip()
-        try:
-            baud = int(self._baud.currentText().strip())
-        except ValueError:
-            baud = DEFAULT_BAUD
-        self.connect_requested.emit(port, baud)
+        self.connect_requested.emit(self.selected_port(), self.selected_baud())
 
 
 __all__ = ["ConnectionPanel"]

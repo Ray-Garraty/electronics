@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import sys
+import tempfile
 from collections.abc import Sequence
+from pathlib import Path
 
+from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
 
 from tools.cnc_sender.gui.controller import SenderController
@@ -18,12 +21,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = [argument for argument in args if argument != "--self-check"]
     existing = QApplication.instance()
     app = existing if isinstance(existing, QApplication) else QApplication([sys.argv[0], *args])
+    app.setOrganizationName("pcb-sender")
+    app.setApplicationName("pcb-sender")
+    temp_dir: tempfile.TemporaryDirectory[str] | None = None
+    settings: QSettings | None = None
+    if self_check:
+        temp_dir = tempfile.TemporaryDirectory(prefix="pcb-sender-gui-")
+        settings = QSettings(
+            str(Path(temp_dir.name) / "settings.ini"),
+            QSettings.Format.IniFormat,
+        )
     controller = SenderController(find_repo_root(), default_journal_path())
-    window = MainWindow(controller)
+    window = MainWindow(controller, settings=settings)
     window.show()
     if self_check:
         app.processEvents()
         window.close()
+        if temp_dir is not None:
+            temp_dir.cleanup()
         return 0
     return app.exec()
 

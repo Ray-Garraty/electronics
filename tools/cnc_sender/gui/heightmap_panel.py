@@ -77,6 +77,13 @@ class HeightmapPanel(QGroupBox):
         layout.addWidget(self.table, 1)
         self._apply_state()
 
+    def grid_points(self) -> tuple[int, int]:
+        return (self.x_points.value(), self.y_points.value())
+
+    def set_grid_points(self, x_points: int, y_points: int) -> None:
+        self.x_points.setValue(x_points)
+        self.y_points.setValue(y_points)
+
     def set_connected(self, connected: bool) -> None:
         self._connected = connected
         self._apply_state()

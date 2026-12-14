@@ -308,7 +308,7 @@ risk is dependency and offscreen execution, so the first card installs PySide6 a
       ROLLBACK: delete the panel and its test.
       VALIDATES: plan 005 D-5 and D-11 (profile-owned values; shared map file).
 
-- [ ] TASK-10: Finish cross-panel wiring, confirmations, persistence and live refresh
+- [x] TASK-10: Finish cross-panel wiring, confirmations, persistence and live refresh
       PRECONDITIONS: TASK-7, TASK-8 and TASK-9 done.
       ACTIONS: wire every panel into `window.py` in one layout; add the alert/log panel from `log_panel.py`
        ; enable/disable controls from connection and busy state; add a periodic status refresh that never
@@ -321,7 +321,9 @@ risk is dependency and offscreen execution, so the first card installs PySide6 a
         `QT_QPA_PLATFORM=offscreen .venv/bin/python -m tools.cnc_sender.gui --self-check` exits 0 AND
         `rg -c 'QSettings' tools/cnc_sender/gui/window.py` is greater than 0 AND `make check-all` exits 0.
       AFFECTS: tools/cnc_sender/gui/window.py; tools/cnc_sender/gui/log_panel.py;
-        tests/tools/test_gui_window.py; tests/tools/test_gui_manual.py; tests/tools/test_gui_job.py;
+        tools/cnc_sender/gui/connection_panel.py; tools/cnc_sender/gui/heightmap_panel.py;
+        tools/cnc_sender/gui/__main__.py; tests/tools/test_gui_window.py;
+        tests/tools/test_gui_manual.py; tests/tools/test_gui_job.py;
         tests/tools/test_gui_heightmap.py
       READ SET: the panels and controller from TASK-5 through TASK-9; the offscreen test modules.
       LOCKED DECISIONS: D-6; D-8; D-9; D-11.
@@ -383,5 +385,5 @@ risk is dependency and offscreen execution, so the first card installs PySide6 a
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick
 it in the same step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-10
+current_task: TASK-11
 last_updated: 2026-12-14

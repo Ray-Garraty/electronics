@@ -100,3 +100,19 @@ def test_busy_disables_controls_but_keeps_stop_available(app: QApplication) -> N
     assert not panel.jog_buttons[("X", 1)].isEnabled()
     assert not panel.command_button.isEnabled()
     assert panel.stop_button.isEnabled()
+
+
+def test_only_home_probe_z_and_heightmap_ask_for_confirmation(app: QApplication) -> None:
+    panel = _panel()
+    asked: list[str] = []
+    panel.confirm = lambda question: asked.append(question) or False
+    emitted: list[str] = []
+    panel.macro_requested.connect(emitted.append)
+    for key in ("goto_work", "set_work_zero", "raise_z"):
+        panel.macro_buttons[key].click()
+    assert asked == []
+    assert emitted == ["goto_work", "set_work_zero", "raise_z"]
+    for key in ("home", "probe_z", "heightmap"):
+        panel.macro_buttons[key].click()
+    assert len(asked) == 3
+    assert emitted == ["goto_work", "set_work_zero", "raise_z"]

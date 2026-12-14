@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import QGroupBox, QPlainTextEdit, QVBoxLayout, QWidget
 
 
@@ -14,8 +15,12 @@ class LogPanel(QGroupBox):
         layout = QVBoxLayout(self)
         layout.addWidget(self._text)
 
+    def text(self) -> str:
+        return self._text.toPlainText()
+
     def append(self, text: str) -> None:
         self._text.appendPlainText(text)
+        self._text.moveCursor(QTextCursor.MoveOperation.End)
 
 
 __all__ = ["LogPanel"]
