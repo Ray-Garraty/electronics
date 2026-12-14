@@ -186,6 +186,15 @@ def _command(
         raise ProbeError(f"probe command failed: {exc}") from exc
 
 
+def _recover(session: Session, actor: str) -> None:
+    with contextlib.suppress(SessionError):
+        if session.machine.state in _MOVING:
+            session.realtime(b"!", actor=actor)
+        session.soft_reset("probe_fail", actor=actor)
+        if session.machine.state == "Alarm":
+            session.command("$X", actor=actor, subsystem="probe")
+
+
 def _abort(session: Session, actor: str, map_path: Path, reason: str, done: int) -> None:
     with contextlib.suppress(SessionError):
         session.record(
@@ -198,12 +207,7 @@ def _abort(session: Session, actor: str, map_path: Path, reason: str, done: int)
                 "points_done": done,
             },
         )
-    with contextlib.suppress(SessionError):
-        if session.machine.state in _MOVING:
-            session.realtime(b"!", actor=actor)
-        session.soft_reset("probe_fail", actor=actor)
-        if session.machine.state == "Alarm":
-            session.command("$X", actor=actor, subsystem="probe")
+    _recover(session, actor)
 
 
 def _write_map(
@@ -365,6 +369,94 @@ def run_probe(
         raise
 
 
+def _require_idle(session: Session, action: str, actor: str) -> None:
+    state = session.poll_status(actor=actor)
+    if state.state != "Idle":
+        raise ProbeError(f"{action} requires Idle, machine is {state.state}")
+
+
+def _g92_line(responses: tuple[str, ...]) -> str | None:
+    return next((response for response in responses if response.startswith("[G92:")), None)
+
+
+def _z_command(
+    session: Session,
+    actor: str,
+    line: str,
+    kind: str = "move",
+) -> tuple[str, ...]:
+    responses = _command(session, actor, ProbeStep(kind, line))
+    error = _error_line(responses)
+    if error is not None:
+        raise ProbeError(f"probe line '{line}' returned {error}")
+    return responses
+
+
+def _abort_z(session: Session, actor: str, reason: str) -> None:
+    with contextlib.suppress(SessionError):
+        session.record(
+            "z_probe_fail",
+            subsystem="probe",
+            actor=actor,
+            payload={"reason": reason},
+        )
+    _recover(session, actor)
+
+
+def _run_z_probe(session: Session, actor: str, config: ProbeConfig) -> float:
+    safe = _mm(config.safe_z_mm)
+    _z_command(session, actor, f"G0 Z{safe}")
+    responses = _z_command(
+        session,
+        actor,
+        f"G38.2 Z{_mm(config.probe_depth_mm)} F{_mm(config.probe_feed_mm_min)}",
+        "probe",
+    )
+    result = _prb(responses)
+    if result is None:
+        raise ProbeError("the Z probe returned no [PRB:]")
+    x, y, z, success = result
+    if success != 1:
+        raise ProbeError("the Z probe did not contact the work")
+    _z_command(session, actor, "G92 Z0", "offset")
+    _z_command(session, actor, f"G0 Z{safe}")
+    offsets = session.command("$#", actor=actor, subsystem="probe")
+    machine = session.machine
+    session.record(
+        "z_probe_end",
+        subsystem="probe",
+        actor=actor,
+        payload={
+            "contact": [x, y, z],
+            "g92": _g92_line(offsets),
+            "position": None if machine.position is None else list(machine.position),
+        },
+    )
+    return z
+
+
+def probe_z(session: Session, config: ProbeConfig, *, actor: str = "probe") -> float:
+    """Probe one Z contact, set a temporary ``G92 Z0`` and retract (plan 006 D-8)."""
+    _require_idle(session, "probe-z", actor)
+    machine = session.machine
+    session.record(
+        "z_probe_start",
+        subsystem="probe",
+        actor=actor,
+        payload={
+            "safe_z_mm": config.safe_z_mm,
+            "probe_depth_mm": config.probe_depth_mm,
+            "probe_feed_mm_min": config.probe_feed_mm_min,
+            "position": None if machine.position is None else list(machine.position),
+        },
+    )
+    try:
+        return _run_z_probe(session, actor, config)
+    except ProbeError as exc:
+        _abort_z(session, actor, str(exc))
+        raise
+
+
 __all__ = [
     "Border",
     "ProbeError",
@@ -373,5 +465,6 @@ __all__ = [
     "ProbeResult",
     "ProbeStep",
     "build_probe_plan",
+    "probe_z",
     "run_probe",
 ]

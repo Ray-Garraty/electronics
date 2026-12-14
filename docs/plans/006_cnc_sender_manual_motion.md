@@ -213,7 +213,7 @@ homes or reboots on its own. The deliverable is a tested headless core and CLI; 
       VERIFICATION: the pytest command in DONE WHEN.
       VALIDATES: D-7.
 
-- [ ] TASK-6: Add the single-point Z probe that sets a temporary Z0
+- [x] TASK-6: Add the single-point Z probe that sets a temporary Z0
       PRECONDITIONS: TASK-4 done; `make check-all` PASS.
       ACTIONS: extend `probe.py` with `probe_z(session, config)`: require `Idle`, move to `safe_z_mm`, send
         `G38.2 Z<probe_depth_mm> F<probe_feed_mm_min>`, parse `[PRB:]`, and on a successful contact send `G92 Z0`
