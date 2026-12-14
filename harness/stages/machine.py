@@ -4,7 +4,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-from harness.gates.machine import MachineConstraints, derive_for_board
+from harness.gates.machine import derive_for_board
 from harness.render.machine import render_rules
 from harness.resolve.context import BOARD_FILENAME, Context
 
@@ -14,7 +14,6 @@ RULES_FILENAME = "rules.kicad_dru"
 
 @dataclass(frozen=True)
 class MachineArtifacts:
-    constraints: MachineConstraints
     constraints_path: Path
     rules_path: Path
 
@@ -47,7 +46,6 @@ def derive_board(
         encoding="utf-8",
     )
     return MachineArtifacts(
-        constraints=constraints,
         constraints_path=constraints_path,
         rules_path=rules_path,
     )

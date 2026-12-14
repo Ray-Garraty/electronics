@@ -173,12 +173,13 @@ merge.
       VERIFICATION: the rg triple and pytest command in DONE WHEN.
       VALIDATES: `docs/code_style.md`.
 
-- [ ] TASK-6: Remove unused CLI and stage fields
+- [x] TASK-6: Remove unused CLI and stage fields
       PRECONDITIONS: TASK-5 done; `make check-all` passes.
       ACTIONS: in `harness/cli/main.py` remove the unused `gcode_command` positional (the `run`/`lint`
         values already do the same work) and remove `_add_reason_option(handoff)` from the `handoff`
-        parser. In `harness/stages/machine.py` drop the write-only `MachineArtifacts.constraints` field.
-        In `harness/stages/diagen_kicad.py` drop the write-only `stub_bases` list and the third return slot
+        parser; drop the now-invalid `gcode lint` alias assertion in `tests/harness/test_cam.py`. In
+        `harness/stages/machine.py` drop the write-only `MachineArtifacts.constraints` field. In
+        `harness/stages/diagen_kicad.py` drop the write-only `stub_bases` list and the third return slot
         of `_label_texts`; update its one caller.
       DONE WHEN: `rg -n 'gcode_command' harness/cli/main.py` exits 1
         AND `rg -n '_add_reason_option\(handoff\)' harness/cli/main.py` exits 1
@@ -186,11 +187,12 @@ merge.
         AND `rg -n 'constraints=' harness/stages/machine.py` exits 1
         AND `rg -c '_add_reason_option' harness/cli/main.py` is greater than 0
         AND `.venv/bin/pytest tests/harness/test_cli.py tests/harness/test_diagen_svg.py -q` exits 0.
-      AFFECTS: harness/cli/main.py; harness/stages/machine.py; harness/stages/diagen_kicad.py
-      READ SET: the three `AFFECTS` files; `README.md` §3 (stage actions).
+      AFFECTS: harness/cli/main.py; harness/stages/machine.py; harness/stages/diagen_kicad.py;
+        tests/harness/test_cam.py
+      READ SET: the four `AFFECTS` files; `README.md` §3 (stage actions).
       LOCKED DECISIONS: D-1; the `gcode` positional removal is a deliberate no-op-alias removal, and
         `pcb gcode` keeps working.
-      EVIDENCE: the zero-matches plus the `_add_reason_option` control; pytest output.
+      EVIDENCE: the zero-matches plus the `_add_reason_option` control; `pytest tests/harness` 735 passed.
       NO-GO: do not remove `_add_reason_option` itself (other gates use it); do not change gate ids.
       ROLLBACK: restore the positional and the field from git.
       VERIFICATION: the rg group and pytest command in DONE WHEN.
@@ -249,5 +251,5 @@ merge.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same
 step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-6
+current_task: TASK-7
 last_updated: 2026-12-14

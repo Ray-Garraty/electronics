@@ -552,4 +552,3 @@ def test_cli_gcode_contract(
     out = capsys.readouterr().out
     assert "PASS: G7 parser_errors=0" in out
     assert "constraints_sha256=" in out
-    assert main(["gcode", "lint"]) == 0

@@ -666,18 +666,10 @@ def _build_parser() -> argparse.ArgumentParser:
 
     gcode = commands.add_parser("gcode", help="render CAM, export G-code and run G7")
     _add_board_option(gcode)
-    gcode.add_argument(
-        "gcode_command",
-        nargs="?",
-        choices=("run", "lint"),
-        default="run",
-        help="run generates and lints; lint is an alias for the same gate",
-    )
     _add_reason_option(gcode)
 
     handoff = commands.add_parser("handoff", help="generate the runbook")
     _add_board_option(handoff)
-    _add_reason_option(handoff)
 
     commands.add_parser("check-deps", help="verify the pinned dev-PC toolchain")
     commands.add_parser("check-gitignore", help="verify .gitignore against the classification")

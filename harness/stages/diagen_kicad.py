@@ -775,7 +775,6 @@ def _label_texts(
 ) -> tuple[
     list[str],
     list[tuple[tuple[float, float], tuple[float, float]]],
-    list[tuple[float, float]],
 ]:
     """Place two collision-free labels per fully wired signal net.
 
@@ -801,7 +800,6 @@ def _label_texts(
     page = (420.0, 297.0)
     lines: list[str] = []
     stub_segments: list[tuple[tuple[float, float], tuple[float, float]]] = []
-    stub_bases: list[tuple[float, float]] = []
     placed_boxes: list[tuple[float, float, float, float]] = []
     for net in sorted(drawing.wires):
         if _rail_kind(circuit, net) is not None:
@@ -809,8 +807,6 @@ def _label_texts(
         chosen, stubs = _place_net_labels(
             net, segments_mm[net], all_segments, obstacles, page, placed_boxes
         )
-        for base, _ in stubs:
-            stub_bases.append(base)
         stub_segments.extend(stubs)
         for (x, y), justify in chosen:
             identity = f"label:{net}:{round(x, 3)},{round(y, 3)}:{justify}"
@@ -824,7 +820,7 @@ def _label_texts(
                     ]
                 )
             )
-    return lines, stub_segments, stub_bases
+    return lines, stub_segments
 
 
 def _no_connect_texts(circuit: Circuit, layout: Layout, table: SymbolTable) -> list[str]:
@@ -971,7 +967,7 @@ def export_kicad(
     if flag is None:
         raise DiagenExportError("PWR_FLAG symbol is unavailable")
 
-    labels, stub_segments, _stub_bases = _label_texts(circuit, drawing, table, layout)
+    labels, stub_segments = _label_texts(circuit, drawing, table, layout)
     wire_segments = [
         (
             (segment[0][0] * GRID_MM, segment[0][1] * GRID_MM),
