@@ -189,7 +189,7 @@ the NC already carries. The future GUI consumes the same `alert` events.
       VERIFICATION: the pytest command and the wire-text control.
       VALIDATES: ADR 0007 D-3; AGENTS DRY.
 
-- [ ] TASK-4: Add session streaming primitives and fake Grbl reset behaviour
+- [x] TASK-4: Add session streaming primitives and fake Grbl reset behaviour
       PRECONDITIONS: TASK-1 done; TASK-2 done; `make check-all` PASS.
       ACTIONS: add an `on_poll` callback to `Session.command()` and call it in the
         read loop; make `?` status queries skip the command tracker; add
@@ -397,5 +397,5 @@ the NC already carries. The future GUI consumes the same `alert` events.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick
 it in the same step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-4
+current_task: TASK-5
 last_updated: 2026-12-14

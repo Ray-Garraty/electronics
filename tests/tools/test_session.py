@@ -238,3 +238,117 @@ def test_reconnect_clears_an_alarm_on_the_new_transport(tmp_path: Path) -> None:
     assert projection.state == "Idle"
     events = list(read_events(journal))
     assert any(event.type == "line_sent" and event.payload.get("line") == "$X" for event in events)
+
+
+class _DelayedAckTransport:
+    def __init__(self) -> None:
+        self.written: list[bytes] = []
+        self._ack_ready = False
+        self.closed = False
+
+    def write(self, data: bytes) -> None:
+        self.written.append(data)
+        if data == b"!":
+            self._ack_ready = True
+
+    def read(self, timeout: float | None = None) -> bytes:
+        if self._ack_ready:
+            self._ack_ready = False
+            return b"ok\r\n"
+        return b""
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def test_status_query_skips_the_command_tracker(tmp_path: Path) -> None:
+    session, _journal, _fake = _session(tmp_path)
+    session.open("fake")
+    session.command("?", actor="cli")
+    assert len(session._protocol.tracker) == 0
+    session.command("G4 P0", actor="cli")
+    assert len(session._protocol.tracker) == 0
+    session.release()
+
+
+def test_poll_hook_runs_while_a_command_waits(tmp_path: Path) -> None:
+    session, journal, _fake = _session(tmp_path)
+    session.open("fake")
+    transport = _DelayedAckTransport()
+    session._transport = transport
+    polls: list[int] = []
+
+    def on_poll() -> None:
+        polls.append(len(polls))
+        if len(polls) == 2:
+            session.realtime(b"!", actor="cli")
+
+    session.command("G1 X0", actor="cli", on_poll=on_poll)
+    session.release()
+    assert len(polls) >= 2
+    assert b"!" in transport.written
+    events = list(read_events(journal))
+    realtime = [event for event in events if event.type == "realtime_cmd"]
+    assert [event.payload.get("byte") for event in realtime] == ["21"]
+
+
+def test_unacked_m0_defers_its_ack_to_the_next_status(tmp_path: Path) -> None:
+    session, _journal, _fake = _session(tmp_path)
+    session.open("fake")
+    session.send_unacked("M0", actor="job")
+    assert len(session._protocol.tracker) == 1
+    hold = session.command("?", actor="job")
+    assert any(line.startswith("<Hold") for line in hold)
+    assert len(session._protocol.tracker) == 1
+    session.realtime(b"~", actor="job")
+    resumed = session.command("?", actor="job")
+    assert any(line.startswith("<Idle") for line in resumed)
+    assert len(session._protocol.tracker) == 0
+    session.command("G4 P0", actor="job")
+    assert len(session._protocol.tracker) == 0
+    session.release()
+
+
+def test_send_unacked_is_durable_after_flush(tmp_path: Path) -> None:
+    session, journal, _fake = _session(tmp_path)
+    session.open("fake")
+    session.send_unacked("M0", actor="job")
+    session.flush()
+    events = list(read_events(journal))
+    assert any(event.type == "line_sent" and event.payload.get("line") == "M0" for event in events)
+    session.release()
+
+
+def test_soft_reset_in_run_records_gap_before_the_baseline(tmp_path: Path) -> None:
+    session, journal, fake = _session(tmp_path)
+    session.open("fake")
+    fake.set_state("Run")
+    projection = session.soft_reset("job_stop", actor="cli")
+    session.release()
+    assert projection.state == "Idle"
+    events = list(read_events(journal))
+    resets = [
+        i
+        for i, event in enumerate(events)
+        if event.type == "realtime_cmd" and event.payload.get("byte") == "18"
+    ]
+    gaps = [i for i, event in enumerate(events) if event.type == "gap"]
+    alarms = [
+        i
+        for i, event in enumerate(events)
+        if event.type == "line_error" and event.payload.get("code") == "ALARM:3"
+    ]
+    unlocks = [
+        i
+        for i, event in enumerate(events)
+        if event.type == "line_sent" and event.payload.get("line") == "$X"
+    ]
+    baselines = [
+        i
+        for i, event in enumerate(events)
+        if event.type == "line_sent" and event.payload.get("line") == "$I"
+    ]
+    reset, gap, alarm, unlock = (resets[0], gaps[0], alarms[0], unlocks[0])
+    baseline = next(i for i in baselines if i > gap)
+    assert reset < gap < alarm < unlock
+    assert gap < baseline

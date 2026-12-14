@@ -55,6 +55,16 @@ class PreflightSession(Protocol):
         subsystem: str = "stream",
     ) -> tuple[str, ...]: ...
 
+    def record(
+        self,
+        event_type: str,
+        *,
+        subsystem: str,
+        payload: Mapping[str, object],
+        actor: str | None = None,
+        corr_id: str | None = None,
+    ) -> None: ...
+
     @property
     def machine(self) -> MachineState: ...
 
@@ -170,9 +180,24 @@ def refresh(session: PreflightSession, *, actor: str = "preflight") -> MachineSt
 def run(session: PreflightSession, *, actor: str = "preflight") -> PreflightReport:
     try:
         machine = refresh(session, actor=actor)
+        report = evaluate(machine)
     except Exception as exc:
-        return PreflightReport((CheckResult("connection", False, f"cannot query status: {exc}"),))
-    return evaluate(machine)
+        report = PreflightReport((CheckResult("connection", False, f"cannot query status: {exc}"),))
+    _record(session, report, actor)
+    return report
+
+
+def _record(session: PreflightSession, report: PreflightReport, actor: str) -> None:
+    payload: dict[str, object] = {
+        "ok": report.ok,
+        "checks": [
+            {"name": check.name, "ok": check.ok, "detail": check.detail} for check in report.checks
+        ],
+    }
+    try:
+        session.record("preflight", subsystem="preflight", payload=payload, actor=actor)
+    except Exception:
+        return
 
 
 __all__ = [

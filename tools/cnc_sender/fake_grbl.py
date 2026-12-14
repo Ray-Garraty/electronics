@@ -84,6 +84,9 @@ class FakeGrbl:
         self._pins = ""
         self._state = "Idle"
         self._pending_alarm: int | None = None
+        self._check_mode = False
+        self._m0_pending = False
+        self._m0_resumed = False
         self.written: list[str] = []
         self.closed = False
 
@@ -109,13 +112,46 @@ class FakeGrbl:
         for char in text:
             if char == "?":
                 self._status()
+            elif char == "!":
+                self._feed_hold()
+            elif char == "~":
+                self._cycle_start()
             elif char == "\x18":
-                self._send("Grbl 1.1h ['$' for help]")
+                self._soft_reset()
         remainder = text.replace("?", "").replace("!", "").replace("~", "").replace("\x18", "")
         for line in self._framer.feed(remainder.encode("utf-8")):
             self._respond(line)
 
+    def _feed_hold(self) -> None:
+        if self._state in {"Run", "Jog", "Home"}:
+            self._state = "Hold"
+
+    def _cycle_start(self) -> None:
+        if self._state != "Hold":
+            return
+        if self._m0_pending:
+            self._m0_pending = False
+            self._m0_resumed = True
+            self._state = "Idle"
+        else:
+            self._state = "Run"
+
+    def _soft_reset(self) -> None:
+        active = self._state in {"Run", "Jog", "Home", "Hold"}
+        self._check_mode = False
+        self._m0_pending = False
+        self._m0_resumed = False
+        self._send("Grbl 1.1h ['$' for help]")
+        if active:
+            self._state = "Alarm"
+            self._send("ALARM:3")
+        else:
+            self._state = "Idle"
+
     def _status(self) -> None:
+        if self._m0_resumed:
+            self._m0_resumed = False
+            self._send("ok")
         line = f"<{self._state}|MPos:0.000,0.000,0.000|FS:0,0"
         if self._pins:
             line += f"|Pn:{self._pins}"
@@ -139,19 +175,43 @@ class FakeGrbl:
         if line.startswith("$J="):
             self._send("ok")
             return
+        if self._command(line):
+            return
+        if self._unsupported(line):
+            self._send("error:20")
+            return
+        if self._pauses(line):
+            self._state = "Hold"
+            self._m0_pending = True
+            self._m0_resumed = False
+            return
+        self._send("ok")
+
+    def _command(self, line: str) -> bool:
+        if line == "$C":
+            if self._check_mode:
+                self._check_mode = False
+                self._state = "Idle"
+                self._send("[MSG:Disabled]")
+            else:
+                self._check_mode = True
+                self._state = "Check"
+                self._send("[MSG:Enabled]")
+            self._send("ok")
+            return True
         if line == "$X":
             if self._state == "Alarm":
                 self._state = "Idle"
                 self._send("[MSG:Caution: Unlocked]")
             self._send("ok")
-            return
+            return True
         if line.startswith("$"):
             self._send("error:3")
-            return
-        if self._unsupported(line):
-            self._send("error:20")
-            return
-        self._send("ok")
+            return True
+        return False
+
+    def _pauses(self, line: str) -> bool:
+        return any(token in {"M0", "M00"} for token in line.split())
 
     def _unsupported(self, line: str) -> bool:
         for token in line.split():

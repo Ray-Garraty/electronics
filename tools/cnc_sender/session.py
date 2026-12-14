@@ -13,6 +13,7 @@ from tools.cnc_sender.events import EventLog, read_events
 from tools.cnc_sender.protocol import (
     ErrorResponse,
     GrblProtocol,
+    Message,
     ParsedLine,
     StatusReport,
 )
@@ -30,6 +31,7 @@ TransportFactory = Callable[[str, int], Transport]
 _BASELINE_COMMANDS = ("$I", "$$", "$#", "$G", "?")
 _REALTIME_BYTES = frozenset({b"!", b"~", b"\x18"})
 _SERIAL_SETTLE_SECONDS = 1.5
+_RESET_DRAIN_SECONDS = 0.2
 
 
 class SessionError(Exception):
@@ -121,12 +123,14 @@ class Session:
         actor: str | None = None,
         subsystem: str = "stream",
         metadata: Mapping[str, object] | None = None,
+        on_poll: Callable[[], None] | None = None,
     ) -> tuple[str, ...]:
         log, transport = self._require_open()
         resolved_actor = actor or self._actor
+        status = text.strip() == "?"
         self._corr += 1
         corr_id = f"c{self._corr}"
-        wire = "?" if text.strip() == "?" else text + "\n"
+        wire = "?" if status else text + "\n"
         wire_bytes = wire.encode("utf-8")
         sent_payload: dict[str, object] = {"line": text, "bytes": len(wire_bytes)}
         if metadata is not None:
@@ -138,28 +142,44 @@ class Session:
             corr_id=corr_id,
             payload=sent_payload,
         )
-        self._protocol.push_sent(corr_id, text)
+        if not status:
+            self._protocol.push_sent(corr_id, text)
         transport.write(wire_bytes)
-        responses = self._read(text, corr_id, resolved_actor, subsystem)
+        responses = self._read(
+            text,
+            corr_id,
+            resolved_actor,
+            subsystem,
+            status=status,
+            on_poll=on_poll,
+        )
         self._auto_unlock_alarm()
         return responses
 
-    def _read(self, text: str, corr_id: str, actor: str, subsystem: str) -> tuple[str, ...]:
+    def _read(
+        self,
+        text: str,
+        corr_id: str,
+        actor: str,
+        subsystem: str,
+        *,
+        status: bool,
+        on_poll: Callable[[], None] | None,
+    ) -> tuple[str, ...]:
         log, transport = self._require_open()
-        status = text.strip() == "?"
         framer = SerialLineFramer()
         responses: list[str] = []
         parsed: list[ParsedLine | None] = []
         deadline = time.monotonic() + self._timeout
         while True:
+            if on_poll is not None:
+                on_poll()
             chunk = transport.read(0.05)
             for line in framer.feed(chunk):
                 responses.append(line)
                 response = self._protocol.consume(line)
                 parsed.append(response)
                 if _is_terminal(line, status):
-                    if status:
-                        self._protocol.complete(corr_id)
                     self._emit_terminal(tuple(responses), parsed, text, corr_id, actor, subsystem)
                     self._emit_buffer(parsed, corr_id, actor)
                     return tuple(responses)
@@ -249,6 +269,101 @@ class Session:
             payload={"byte": byte.hex()},
         )
         transport.write(byte)
+
+    def send_unacked(
+        self,
+        text: str,
+        *,
+        actor: str | None = None,
+        subsystem: str = "job",
+        metadata: Mapping[str, object] | None = None,
+    ) -> str:
+        """Write one line and track it without waiting for its ``ok``.
+
+        Used for ``M0``: the firmware holds the line and defers its ``ok`` until
+        a later status query (plan 004 D-7).
+        """
+        log, transport = self._require_open()
+        resolved_actor = actor or self._actor
+        self._corr += 1
+        corr_id = f"c{self._corr}"
+        wire_bytes = (text + "\n").encode("utf-8")
+        sent_payload: dict[str, object] = {"line": text, "bytes": len(wire_bytes)}
+        if metadata is not None:
+            sent_payload.update(metadata)
+        log.append(
+            "line_sent",
+            subsystem=subsystem,
+            actor=resolved_actor,
+            corr_id=corr_id,
+            payload=sent_payload,
+        )
+        self._protocol.push_sent(corr_id, text)
+        transport.write(wire_bytes)
+        return corr_id
+
+    def flush(self) -> None:
+        """Persist queued journal events so a crash does not lose evidence."""
+        self._flush()
+
+    def soft_reset(self, reason: str, *, actor: str | None = None) -> SessionProjection:
+        """Send ``^X``, drain the reset banner, then re-baseline (plan 004 D-3)."""
+        log, _transport = self._require_open()
+        resolved_actor = actor or self._actor
+        self.realtime(b"\x18", actor=resolved_actor)
+        log.append(
+            "gap",
+            subsystem="session",
+            actor=resolved_actor,
+            payload={"reason": reason},
+        )
+        self._protocol.tracker.clear()
+        log.flush()
+        self._drain_reset(resolved_actor)
+        self._baseline()
+        return self.projection
+
+    def _drain_reset(self, actor: str) -> None:
+        _, transport = self._require_open()
+        framer = SerialLineFramer()
+        deadline = time.monotonic() + self._timeout
+        idle_deadline = time.monotonic() + _RESET_DRAIN_SECONDS
+        while True:
+            chunk = transport.read(0.05)
+            if chunk:
+                idle_deadline = time.monotonic() + _RESET_DRAIN_SECONDS
+                for line in framer.feed(chunk):
+                    self._record_reset_line(line, actor)
+            now = time.monotonic()
+            if now >= deadline or (now >= idle_deadline and not chunk):
+                return
+            if not chunk:
+                time.sleep(0.01)
+
+    def _record_reset_line(self, line: str, actor: str) -> None:
+        parsed = self._protocol.consume(line)
+        if isinstance(parsed, Message):
+            self._emit(
+                "alert",
+                subsystem="session",
+                actor=actor,
+                payload={"text": parsed.text, "source": "firmware"},
+            )
+            return
+        if isinstance(parsed, ErrorResponse):
+            diagnostic = parsed.diagnostic
+            self._emit(
+                "line_error",
+                subsystem="session",
+                actor=actor,
+                payload={
+                    "line": "",
+                    "code": parsed.code,
+                    "response": [line],
+                    "cause": "unknown" if diagnostic is None else diagnostic.cause,
+                    "checks": [] if diagnostic is None else list(diagnostic.checks),
+                },
+            )
 
     def reconnect(self, port: str | None = None, baud: int = DEFAULT_BAUD) -> SessionProjection:
         log, transport = self._require_open()

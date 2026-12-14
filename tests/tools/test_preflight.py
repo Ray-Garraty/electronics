@@ -177,3 +177,18 @@ def test_run_fails_closed_when_the_session_is_closed(tmp_path: Path) -> None:
     report = run(session)
     assert report.ok is False
     assert report.checks[0].name == "connection"
+
+
+def test_run_records_a_preflight_event(tmp_path: Path) -> None:
+    session, journal = _session(tmp_path)
+    session.open("fake")
+    report = run(session, actor="preflight")
+    session.release()
+    assert report.ok is True
+    events = list(read_events(journal))
+    recorded = [event for event in events if event.type == "preflight"]
+    assert len(recorded) == 1
+    assert recorded[0].actor == "preflight"
+    assert recorded[0].subsystem == "preflight"
+    assert recorded[0].payload.get("ok") is True
+    assert isinstance(recorded[0].payload.get("checks"), list)
