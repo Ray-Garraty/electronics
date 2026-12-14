@@ -54,6 +54,9 @@ abort.
 The `dev` phase installs exactly the versions pinned in `pyproject.toml` +
 `uv.lock`; the commit gate runs from that environment and fails closed if it is
 missing. `toolchain.sh dev` needs network on a cold cache, the gate does not.
+The optional `sender` and `gui` extras are separate: run
+`uv sync --group dev --extra sender --extra gui` before using the serial sender
+or the PySide6 control panel; the GUI tests import PySide6.
 
 ## Contract
 

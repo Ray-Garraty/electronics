@@ -1,0 +1,190 @@
+from __future__ import annotations
+
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+from tools.cnc_sender.fake_grbl import FakeGrbl
+from tools.cnc_sender.gui.controller import SenderController
+from tools.cnc_sender.gui.tasks import SerialWorker
+from tools.cnc_sender.job import JobResult
+from tools.cnc_sender.mapfile import CandleMap
+from tools.cnc_sender.session import Session
+from tools.cnc_sender.state import MachineState
+
+REPO_ROOT = Path(__file__).parents[2]
+JOBS = Path(__file__).parent / "fixtures" / "jobs"
+FIXED_TS = "2026-12-14T00:00:00+00:00"
+
+
+def _wait_until(predicate: Callable[[], bool], timeout: float = 3.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return
+        time.sleep(0.005)
+    raise AssertionError("condition was not reached before the timeout")
+
+
+def _controller(tmp_path: Path, fake: FakeGrbl | None = None) -> SenderController:
+    transport = fake if fake is not None else FakeGrbl()
+
+    def factory(journal: Path) -> Session:
+        return Session(
+            journal,
+            repo_root=REPO_ROOT,
+            transport_factory=lambda port, baud: transport,
+            clock=lambda: FIXED_TS,
+            timeout=1.0,
+        )
+
+    return SenderController(
+        REPO_ROOT,
+        tmp_path / "gui.jsonl",
+        session_factory=factory,
+    )
+
+
+def test_connect_and_disconnect_publish_the_machine_state(tmp_path: Path) -> None:
+    controller = _controller(tmp_path)
+    statuses: list[MachineState] = []
+    controller.on_status = statuses.append
+    try:
+        controller.connect("fake", 115200)
+        _wait_until(lambda: bool(statuses) and statuses[-1].state == "Idle")
+        assert controller.connected
+        assert any(state.state == "Idle" for state in statuses)
+        controller.disconnect()
+        _wait_until(lambda: not controller.connected)
+        assert statuses[-1].state == "Unknown"
+    finally:
+        controller.shutdown()
+
+
+def test_jog_uses_the_core_jog_line_and_reports_status(tmp_path: Path) -> None:
+    fake = FakeGrbl()
+    controller = _controller(tmp_path, fake)
+    statuses: list[MachineState] = []
+    controller.on_status = statuses.append
+    try:
+        controller.connect("fake", 115200)
+        _wait_until(lambda: controller.connected)
+        controller.jog("X", 1, 1.0)
+        _wait_until(lambda: "$J=G91 X+1.000 F200" in fake.written)
+        _wait_until(lambda: bool(statuses))
+        assert statuses[-1].state == "Idle"
+    finally:
+        controller.shutdown()
+
+
+def test_send_command_reports_core_errors_through_the_error_callback(tmp_path: Path) -> None:
+    fake = FakeGrbl()
+    controller = _controller(tmp_path, fake)
+    errors: list[str] = []
+    controller.on_error = errors.append
+    try:
+        controller.connect("fake", 115200)
+        _wait_until(lambda: controller.connected)
+        controller.send_command("G4 P0")
+        _wait_until(lambda: "G4 P0" in fake.written)
+        controller.send_command("M6")
+        _wait_until(lambda: bool(errors))
+        assert "error:20" in errors[-1]
+    finally:
+        controller.shutdown()
+
+
+def test_job_progress_reaches_the_wire_line_count(tmp_path: Path) -> None:
+    controller = _controller(tmp_path)
+    progress: list[tuple[str, int, int]] = []
+    finished: list[JobResult] = []
+    controller.on_progress = lambda kind, done, total: progress.append((kind, done, total))
+    controller.on_job_finished = finished.append
+    try:
+        controller.connect("fake", 115200)
+        _wait_until(lambda: controller.connected)
+        controller.load_job(JOBS / "heightmap_linear.nc")
+        _wait_until(lambda: controller.current_plan is not None)
+        controller.start_job()
+        _wait_until(lambda: bool(finished))
+        plan = controller.current_plan
+        assert plan is not None
+        total = len(plan.wire_lines)
+        assert progress[-1] == ("job", total, total)
+        assert finished[-1].outcome == "completed"
+    finally:
+        controller.shutdown()
+
+
+def test_heightmap_probe_reports_points_and_publishes_the_map(tmp_path: Path) -> None:
+    controller = _controller(tmp_path)
+    progress: list[tuple[str, int, int]] = []
+    maps: list[CandleMap] = []
+    controller.on_progress = lambda kind, done, total: progress.append((kind, done, total))
+    controller.on_map_ready = maps.append
+    map_path = tmp_path / "surface.map"
+    try:
+        controller.connect("fake", 115200)
+        _wait_until(lambda: controller.connected)
+        controller.load_job(JOBS / "heightmap_linear.nc")
+        _wait_until(lambda: controller.current_plan is not None)
+        controller.build_heightmap(3, 2, map_path)
+        _wait_until(lambda: bool(maps))
+        assert map_path.is_file()
+        assert (maps[-1].grid_x, maps[-1].grid_y) == (3, 2)
+        assert progress[-1] == ("map", 7, 7)
+        assert controller.current_map is maps[-1]
+    finally:
+        controller.shutdown()
+
+
+def test_the_serial_worker_never_runs_two_tasks_at_once() -> None:
+    worker = SerialWorker()
+    worker.start()
+    lock = threading.Lock()
+    active = {"now": 0, "max": 0}
+    order: list[str] = []
+
+    def task(name: str) -> None:
+        with lock:
+            active["now"] += 1
+            active["max"] = max(active["max"], active["now"])
+        order.append(f"{name}-start")
+        time.sleep(0.02)
+        order.append(f"{name}-end")
+        with lock:
+            active["now"] -= 1
+
+    try:
+        for name in ("a", "b", "c"):
+            worker.submit(lambda value=name: task(value))
+        assert worker.wait_idle(2.0)
+        assert active["max"] == 1
+        assert order == [
+            "a-start",
+            "a-end",
+            "b-start",
+            "b-end",
+            "c-start",
+            "c-end",
+        ]
+    finally:
+        worker.stop()
+
+
+def test_preflight_publishes_the_report(tmp_path: Path) -> None:
+    controller = _controller(tmp_path)
+    reports: list[object] = []
+    controller.on_preflight = reports.append
+    try:
+        controller.connect("fake", 115200)
+        _wait_until(lambda: controller.connected)
+        controller.preflight()
+        _wait_until(lambda: bool(reports))
+        report = reports[-1]
+        assert report.ok is True
+        names = {check.name for check in report.checks}
+        assert "connection" in names
+    finally:
+        controller.shutdown()

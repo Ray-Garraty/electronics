@@ -367,4 +367,16 @@ def transform_plan(plan: JobPlan, heightmap: CandleMap) -> TransformResult:
     )
 
 
-__all__ = ["TransformError", "TransformResult", "transform_plan"]
+def transform_payload(transform: TransformResult) -> dict[str, object]:
+    """Return the journal payload recorded when a map is applied (plan 005 D-3)."""
+    return {
+        "original_sha256": transform.original_sha256,
+        "map_sha256": transform.map_sha256,
+        "original_line_count": transform.original_line_count,
+        "transformed_line_count": transform.transformed_line_count,
+        "segments": transform.segments,
+        "uncorrected_z_moves": transform.uncorrected_z_moves,
+    }
+
+
+__all__ = ["TransformError", "TransformResult", "transform_payload", "transform_plan"]

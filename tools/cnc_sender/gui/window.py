@@ -1,0 +1,199 @@
+"""The main window: connection, machine projection, tabs and operator log."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtCore import QTimer, Signal
+from PySide6.QtGui import QCloseEvent
+from PySide6.QtWidgets import (
+    QHBoxLayout,
+    QMainWindow,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from tools.cnc_sender.gui.connection_panel import ConnectionPanel
+from tools.cnc_sender.gui.controller import SenderController
+from tools.cnc_sender.gui.heightmap_panel import HeightmapPanel
+from tools.cnc_sender.gui.job_panel import JobPanel
+from tools.cnc_sender.gui.log_panel import LogPanel
+from tools.cnc_sender.gui.manual_panel import ManualPanel
+from tools.cnc_sender.gui.status_panel import StatusPanel
+from tools.cnc_sender.job import JobPlan, JobResult
+from tools.cnc_sender.mapfile import CandleMap
+from tools.cnc_sender.state import MachineState
+
+
+class MainWindow(QMainWindow):
+    status_received = Signal(object)
+    progress_received = Signal(str, int, int)
+    alert_received = Signal(str)
+    log_received = Signal(str)
+    error_received = Signal(str)
+    job_loaded = Signal(object)
+    job_finished = Signal(object)
+    map_ready = Signal(object)
+    busy_changed = Signal(bool)
+    heightmap_requested = Signal()
+
+    def __init__(self, controller: SenderController, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.controller = controller
+        self.setWindowTitle("pcb-sender — CNC control panel")
+        self.resize(1000, 720)
+        self.connection_panel = ConnectionPanel()
+        self.status_panel = StatusPanel()
+        self.log_panel = LogPanel()
+        self.manual_panel = ManualPanel()
+        self.job_panel = JobPanel()
+        self.heightmap_panel = HeightmapPanel()
+        self.tabs = QTabWidget()
+        self.tabs.addTab(self.manual_panel, "Ручное управление")
+        self.tabs.addTab(self.job_panel, "Задание")
+        self.tabs.addTab(self.heightmap_panel, "Карта высот")
+        top = QHBoxLayout()
+        top.addWidget(self.connection_panel)
+        top.addWidget(self.status_panel, 1)
+        central = QWidget()
+        layout = QVBoxLayout(central)
+        layout.addLayout(top)
+        layout.addWidget(self.tabs, 1)
+        layout.addWidget(self.log_panel, 1)
+        self.setCentralWidget(central)
+        self._wire_controller()
+        self._wire_panels()
+        self._timer = QTimer(self)
+        self._timer.setInterval(1000)
+        self._timer.timeout.connect(self.controller.refresh)
+        self._timer.start()
+
+    def _wire_controller(self) -> None:
+        self.controller.on_status = self._post_status
+        self.controller.on_progress = self._post_progress
+        self.controller.on_alert = self._post_alert
+        self.controller.on_log = self._post_log
+        self.controller.on_error = self._post_error
+        self.controller.on_job_loaded = self._post_job_loaded
+        self.controller.on_job_finished = self._post_job_finished
+        self.controller.on_map_ready = self._post_map_ready
+        self.controller.on_busy = self._post_busy
+
+    def _wire_panels(self) -> None:
+        self.status_received.connect(self._apply_status)
+        self.progress_received.connect(self._apply_progress)
+        self.alert_received.connect(lambda text: self.log_panel.append(f"ALERT: {text}"))
+        self.alert_received.connect(self.job_panel.add_alert)
+        self.log_received.connect(self.log_panel.append)
+        self.error_received.connect(lambda text: self.log_panel.append(f"ОШИБКА: {text}"))
+        self.job_loaded.connect(self._apply_job_loaded)
+        self.job_finished.connect(self.job_panel.update_result)
+        self.map_ready.connect(self._apply_map_ready)
+        self.busy_changed.connect(self._apply_busy)
+        self.connection_panel.connect_requested.connect(self._on_connect)
+        self.connection_panel.disconnect_requested.connect(self.controller.disconnect)
+        self.connection_panel.preflight_requested.connect(self.controller.preflight)
+        self.manual_panel.macro_requested.connect(self._on_macro)
+        self.manual_panel.jog_requested.connect(self.controller.jog)
+        self.manual_panel.jog_cancel_requested.connect(self.controller.cancel_jog)
+        self.manual_panel.command_requested.connect(self.controller.send_command)
+        self.job_panel.load_requested.connect(lambda path: self.controller.load_job(Path(path)))
+        self.job_panel.start_requested.connect(self._on_start_job)
+        self.job_panel.pause_requested.connect(self.controller.pause_job)
+        self.job_panel.resume_requested.connect(self.controller.resume_job)
+        self.job_panel.stop_requested.connect(self.controller.stop_job)
+        self.heightmap_panel.probe_requested.connect(
+            lambda x, y, path: self.controller.build_heightmap(x, y, Path(path))
+        )
+        self.heightmap_panel.load_map_requested.connect(
+            lambda path: self.controller.load_map_file(Path(path))
+        )
+        self.heightmap_requested.connect(self.heightmap_panel.request_probe)
+
+    def _apply_progress(self, kind: str, done: int, total: int) -> None:
+        self.status_panel.set_progress(kind, done, total)
+        if kind == "job":
+            self.job_panel.set_progress(done, total)
+        elif kind == "map":
+            self.heightmap_panel.set_progress(done, total)
+
+    def _post_status(self, state: MachineState) -> None:
+        self.status_received.emit(state)
+
+    def _post_progress(self, kind: str, done: int, total: int) -> None:
+        self.progress_received.emit(kind, done, total)
+
+    def _post_alert(self, text: str) -> None:
+        self.alert_received.emit(text)
+
+    def _post_log(self, text: str) -> None:
+        self.log_received.emit(text)
+
+    def _post_error(self, text: str) -> None:
+        self.error_received.emit(text)
+
+    def _post_job_loaded(self, plan: JobPlan) -> None:
+        self.job_loaded.emit(plan)
+
+    def _post_job_finished(self, result: JobResult) -> None:
+        self.job_finished.emit(result)
+
+    def _post_map_ready(self, heightmap: CandleMap) -> None:
+        self.map_ready.emit(heightmap)
+
+    def _post_busy(self, busy: bool) -> None:
+        self.busy_changed.emit(busy)
+
+    def _on_start_job(self, check_mode: bool, use_map: bool) -> None:
+        self.controller.start_job(check_mode=check_mode, use_map=use_map)
+
+    def _on_macro(self, key: str) -> None:
+        if key == "home":
+            self.controller.home()
+        elif key == "goto_work":
+            self.controller.goto_work()
+        elif key == "probe_z":
+            self.controller.probe_z()
+        elif key == "set_work_zero":
+            self.controller.set_work_zero()
+        elif key == "raise_z":
+            self.controller.raise_z()
+        elif key == "heightmap":
+            self.heightmap_requested.emit()
+
+    def _on_connect(self, port: str, baud: int) -> None:
+        self.controller.connect(port or None, baud)
+
+    def _apply_status(self, state: MachineState) -> None:
+        self.connection_panel.set_connected(self.controller.connected)
+        self.manual_panel.set_connected(self.controller.connected)
+        self.job_panel.set_connected(self.controller.connected)
+        self.job_panel.update_job(state.job)
+        self.heightmap_panel.set_connected(self.controller.connected)
+        self.status_panel.update_state(state)
+
+    def _apply_busy(self, busy: bool) -> None:
+        self.connection_panel.set_busy(busy)
+        self.manual_panel.set_busy(busy)
+        self.job_panel.set_busy(busy)
+        self.heightmap_panel.set_busy(busy)
+        self.status_panel.set_busy(busy)
+
+    def _apply_job_loaded(self, plan: JobPlan) -> None:
+        self.job_panel.set_loaded(plan)
+        self.heightmap_panel.set_job_available(True)
+        self.log_panel.append(f"NC: {plan.path.name}, строк {plan.line_count}")
+
+    def _apply_map_ready(self, heightmap: CandleMap) -> None:
+        self.job_panel.set_map_available(True)
+        self.heightmap_panel.show_map(heightmap)
+        self.log_panel.append(f"карта: {heightmap.grid_x}x{heightmap.grid_y}")
+
+    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt override
+        self._timer.stop()
+        self.controller.shutdown()
+        super().closeEvent(event)
+
+
+__all__ = ["MainWindow"]

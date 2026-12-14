@@ -402,3 +402,14 @@ def test_raise_z_honours_the_time_guard(tmp_path: Path) -> None:
     with pytest.raises(MotionError, match="exceeded"):
         raise_z(session, LIMITS, timeout=-1.0)
     session.release()
+
+
+def test_jog_cancel_callback_stops_the_jog_and_records_the_event(tmp_path: Path) -> None:
+    session, journal, _fake = _session(tmp_path)
+    result = jog(session, "Z", 1, 1.0, None, LIMITS, cancel=lambda: True)
+    session.release()
+    assert result == "cancelled"
+    events = list(read_events(journal))
+    assert any(event.type == "jog_cancel" for event in events)
+    end = next(event for event in events if event.type == "jog_end")
+    assert end.payload.get("outcome") == "cancelled"

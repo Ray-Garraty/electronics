@@ -244,3 +244,25 @@ def test_run_job_does_not_open_a_port() -> None:
     text = source.read_text(encoding="utf-8")
     assert "open_serial" not in text
     assert "SerialTransport" not in text
+
+
+def test_progress_reports_each_sent_line_through_to_the_end(tmp_path: Path) -> None:
+    session, _journal, _fake = _session(tmp_path)
+    plan = _plan()
+    seen: list[tuple[int, int]] = []
+    released = {"done": False}
+
+    def poll() -> str | None:
+        if not released["done"] and session.machine.job.status == "paused":
+            released["done"] = True
+            return "resume"
+        return None
+
+    control = Control(poll, on_progress=lambda sent, total: seen.append((sent, total)))
+    result = run_job(session, plan, control=control, actor="job")
+    session.release()
+    assert result.outcome == "completed"
+    total = len(plan.wire_lines)
+    assert [sent for sent, _ in seen] == list(range(1, total + 1))
+    assert {count for _, count in seen} == {total}
+    assert seen[-1] == (total, total)

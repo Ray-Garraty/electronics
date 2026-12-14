@@ -10,10 +10,12 @@ from __future__ import annotations
 import contextlib
 import math
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 from harness.common.hashing import sha256_bytes
+from tools.cnc_sender.job import JobPlan
 from tools.cnc_sender.mapfile import CandleMap, write_map
 from tools.cnc_sender.probe_config import ProbeConfig
 from tools.cnc_sender.session import Session, SessionError
@@ -37,6 +39,29 @@ class Border:
     y: float
     width: float
     height: float
+
+
+_XY_WORD = re.compile(r"([XY])([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))", re.IGNORECASE)
+
+
+def border_from_job(plan: JobPlan, margin: float) -> Border:
+    """Return the probing border that covers every X/Y move in ``plan``."""
+    if not math.isfinite(margin) or margin < 0:
+        raise ProbeError("the border margin must be a non-negative finite number")
+    xs: list[float] = []
+    ys: list[float] = []
+    for line in plan.wire_lines:
+        for match in _XY_WORD.finditer(line.text):
+            value = float(match.group(2))
+            (xs if match.group(1).upper() == "X" else ys).append(value)
+    if not xs or not ys:
+        raise ProbeError("the job has no X/Y moves to border")
+    return Border(
+        x=min(xs) - margin,
+        y=min(ys) - margin,
+        width=max(xs) - min(xs) + 2 * margin,
+        height=max(ys) - min(ys) + 2 * margin,
+    )
 
 
 @dataclass(frozen=True)
@@ -338,7 +363,12 @@ def _consume_step(
 
 
 def run_probe(
-    session: Session, plan: ProbePlan, *, map_path: Path, actor: str = "probe"
+    session: Session,
+    plan: ProbePlan,
+    *,
+    map_path: Path,
+    actor: str = "probe",
+    progress: Callable[[int, int], None] | None = None,
 ) -> ProbeResult:
     """Probe the whole grid and write one map, or abort with no map."""
     grid_x = plan.config.grid_points_x
@@ -361,6 +391,8 @@ def run_probe(
     try:
         for step in plan.steps:
             reference_z, done = _consume_step(session, actor, step, values, reference_z, done, plan)
+            if progress is not None and step.kind == "probe":
+                progress(done, len(plan.points))
         if reference_z is None:
             raise ProbeError("the reference probe did not complete")
         return _write_map(session, actor, plan, values, map_path, done)

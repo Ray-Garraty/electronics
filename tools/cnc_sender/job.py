@@ -150,9 +150,11 @@ class Control:
         poll: Callable[[], str | None] | None = None,
         *,
         on_status: Callable[[], None] | None = None,
+        on_progress: Callable[[int, int], None] | None = None,
     ) -> None:
         self._poll = poll
         self._on_status = on_status
+        self._on_progress = on_progress
 
     def poll(self) -> str | None:
         if self._poll is None:
@@ -163,6 +165,10 @@ class Control:
     def status(self) -> None:
         if self._on_status is not None:
             self._on_status()
+
+    def progress(self, sent: int, total: int) -> None:
+        if self._on_progress is not None:
+            self._on_progress(sent, total)
 
 
 @dataclass(frozen=True)
@@ -264,6 +270,7 @@ class _Runner:
             raise _FailedError(str(exc)) from exc
         self._lines_sent += 1
         self._last_line_no = line.line_no
+        self._control.progress(self._lines_sent, len(self._plan.wire_lines))
         error = next(
             (response for response in responses if response.startswith(("error:", "ALARM:"))),
             None,
@@ -281,6 +288,7 @@ class _Runner:
         )
         self._lines_sent += 1
         self._last_line_no = line.line_no
+        self._control.progress(self._lines_sent, len(self._plan.wire_lines))
         self._wait_for_hold()
         self._emit("job_pause", {"reason": "tool_change", "line_no": line.line_no})
         self._wait_for_resume()

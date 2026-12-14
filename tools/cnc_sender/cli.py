@@ -4,12 +4,9 @@ from __future__ import annotations
 
 import argparse
 import math
-import os
-import re
 import select
 import sys
-from collections.abc import Callable, Generator, Sequence
-from contextlib import contextmanager
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TextIO, cast
 
@@ -24,14 +21,22 @@ from tools.cnc_sender.diagnostics.digest import (
     digest_markdown,
 )
 from tools.cnc_sender.events import EventError, read_events
-from tools.cnc_sender.heightmap import TransformResult, transform_plan
+from tools.cnc_sender.heightmap import TransformResult, transform_payload, transform_plan
 from tools.cnc_sender.job import Control, JobPlan, JobPlanError, JobResult, run_job
 from tools.cnc_sender.limits_config import LimitsConfig, load_limits_config
 from tools.cnc_sender.mapfile import CandleMap, load_map
 from tools.cnc_sender.motion import goto_work_xy, home, jog, raise_z, set_work_xy_zero
 from tools.cnc_sender.preflight import PreflightReport
-from tools.cnc_sender.probe import Border, ProbeResult, build_probe_plan, probe_z, run_probe
+from tools.cnc_sender.probe import (
+    Border,
+    ProbeResult,
+    border_from_job,
+    build_probe_plan,
+    probe_z,
+    run_probe,
+)
 from tools.cnc_sender.probe_config import ProbeConfig, load_probe_config
+from tools.cnc_sender.runtime import default_journal_path, find_repo_root, open_session
 from tools.cnc_sender.serial_io import DEFAULT_BAUD
 from tools.cnc_sender.session import Session, SessionError
 
@@ -39,24 +44,6 @@ EXIT_OK = 0
 EXIT_FAILURE = 1
 EXIT_ABORT = 2
 EXIT_REJECT = 3
-
-
-def _find_repo_root() -> Path:
-    for start in (Path.cwd(), Path(__file__).resolve()):
-        for parent in (start, *start.parents):
-            if (parent / "pyproject.toml").is_file():
-                return parent
-    return Path.cwd()
-
-
-def default_journal_path() -> Path:
-    """Return ``$XDG_STATE_HOME/pcb-sender/journal.jsonl`` or its home fallback."""
-    state_home = os.environ.get("XDG_STATE_HOME")
-    if state_home and Path(state_home).is_absolute():
-        base = Path(state_home)
-    else:
-        base = Path.home() / ".local" / "state"
-    return base / "pcb-sender" / "journal.jsonl"
 
 
 def _journal(args: argparse.Namespace) -> Path:
@@ -67,18 +54,6 @@ def _journal(args: argparse.Namespace) -> Path:
 def _fail(reason: object, code: int = EXIT_FAILURE) -> int:
     print(f"pcb-sender: {reason}", file=sys.stderr)
     return code
-
-
-@contextmanager
-def open_session(journal: Path, *, port: str | None, baud: int) -> Generator[Session, None, None]:
-    """Open the single session owner and always release it."""
-    repo_root = _find_repo_root()
-    session = Session(journal, repo_root=repo_root)
-    try:
-        session.open(port, baud)
-        yield session
-    finally:
-        session.release()
 
 
 def _preflight_payload(report: PreflightReport) -> dict[str, object]:
@@ -98,7 +73,7 @@ def _diag_digest(path: Path, *, markdown: bool) -> int:
 
 
 def _diag_snapshot(path: Path, *, include_hashes: bool) -> int:
-    repo_root = _find_repo_root()
+    repo_root = find_repo_root()
     owner = Session(path, repo_root=repo_root)
     payload = snapshot(
         path,
@@ -133,7 +108,7 @@ def _run_diag(args: argparse.Namespace) -> int:
 def _run_status(args: argparse.Namespace) -> int:
     path = _journal(args)
     try:
-        repo_root = _find_repo_root()
+        repo_root = find_repo_root()
         owner = Session(path, repo_root=repo_root)
         payload = snapshot(path, repo_root=repo_root, include_hashes=False, session=owner)
     except (OSError, EventError, ValueError, GcodeError) as exc:
@@ -151,9 +126,6 @@ def _run_preflight(args: argparse.Namespace) -> int:
         return _fail(exc)
     print(canonical_json(_preflight_payload(report)))
     return EXIT_OK if report.ok else EXIT_REJECT
-
-
-_XY_WORD = re.compile(r"([XY])([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))", re.IGNORECASE)
 
 
 def _map_summary(heightmap: CandleMap) -> dict[str, object]:
@@ -192,29 +164,12 @@ def _run_map(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
-def _job_border(plan: JobPlan, margin: float) -> Border:
-    xs: list[float] = []
-    ys: list[float] = []
-    for line in plan.wire_lines:
-        for match in _XY_WORD.finditer(line.text):
-            value = float(match.group(2))
-            (xs if match.group(1).upper() == "X" else ys).append(value)
-    if not xs or not ys:
-        raise ValueError("the job has no X/Y moves to border")
-    return Border(
-        x=min(xs) - margin,
-        y=min(ys) - margin,
-        width=max(xs) - min(xs) + 2 * margin,
-        height=max(ys) - min(ys) + 2 * margin,
-    )
-
-
 def _probe_border(args: argparse.Namespace, config: ProbeConfig) -> Border:
     if args.border is not None:
         x, y, width, height = args.border
         return Border(x=x, y=y, width=width, height=height)
-    plan = JobPlan.from_path(Path(args.job), repo_root=_find_repo_root())
-    return _job_border(plan, config.border_margin_mm)
+    plan = JobPlan.from_path(Path(args.job), repo_root=find_repo_root())
+    return border_from_job(plan, config.border_margin_mm)
 
 
 def _probe_payload(result: ProbeResult, border: Border, config: ProbeConfig) -> dict[str, object]:
@@ -260,7 +215,7 @@ def _machine_payload(
 ) -> dict[str, object]:
     payload: dict[str, object] = {"command": command, "outcome": outcome}
     payload.update(fields)
-    snapshot_payload = snapshot(journal, repo_root=_find_repo_root(), include_hashes=False)
+    snapshot_payload = snapshot(journal, repo_root=find_repo_root(), include_hashes=False)
     machine = cast(dict[str, object], snapshot_payload["machine"])
     payload["motion"] = machine["motion"]
     return payload
@@ -393,17 +348,6 @@ def _exit_code(outcome: str) -> int:
     }.get(outcome, EXIT_FAILURE)
 
 
-def _transform_payload(transform: TransformResult) -> dict[str, object]:
-    return {
-        "original_sha256": transform.original_sha256,
-        "map_sha256": transform.map_sha256,
-        "original_line_count": transform.original_line_count,
-        "transformed_line_count": transform.transformed_line_count,
-        "segments": transform.segments,
-        "uncorrected_z_moves": transform.uncorrected_z_moves,
-    }
-
-
 def _result_payload(
     result: JobResult, transform: TransformResult | None = None
 ) -> dict[str, object]:
@@ -418,7 +362,7 @@ def _result_payload(
         "check_mode": result.check_mode,
     }
     if transform is not None:
-        payload["height_map"] = _transform_payload(transform)
+        payload["height_map"] = transform_payload(transform)
     return payload
 
 
@@ -446,7 +390,7 @@ def _stdin_poll(stream: TextIO) -> Callable[[], str | None]:
 
 def _make_control(session: Session, journal: Path) -> Control:
     def render_status() -> None:
-        repo_root = _find_repo_root()
+        repo_root = find_repo_root()
         payload = snapshot(journal, repo_root=repo_root, include_hashes=False, session=session)
         print(canonical_json(payload["machine"]), file=sys.stderr)
 
@@ -458,7 +402,7 @@ def _run_job(args: argparse.Namespace) -> int:
         return _fail("a job command is required")
     journal = _journal(args)
     try:
-        plan = JobPlan.from_path(Path(args.file), repo_root=_find_repo_root())
+        plan = JobPlan.from_path(Path(args.file), repo_root=find_repo_root())
     except (OSError, GcodeError, JobPlanError) as exc:
         return _fail(exc)
     transform: TransformResult | None = None
@@ -476,7 +420,7 @@ def _run_job(args: argparse.Namespace) -> int:
                     "transform_applied",
                     subsystem="transform",
                     actor=args.actor,
-                    payload=_transform_payload(transform),
+                    payload=transform_payload(transform),
                 )
             result = run_job(
                 session,

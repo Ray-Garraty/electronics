@@ -12,6 +12,7 @@ import contextlib
 import math
 import re
 import time
+from collections.abc import Callable
 from weakref import WeakKeyDictionary
 
 from tools.cnc_sender.limits_config import LimitsConfig
@@ -31,6 +32,10 @@ _G54_LINE = re.compile(rf"^\[G54:({_NUMBER}),({_NUMBER}),({_NUMBER})\]$")
 
 class MotionError(ValueError):
     """A manual motion request is invalid or the machine is not idle."""
+
+
+class MotionCancelledError(MotionError):
+    """The operator cancelled the motion before it reached Idle."""
 
 
 _blocks: WeakKeyDictionary[Session, dict[str, int]] = WeakKeyDictionary()
@@ -150,10 +155,13 @@ def wait_idle(
     timeout: float = _WAIT_TIMEOUT_SECONDS,
     actor: str = "motion",
     interval: float = 0.01,
+    cancel: Callable[[], bool] | None = None,
 ) -> MachineState:
     """Poll ``?`` until the machine is Idle or a latched alarm was cleared."""
     deadline = time.monotonic() + timeout
     while True:
+        if cancel is not None and cancel():
+            raise MotionCancelledError("motion cancelled by the operator")
         state = session.poll_status(actor=actor)
         if state.state in {"Idle", "Alarm"}:
             return state
@@ -199,6 +207,7 @@ def jog(
     *,
     actor: str = "motion",
     timeout: float = _WAIT_TIMEOUT_SECONDS,
+    cancel: Callable[[], bool] | None = None,
 ) -> str:
     """Send one discrete relative jog and wait for Idle (plan 006 D-9)."""
     resolved_axis = _axis(axis)
@@ -232,7 +241,12 @@ def jog(
     if error is not None:
         _record_end(session, actor, payload, "error", reason=error)
         raise MotionError(f"jog line '{line}' returned {error}")
-    state = wait_idle(session, timeout=timeout, actor=actor)
+    try:
+        state = wait_idle(session, timeout=timeout, actor=actor, cancel=cancel)
+    except MotionCancelledError:
+        cancel_jog(session, actor=actor)
+        _record_end(session, actor, payload, "cancelled")
+        return "cancelled"
     _record_end(session, actor, payload, "completed", state=state)
     return "completed"
 
@@ -457,6 +471,7 @@ __all__ = [
     "HOMING_TIMEOUT_SECONDS",
     "JOG_STEPS",
     "RAISE_Z_TIMEOUT_SECONDS",
+    "MotionCancelledError",
     "MotionError",
     "cancel_jog",
     "goto_work_xy",

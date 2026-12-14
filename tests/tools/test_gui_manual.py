@@ -1,0 +1,102 @@
+from __future__ import annotations
+
+import os
+from collections.abc import Iterator
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pytest
+
+pytest.importorskip("PySide6")
+
+from PySide6.QtWidgets import QApplication
+
+from tools.cnc_sender.gui.manual_panel import ManualPanel
+from tools.cnc_sender.motion import JOG_STEPS
+
+LABELS = {
+    "Домой",
+    "К рабочим координатам",
+    "Проба Z",
+    "Установить рабочие координаты",
+    "Поднять Z",
+    "Карта высот",
+}
+
+
+@pytest.fixture(scope="module")
+def app() -> Iterator[QApplication]:
+    existing = QApplication.instance()
+    application = existing if isinstance(existing, QApplication) else QApplication([])
+    yield application
+
+
+def _panel() -> ManualPanel:
+    panel = ManualPanel()
+    panel.set_connected(True)
+    return panel
+
+
+def test_the_six_macro_labels_exist(app: QApplication) -> None:
+    panel = _panel()
+    texts = {button.text() for button in panel.macro_buttons.values()}
+    assert texts == LABELS
+
+
+def test_the_slider_exposes_exactly_the_four_jog_steps(app: QApplication) -> None:
+    panel = _panel()
+    seen = []
+    for index in range(len(JOG_STEPS)):
+        panel.step_slider.setValue(index)
+        seen.append(panel.step_value())
+    assert tuple(seen) == JOG_STEPS
+
+
+def test_each_jog_button_emits_its_axis_and_direction(app: QApplication) -> None:
+    panel = _panel()
+    emitted: list[tuple[str, int]] = []
+    panel.jog_requested.connect(lambda axis, direction: emitted.append((axis, direction)))
+    for button in panel.jog_buttons.values():
+        button.click()
+    assert set(emitted) == {("X", -1), ("X", 1), ("Y", -1), ("Y", 1), ("Z", -1), ("Z", 1)}
+
+
+def test_the_stop_button_emits_the_cancel_request(app: QApplication) -> None:
+    panel = _panel()
+    calls: list[bool] = []
+    panel.jog_cancel_requested.connect(lambda: calls.append(True))
+    panel.stop_button.click()
+    assert calls == [True]
+
+
+def test_a_macro_requires_confirmation_where_configured(app: QApplication) -> None:
+    panel = _panel()
+    emitted: list[str] = []
+    panel.macro_requested.connect(emitted.append)
+    answers = iter([False, True])
+    panel.confirm = lambda _question: next(answers)
+    panel.macro_buttons["home"].click()
+    assert emitted == []
+    panel.macro_buttons["home"].click()
+    assert emitted == ["home"]
+    panel.macro_buttons["goto_work"].click()
+    assert emitted == ["home", "goto_work"]
+
+
+def test_the_command_field_emits_and_keeps_history(app: QApplication) -> None:
+    panel = _panel()
+    emitted: list[str] = []
+    panel.command_requested.connect(emitted.append)
+    panel.command_field.setCurrentText("G4 P0")
+    panel.command_button.click()
+    assert emitted == ["G4 P0"]
+    assert panel.command_field.findText("G4 P0") >= 0
+
+
+def test_busy_disables_controls_but_keeps_stop_available(app: QApplication) -> None:
+    panel = _panel()
+    panel.set_busy(True)
+    assert not panel.macro_buttons["home"].isEnabled()
+    assert not panel.jog_buttons[("X", 1)].isEnabled()
+    assert not panel.command_button.isEnabled()
+    assert panel.stop_button.isEnabled()

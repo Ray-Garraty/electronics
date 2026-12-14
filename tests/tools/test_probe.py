@@ -6,8 +6,15 @@ import pytest
 
 from tools.cnc_sender.events import read_events
 from tools.cnc_sender.fake_grbl import FakeGrbl
+from tools.cnc_sender.job import JobPlan
 from tools.cnc_sender.mapfile import load_map
-from tools.cnc_sender.probe import Border, ProbeError, build_probe_plan, run_probe
+from tools.cnc_sender.probe import (
+    Border,
+    ProbeError,
+    border_from_job,
+    build_probe_plan,
+    run_probe,
+)
 from tools.cnc_sender.probe_config import ProbeConfig, load_probe_config
 from tools.cnc_sender.session import Session
 
@@ -168,3 +175,29 @@ def test_two_runs_over_one_surface_are_byte_identical(tmp_path: Path) -> None:
 def test_a_zero_size_border_is_rejected() -> None:
     with pytest.raises(ProbeError, match="positive"):
         build_probe_plan(_config(), Border(x=0.0, y=0.0, width=0.0, height=10.0))
+
+
+def test_probe_progress_reports_every_probed_point(tmp_path: Path) -> None:
+    session, _journal, fake = _open(tmp_path)
+    fake.set_probe_surface(_surface)
+    seen: list[tuple[int, int]] = []
+    try:
+        result = run_probe(
+            session,
+            build_probe_plan(_config(), BORDER),
+            map_path=tmp_path / "progress.map",
+            progress=lambda done, total: seen.append((done, total)),
+        )
+    finally:
+        session.release()
+    assert result.points_done == result.points_total == 7
+    assert [done for done, _ in seen] == list(range(1, 8))
+    assert {total for _, total in seen} == {7}
+    assert seen[-1] == (7, 7)
+
+
+def test_border_from_job_covers_every_move_and_the_margin(tmp_path: Path) -> None:
+    jobs = Path(__file__).parent / "fixtures" / "jobs"
+    plan = JobPlan.from_path(jobs / "heightmap_linear.nc", repo_root=REPO_ROOT)
+    border = border_from_job(plan, 2.0)
+    assert border == Border(x=-2.0, y=-2.0, width=24.0, height=4.0)

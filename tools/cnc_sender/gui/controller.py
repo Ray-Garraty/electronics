@@ -1,0 +1,436 @@
+"""Qt-free controller that owns the sender session on the worker thread.
+
+Every call that touches the serial port or the journal is submitted to
+:class:`tools.cnc_sender.gui.tasks.SerialWorker`; the callbacks below are invoked
+from that worker thread and are expected to hand off to Qt signals. The UI never
+calls :class:`tools.cnc_sender.session.Session` directly (plan 007 D-9).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import queue
+import threading
+from collections.abc import Callable
+from dataclasses import replace
+from pathlib import Path
+
+from tools.cnc_sender import preflight as preflight_checks
+from tools.cnc_sender.gui.profiles import MachineProfile, locate
+from tools.cnc_sender.gui.tasks import SerialWorker
+from tools.cnc_sender.heightmap import transform_payload, transform_plan
+from tools.cnc_sender.job import Control, JobPlan, JobResult, run_job
+from tools.cnc_sender.limits_config import LimitsConfig, load_limits_config
+from tools.cnc_sender.mapfile import CandleMap, load_map
+from tools.cnc_sender.motion import (
+    goto_work_xy,
+    home,
+    jog,
+    raise_z,
+    set_work_xy_zero,
+)
+from tools.cnc_sender.preflight import PreflightReport
+from tools.cnc_sender.probe import (
+    ProbeConfig,
+    border_from_job,
+    build_probe_plan,
+    probe_z,
+    run_probe,
+)
+from tools.cnc_sender.probe_config import load_probe_config
+from tools.cnc_sender.serial_io import DEFAULT_BAUD
+from tools.cnc_sender.session import Session, SessionError
+from tools.cnc_sender.state import MachineState
+
+SessionFactory = Callable[[Path], Session]
+StatusCallback = Callable[[MachineState], None]
+ProgressCallback = Callable[[str, int, int], None]
+TextCallback = Callable[[str], None]
+JobCallback = Callable[[JobPlan], None]
+JobResultCallback = Callable[[JobResult], None]
+MapCallback = Callable[[CandleMap], None]
+PreflightCallback = Callable[[PreflightReport], None]
+BusyCallback = Callable[[bool], None]
+
+
+class ControllerError(RuntimeError):
+    """A GUI request cannot run against the current sender state."""
+
+
+class SenderController:
+    """The one owner of the session for the desktop adapter."""
+
+    def __init__(
+        self,
+        repo_root: Path,
+        journal_path: Path,
+        *,
+        session_factory: SessionFactory | None = None,
+    ) -> None:
+        self.repo_root = repo_root
+        self.journal_path = journal_path
+        self._session_factory = session_factory or self._default_session
+        self._worker = SerialWorker()
+        self._session: Session | None = None
+        self._plan: JobPlan | None = None
+        self._map: CandleMap | None = None
+        self._machine_profile: MachineProfile | None = None
+        self._limits: LimitsConfig | None = None
+        self._probe: ProbeConfig | None = None
+        self._jog_cancel_event = threading.Event()
+        self._control_queue: queue.SimpleQueue[str] = queue.SimpleQueue()
+        self._closing = False
+        self.on_status: StatusCallback | None = None
+        self.on_progress: ProgressCallback | None = None
+        self.on_alert: TextCallback | None = None
+        self.on_log: TextCallback | None = None
+        self.on_error: TextCallback | None = None
+        self.on_job_loaded: JobCallback | None = None
+        self.on_job_finished: JobResultCallback | None = None
+        self.on_map_ready: MapCallback | None = None
+        self.on_preflight: PreflightCallback | None = None
+        self.on_busy: BusyCallback | None = None
+        self._worker.start()
+
+    @property
+    def worker(self) -> SerialWorker:
+        return self._worker
+
+    @property
+    def connected(self) -> bool:
+        return self._session is not None
+
+    @property
+    def current_plan(self) -> JobPlan | None:
+        return self._plan
+
+    @property
+    def current_map(self) -> CandleMap | None:
+        return self._map
+
+    def shutdown(self) -> None:
+        if self._closing:
+            return
+        self._closing = True
+        self._jog_cancel_event.set()
+        self._control_queue.put("stop")
+        if self._session is not None:
+            with contextlib.suppress(RuntimeError):
+                self._worker.submit(self._disconnect)
+        self._worker.stop(timeout=5.0)
+
+    def connect(self, port: str | None, baud: int = DEFAULT_BAUD) -> None:
+        self._submit("подключение", self._connect, port, baud)
+
+    def disconnect(self) -> None:
+        self._submit("отключение", self._disconnect)
+
+    def refresh(self) -> None:
+        if self._session is None or self._worker.busy:
+            return
+        self._submit("статус", self._refresh_locked)
+
+    def preflight(self) -> None:
+        self._submit("preflight", self._run_preflight)
+
+    def home(self) -> None:
+        self._submit("homing", self._home)
+
+    def goto_work(self) -> None:
+        self._submit("к рабочим координатам", self._goto_work)
+
+    def probe_z(self) -> None:
+        self._submit("проба Z", self._probe_z)
+
+    def set_work_zero(self) -> None:
+        self._submit("установка рабочих координат", self._set_work_zero)
+
+    def raise_z(self) -> None:
+        self._submit("подъём Z", self._raise_z)
+
+    def jog(self, axis: str, direction: int, step: float, feed: float | None = None) -> None:
+        self._jog_cancel_event.clear()
+        self._submit("jog", self._jog, axis, direction, step, feed)
+
+    def cancel_jog(self) -> None:
+        self._jog_cancel_event.set()
+
+    def send_command(self, text: str) -> None:
+        command = text.strip()
+        if not command:
+            raise ControllerError("пустая команда")
+        self._submit("команда", self._send_command, command)
+
+    def load_job(self, path: Path) -> None:
+        self._submit("загрузка NC", self._load_job, path)
+
+    def start_job(self, *, check_mode: bool = False, use_map: bool = False) -> None:
+        self._control_queue = queue.SimpleQueue()
+        self._submit("запуск задания", self._start_job, check_mode, use_map)
+
+    def pause_job(self) -> None:
+        self._control_queue.put("pause")
+
+    def resume_job(self) -> None:
+        self._control_queue.put("resume")
+
+    def stop_job(self) -> None:
+        self._control_queue.put("stop")
+
+    def build_heightmap(self, grid_x: int, grid_y: int, map_path: Path) -> None:
+        self._submit("карта высот", self._build_heightmap, grid_x, grid_y, map_path)
+
+    def load_map_file(self, path: Path) -> None:
+        self._submit("загрузка карты", self._load_map_file, path)
+
+    def _default_session(self, journal: Path) -> Session:
+        return Session(journal, repo_root=self.repo_root)
+
+    def _submit(
+        self,
+        label: str,
+        func: Callable[..., object],
+        *args: object,
+    ) -> None:
+        self._emit_busy(True)
+
+        def task() -> object:
+            return func(*args)
+
+        def done(_result: object) -> None:
+            self._emit_busy(self._worker.busy)
+
+        def failed(exc: Exception) -> None:
+            self._emit_busy(self._worker.busy)
+            self._emit_text(self.on_error, f"{label}: {exc}")
+
+        self._worker.submit(task, on_done=done, on_error=failed)
+
+    def _require_session(self) -> Session:
+        if self._session is None:
+            raise ControllerError("нет подключения к станку")
+        return self._session
+
+    def _require_plan(self) -> JobPlan:
+        if self._plan is None:
+            raise ControllerError("NC-файл не загружен")
+        return self._plan
+
+    def _require_limits(self) -> LimitsConfig:
+        if self._limits is None:
+            self._limits = load_limits_config(self._profile().limits_path)
+        return self._limits
+
+    def _require_probe_config(self) -> ProbeConfig:
+        if self._probe is None:
+            self._probe = load_probe_config(self._profile().probing_path)
+        return self._probe
+
+    def _profile(self) -> MachineProfile:
+        if self._machine_profile is None:
+            self._machine_profile = locate(self.repo_root)
+        return self._machine_profile
+
+    def _connect(self, port: str | None, baud: int) -> None:
+        if self._session is not None:
+            raise ControllerError("уже подключено")
+        self._profile()
+        self._require_limits()
+        self._require_probe_config()
+        session = self._session_factory(self.journal_path)
+        try:
+            projection = session.open(port, baud)
+        except Exception:
+            session.release()
+            raise
+        self._session = session
+        self._emit_text(self.on_log, f"подключено: {port or 'auto'}, {projection.state}")
+        self._refresh_locked()
+
+    def _disconnect(self) -> None:
+        session = self._session
+        self._session = None
+        if session is not None:
+            session.release()
+        self._plan = None
+        self._emit_text(self.on_log, "отключено")
+        self._emit_status(MachineState())
+        self._emit_busy(False)
+
+    def _refresh_locked(self) -> None:
+        session = self._require_session()
+        try:
+            state = session.poll_status(actor="gui")
+        except SessionError as exc:
+            self._emit_text(self.on_log, f"статус недоступен: {exc}")
+            state = session.machine
+        self._emit_status(state)
+
+    def _run_preflight(self) -> None:
+        session = self._require_session()
+        report = preflight_checks.run(session, actor="gui")
+        for check in report.checks:
+            verdict = "OK" if check.ok else "FAIL"
+            detail = f" ({check.detail})" if check.detail else ""
+            self._emit_text(self.on_log, f"preflight {check.name}: {verdict}{detail}")
+        if self.on_preflight is not None:
+            self.on_preflight(report)
+        self._emit_status(session.machine)
+
+    def _home(self) -> None:
+        session = self._require_session()
+        home(session, actor="gui")
+        self._emit_status(session.machine)
+
+    def _goto_work(self) -> None:
+        session = self._require_session()
+        goto_work_xy(session, self._require_limits().safe_z, actor="gui")
+        self._emit_status(session.machine)
+
+    def _probe_z(self) -> None:
+        session = self._require_session()
+        contact = probe_z(session, self._require_probe_config(), actor="gui")
+        self._emit_text(self.on_log, f"Z0 на контакте: {contact:.3f} мм")
+        self._emit_status(session.machine)
+
+    def _set_work_zero(self) -> None:
+        session = self._require_session()
+        set_work_xy_zero(session, actor="gui")
+        self._emit_status(session.machine)
+
+    def _raise_z(self) -> None:
+        session = self._require_session()
+        raise_z(session, self._require_limits(), actor="gui")
+        self._emit_status(session.machine)
+
+    def _jog(self, axis: str, direction: int, step: float, feed: float | None) -> None:
+        session = self._require_session()
+        result = jog(
+            session,
+            axis,
+            direction,
+            step,
+            feed,
+            self._require_limits(),
+            actor="gui",
+            cancel=self._jog_cancel_event.is_set,
+        )
+        if result == "cancelled":
+            self._emit_text(self.on_log, "jog остановлен")
+        self._emit_status(session.machine)
+
+    def _send_command(self, text: str) -> None:
+        session = self._require_session()
+        responses = session.command(text, actor="gui")
+        for response in responses:
+            if response.startswith(("error:", "ALARM:")):
+                raise ControllerError(response)
+        self._emit_status(session.machine)
+
+    def _load_job(self, path: Path) -> None:
+        plan = JobPlan.from_path(Path(path), repo_root=self.repo_root)
+        self._plan = plan
+        self._emit_text(
+            self.on_log,
+            f"NC: {plan.path.name}, строк {plan.line_count}, sha256 {plan.sha256[:12]}",
+        )
+        if self.on_job_loaded is not None:
+            self.on_job_loaded(plan)
+
+    def _poll_control(self) -> str | None:
+        try:
+            return self._control_queue.get_nowait()
+        except queue.Empty:
+            return None
+
+    def _start_job(self, check_mode: bool, use_map: bool) -> None:
+        session = self._require_session()
+        plan = self._require_plan()
+        if use_map:
+            if self._map is None:
+                raise ControllerError("карта высот не загружена")
+            transform = transform_plan(plan, self._map)
+            session.record(
+                "transform_applied",
+                subsystem="transform",
+                actor="gui",
+                payload=transform_payload(transform),
+            )
+            plan = transform.plan
+        control = Control(
+            self._poll_control,
+            on_progress=lambda sent, total: self._emit_progress("job", sent, total),
+        )
+        result = run_job(
+            session,
+            plan,
+            control=control,
+            actor="gui",
+            check_mode=check_mode,
+            on_alert=self._emit_alert,
+        )
+        detail = f", {result.reason}" if result.reason else ""
+        self._emit_text(self.on_log, f"задание: {result.outcome}{detail}")
+        if self.on_job_finished is not None:
+            self.on_job_finished(result)
+        self._emit_status(session.machine)
+
+    def _build_heightmap(self, grid_x: int, grid_y: int, map_path: Path) -> None:
+        session = self._require_session()
+        job = self._require_plan()
+        config = replace(
+            self._require_probe_config(),
+            grid_points_x=grid_x,
+            grid_points_y=grid_y,
+        )
+        border = border_from_job(job, config.border_margin_mm)
+        plan = build_probe_plan(config, border)
+        result = run_probe(
+            session,
+            plan,
+            map_path=Path(map_path),
+            actor="gui",
+            progress=lambda done, total: self._emit_progress("map", done, total),
+        )
+        self._map = result.map
+        self._emit_text(
+            self.on_log,
+            f"карта: {result.path.name}, точек {result.points_done}, sha256 {result.sha256[:12]}",
+        )
+        if self.on_map_ready is not None:
+            self.on_map_ready(result.map)
+        self._emit_status(session.machine)
+
+    def _load_map_file(self, path: Path) -> None:
+        heightmap = load_map(Path(path))
+        self._map = heightmap
+        self._emit_text(
+            self.on_log,
+            f"карта загружена: {heightmap.path}, {heightmap.grid_x}x{heightmap.grid_y}",
+        )
+        if self.on_map_ready is not None:
+            self.on_map_ready(heightmap)
+
+    def _emit_status(self, state: MachineState) -> None:
+        if self.on_status is not None:
+            self.on_status(state)
+
+    def _emit_progress(self, kind: str, done: int, total: int) -> None:
+        if self.on_progress is not None:
+            self.on_progress(kind, done, total)
+
+    def _emit_alert(self, text: str) -> None:
+        if self.on_alert is not None:
+            self.on_alert(text)
+
+    def _emit_busy(self, busy: bool) -> None:
+        if self.on_busy is not None:
+            self.on_busy(busy)
+
+    @staticmethod
+    def _emit_text(callback: TextCallback | None, text: str) -> None:
+        if callback is not None:
+            callback(text)
+
+
+__all__ = ["ControllerError", "SenderController"]
