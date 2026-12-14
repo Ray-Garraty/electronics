@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import argparse
 import os
+import select
 import sys
-from collections.abc import Generator, Sequence
+from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
+from typing import TextIO
 
 from harness.common.gcode_contract import GcodeError
 from tools.cnc_sender import __version__, preflight
@@ -20,6 +22,7 @@ from tools.cnc_sender.diagnostics.digest import (
     digest_markdown,
 )
 from tools.cnc_sender.events import EventError, read_events
+from tools.cnc_sender.job import Control, JobPlan, JobPlanError, JobResult, run_job
 from tools.cnc_sender.preflight import PreflightReport
 from tools.cnc_sender.serial_io import DEFAULT_BAUD
 from tools.cnc_sender.session import Session, SessionError
@@ -142,12 +145,97 @@ def _run_preflight(args: argparse.Namespace) -> int:
     return EXIT_OK if report.ok else EXIT_REJECT
 
 
+def _exit_code(outcome: str) -> int:
+    return {
+        "completed": EXIT_OK,
+        "aborted": EXIT_ABORT,
+        "failed": EXIT_FAILURE,
+        "rejected": EXIT_REJECT,
+    }.get(outcome, EXIT_FAILURE)
+
+
+def _result_payload(result: JobResult) -> dict[str, object]:
+    return {
+        "outcome": result.outcome,
+        "reason": result.reason,
+        "file_sha256": result.file_sha256,
+        "line_count": result.line_count,
+        "lines_sent": result.lines_sent,
+        "lines_skipped": result.lines_skipped,
+        "last_line_no": result.last_line_no,
+        "check_mode": result.check_mode,
+    }
+
+
+def _print_alert(text: str) -> None:
+    print(f"ALERT: {text}", file=sys.stderr)
+
+
+def _stdin_poll(stream: TextIO) -> Callable[[], str | None]:
+    """Return a non-blocking single-character poll for an interactive stdin."""
+
+    def poll() -> str | None:
+        if not stream.isatty():
+            return None
+        try:
+            ready, _, _ = select.select([stream.fileno()], [], [], 0)
+        except (OSError, ValueError):
+            return None
+        if not ready:
+            return None
+        line = stream.readline()
+        return line.strip()[:1] or None
+
+    return poll
+
+
+def _make_control(session: Session, journal: Path) -> Control:
+    def render_status() -> None:
+        repo_root = _find_repo_root()
+        payload = snapshot(journal, repo_root=repo_root, include_hashes=False, session=session)
+        print(canonical_json(payload["machine"]), file=sys.stderr)
+
+    return Control(_stdin_poll(sys.stdin), on_status=render_status)
+
+
+def _run_job(args: argparse.Namespace) -> int:
+    if args.job_command != "run":
+        return _fail("a job command is required")
+    journal = _journal(args)
+    try:
+        plan = JobPlan.from_path(Path(args.file), repo_root=_find_repo_root())
+    except (OSError, GcodeError, JobPlanError) as exc:
+        return _fail(exc)
+    try:
+        with open_session(journal, port=args.port, baud=args.baud) as session:
+            result = run_job(
+                session,
+                plan,
+                control=_make_control(session, journal),
+                actor=args.actor,
+                check_mode=args.check,
+                on_alert=_print_alert,
+            )
+    except (OSError, EventError, SessionError, GcodeError, ValueError) as exc:
+        return _fail(exc)
+    print(canonical_json(_result_payload(result)))
+    return _exit_code(result.outcome)
+
+
 def _add_journal(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--journal",
         default=None,
         help="event journal JSONL (default: $XDG_STATE_HOME/pcb-sender/journal.jsonl)",
     )
+
+
+def _add_job_options(parser: argparse.ArgumentParser) -> None:
+    _add_journal(parser)
+    parser.add_argument("--port", default=None, help="serial port")
+    parser.add_argument("--baud", type=int, default=DEFAULT_BAUD, help="serial baud rate")
+    parser.add_argument("--actor", default="job", help="event actor")
+    parser.add_argument("--check", action="store_true", help="Grbl check mode; no motion")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -175,6 +263,11 @@ def _parser() -> argparse.ArgumentParser:
     _add_journal(preflight_parser)
     preflight_parser.add_argument("--port", default=None, help="serial port")
     preflight_parser.add_argument("--baud", type=int, default=DEFAULT_BAUD, help="serial baud rate")
+    job = commands.add_parser("job", help="run a job on the machine")
+    job_commands = job.add_subparsers(dest="job_command")
+    run = job_commands.add_parser("run", help="stream an NC file with foreground control")
+    run.add_argument("file", help="NC file to stream")
+    _add_job_options(run)
     return parser
 
 
@@ -190,6 +283,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _run_status(args)
     if args.command == "preflight":
         return _run_preflight(args)
+    if args.command == "job":
+        return _run_job(args)
     parser.print_help()
     return EXIT_FAILURE
 

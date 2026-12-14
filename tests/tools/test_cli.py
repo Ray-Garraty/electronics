@@ -156,3 +156,98 @@ def test_preflight_failure_exits_3(
     payload = json.loads(capsys.readouterr().out)
     assert payload["ok"] is False
     assert any(check["ok"] is False for check in payload["checks"])
+
+
+class _Stdin:
+    def __init__(self, line: str, *, tty: bool) -> None:
+        self._line = line
+        self._tty = tty
+
+    def isatty(self) -> bool:
+        return self._tty
+
+    def fileno(self) -> int:
+        return 0
+
+    def readline(self) -> str:
+        return self._line
+
+
+def test_job_run_completes_and_prints_alerts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = FakeGrbl()
+    monkeypatch.setattr(session_module, "_default_transport", lambda port, baud: fake)
+    nc = tmp_path / "simple.nc"
+    nc.write_text(
+        "G21 G90\n(MSG, Start job)\nG0 X0 Y0 Z5\n(MSG, Job done)\nM2\n",
+        encoding="utf-8",
+    )
+    journal = tmp_path / "journal.jsonl"
+    assert cli.main(["job", "run", str(nc), "--journal", str(journal), "--port", "fake"]) == 0
+    captured = capsys.readouterr()
+    payload = json.loads(captured.out)
+    assert payload["outcome"] == "completed"
+    assert payload["lines_sent"] == 3
+    assert payload["check_mode"] is False
+    assert "ALERT: Start job" in captured.err
+    assert "ALERT: Job done" in captured.err
+
+
+def test_job_run_q_aborts_with_exit_2(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = FakeGrbl()
+    monkeypatch.setattr(session_module, "_default_transport", lambda port, baud: fake)
+    calls = {"count": 0}
+
+    def poll() -> str | None:
+        calls["count"] += 1
+        return "q" if calls["count"] >= 3 else None
+
+    monkeypatch.setattr(cli, "_stdin_poll", lambda stream: poll)
+    nc = tmp_path / "job.nc"
+    nc.write_text(
+        "G21 G90\nG0 X0 Y0 Z5\nG1 X10 Y0 F200\nG1 X20 Y0 F200\nM2\n",
+        encoding="utf-8",
+    )
+    journal = tmp_path / "journal.jsonl"
+    assert cli.main(["job", "run", str(nc), "--journal", str(journal), "--port", "fake"]) == 2
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["outcome"] == "aborted"
+    events = list(read_events(journal))
+    realtime = [event.payload.get("byte") for event in events if event.type == "realtime_cmd"]
+    assert realtime == ["21", "18"]
+    assert any(event.type == "job_abort" for event in events)
+
+
+def test_job_run_does_not_open_the_port_from_the_adapter() -> None:
+    source = Path(cli.__file__).read_text(encoding="utf-8")
+    assert "open_serial" not in source
+    assert "SerialTransport" not in source
+    assert source.count("Session") > 0
+
+
+def test_stdin_poll_ignores_a_non_tty() -> None:
+    poll = cli._stdin_poll(_Stdin("q\n", tty=False))
+    assert poll() is None
+
+
+def test_stdin_poll_reads_one_character_when_ready(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cli.select, "select", lambda read, write, err, timeout: (read, [], []))
+    poll = cli._stdin_poll(_Stdin("q\n", tty=True))
+    assert poll() == "q"
+
+
+def test_stdin_poll_waits_when_nothing_is_ready(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cli.select, "select", lambda read, write, err, timeout: ([], [], []))
+    poll = cli._stdin_poll(_Stdin("q\n", tty=True))
+    assert poll() is None
+
+
+def test_exit_code_map() -> None:
+    assert cli._exit_code("completed") == 0
+    assert cli._exit_code("failed") == 1
+    assert cli._exit_code("aborted") == 2
+    assert cli._exit_code("rejected") == 3
+    assert cli._exit_code("unknown") == 1
