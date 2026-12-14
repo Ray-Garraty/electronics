@@ -43,8 +43,16 @@ PROBE_EVENT_TYPES: frozenset[str] = frozenset(
         "probe_fail",
     }
 )
+MOTION_EVENT_TYPES: frozenset[str] = frozenset(
+    {
+        "jog_start",
+        "jog_end",
+        "jog_cancel",
+        "limit_hit",
+    }
+)
 EVENT_TYPES: frozenset[str] = (
-    RESERVED_EVENT_TYPES | JOB_EVENT_TYPES | PROBE_EVENT_TYPES | {"overflow"}
+    RESERVED_EVENT_TYPES | JOB_EVENT_TYPES | PROBE_EVENT_TYPES | MOTION_EVENT_TYPES | {"overflow"}
 )
 
 
@@ -279,6 +287,7 @@ class EventLog:
 __all__ = [
     "EVENT_TYPES",
     "JOB_EVENT_TYPES",
+    "MOTION_EVENT_TYPES",
     "PROBE_EVENT_TYPES",
     "RESERVED_EVENT_TYPES",
     "SCHEMA_VERSION",

@@ -7,6 +7,7 @@ import pytest
 from tools.cnc_sender.events import (
     EVENT_TYPES,
     JOB_EVENT_TYPES,
+    MOTION_EVENT_TYPES,
     PROBE_EVENT_TYPES,
     RESERVED_EVENT_TYPES,
     SCHEMA_VERSION,
@@ -127,9 +128,21 @@ def test_probe_types_are_additive_and_disjoint() -> None:
     assert {"probe_start", "probe_point", "probe_end", "probe_fail"} <= PROBE_EVENT_TYPES
 
 
+def test_motion_types_are_additive_and_disjoint() -> None:
+    assert MOTION_EVENT_TYPES <= EVENT_TYPES
+    assert not MOTION_EVENT_TYPES & RESERVED_EVENT_TYPES
+    assert not MOTION_EVENT_TYPES & JOB_EVENT_TYPES
+    assert not MOTION_EVENT_TYPES & PROBE_EVENT_TYPES
+    assert {"jog_start", "jog_end", "jog_cancel", "limit_hit"} <= MOTION_EVENT_TYPES
+
+
 def test_every_reserved_type_round_trips() -> None:
     for event_type in sorted(
-        RESERVED_EVENT_TYPES | JOB_EVENT_TYPES | PROBE_EVENT_TYPES | {"overflow"}
+        RESERVED_EVENT_TYPES
+        | JOB_EVENT_TYPES
+        | PROBE_EVENT_TYPES
+        | MOTION_EVENT_TYPES
+        | {"overflow"}
     ):
         event = _event(event_type)
         assert Event.from_json(event.to_json()) == event

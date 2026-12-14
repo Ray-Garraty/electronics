@@ -167,7 +167,7 @@ homes or reboots on its own. The deliverable is a tested headless core and CLI; 
       VERIFICATION: the pytest command in DONE WHEN.
       VALIDATES: D-13; plan 004 fake-transport contract.
 
-- [ ] TASK-4: Add the machine-limits loader, jog motion and the direction guard
+- [x] TASK-4: Add the machine-limits loader, jog motion and the direction guard
       PRECONDITIONS: TASK-2 done; TASK-3 done; `make check-all` PASS.
       ACTIONS: add `tools/cnc_sender/limits_config.py`, a strict schema-backed reader for `safe_z`, `max_feed_xy`
         and `max_feed_z` with no defaults (mirror `probe_config.py`). Add `tools/cnc_sender/motion.py` with
