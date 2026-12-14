@@ -9,6 +9,7 @@ from scripts.checks.findings import Finding, report
 
 RULE = "ARCH-004"
 _RANKS: dict[str, int] = {
+    "common": 0,
     "schemas": 0,
     "resolve": 1,
     "render": 1,

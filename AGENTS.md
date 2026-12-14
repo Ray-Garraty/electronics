@@ -122,7 +122,7 @@ project-root/
 ├── README.md          # the authoritative specification
 ├── opencode.json      # agent config
 ├── workspace.yaml     # active board selection only
-├── harness/           # board-agnostic: cli, stages, gates, schemas, resolve, render, templates
+├── harness/           # board-agnostic: cli, stages, gates, schemas, resolve, render, common, templates
 ├── vendor/            # pinned third-party engines with provenance
 ├── lib/               # shared: components, blocks, machine profiles, dialects, vendors
 ├── boards/<id>/       # spec/ bom/ design/ sim/ fabrication/ cam/ gcode/ reports/

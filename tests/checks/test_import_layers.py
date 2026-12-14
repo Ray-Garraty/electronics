@@ -45,3 +45,13 @@ def test_accepts_same_layer_import() -> None:
 
 def test_accepts_downward_relative_import() -> None:
     assert check_source("harness/stages/model.py", "from ..schemas import thing\n") == []
+
+
+def test_accepts_common_layer_import() -> None:
+    assert check_source("harness/gates/model.py", "from harness.common import hashing\n") == []
+
+
+def test_rejects_common_importing_upper_layer() -> None:
+    findings = check_source("harness/common/model.py", "from harness.gates import thing\n")
+    assert findings
+    assert findings[0].rule == "ARCH-004"
