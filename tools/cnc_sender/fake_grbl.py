@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 
 from tools.cnc_sender.serial_io import SerialLineFramer
 from tools.cnc_sender.transport import TransportError
@@ -87,6 +88,13 @@ class FakeGrbl:
         self._check_mode = False
         self._m0_pending = False
         self._m0_resumed = False
+        self._x = 0.0
+        self._y = 0.0
+        self._z = 0.0
+        self._last_prb: tuple[float, float, float, int] = (0.0, 0.0, 0.0, 0)
+        self._probe_surface: Callable[[float, float], float] = lambda x, y: 0.0
+        self._probe_initial_trigger = False
+        self._suppress_probe_replies = False
         self.written: list[str] = []
         self.closed = False
 
@@ -98,6 +106,15 @@ class FakeGrbl:
 
     def alarm_next(self, number: int) -> None:
         self._pending_alarm = number
+
+    def set_probe_surface(self, surface: Callable[[float, float], float]) -> None:
+        self._probe_surface = surface
+
+    def set_probe_initial_trigger(self, enabled: bool) -> None:
+        self._probe_initial_trigger = enabled
+
+    def suppress_probe_replies(self, enabled: bool) -> None:
+        self._suppress_probe_replies = enabled
 
     def _send(self, line: str) -> None:
         self._rx.extend((line + "\r\n").encode("utf-8"))
@@ -152,7 +169,7 @@ class FakeGrbl:
         if self._m0_resumed:
             self._m0_resumed = False
             self._send("ok")
-        line = f"<{self._state}|MPos:0.000,0.000,0.000|FS:0,0"
+        line = f"<{self._state}|MPos:{self._x:.3f},{self._y:.3f},{self._z:.3f}|FS:0,0"
         if self._pins:
             line += f"|Pn:{self._pins}"
         self._send(line + ">")
@@ -167,13 +184,7 @@ class FakeGrbl:
         if not line or line.startswith(("(", ";")):
             self._send("ok")
             return
-        response = _SIMPLE_RESPONSES.get(line)
-        if response is not None:
-            for item in response:
-                self._send(item)
-            return
-        if line.startswith("$J="):
-            self._send("ok")
+        if self._special(line):
             return
         if self._command(line):
             return
@@ -183,6 +194,25 @@ class FakeGrbl:
         if self._handle_pause(line):
             return
         self._send("ok")
+
+    def _special(self, line: str) -> bool:
+        response = _SIMPLE_RESPONSES.get(line)
+        if response is not None:
+            for item in response:
+                self._send(item)
+            return True
+        if line.startswith("$J="):
+            self._send("ok")
+            return True
+        if line == "$#":
+            self._parameters()
+            return True
+        if line.startswith("G38.2"):
+            self._probe(line)
+            return True
+        if line.startswith(("G0", "G1")):
+            self._update_position(line)
+        return False
 
     def _handle_pause(self, line: str) -> bool:
         if not self._pauses(line):
@@ -220,6 +250,50 @@ class FakeGrbl:
 
     def _pauses(self, line: str) -> bool:
         return any(token in {"M0", "M00"} for token in line.split())
+
+    def _update_position(self, line: str) -> None:
+        for token in line.split():
+            if token[:1].upper() == "X":
+                self._x = float(token[1:])
+            elif token[:1].upper() == "Y":
+                self._y = float(token[1:])
+            elif token[:1].upper() == "Z":
+                self._z = float(token[1:])
+
+    def _parameters(self) -> None:
+        for item in _PARAMETERS:
+            if item.startswith("[PRB:"):
+                self._send(self._prb_line())
+            else:
+                self._send(item)
+        self._send("ok")
+
+    def _prb_line(self) -> str:
+        x, y, z, success = self._last_prb
+        return f"[PRB:{x:.3f},{y:.3f},{z:.3f}:{success}]"
+
+    def _probe(self, line: str) -> None:
+        if self._probe_initial_trigger:
+            self._state = "Alarm"
+            self._send("ALARM:4")
+            return
+        target = self._z
+        for token in line.split():
+            if token[:1].upper() == "Z":
+                target = float(token[1:])
+        surface = self._probe_surface(self._x, self._y)
+        if surface < target:
+            self._z = target
+            self._last_prb = (self._x, self._y, target, 0)
+            self._send(self._prb_line())
+            self._state = "Alarm"
+            self._send("ALARM:5")
+            return
+        self._z = surface
+        self._last_prb = (self._x, self._y, surface, 1)
+        if not self._suppress_probe_replies:
+            self._send(self._prb_line())
+        self._send("ok")
 
     def _unsupported(self, line: str) -> bool:
         for token in line.split():

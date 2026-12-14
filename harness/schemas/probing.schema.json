@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pcb-harness.invalid/schemas/probing.schema.json",
+  "title": "Probing configuration",
+  "description": "Operator probing parameters; owned by lib/machine/<profile>/probing.yaml. Plan 005 requires every field and no defaults.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "method",
+    "reference_x_mm",
+    "reference_y_mm",
+    "safe_z_mm",
+    "probe_depth_mm",
+    "probe_feed_mm_min",
+    "grid_points_x",
+    "grid_points_y",
+    "border_margin_mm",
+    "interpolation_points_x",
+    "interpolation_points_y",
+    "interpolation_kind"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "method": {
+      "const": "bit_as_probe"
+    },
+    "reference_x_mm": {
+      "type": "number"
+    },
+    "reference_y_mm": {
+      "type": "number"
+    },
+    "safe_z_mm": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "probe_depth_mm": {
+      "type": "number",
+      "exclusiveMaximum": 0
+    },
+    "probe_feed_mm_min": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "grid_points_x": {
+      "type": "integer",
+      "minimum": 2
+    },
+    "grid_points_y": {
+      "type": "integer",
+      "minimum": 2
+    },
+    "border_margin_mm": {
+      "type": "number",
+      "minimum": 0
+    },
+    "interpolation_points_x": {
+      "type": "integer",
+      "minimum": 2
+    },
+    "interpolation_points_y": {
+      "type": "integer",
+      "minimum": 2
+    },
+    "interpolation_kind": {
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}

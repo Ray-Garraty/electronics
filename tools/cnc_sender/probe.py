@@ -1,0 +1,376 @@
+"""Build and run a Candle-compatible probing grid on one session.
+
+The reference point is probed first; every stored value is a Z delta from it.
+A failed point, an alarm or a missing probe report aborts the whole map and
+leaves a cleared, re-baselined session (plan 005 D-2/D-6/D-8).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import math
+import re
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+from harness.common.hashing import sha256_bytes
+from tools.cnc_sender.mapfile import CandleMap, write_map
+from tools.cnc_sender.probe_config import ProbeConfig
+from tools.cnc_sender.session import Session, SessionError
+
+_PRB = re.compile(
+    r"\[PRB:([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)),"
+    r"([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)),"
+    r"([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))"
+    r"(?:,[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))?:([01])\]"
+)
+_MOVING = frozenset({"Run", "Jog", "Home"})
+
+
+class ProbeError(ValueError):
+    """The probing cycle cannot produce a safe, complete map."""
+
+
+@dataclass(frozen=True)
+class Border:
+    x: float
+    y: float
+    width: float
+    height: float
+
+
+@dataclass(frozen=True)
+class ProbePoint:
+    index: int
+    kind: str
+    row: int | None
+    column: int | None
+    x: float
+    y: float
+
+
+@dataclass(frozen=True)
+class ProbeStep:
+    kind: str
+    line: str
+    point: ProbePoint | None = None
+
+
+@dataclass(frozen=True)
+class ProbePlan:
+    config: ProbeConfig
+    border: Border
+    reference: ProbePoint
+    points: tuple[ProbePoint, ...]
+    steps: tuple[ProbeStep, ...]
+
+
+@dataclass(frozen=True)
+class ProbeResult:
+    map: CandleMap
+    path: Path
+    sha256: str
+    points_done: int
+    points_total: int
+
+
+def _mm(value: float) -> str:
+    return f"{value:.3f}"
+
+
+def _validate_border(border: Border) -> None:
+    if border.width <= 0 or border.height <= 0:
+        raise ProbeError("the probing border must have a positive size")
+    if not all(math.isfinite(value) for value in (border.x, border.y, border.width, border.height)):
+        raise ProbeError("the probing border must be finite")
+
+
+def _points(config: ProbeConfig, border: Border) -> tuple[ProbePoint, ...]:
+    step_x = border.width / (config.grid_points_x - 1)
+    step_y = border.height / (config.grid_points_y - 1)
+    points = [
+        ProbePoint(
+            index=0,
+            kind="reference",
+            row=None,
+            column=None,
+            x=config.reference_x_mm,
+            y=config.reference_y_mm,
+        )
+    ]
+    index = 1
+    for row in range(config.grid_points_y):
+        columns = range(config.grid_points_x)
+        if row % 2 == 1:
+            columns = range(config.grid_points_x - 1, -1, -1)
+        for column in columns:
+            points.append(
+                ProbePoint(
+                    index=index,
+                    kind="grid",
+                    row=row,
+                    column=column,
+                    x=border.x + step_x * column,
+                    y=border.y + step_y * row,
+                )
+            )
+            index += 1
+    return tuple(points)
+
+
+def build_probe_plan(config: ProbeConfig, border: Border) -> ProbePlan:
+    """Create the reference plus serpentine grid program."""
+    _validate_border(border)
+    points = _points(config, border)
+    feed = _mm(config.probe_feed_mm_min)
+    safe = _mm(config.safe_z_mm)
+    depth = _mm(config.probe_depth_mm)
+    reference = points[0]
+    steps: list[ProbeStep] = [
+        ProbeStep("setup", f"G21 G90 G94 F{feed}"),
+        ProbeStep("move", f"G0 X{_mm(reference.x)} Y{_mm(reference.y)}"),
+        ProbeStep("move", f"G0 Z{safe}"),
+        ProbeStep("probe", f"G38.2 Z{depth}", reference),
+        ProbeStep("move", f"G0 Z{safe}"),
+    ]
+    for point in points[1:]:
+        steps.append(ProbeStep("move", f"G0 X{_mm(point.x)} Y{_mm(point.y)}", point))
+        steps.append(ProbeStep("probe", f"G38.2 Z{depth}", point))
+        steps.append(ProbeStep("move", f"G0 Z{safe}", point))
+    return ProbePlan(
+        config=config,
+        border=border,
+        reference=reference,
+        points=points,
+        steps=tuple(steps),
+    )
+
+
+def _error_line(responses: tuple[str, ...]) -> str | None:
+    for response in responses:
+        if response.startswith(("error:", "ALARM:")):
+            return response
+    return None
+
+
+def _prb(responses: tuple[str, ...]) -> tuple[float, float, float, int] | None:
+    for response in reversed(responses):
+        match = _PRB.fullmatch(response)
+        if match is not None:
+            return (
+                float(match.group(1)),
+                float(match.group(2)),
+                float(match.group(3)),
+                int(match.group(4)),
+            )
+    return None
+
+
+def _command(
+    session: Session,
+    actor: str,
+    step: ProbeStep,
+) -> tuple[str, ...]:
+    metadata: dict[str, object] = {"probe_kind": step.kind}
+    if step.point is not None:
+        metadata["probe_index"] = step.point.index
+        metadata["point_kind"] = step.point.kind
+    try:
+        return session.command(
+            step.line,
+            actor=actor,
+            subsystem="probe",
+            metadata=metadata,
+        )
+    except SessionError as exc:
+        raise ProbeError(f"probe command failed: {exc}") from exc
+
+
+def _abort(session: Session, actor: str, map_path: Path, reason: str, done: int) -> None:
+    with contextlib.suppress(SessionError):
+        session.record(
+            "probe_fail",
+            subsystem="probe",
+            actor=actor,
+            payload={
+                "reason": reason,
+                "map_path": str(map_path),
+                "points_done": done,
+            },
+        )
+    with contextlib.suppress(SessionError):
+        if session.machine.state in _MOVING:
+            session.realtime(b"!", actor=actor)
+        session.soft_reset("probe_fail", actor=actor)
+        if session.machine.state == "Alarm":
+            session.command("$X", actor=actor, subsystem="probe")
+
+
+def _write_map(
+    session: Session,
+    actor: str,
+    plan: ProbePlan,
+    values: list[list[float]],
+    map_path: Path,
+    done: int,
+) -> ProbeResult:
+    if any(math.isnan(value) for row in values for value in row):
+        raise ProbeError("the probing grid is incomplete")
+    heightmap = CandleMap(
+        border_x=plan.border.x,
+        border_y=plan.border.y,
+        border_width=plan.border.width,
+        border_height=plan.border.height,
+        origin_x=plan.reference.x,
+        origin_y=plan.reference.y,
+        grid_x=plan.config.grid_points_x,
+        grid_y=plan.config.grid_points_y,
+        z_bottom=plan.config.probe_depth_mm,
+        z_top=plan.config.safe_z_mm,
+        probe_feed=plan.config.probe_feed_mm_min,
+        interpolation_kind=plan.config.interpolation_kind,
+        interpolation_points_x=plan.config.interpolation_points_x,
+        interpolation_points_y=plan.config.interpolation_points_y,
+        values=tuple(tuple(row) for row in values),
+    )
+    map_path.parent.mkdir(parents=True, exist_ok=True)
+    temp = map_path.with_name(map_path.name + ".tmp")
+    try:
+        write_map(heightmap, temp)
+        temp.replace(map_path)
+        sha = sha256_bytes(map_path.read_bytes())
+    except OSError as exc:
+        temp.unlink(missing_ok=True)
+        raise ProbeError(f"cannot write the height map: {exc}") from exc
+    bound = replace(heightmap, path=map_path, sha256=sha)
+    session.record(
+        "probe_end",
+        subsystem="probe",
+        actor=actor,
+        payload={
+            "map_path": str(map_path),
+            "map_sha256": sha,
+            "points_done": done,
+            "points_total": len(plan.points),
+        },
+    )
+    return ProbeResult(
+        map=bound,
+        path=map_path,
+        sha256=sha,
+        points_done=done,
+        points_total=len(plan.points),
+    )
+
+
+def _consume_probe(
+    session: Session,
+    actor: str,
+    step: ProbeStep,
+    values: list[list[float]],
+    reference_z: float | None,
+    done: int,
+    plan: ProbePlan,
+) -> tuple[float | None, int]:
+    point = step.point
+    if point is None:
+        raise ProbeError("a probe step has no point")
+    result = _prb(_command(session, actor, step))
+    if result is None:
+        result = _prb(_command(session, actor, ProbeStep("fallback", "$#")))
+    if result is None:
+        raise ProbeError(f"probe line '{step.line}' returned no [PRB:]")
+    x, y, z, success = result
+    if success != 1:
+        raise ProbeError(f"probe point {point.index} did not contact the work")
+    if point.kind == "reference":
+        reference_z = z
+        delta = 0.0
+    else:
+        if reference_z is None:
+            raise ProbeError("the reference probe did not complete")
+        if point.row is None or point.column is None:
+            raise ProbeError("a grid probe point has no row or column")
+        delta = z - reference_z
+        values[point.row][point.column] = delta
+    done += 1
+    session.record(
+        "probe_point",
+        subsystem="probe",
+        actor=actor,
+        payload={
+            "index": point.index,
+            "kind": point.kind,
+            "row": point.row,
+            "column": point.column,
+            "x": x,
+            "y": y,
+            "z": z,
+            "delta": delta,
+            "points_done": done,
+            "points_total": len(plan.points),
+        },
+    )
+    return reference_z, done
+
+
+def _consume_step(
+    session: Session,
+    actor: str,
+    step: ProbeStep,
+    values: list[list[float]],
+    reference_z: float | None,
+    done: int,
+    plan: ProbePlan,
+) -> tuple[float | None, int]:
+    responses = _command(session, actor, step)
+    error = _error_line(responses)
+    if error is not None:
+        raise ProbeError(f"probe line '{step.line}' returned {error}")
+    if step.kind != "probe":
+        return reference_z, done
+    return _consume_probe(session, actor, step, values, reference_z, done, plan)
+
+
+def run_probe(
+    session: Session, plan: ProbePlan, *, map_path: Path, actor: str = "probe"
+) -> ProbeResult:
+    """Probe the whole grid and write one map, or abort with no map."""
+    grid_x = plan.config.grid_points_x
+    grid_y = plan.config.grid_points_y
+    values = [[math.nan for _ in range(grid_x)] for _ in range(grid_y)]
+    reference_z: float | None = None
+    done = 0
+    session.record(
+        "probe_start",
+        subsystem="probe",
+        actor=actor,
+        payload={
+            "map_path": str(map_path),
+            "border": [plan.border.x, plan.border.y, plan.border.width, plan.border.height],
+            "reference": [plan.reference.x, plan.reference.y],
+            "grid": [grid_x, grid_y],
+            "points_total": len(plan.points),
+        },
+    )
+    try:
+        for step in plan.steps:
+            reference_z, done = _consume_step(session, actor, step, values, reference_z, done, plan)
+        if reference_z is None:
+            raise ProbeError("the reference probe did not complete")
+        return _write_map(session, actor, plan, values, map_path, done)
+    except ProbeError as exc:
+        _abort(session, actor, map_path, str(exc), done)
+        raise
+
+
+__all__ = [
+    "Border",
+    "ProbeError",
+    "ProbePlan",
+    "ProbePoint",
+    "ProbeResult",
+    "ProbeStep",
+    "build_probe_plan",
+    "run_probe",
+]

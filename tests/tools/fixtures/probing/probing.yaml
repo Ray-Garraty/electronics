@@ -1,0 +1,13 @@
+schema_version: 1
+method: bit_as_probe
+reference_x_mm: 0
+reference_y_mm: 0
+safe_z_mm: 5
+probe_depth_mm: -1
+probe_feed_mm_min: 50
+grid_points_x: 3
+grid_points_y: 2
+border_margin_mm: 2
+interpolation_points_x: 10
+interpolation_points_y: 9
+interpolation_kind: 0

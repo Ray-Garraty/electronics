@@ -35,7 +35,17 @@ JOB_EVENT_TYPES: frozenset[str] = frozenset(
         "preflight",
     }
 )
-EVENT_TYPES: frozenset[str] = RESERVED_EVENT_TYPES | JOB_EVENT_TYPES | {"overflow"}
+PROBE_EVENT_TYPES: frozenset[str] = frozenset(
+    {
+        "probe_start",
+        "probe_point",
+        "probe_end",
+        "probe_fail",
+    }
+)
+EVENT_TYPES: frozenset[str] = (
+    RESERVED_EVENT_TYPES | JOB_EVENT_TYPES | PROBE_EVENT_TYPES | {"overflow"}
+)
 
 
 class EventError(Exception):
@@ -269,6 +279,7 @@ class EventLog:
 __all__ = [
     "EVENT_TYPES",
     "JOB_EVENT_TYPES",
+    "PROBE_EVENT_TYPES",
     "RESERVED_EVENT_TYPES",
     "SCHEMA_VERSION",
     "Event",

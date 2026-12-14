@@ -1,0 +1,10 @@
+G21
+G90
+G0 Z3
+G0 X0 Y0
+G1 F100
+G1 Z0
+G1 X20 Y0 (cut)
+G1 Z-1
+G0 Z3
+M2

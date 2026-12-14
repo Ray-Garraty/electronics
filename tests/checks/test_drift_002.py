@@ -13,6 +13,7 @@ CONSTANTS = {
     "workspace": manifest.WORKSPACE_SCHEMA,
     "inventory": manifest.INVENTORY_SCHEMA,
     "limits": manifest.LIMITS_SCHEMA,
+    "probing": manifest.PROBING_SCHEMA,
     "parsed": manifest.PARSED_SCHEMA,
     "invariants": manifest.INVARIANTS_SCHEMA,
     "variant": manifest.VARIANT_SCHEMA,

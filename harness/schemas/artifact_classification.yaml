@@ -5,6 +5,8 @@
 tracked:
   - workspace.yaml
   - lib/machine/example/limits.yaml
+  - lib/machine/example/probing.yaml
+  - lib/machine/cnc3020/probing.yaml
   - "{{BOARD_ROOT}}/board.yaml"
   - "{{BOARD_ROOT}}/spec/ts.md"
   - "{{BOARD_ROOT}}/spec/parsed.json"
@@ -42,6 +44,7 @@ ignored:
   - "{{BOARD_ROOT}}/design/rules.kicad_dru"
   - "{{BOARD_ROOT}}/design/board.kicad_prl"
   - "{{BOARD_ROOT}}/output/routing-loop/run/summary.json"
+  - "{{BOARD_ROOT}}/output/heightmap.map"
   - "{{BOARD_ROOT}}/design/reports/erc.rpt"
   - "{{BOARD_ROOT}}/logs/run.log"
   - "{{BOARD_ROOT}}/sim/sim.log"

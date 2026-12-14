@@ -62,3 +62,7 @@ schema = "placement.schema.json"
 [[mapping]]
 pattern = "*/*/output/routing-loop/*/summary.json"
 schema = "routing_loop_summary.schema.json"
+
+[[mapping]]
+pattern = "lib/machine/*/probing.yaml"
+schema = "probing.schema.json"
