@@ -146,7 +146,7 @@ homes or reboots on its own. The deliverable is a tested headless core and CLI; 
       VERIFICATION: the pytest command in DONE WHEN; a test asserts the forwarded bytes contain `b"\\x85"`.
       VALIDATES: D-2; D-9; ADR 0007 D-4.
 
-- [ ] TASK-3: Extend FakeGrbl with homing, jog, limit and work-coordinate behaviour
+- [x] TASK-3: Extend FakeGrbl with homing, jog, limit and work-coordinate behaviour
       PRECONDITIONS: TASK-2 done; `make check-all` PASS; TASK-1 is not required (see `## Re-baseline`).
       ACTIONS: in `fake_grbl.py` model `$J=` as a `Jog` state with a queued endpoint and `ok` on parse; make
         `0x85` cancel to `Idle`; model `$H` and `$HZ` (an optional `single_axis_homing` switch; unsupported `$HZ`

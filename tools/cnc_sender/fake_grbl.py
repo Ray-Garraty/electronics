@@ -13,6 +13,7 @@ _SUPPORTED = frozenset(
         "G2",
         "G3",
         "G4",
+        "G10",
         "G17",
         "G18",
         "G19",
@@ -43,36 +44,27 @@ _SUPPORTED = frozenset(
 )
 _CODE = re.compile(r"^([GM])([0-9]+(?:\.[0-9]+)?)$")
 
-_SETTINGS = (
-    "$0=10",
-    "$1=25",
-    "$6=0",
-    "$10=1",
-    "$20=0",
-    "$22=1",
-    "$32=0",
-    "$130=200.000",
-    "$131=200.000",
-    "$132=200.000",
-)
-_PARAMETERS = (
-    "[G54:0.000,0.000,0.000]",
-    "[G55:0.000,0.000,0.000]",
-    "[G56:0.000,0.000,0.000]",
-    "[G57:0.000,0.000,0.000]",
-    "[G58:0.000,0.000,0.000]",
-    "[G59:0.000,0.000,0.000]",
-    "[G28:0.000,0.000,0.000]",
-    "[G30:0.000,0.000,0.000]",
-    "[G92:0.000,0.000,0.000]",
-    "[TLO:0.000]",
-    "[PRB:0.000,0.000,0.000:0]",
-)
+_DEFAULT_SETTINGS: dict[int, float] = {
+    0: 10,
+    1: 25,
+    6: 0,
+    10: 1,
+    20: 0,
+    22: 1,
+    32: 0,
+    130: 200,
+    131: 200,
+    132: 200,
+}
 _SIMPLE_RESPONSES: dict[str, tuple[str, ...]] = {
     "$I": ("[VER:1.1h.20190825:]", "[OPT:V,15,128]", "ok"),
-    "$$": (*_SETTINGS, "ok"),
     "$G": ("[GC:G0 G54 G17 G21 G90 G94 M5 M9 T0 F0 S0]", "ok"),
 }
+_AXES = "XYZ"
+
+
+def _mm(value: float) -> str:
+    return f"{value:.3f}"
 
 
 class FakeGrbl:
@@ -90,12 +82,30 @@ class FakeGrbl:
         self._x = 0.0
         self._y = 0.0
         self._z = 0.0
+        self._settings: dict[int, float] = dict(_DEFAULT_SETTINGS)
+        self._offsets: list[tuple[float, float, float]] = [(0.0, 0.0, 0.0) for _ in range(6)]
+        self._g92: tuple[float, float, float] = (0.0, 0.0, 0.0)
+        self._jog_target: tuple[float, float, float] | None = None
+        self._jog_polls = 0
+        self.single_axis_homing = False
         self._last_prb: tuple[float, float, float, int] = (0.0, 0.0, 0.0, 0)
         self._probe_surface: Callable[[float, float], float] = lambda x, y: 0.0
         self._probe_initial_trigger = False
         self._suppress_probe_replies = False
         self.written: list[str] = []
         self.closed = False
+
+    @property
+    def state(self) -> str:
+        return self._state
+
+    @property
+    def position(self) -> tuple[float, float, float]:
+        return (self._x, self._y, self._z)
+
+    @property
+    def pins(self) -> str:
+        return self._pins
 
     def set_pins(self, pins: str) -> None:
         self._pins = pins
@@ -105,6 +115,17 @@ class FakeGrbl:
 
     def alarm_next(self, number: int) -> None:
         self._pending_alarm = number
+
+    def set_setting(self, key: int, value: float) -> None:
+        self._settings[key] = float(value)
+
+    def set_travel(self, x: float, y: float, z: float) -> None:
+        self._settings[130] = float(x)
+        self._settings[131] = float(y)
+        self._settings[132] = float(z)
+
+    def set_single_axis_homing(self, enabled: bool) -> None:
+        self.single_axis_homing = enabled
 
     def set_probe_surface(self, surface: Callable[[float, float], float]) -> None:
         self._probe_surface = surface
@@ -121,22 +142,27 @@ class FakeGrbl:
     def write(self, data: bytes) -> None:
         if self.closed:
             raise TransportError("fake Grbl transport is closed")
-        text = data.decode("utf-8", errors="replace")
+        if 0x85 in data:
+            self._jog_cancel()
+        text = data.replace(b"\x85", b"").decode("utf-8", errors="replace")
         for raw in text.replace("\r", "").split("\n"):
             if raw:
                 self.written.append(raw)
         for char in text:
-            if char == "?":
-                self._status()
-            elif char == "!":
-                self._feed_hold()
-            elif char == "~":
-                self._cycle_start()
-            elif char == "\x18":
-                self._soft_reset()
+            self._realtime_char(char)
         remainder = text.replace("?", "").replace("!", "").replace("~", "").replace("\x18", "")
         for line in self._framer.feed(remainder.encode("utf-8")):
             self._respond(line)
+
+    def _realtime_char(self, char: str) -> None:
+        if char == "?":
+            self._status()
+        elif char == "!":
+            self._feed_hold()
+        elif char == "~":
+            self._cycle_start()
+        elif char == "\x18":
+            self._soft_reset()
 
     def _feed_hold(self) -> None:
         if self._state in {"Run", "Jog", "Home"}:
@@ -157,6 +183,9 @@ class FakeGrbl:
         self._check_mode = False
         self._m0_pending = False
         self._m0_resumed = False
+        self._g92 = (0.0, 0.0, 0.0)
+        self._jog_target = None
+        self._jog_polls = 0
         self._send("Grbl 1.1h ['$' for help]")
         if active:
             self._state = "Alarm"
@@ -164,10 +193,22 @@ class FakeGrbl:
         else:
             self._state = "Idle"
 
+    def _advance_jog(self) -> None:
+        if self._state != "Jog":
+            return
+        if self._jog_target is not None:
+            self._x, self._y, self._z = self._jog_target
+            self._jog_target = None
+            self._jog_polls = 1
+        elif self._jog_polls == 1:
+            self._jog_polls = 0
+            self._state = "Idle"
+
     def _status(self) -> None:
         if self._m0_resumed:
             self._m0_resumed = False
             self._send("ok")
+        self._advance_jog()
         line = f"<{self._state}|MPos:{self._x:.3f},{self._y:.3f},{self._z:.3f}|FS:0,0"
         if self._pins:
             line += f"|Pn:{self._pins}"
@@ -200,14 +241,22 @@ class FakeGrbl:
             for item in response:
                 self._send(item)
             return True
-        if line.startswith("$J="):
+        if line == "$$":
+            for item in self._settings_lines():
+                self._send(item)
             self._send("ok")
+            return True
+        if line.startswith("$J="):
+            self._jog(line)
             return True
         if line == "$#":
             self._parameters()
             return True
         if line.startswith("G38.2"):
             self._probe(line)
+            return True
+        if line.startswith(("G10", "G92")):
+            self._coordinate_command(line)
             return True
         if line.startswith(("G0", "G1")):
             self._update_position(line)
@@ -242,10 +291,102 @@ class FakeGrbl:
                 self._send("[MSG:Caution: Unlocked]")
             self._send("ok")
             return True
+        if line in {"$H", "$HZ"}:
+            self._homing(line)
+            return True
         if line.startswith("$"):
             self._send("error:3")
             return True
         return False
+
+    def _coordinate_command(self, line: str) -> None:
+        if line.startswith("G10"):
+            self._g10(line)
+        else:
+            self._g92_command(line)
+
+    def _settings_lines(self) -> tuple[str, ...]:
+        lines: list[str] = []
+        for key in sorted(self._settings):
+            value = self._settings[key]
+            rendered = str(int(value)) if value.is_integer() else _mm(value)
+            lines.append(f"${key}={rendered}")
+        return tuple(lines)
+
+    def _axis_values(self, line: str, prefix: str) -> dict[str, float]:
+        values: dict[str, float] = {}
+        body = line[len(prefix) :] if line.startswith(prefix) else line
+        for token in body.split():
+            axis = token[:1].upper()
+            if axis in _AXES and len(token) > 1:
+                values[axis] = float(token[1:])
+        return values
+
+    def _jog(self, line: str) -> None:
+        tokens = line[3:].split()
+        relative = "G91" in tokens
+        values = self._axis_values(" ".join(tokens), "")
+        if not values:
+            self._send("error:16")
+            return
+        target = [self._x, self._y, self._z]
+        for axis, value in values.items():
+            index = _AXES.index(axis)
+            target[index] = target[index] + value if relative else value
+        self._jog_target = (target[0], target[1], target[2])
+        self._jog_polls = 0
+        self._state = "Jog"
+        self._send("ok")
+
+    def _jog_cancel(self) -> None:
+        if self._state == "Jog":
+            self._state = "Idle"
+            self._jog_target = None
+            self._jog_polls = 0
+
+    def _g10(self, line: str) -> None:
+        tokens = line.split()
+        if "L20" not in tokens:
+            self._send("error:20")
+            return
+        point: int | None = None
+        for token in tokens:
+            if token.startswith("P"):
+                point = int(token[1:])
+        if point is None or not 1 <= point <= 6:
+            self._send("error:20")
+            return
+        machine = dict(zip(_AXES, (self._x, self._y, self._z), strict=True))
+        offset = list(self._offsets[point - 1])
+        for axis, value in self._axis_values(line, "G10").items():
+            offset[_AXES.index(axis)] = machine[axis] - value
+        self._offsets[point - 1] = (offset[0], offset[1], offset[2])
+        self._send("ok")
+
+    def _g92_command(self, line: str) -> None:
+        machine = dict(zip(_AXES, (self._x, self._y, self._z), strict=True))
+        g92 = list(self._g92)
+        for axis, value in self._axis_values(line, "G92").items():
+            g92[_AXES.index(axis)] = machine[axis] - value
+        self._g92 = (g92[0], g92[1], g92[2])
+        self._send("ok")
+
+    def _homing(self, line: str) -> None:
+        if self._settings.get(22, 0) != 1:
+            self._send("error:5")
+            return
+        if line == "$HZ" and not self.single_axis_homing:
+            self._send("error:3")
+            return
+        self._pins = ""
+        self._jog_target = None
+        self._jog_polls = 0
+        if line == "$H":
+            self._x = 0.0
+            self._y = 0.0
+        self._z = 0.0
+        self._state = "Idle"
+        self._send("ok")
 
     def _pauses(self, line: str) -> bool:
         return any(token in {"M0", "M00"} for token in line.split())
@@ -260,16 +401,20 @@ class FakeGrbl:
                 self._z = float(token[1:])
 
     def _parameters(self) -> None:
-        for item in _PARAMETERS:
-            if item.startswith("[PRB:"):
-                self._send(self._prb_line())
-            else:
-                self._send(item)
+        for index, name in enumerate(("G54", "G55", "G56", "G57", "G58", "G59")):
+            x, y, z = self._offsets[index]
+            self._send(f"[{name}:{_mm(x)},{_mm(y)},{_mm(z)}]")
+        for name in ("G28", "G30"):
+            self._send(f"[{name}:0.000,0.000,0.000]")
+        x, y, z = self._g92
+        self._send(f"[G92:{_mm(x)},{_mm(y)},{_mm(z)}]")
+        self._send("[TLO:0.000]")
+        self._send(self._prb_line())
         self._send("ok")
 
     def _prb_line(self) -> str:
         x, y, z, success = self._last_prb
-        return f"[PRB:{x:.3f},{y:.3f},{z:.3f}:{success}]"
+        return f"[PRB:{_mm(x)},{_mm(y)},{_mm(z)}:{success}]"
 
     def _probe(self, line: str) -> None:
         if self._probe_initial_trigger:
