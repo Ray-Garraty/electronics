@@ -251,7 +251,7 @@ homes or reboots on its own. The deliverable is a tested headless core and CLI; 
       VERIFICATION: the pytest command in DONE WHEN; `rg -n 'home\\(' tools/cnc_sender/motion.py` exits 0.
       VALIDATES: D-5.
 
-- [ ] TASK-8: Add raise-Z and the limit-contact handler
+- [x] TASK-8: Add raise-Z and the limit-contact handler
       PRECONDITIONS: TASK-4 done; `make check-all` PASS; TASK-1 gates only the recovery fallback branch.
       ACTIONS: add `raise_z(session, limits)` to `motion.py`: require `Idle` and walk Z upward in bounded jog steps
         (`$J=G91 Z<step> F<max_feed_z>`) until `Pn` reports Z or an `ALARM` arrives, with a step-count and time

@@ -21,6 +21,7 @@ from tools.cnc_sender.state import MachineState
 
 JOG_STEPS: tuple[float, ...] = (0.01, 0.1, 1.0, 10.0)
 HOMING_TIMEOUT_SECONDS = 60.0
+RAISE_Z_TIMEOUT_SECONDS = 60.0
 _AXES = ("X", "Y", "Z")
 _DIRECTIONS = frozenset({-1, 1})
 _WAIT_TIMEOUT_SECONDS = 10.0
@@ -198,7 +199,7 @@ def jog(
     *,
     actor: str = "motion",
     timeout: float = _WAIT_TIMEOUT_SECONDS,
-) -> None:
+) -> str:
     """Send one discrete relative jog and wait for Idle (plan 006 D-9)."""
     resolved_axis = _axis(axis)
     resolved_direction = _direction(direction)
@@ -226,13 +227,47 @@ def jog(
                 session.poll_status(actor=actor)
         handle_limit(session, resolved_axis, resolved_direction, code=alarm, actor=actor)
         _record_end(session, actor, payload, "limit")
-        return
+        return "limit"
     error = _error_code(responses)
     if error is not None:
         _record_end(session, actor, payload, "error", reason=error)
         raise MotionError(f"jog line '{line}' returned {error}")
     state = wait_idle(session, timeout=timeout, actor=actor)
     _record_end(session, actor, payload, "completed", state=state)
+    return "completed"
+
+
+def raise_z(
+    session: Session,
+    limits: LimitsConfig,
+    *,
+    step: float = 1.0,
+    actor: str = "motion",
+    timeout: float = RAISE_Z_TIMEOUT_SECONDS,
+) -> None:
+    """Jog Z upward until the upper switch, keeping the position (plan 006 D-6)."""
+    resolved_step = _step(step)
+    _require_idle(session, "raise-z", actor)
+    travel = session.machine.settings.get_int(132)
+    if travel is None or travel <= 0:
+        raise MotionError("raise-z needs the live Z travel setting")
+    max_steps = math.ceil(travel / resolved_step) + 1
+    deadline = time.monotonic() + timeout
+    for _ in range(max_steps):
+        if time.monotonic() >= deadline:
+            raise MotionError(f"raise-z exceeded {timeout:g} s")
+        state = session.poll_status(actor=actor)
+        if "Z" in state.pins:
+            handle_limit(session, "Z", 1, actor=actor)
+            return
+        if state.state != "Idle":
+            raise MotionError(f"raise-z requires Idle, machine is {state.state}")
+        if (
+            jog(session, "Z", 1, resolved_step, limits.max_feed_z, limits, actor=actor)
+            != "completed"
+        ):
+            return
+    raise MotionError("raise-z reached the Z travel bound without a limit switch")
 
 
 def cancel_jog(
@@ -421,12 +456,14 @@ def goto_work_xy(
 __all__ = [
     "HOMING_TIMEOUT_SECONDS",
     "JOG_STEPS",
+    "RAISE_Z_TIMEOUT_SECONDS",
     "MotionError",
     "cancel_jog",
     "goto_work_xy",
     "handle_limit",
     "home",
     "jog",
+    "raise_z",
     "set_work_xy_zero",
     "wait_idle",
 ]

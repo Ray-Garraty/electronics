@@ -10,11 +10,13 @@ from tools.cnc_sender.limits_config import LimitsConfig, load_limits_config
 from tools.cnc_sender.motion import (
     HOMING_TIMEOUT_SECONDS,
     JOG_STEPS,
+    RAISE_Z_TIMEOUT_SECONDS,
     MotionError,
     cancel_jog,
     goto_work_xy,
     home,
     jog,
+    raise_z,
     set_work_xy_zero,
     wait_idle,
 )
@@ -340,3 +342,63 @@ def test_other_actions_never_home(tmp_path: Path) -> None:
     session.release()
     assert "$H" not in fake.written
     assert not any("HZ" in line for line in fake.written)
+
+
+@pytest.mark.parametrize("number", [1, 2])
+def test_raise_z_stops_on_a_limit_alarm(tmp_path: Path, number: int) -> None:
+    session, journal, fake = _session(tmp_path)
+    fake.alarm_next(number)
+    raise_z(session, LIMITS)
+    fake.set_pins("Z")
+    with pytest.raises(MotionError, match="direction"):
+        jog(session, "Z", 1, 1.0, None, LIMITS)
+    jog(session, "Z", -1, 1.0, None, LIMITS)
+    fake.set_pins("")
+    jog(session, "Z", 1, 1.0, None, LIMITS)
+    session.release()
+    events = list(read_events(journal))
+    hits = [event for event in events if event.type == "limit_hit"]
+    assert len(hits) == 1
+    assert hits[0].payload.get("axis") == "Z"
+    assert hits[0].payload.get("direction") == 1
+    assert hits[0].payload.get("code") == f"ALARM:{number}"
+    assert hits[0].payload.get("position") == [0.0, 0.0, 0.0]
+    unlocks = [
+        event for event in events if event.type == "line_sent" and event.payload.get("line") == "$X"
+    ]
+    assert len(unlocks) == 1
+    lines = [event.payload.get("line") for event in events if event.type == "line_sent"]
+    assert "$H" not in lines
+    assert not any(step in fake.written for step in ("G92 Z0", "G10 L20 P1 Z0"))
+
+
+def test_raise_z_stops_when_pn_already_reports_z(tmp_path: Path) -> None:
+    session, journal, fake = _session(tmp_path)
+    fake.set_pins("Z")
+    raise_z(session, LIMITS)
+    session.release()
+    assert not any(line.startswith("$J=G91 Z") for line in fake.written)
+    events = list(read_events(journal))
+    hits = [event for event in events if event.type == "limit_hit"]
+    assert len(hits) == 1
+    assert hits[0].payload.get("code") is None
+    assert hits[0].payload.get("direction") == 1
+
+
+def test_raise_z_stops_at_the_travel_bound(tmp_path: Path) -> None:
+    fake = FakeGrbl()
+    fake.set_travel(100, 80, 2)
+    session, _journal, _fake = _session(tmp_path, fake)
+    with pytest.raises(MotionError, match="bound"):
+        raise_z(session, LIMITS)
+    session.release()
+    jogs = [line for line in fake.written if line.startswith("$J=G91 Z")]
+    assert len(jogs) == 3
+
+
+def test_raise_z_honours_the_time_guard(tmp_path: Path) -> None:
+    session, _journal, _fake = _session(tmp_path)
+    assert RAISE_Z_TIMEOUT_SECONDS == 60.0
+    with pytest.raises(MotionError, match="exceeded"):
+        raise_z(session, LIMITS, timeout=-1.0)
+    session.release()
