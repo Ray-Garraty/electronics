@@ -22,6 +22,9 @@ not belong here.
   (README §3). Not self-issued.
 - **Evidence over invention**: component params from datasheets/vendor data; every
   invariant cites its TS clause.
+- **DRY is mandatory**: never re-implement a function, method or module that
+  already exists in the repo. Reuse or extend the existing one; a duplicate or
+  alternate implementation is forbidden without explicit operator approval.
 - **Don't overwrite existing designs**; don't bend placement/routing to pass a gate
   or visual check.
 - **Don't commit unless asked.** Never create git branches (`git branch`,
