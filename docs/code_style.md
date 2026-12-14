@@ -44,7 +44,7 @@ human, not approximated by a brittle parser.
 
 In scope for the commit gate:
 
-- `harness/**`, `lib/**`, `scripts/**`, `tests/**` — Python and shell;
+- `harness/**`, `lib/**`, `scripts/**`, `tests/**`, `tools/**` — Python and shell;
 - `pyproject.toml`, `uv.lock`, `opencode.json`;
 - YAML/JSON schemas and manifests under `harness/schemas/`, `lib/`, and
   `boards/*/board.yaml`.
@@ -207,9 +207,14 @@ findings that express taste.
 | `ARCH-001` | `harness/` and `lib/` contain no board-specific tokens: no board id from `boards/*/`, no `boards/` path literal, no board-equality branch | ERROR | narrow stdlib checker (see §6.5) |
 | `ARCH-002` | Generated artifacts are never staged, including force-added files | ERROR | `git check-ignore` over the staged set |
 | `ARCH-003` | Writes are confined to `boards/<id>/` | runtime | harness test / stage gate, not the commit hook |
-| `ARCH-004` | Import direction is `cli → {stages, layout} → gates → {resolve, render, schemas, common}` | ERROR | import-graph checker, written before the layers exist |
+| `ARCH-004` | Import direction is `cli → {stages, layout} → gates → {resolve, render, schemas, common}`; `tools/` is a bounded leaf (see below) | ERROR | import-graph checker, written before the layers exist |
 | `ARCH-005` | Machine constraints and generated rules are never hand-edited | ERROR | `ARCH-002` plus the gate hash rules (`README.md` §6.3) |
 | `ARCH-006` | Shell entry points are thin wrappers; business logic lives in importable, tested Python | ERROR | `scripts.checks.shell_wrappers` |
+
+`tools/` is a leaf layer outside the harness ranking. A `tools` module may import only
+`harness.common` and `harness.schemas`; no `harness` layer may import `tools`; and within `tools/`, a
+core module never imports the adapter entry points `cli.py`, `__main__.py`, `mcp/` or `gui/`
+(`AGENTS.md`, Repo shape). Adapters import core, never the reverse.
 
 `ARCH-001` is the only custom architecture check in the commit path. It is
 deliberately narrow. It does **not** attempt to detect net names, refdes or part

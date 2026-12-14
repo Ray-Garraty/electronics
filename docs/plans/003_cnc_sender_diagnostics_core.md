@@ -132,7 +132,7 @@ Each item gets its own flat numbered plan; this list is orientation only.
       VERIFICATION: the commands and numbers recorded in `RESULTS.md`.
       VALIDATES: `AGENTS.md` work order (spec -> tests -> code).
 
-- [ ] TASK-2: Extend the commit gate and ARCH-004 for a bounded `tools/` layer
+- [x] TASK-2: Extend the commit gate and ARCH-004 for a bounded `tools/` layer
       PRECONDITIONS: TASK-1 done; operator approves D-1 (recorded in `## Resolved decisions`).
       ACTIONS: add `tools/` to `IN_SCOPE_ROOTS` in `scripts/checks/gate.py`; add a layered-Python selector
         that runs ARCH-004 over `harness/` and `tools/`; extend `scripts/checks/import_layers.py` with a
@@ -405,5 +405,5 @@ Each item gets its own flat numbered plan; this list is orientation only.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same step as
 the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-2
+current_task: TASK-3
 last_updated: 2026-12-14

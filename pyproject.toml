@@ -57,12 +57,14 @@ max-complexity = 10
 "tests/**/*.py" = ["S101", "S404", "S603", "S607"]
 "tests/harness/test_handoff.py" = ["RUF001"]
 "harness/cli/**/*.py" = ["T20"]
+"tools/cnc_sender/cli.py" = ["T20"]
+"tools/cnc_sender/__main__.py" = ["T20"]
 # The runbook is operator-facing Russian prose; Cyrillic/Latin lookalike pairs
 # are intentional, not accidental homoglyphs.
 "harness/render/handoff.py" = ["RUF001"]
 
 [tool.pyright]
-include = ["harness", "scripts"]
+include = ["harness", "scripts", "tools"]
 extraPaths = ["vendor/diagen"]
 exclude = [".venv", "**/__pycache__"]
 typeCheckingMode = "strict"

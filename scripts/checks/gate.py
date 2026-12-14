@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
-IN_SCOPE_ROOTS = ("harness/", "lib/", "scripts/", "tests/")
+IN_SCOPE_ROOTS = ("harness/", "lib/", "scripts/", "tests/", "tools/")
 IN_SCOPE_FILES = frozenset({"pyproject.toml", "uv.lock", "opencode.json"})
 PLAN_PREFIX = "docs/plans/"
 PYTHON_SUFFIXES = (".py", ".pyi")
@@ -26,7 +26,12 @@ class Layout:
     shell: tuple[str, ...]
     harness: tuple[str, ...]
     harness_python: tuple[str, ...]
+    tools_python: tuple[str, ...]
     data: tuple[str, ...]
+
+    @property
+    def layered_python(self) -> tuple[str, ...]:
+        return (*self.harness_python, *self.tools_python)
 
 
 def _run(argv: list[str], root: Path) -> subprocess.CompletedProcess[str]:
@@ -102,6 +107,7 @@ def classify(files: list[str]) -> Layout:
     shell: list[str] = []
     harness: list[str] = []
     harness_python: list[str] = []
+    tools_python: list[str] = []
     data: list[str] = []
     for name in files:
         if is_python(name):
@@ -114,11 +120,14 @@ def classify(files: list[str]) -> Layout:
             harness.append(name)
         if name.startswith("harness/") and is_python(name):
             harness_python.append(name)
+        if name.startswith("tools/") and is_python(name):
+            tools_python.append(name)
     return Layout(
         python=tuple(python),
         shell=tuple(shell),
         harness=tuple(harness),
         harness_python=tuple(harness_python),
+        tools_python=tuple(tools_python),
         data=tuple(data),
     )
 
@@ -262,10 +271,10 @@ def _run_architecture_checks(layout: Layout, files: list[str], root: Path) -> No
             [python, "-m", "scripts.checks.comments", *comment_files],
             root,
         )
-    if layout.harness_python:
+    if layout.layered_python:
         _run_check(
             "ARCH-004",
-            [python, "-m", "scripts.checks.import_layers", *layout.harness_python],
+            [python, "-m", "scripts.checks.import_layers", *layout.layered_python],
             root,
         )
     if files:

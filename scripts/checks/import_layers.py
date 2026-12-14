@@ -18,10 +18,25 @@ _RANKS: dict[str, int] = {
     "stages": 3,
     "cli": 4,
 }
+_HARNESS_PREFIX = "harness/"
+_TOOLS_PREFIX = "tools/"
+_TOOLS_ALLOWED_HARNESS = frozenset({"common", "schemas"})
+_TOOLS_ADAPTERS = frozenset({"cli", "__main__", "mcp", "gui"})
 
 
 def _package_parts(path: str) -> list[str]:
     return list(Path(path).with_suffix("").parts[:-1])
+
+
+def _module_parts(path: str) -> list[str]:
+    parts = list(Path(path).with_suffix("").parts)
+    if parts and parts[-1] == "__init__":
+        parts = parts[:-1]
+    return parts
+
+
+def _is_tools_adapter(parts: list[str]) -> bool:
+    return len(parts) > 2 and bool(_TOOLS_ADAPTERS.intersection(parts[2:]))
 
 
 def _imported_parts(node: ast.ImportFrom, package: list[str]) -> list[str]:
@@ -40,10 +55,51 @@ def _rank_of(parts: list[str]) -> int | None:
     return _RANKS.get(parts[1])
 
 
+def _check_tools_import(path: str, line: int, parts: list[str]) -> list[Finding]:
+    if path.startswith(_HARNESS_PREFIX):
+        return [
+            Finding(
+                RULE,
+                path,
+                line,
+                f"harness may not import '{'.'.join(parts)}'",
+            )
+        ]
+    if not path.startswith(_TOOLS_PREFIX):
+        return []
+    if _is_tools_adapter(parts) and not _is_tools_adapter(_module_parts(path)):
+        return [
+            Finding(
+                RULE,
+                path,
+                line,
+                f"core module may not import adapter '{parts[-1]}'",
+            )
+        ]
+    return []
+
+
 def _check_import(
     path: str, line: int, parts: list[str], importer_rank: int | None
 ) -> list[Finding]:
-    if not parts or parts[0] != "harness" or len(parts) == 1:
+    if not parts:
+        return []
+    if parts[0] == "tools":
+        return _check_tools_import(path, line, parts)
+    if parts[0] != "harness":
+        return []
+    if path.startswith(_TOOLS_PREFIX):
+        if len(parts) >= 2 and parts[1] in _TOOLS_ALLOWED_HARNESS:
+            return []
+        return [
+            Finding(
+                RULE,
+                path,
+                line,
+                "tools may import only harness.common and harness.schemas",
+            )
+        ]
+    if len(parts) == 1:
         return []
     imported_layer = parts[1]
     imported_rank = _rank_of(parts)
@@ -70,6 +126,37 @@ def _check_import(
     return []
 
 
+def _import_findings(path: str, node: ast.Import, importer_rank: int | None) -> list[Finding]:
+    findings: list[Finding] = []
+    for alias in node.names:
+        findings.extend(_check_import(path, node.lineno, alias.name.split("."), importer_rank))
+    return findings
+
+
+def _from_import_findings(
+    path: str, node: ast.ImportFrom, package: list[str], importer_rank: int | None
+) -> list[Finding]:
+    imported = _imported_parts(node, package)
+    findings = _check_import(path, node.lineno, imported, importer_rank)
+    if node.module == "harness":
+        for alias in node.names:
+            findings.extend(
+                _check_import(path, node.lineno, ["harness", alias.name], importer_rank)
+            )
+        return findings
+    if (
+        imported
+        and imported[0] == "tools"
+        and path.startswith(_TOOLS_PREFIX)
+        and not _is_tools_adapter(imported)
+    ):
+        for alias in node.names:
+            findings.extend(
+                _check_import(path, node.lineno, [*imported, alias.name], importer_rank)
+            )
+    return findings
+
+
 def check_source(path: str, text: str) -> list[Finding]:
     try:
         tree = ast.parse(text)
@@ -82,29 +169,14 @@ def check_source(path: str, text: str) -> list[Finding]:
         findings.append(Finding(RULE, path, 1, "file is outside the declared harness layers"))
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            for alias in node.names:
-                findings.extend(
-                    _check_import(path, node.lineno, alias.name.split("."), importer_rank)
-                )
+            findings.extend(_import_findings(path, node, importer_rank))
         elif isinstance(node, ast.ImportFrom):
-            findings.extend(
-                _check_import(path, node.lineno, _imported_parts(node, package), importer_rank)
-            )
-            if node.module == "harness":
-                for alias in node.names:
-                    findings.extend(
-                        _check_import(
-                            path,
-                            node.lineno,
-                            ["harness", alias.name],
-                            importer_rank,
-                        )
-                    )
+            findings.extend(_from_import_findings(path, node, package, importer_rank))
     return findings
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="ARCH-004 harness import-layer check")
+    parser = argparse.ArgumentParser(description="ARCH-004 harness/tools import-layer check")
     parser.add_argument("files", nargs="*")
     return parser.parse_args(argv)
 

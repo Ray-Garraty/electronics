@@ -15,6 +15,7 @@ from scripts.checks.gate import (
 def test_scope() -> None:
     assert in_scope("harness/x.py")
     assert in_scope("scripts/checks/run.sh")
+    assert in_scope("tools/cnc_sender/events.py")
     assert in_scope("pyproject.toml")
     assert not in_scope("README.md")
     assert not in_scope("boards/ph_orp/board.yaml")
@@ -33,11 +34,21 @@ def test_plan_detection() -> None:
 
 
 def test_classify() -> None:
-    layout = classify(["harness/a.py", "scripts/checks/run.sh", "lib/m.yaml", "opencode.json"])
-    assert layout.python == ("harness/a.py",)
+    layout = classify(
+        [
+            "harness/a.py",
+            "scripts/checks/run.sh",
+            "lib/m.yaml",
+            "tools/cnc_sender/events.py",
+            "opencode.json",
+        ]
+    )
+    assert layout.python == ("harness/a.py", "tools/cnc_sender/events.py")
     assert layout.shell == ("scripts/checks/run.sh",)
     assert layout.harness == ("harness/a.py", "lib/m.yaml")
     assert layout.harness_python == ("harness/a.py",)
+    assert layout.tools_python == ("tools/cnc_sender/events.py",)
+    assert layout.layered_python == ("harness/a.py", "tools/cnc_sender/events.py")
     assert layout.data == ("lib/m.yaml", "opencode.json")
 
 

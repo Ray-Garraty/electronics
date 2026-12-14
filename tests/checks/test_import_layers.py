@@ -55,3 +55,37 @@ def test_rejects_common_importing_upper_layer() -> None:
     findings = check_source("harness/common/model.py", "from harness.gates import thing\n")
     assert findings
     assert findings[0].rule == "ARCH-004"
+
+
+def test_rejects_tools_importing_harness_gate() -> None:
+    findings = check_source("tools/cnc_sender/events.py", _read("bad_tools_harness_gate.py.txt"))
+    assert findings
+    assert findings[0].rule == "ARCH-004"
+
+
+def test_accepts_tools_importing_harness_common() -> None:
+    assert (
+        check_source("tools/cnc_sender/events.py", _read("good_tools_harness_common.py.txt")) == []
+    )
+
+
+def test_rejects_harness_importing_tools() -> None:
+    findings = check_source("harness/gates/model.py", "from tools.cnc_sender import events\n")
+    assert findings
+    assert findings[0].rule == "ARCH-004"
+
+
+def test_rejects_core_importing_adapter() -> None:
+    findings = check_source("tools/cnc_sender/events.py", _read("bad_tools_adapter.py.txt"))
+    assert findings
+    assert findings[0].rule == "ARCH-004"
+
+
+def test_rejects_core_relative_importing_adapter() -> None:
+    findings = check_source("tools/cnc_sender/events.py", "from . import cli\n")
+    assert findings
+    assert findings[0].rule == "ARCH-004"
+
+
+def test_accepts_adapter_importing_core() -> None:
+    assert check_source("tools/cnc_sender/cli.py", "from tools.cnc_sender import events\n") == []
