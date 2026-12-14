@@ -1,0 +1,142 @@
+source: "https://github.com/gnea/grbl/wiki/Grbl-v1.1-Interface"
+contract: grbl_1_1_responses
+version: 1
+responses:
+  "error:1":
+    cause: "G-code word is missing its letter."
+    checks: ["check the G-code word format", "look for a truncated line or bad post-processing"]
+  "error:2":
+    cause: "A G-code value is missing or not numeric."
+    checks: ["check the numeric value after the letter", "look for a decimal or sign typo"]
+  "error:3":
+    cause: "The '$' system command is not recognized."
+    checks: ["check the '$' command spelling", "confirm the firmware supports the setting"]
+  "error:4":
+    cause: "A negative value was sent where a positive value is required."
+    checks: ["check the setting or word sign", "verify the post-processor output"]
+  "error:5":
+    cause: "Homing is not enabled in the settings."
+    checks: ["enable homing ($22=1) before homing", "check the machine profile"]
+  "error:6":
+    cause: "The minimum step pulse time must be greater than 3 microseconds."
+    checks: ["raise $0 above 3", "check the step pulse setting"]
+  "error:7":
+    cause: "An EEPROM read failed and default settings were restored."
+    checks: ["re-enter the machine settings", "check the controller board if it repeats"]
+  "error:8":
+    cause: "A '$' command requires the controller to be idle."
+    checks: ["wait for the job to finish", "feed-hold or reset before sending"]
+  "error:9":
+    cause: "G-code is locked out during an alarm or jog state."
+    checks: ["clear the alarm with $H or $X", "wait for the jog to finish"]
+  "error:10":
+    cause: "Soft limits require homing to be enabled."
+    checks: ["enable homing ($22=1) before soft limits ($20=1)", "check the machine profile"]
+  "error:11":
+    cause: "The line exceeded the maximum character count."
+    checks: ["shorten the line", "check the post-processor comments"]
+  "error:12":
+    cause: "A setting makes the step rate exceed the supported maximum."
+    checks: ["lower the max rate or steps per mm", "check the machine profile"]
+  "error:13":
+    cause: "The safety door was opened and the door state started."
+    checks: ["close the safety door", "check the door switch wiring"]
+  "error:14":
+    cause: "Build info or a startup line exceeds the EEPROM line limit."
+    checks: ["shorten the startup line", "check the build info string"]
+  "error:15":
+    cause: "The jog target is outside the machine travel."
+    checks: ["check the jog distance and machine bounds", "verify the work zero"]
+  "error:16":
+    cause: "The jog command has no '=' or contains prohibited G-code."
+    checks: ["use the $J= syntax", "send only allowed jog words"]
+  "error:17":
+    cause: "Laser mode requires PWM output."
+    checks: ["disable laser mode if PWM is unavailable", "check the spindle output"]
+  "error:20":
+    cause: "The block contains an unsupported or invalid G-code command."
+    checks: ["check the G-code dialect", "look for M6, canned cycles or cutter compensation"]
+  "error:21":
+    cause: "Two commands from the same modal group are in the block."
+    checks: ["split the modal commands onto separate lines", "check the post-processor"]
+  "error:22":
+    cause: "No feed rate has been set before the move."
+    checks: ["add an F word before the first feed move", "check the program order"]
+  "error:23":
+    cause: "A G-code command requires an integer value."
+    checks: ["check the G-code parameter for a decimal", "verify the post-processor"]
+  "error:24":
+    cause: "More than one command requires axis words in the block."
+    checks: ["put each motion command on its own line", "check the program block"]
+  "error:25":
+    cause: "A G-code word is repeated in the block."
+    checks: ["remove the duplicate word", "check the post-processor"]
+  "error:26":
+    cause: "No axis words were found for a command that requires them."
+    checks: ["add the required XYZ words", "check the modal state"]
+  "error:27":
+    cause: "The line number value is invalid."
+    checks: ["check the N line number range", "remove the N word"]
+  "error:28":
+    cause: "A G-code command is missing a required value word."
+    checks: ["add the required P or L word", "check the program block"]
+  "error:29":
+    cause: "G59.x work coordinate systems are not supported."
+    checks: ["use G54-G59 only", "change the WCS selection"]
+  "error:30":
+    cause: "G53 is only allowed with G0 or G1 motion."
+    checks: ["select G0 or G1 before G53", "check the program order"]
+  "error:31":
+    cause: "Axis words appear when no command or modal state uses them."
+    checks: ["add the missing motion command", "check the modal state"]
+  "error:32":
+    cause: "A G2/G3 arc requires at least one in-plane axis word."
+    checks: ["add X and Y to the arc", "check the arc block"]
+  "error:33":
+    cause: "The motion command target is invalid."
+    checks: ["check the target coordinates", "verify the distance mode"]
+  "error:34":
+    cause: "The arc radius value is invalid."
+    checks: ["check the R word", "verify the arc geometry"]
+  "error:35":
+    cause: "A G2/G3 arc requires at least one in-plane offset word."
+    checks: ["add I and J to the arc", "check the arc block"]
+  "error:36":
+    cause: "Unused value words were found in the block."
+    checks: ["remove the extra value word", "check the command parameters"]
+  "error:37":
+    cause: "The G43.1 offset is not on the configured tool length axis."
+    checks: ["assign the offset to the tool length axis", "check the tool length setting"]
+  "error:38":
+    cause: "The tool number exceeds the maximum supported value."
+    checks: ["use a tool number within range", "check the tool table"]
+  "ALARM:1":
+    cause: "A hard limit was triggered; machine position is likely lost."
+    checks: ["re-home the machine", "check the limit switch wiring"]
+  "ALARM:2":
+    cause: "The motion target exceeds machine travel; position is retained."
+    checks: ["check the machine bounds", "verify the work zero"]
+  "ALARM:3":
+    cause: "The controller was reset while in motion; position is likely lost."
+    checks: ["re-home the machine", "check the reset cause"]
+  "ALARM:4":
+    cause: "The probe is not in the expected initial state."
+    checks: ["check the probe wiring", "check the $6 invert setting"]
+  "ALARM:5":
+    cause: "The probe did not contact the workpiece within the programmed travel."
+    checks: ["raise the search depth", "check the copper surface and Z0"]
+  "ALARM:6":
+    cause: "The active homing cycle was reset."
+    checks: ["check the reset cause", "re-run homing"]
+  "ALARM:7":
+    cause: "The safety door was opened during the homing cycle."
+    checks: ["close the safety door", "check the door switch"]
+  "ALARM:8":
+    cause: "Pull-off travel did not clear the limit switch."
+    checks: ["increase the pull-off setting", "check the limit switch wiring"]
+  "ALARM:9":
+    cause: "The limit switch was not found within the search distance."
+    checks: ["increase the max travel", "check the limit switch wiring"]
+  "ALARM:10":
+    cause: "A second dual-axis limit switch did not trigger."
+    checks: ["increase the trigger fail distance", "check the limit switch wiring"]

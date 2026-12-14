@@ -207,7 +207,7 @@ Each item gets its own flat numbered plan; this list is orientation only.
       VERIFICATION: the rg pair and pytest command in DONE WHEN.
       VALIDATES: `AGENTS.md` DRY; `README.md` §6 (one SSOT per fact).
 
-- [ ] TASK-5: Add the Grbl 1.1 response and error taxonomy as vendor data
+- [x] TASK-5: Add the Grbl 1.1 response and error taxonomy as vendor data
       PRECONDITIONS: TASK-4 done; `make check-all` PASS.
       ACTIONS: add `lib/sender/grbl_1_1_responses.yaml` with `source:` to the Grbl 1.1 wiki and a table of
         `error:` and `ALARM:` codes, each with a short cause and suggested checks; add a loader in
@@ -405,5 +405,5 @@ Each item gets its own flat numbered plan; this list is orientation only.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same step as
 the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-5
+current_task: TASK-6
 last_updated: 2026-12-14

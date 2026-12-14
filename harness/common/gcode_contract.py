@@ -16,6 +16,9 @@ _DIALECT_DIR = Path("lib") / "gcode"
 _DIALECT_ID = re.compile(r"^[a-z0-9][a-z0-9_]*$")
 MESSAGE_MARKERS_PATH = Path("lib") / "sender" / "msg_markers.yaml"
 _MESSAGE_CONTRACT = "msg_markers"
+GRBL_RESPONSES_PATH = Path("lib") / "sender" / "grbl_1_1_responses.yaml"
+_RESPONSES_CONTRACT = "grbl_1_1_responses"
+_RESPONSE_CODE = re.compile(r"^(?:error|ALARM):[0-9]+$")
 
 
 class GcodeError(Exception):
@@ -58,6 +61,22 @@ class MessageMarkers:
     source: str
     version: int
     markers: Mapping[str, MessageMarker]
+    path: Path
+    sha256: str
+
+
+@dataclass(frozen=True)
+class ResponseDiagnostic:
+    code: str
+    cause: str
+    checks: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class GrblResponses:
+    source: str
+    version: int
+    responses: Mapping[str, ResponseDiagnostic]
     path: Path
     sha256: str
 
@@ -200,27 +219,31 @@ def load_dialect(repo_root: Path, dialect_id: str) -> Dialect:
     )
 
 
-def load_message_markers(repo_root: Path) -> MessageMarkers:
-    path = repo_root / MESSAGE_MARKERS_PATH
+def _load_contract_document(
+    repo_root: Path, relative: Path, label: str, contract: str
+) -> tuple[Mapping[str, object], Path, str]:
+    path = repo_root / relative
     try:
         text = path.read_text(encoding="utf-8")
     except OSError as exc:
         raise GcodeError(
-            f"{GATE}: message-marker contract is missing from {MESSAGE_MARKERS_PATH}; "
-            "restore the committed contract"
+            f"{GATE}: {label} contract is missing from {relative}; restore the committed contract"
         ) from exc
     try:
         raw = cast(object, yaml.safe_load(text))
     except yaml.YAMLError as exc:
-        raise GcodeError(
-            f"{GATE}: message-marker contract '{path}' is not valid YAML: {exc}"
-        ) from exc
-    document = _mapping(raw, "message markers")
-    contract = _string(document.get("contract"), "msg_markers.contract")
-    if contract != _MESSAGE_CONTRACT:
-        raise GcodeError(
-            f"{GATE}: '{path}' declares contract '{contract}', expected '{_MESSAGE_CONTRACT}'"
-        )
+        raise GcodeError(f"{GATE}: {label} contract '{path}' is not valid YAML: {exc}") from exc
+    document = _mapping(raw, label)
+    declared = _string(document.get("contract"), f"{contract}.contract")
+    if declared != contract:
+        raise GcodeError(f"{GATE}: '{path}' declares contract '{declared}', expected '{contract}'")
+    return document, path, hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def load_message_markers(repo_root: Path) -> MessageMarkers:
+    document, path, sha256 = _load_contract_document(
+        repo_root, MESSAGE_MARKERS_PATH, "message-marker", _MESSAGE_CONTRACT
+    )
     markers: dict[str, MessageMarker] = {}
     for kind, item in _mapping(document.get("markers"), "msg_markers.markers").items():
         entry = _mapping(item, f"msg_markers.markers.{kind}")
@@ -239,18 +262,50 @@ def load_message_markers(repo_root: Path) -> MessageMarkers:
         version=_integer(document.get("version"), "msg_markers.version"),
         markers=markers,
         path=path,
-        sha256=hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        sha256=sha256,
+    )
+
+
+def load_grbl_responses(repo_root: Path) -> GrblResponses:
+    document, path, sha256 = _load_contract_document(
+        repo_root, GRBL_RESPONSES_PATH, "Grbl error and alarm", _RESPONSES_CONTRACT
+    )
+    responses: dict[str, ResponseDiagnostic] = {}
+    for code, item in _mapping(document.get("responses"), "grbl_responses.responses").items():
+        if _RESPONSE_CODE.fullmatch(code) is None:
+            raise GcodeError(
+                f"{GATE}: grbl_responses code '{code}' must look like 'error:N' or 'ALARM:N'"
+            )
+        entry = _mapping(item, f"grbl_responses.responses.{code}")
+        checks = _string_list(entry.get("checks"), f"grbl_responses.responses.{code}.checks")
+        if not checks:
+            raise GcodeError(f"{GATE}: grbl_responses.responses.{code}.checks must not be empty")
+        responses[code] = ResponseDiagnostic(
+            code=code,
+            cause=_string(entry.get("cause"), f"grbl_responses.responses.{code}.cause"),
+            checks=checks,
+        )
+    return GrblResponses(
+        source=_string(document.get("source"), "grbl_responses.source"),
+        version=_integer(document.get("version"), "grbl_responses.version"),
+        responses=responses,
+        path=path,
+        sha256=sha256,
     )
 
 
 __all__ = [
     "GATE",
+    "GRBL_RESPONSES_PATH",
     "MESSAGE_MARKERS_PATH",
     "CommandSpec",
     "Dialect",
     "GcodeError",
+    "GrblResponses",
     "MessageMarker",
     "MessageMarkers",
+    "ResponseDiagnostic",
     "load_dialect",
+    "load_grbl_responses",
     "load_message_markers",
 ]
