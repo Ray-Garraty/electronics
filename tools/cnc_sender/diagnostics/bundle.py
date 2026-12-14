@@ -1,0 +1,127 @@
+"""Snapshot and tail helpers for the append-only event journal."""
+
+from __future__ import annotations
+
+import hashlib
+from collections import deque
+from pathlib import Path
+
+from harness.common.gcode_contract import load_grbl_responses, load_message_markers
+from harness.common.hashing import canonical_sha
+from tools.cnc_sender import __version__
+from tools.cnc_sender.events import Event, read_events
+from tools.cnc_sender.session import Session
+from tools.cnc_sender.state import MachineState
+
+SNAPSHOT_SCHEMA_VERSION = 1
+
+
+def sha256_stream(path: Path, chunk_size: int = 1 << 20) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        while chunk := stream.read(chunk_size):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _baseline_hashes(machine: MachineState) -> dict[str, str]:
+    return {
+        command: canonical_sha(list(lines)) for command, lines in sorted(machine.baseline.items())
+    }
+
+
+def _machine_summary(machine: MachineState) -> dict[str, object]:
+    last_error = None
+    if machine.last_error is not None:
+        last_error = {
+            "code": machine.last_error.code,
+            "line": machine.last_error.line,
+            "corr_id": machine.last_error.corr_id,
+            "cause": machine.last_error.cause,
+            "checks": list(machine.last_error.checks),
+            "known": machine.last_error.known,
+        }
+    buffer = None
+    if machine.buffer is not None:
+        buffer = {
+            "blocks_available": machine.buffer.blocks_available,
+            "rx_bytes_available": machine.buffer.rx_bytes_available,
+        }
+    overrides = None
+    if machine.overrides is not None:
+        overrides = {
+            "feed": machine.overrides.feed,
+            "rapid": machine.overrides.rapid,
+            "spindle": machine.overrides.spindle,
+        }
+    return {
+        "state": machine.state,
+        "substate": machine.substate,
+        "position": None if machine.position is None else list(machine.position),
+        "position_kind": machine.position_kind,
+        "wco": None if machine.wco is None else list(machine.wco),
+        "pins": sorted(machine.pins),
+        "probe_triggered": machine.probe_triggered,
+        "buffer": buffer,
+        "overrides": overrides,
+        "baseline": _baseline_hashes(machine),
+        "last_error": last_error,
+        "messages": list(machine.messages),
+        "alarms": list(machine.alarms),
+        "gaps": machine.gaps,
+        "gap_pending": machine.gap_pending,
+        "reconnects": machine.reconnects,
+        "lines_sent": machine.lines_sent,
+        "acks": machine.acks,
+        "errors": machine.errors,
+        "sessions": machine.sessions,
+    }
+
+
+def contract_hashes(repo_root: Path) -> dict[str, str]:
+    return {
+        "grbl_responses": load_grbl_responses(repo_root).sha256,
+        "msg_markers": load_message_markers(repo_root).sha256,
+    }
+
+
+def snapshot(
+    journal: Path,
+    *,
+    repo_root: Path,
+    include_hashes: bool = True,
+    session: Session | None = None,
+) -> dict[str, object]:
+    owner = session if session is not None else Session(journal, repo_root=repo_root)
+    projection = owner.projection
+    machine = owner.machine
+    payload: dict[str, object] = {
+        "schema_version": SNAPSHOT_SCHEMA_VERSION,
+        "sender_version": __version__,
+        "journal": str(journal),
+        "event_count": projection.event_count,
+        "last_seq": projection.last_seq,
+        "machine": _machine_summary(machine),
+    }
+    if include_hashes:
+        payload["journal_sha256"] = sha256_stream(journal)
+        payload["contracts"] = contract_hashes(repo_root)
+    return payload
+
+
+def tail_events(path: Path, limit: int) -> tuple[Event, ...]:
+    if limit < 1:
+        raise ValueError("limit must be at least 1")
+    recent: deque[Event] = deque(maxlen=limit)
+    for event in read_events(path):
+        recent.append(event)
+    return tuple(recent)
+
+
+__all__ = [
+    "SNAPSHOT_SCHEMA_VERSION",
+    "contract_hashes",
+    "sha256_stream",
+    "snapshot",
+    "tail_events",
+]

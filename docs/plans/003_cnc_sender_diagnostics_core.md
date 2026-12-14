@@ -330,7 +330,7 @@ Each item gets its own flat numbered plan; this list is orientation only.
       VERIFICATION: the pytest command and the fail-closed assertion.
       VALIDATES: `AGENTS.md` no-silent-assumptions.
 
-- [ ] TASK-10: Implement the deterministic digest, the snapshot bundle and the headless CLI
+- [x] TASK-10: Implement the deterministic digest, the snapshot bundle and the headless CLI
       PRECONDITIONS: TASK-9 done; `make check-all` PASS.
       ACTIONS: add `tools/cnc_sender/diagnostics/digest.py` (streaming reducer: dedup repeated patterns,
         1 Hz status aggregation with extrema, correlation windows, baseline diff, session `gap`/`reconnect`,
@@ -353,6 +353,10 @@ Each item gets its own flat numbered plan; this list is orientation only.
       LOCKED DECISIONS: D-4; D-6; D-10; D-11; D-12.
       EVIDENCE: pytest output; the two-run digest hash; the measured 100 MiB -> digest size and RSS recorded
         in the card; `make check-all` PASS.
+      MEASURED: 2026-12-14, 104,880,300-byte / 529,489-event stream -> 130,976-byte digest,
+        30,540 KiB peak RSS, 10.85 s wall; two CLI runs byte-identical.
+      LIVE: 2026-12-14 on /dev/ttyUSB0: preflight PASS, digest 4,361 bytes, two runs byte-identical,
+        states Idle + the auto-unlocked Alarm baseline sample.
       NO-GO: do not use an LLM in the reducer; do not load the whole archive into memory; do not drop error
         events to meet the cap.
       ROLLBACK: delete the diagnostics modules, the CLI and the tests.
@@ -408,5 +412,5 @@ Each item gets its own flat numbered plan; this list is orientation only.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same step as
 the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-10
+current_task: TASK-11
 last_updated: 2026-12-14

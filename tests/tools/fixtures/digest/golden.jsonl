@@ -1,0 +1,33 @@
+{"actor":"sender","corr_id":null,"payload":{"port":"fake"},"schema_version":1,"seq":1,"subsystem":"session","ts":"2026-12-14T00:00:00.000+00:00","type":"session_start"}
+{"actor":"sender","corr_id":"c1","payload":{"bytes":3,"line":"$I"},"schema_version":1,"seq":2,"subsystem":"baseline","ts":"2026-12-14T00:00:00.500+00:00","type":"line_sent"}
+{"actor":"sender","corr_id":"c1","payload":{"line":"$I","response":["[VER:1.1f.20170801:]","[OPT:V,15,128]","ok"]},"schema_version":1,"seq":3,"subsystem":"baseline","ts":"2026-12-14T00:00:01.000+00:00","type":"ack"}
+{"actor":"sender","corr_id":"c2","payload":{"bytes":3,"line":"$$"},"schema_version":1,"seq":4,"subsystem":"baseline","ts":"2026-12-14T00:00:01.500+00:00","type":"line_sent"}
+{"actor":"sender","corr_id":"c2","payload":{"line":"$$","response":["$6=0","$10=1","$20=0","$22=1","$130=200.000","$131=200.000","$132=200.000","ok"]},"schema_version":1,"seq":5,"subsystem":"baseline","ts":"2026-12-14T00:00:02.000+00:00","type":"ack"}
+{"actor":"sender","corr_id":"c3","payload":{"bytes":3,"line":"$#"},"schema_version":1,"seq":6,"subsystem":"baseline","ts":"2026-12-14T00:00:02.500+00:00","type":"line_sent"}
+{"actor":"sender","corr_id":"c3","payload":{"line":"$#","response":["[G54:0.000,0.000,0.000]","[PRB:0.000,0.000,0.000:0]","ok"]},"schema_version":1,"seq":7,"subsystem":"baseline","ts":"2026-12-14T00:00:03.000+00:00","type":"ack"}
+{"actor":"sender","corr_id":"c4","payload":{"bytes":3,"line":"$G"},"schema_version":1,"seq":8,"subsystem":"baseline","ts":"2026-12-14T00:00:03.500+00:00","type":"line_sent"}
+{"actor":"sender","corr_id":"c4","payload":{"line":"$G","response":["[GC:G0 G54 G17 G21 G90 G94 M5 M9 T0 F0 S0]","ok"]},"schema_version":1,"seq":9,"subsystem":"baseline","ts":"2026-12-14T00:00:04.000+00:00","type":"ack"}
+{"actor":"sender","corr_id":"c5","payload":{"bytes":1,"line":"?"},"schema_version":1,"seq":10,"subsystem":"baseline","ts":"2026-12-14T00:00:04.500+00:00","type":"line_sent"}
+{"actor":"sender","corr_id":"c5","payload":{"line":"?","response":["<Idle|MPos:0.000,0.000,0.000|FS:0,0>"]},"schema_version":1,"seq":11,"subsystem":"baseline","ts":"2026-12-14T00:00:05.000+00:00","type":"ack"}
+{"actor":"cli","corr_id":"c6","payload":{"bytes":12,"line":"G1 X10 F100"},"schema_version":1,"seq":12,"subsystem":"stream","ts":"2026-12-14T00:00:05.500+00:00","type":"line_sent"}
+{"actor":"cli","corr_id":"c6","payload":{"line":"G1 X10 F100","response":["ok"]},"schema_version":1,"seq":13,"subsystem":"stream","ts":"2026-12-14T00:00:06.000+00:00","type":"ack"}
+{"actor":"sender","corr_id":"c6","payload":{"blocks_available":15,"rx_bytes_available":120,"state":"Idle"},"schema_version":1,"seq":14,"subsystem":"stream","ts":"2026-12-14T00:00:06.500+00:00","type":"buffer_accounting"}
+{"actor":"cli","corr_id":"c7","payload":{"bytes":5,"line":"G0 X0"},"schema_version":1,"seq":15,"subsystem":"stream","ts":"2026-12-14T00:00:07.000+00:00","type":"line_sent"}
+{"actor":"cli","corr_id":"c7","payload":{"cause":"The block contains an unsupported or invalid G-code command.","checks":["check the G-code dialect"],"code":"error:20","line":"G0 X0","response":["error:20"]},"schema_version":1,"seq":16,"subsystem":"stream","ts":"2026-12-14T00:00:07.500+00:00","type":"line_error"}
+{"actor":"sender","corr_id":"c8","payload":{"bytes":1,"line":"?"},"schema_version":1,"seq":17,"subsystem":"stream","ts":"2026-12-14T00:00:08.000+00:00","type":"line_sent"}
+{"actor":"sender","corr_id":"c8","payload":{"line":"?","response":["<Idle|MPos:5.000,1.000,0.000|FS:0,0|Pn:P|Ov:100,90,80>"]},"schema_version":1,"seq":18,"subsystem":"stream","ts":"2026-12-14T00:00:08.500+00:00","type":"ack"}
+{"actor":"sender","corr_id":null,"payload":{"reason":"reconnect"},"schema_version":1,"seq":19,"subsystem":"session","ts":"2026-12-14T00:00:09.000+00:00","type":"gap"}
+{"actor":"sender","corr_id":null,"payload":{"port":"fake"},"schema_version":1,"seq":20,"subsystem":"session","ts":"2026-12-14T00:00:09.500+00:00","type":"reconnect"}
+{"actor":"sender","corr_id":null,"payload":{"port":"fake"},"schema_version":1,"seq":21,"subsystem":"session","ts":"2026-12-14T00:00:10.000+00:00","type":"session_start"}
+{"actor":"sender","corr_id":"c9","payload":{"bytes":3,"line":"$I"},"schema_version":1,"seq":22,"subsystem":"baseline","ts":"2026-12-14T00:00:10.500+00:00","type":"line_sent"}
+{"actor":"sender","corr_id":"c9","payload":{"line":"$I","response":["[VER:1.1f.20170801:]","[OPT:V,15,128]","ok"]},"schema_version":1,"seq":23,"subsystem":"baseline","ts":"2026-12-14T00:00:11.000+00:00","type":"ack"}
+{"actor":"sender","corr_id":"c10","payload":{"bytes":3,"line":"$$"},"schema_version":1,"seq":24,"subsystem":"baseline","ts":"2026-12-14T00:00:11.500+00:00","type":"line_sent"}
+{"actor":"sender","corr_id":"c10","payload":{"line":"$$","response":["$6=1","$10=2","$20=0","$22=1","$130=200.000","$131=200.000","$132=200.000","ok"]},"schema_version":1,"seq":25,"subsystem":"baseline","ts":"2026-12-14T00:00:12.000+00:00","type":"ack"}
+{"actor":"sender","corr_id":"c11","payload":{"bytes":3,"line":"$#"},"schema_version":1,"seq":26,"subsystem":"baseline","ts":"2026-12-14T00:00:12.500+00:00","type":"line_sent"}
+{"actor":"sender","corr_id":"c11","payload":{"line":"$#","response":["[G54:0.000,0.000,0.000]","[PRB:0.000,0.000,0.000:0]","ok"]},"schema_version":1,"seq":27,"subsystem":"baseline","ts":"2026-12-14T00:00:13.000+00:00","type":"ack"}
+{"actor":"sender","corr_id":"c12","payload":{"bytes":3,"line":"$G"},"schema_version":1,"seq":28,"subsystem":"baseline","ts":"2026-12-14T00:00:13.500+00:00","type":"line_sent"}
+{"actor":"sender","corr_id":"c12","payload":{"line":"$G","response":["[GC:G0 G54 G17 G21 G90 G94 M5 M9 T0 F0 S0]","ok"]},"schema_version":1,"seq":29,"subsystem":"baseline","ts":"2026-12-14T00:00:14.000+00:00","type":"ack"}
+{"actor":"sender","corr_id":"c13","payload":{"bytes":1,"line":"?"},"schema_version":1,"seq":30,"subsystem":"baseline","ts":"2026-12-14T00:00:14.500+00:00","type":"line_sent"}
+{"actor":"sender","corr_id":"c13","payload":{"line":"?","response":["<Idle|WPos:-1.000,0.000,2.000|Bf:15,128|FS:0,0|Pn:P|Ov:100,90,80|WCO:-1.000,0.000,2.000>"]},"schema_version":1,"seq":31,"subsystem":"baseline","ts":"2026-12-14T00:00:15.000+00:00","type":"ack"}
+{"actor":"sender","corr_id":"c14","payload":{"kind":"timeout","line":"?"},"schema_version":1,"seq":32,"subsystem":"transport","ts":"2026-12-14T00:00:15.500+00:00","type":"transport_error"}
+{"actor":"sender","corr_id":null,"payload":{"max_queue":256,"pending":256},"schema_version":1,"seq":33,"subsystem":"events","ts":"2026-12-14T00:00:16.000+00:00","type":"overflow"}
