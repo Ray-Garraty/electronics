@@ -4,6 +4,9 @@ schema_version: 1
 # every other component is variable inside its group zone. Hard constraints cite
 # the TS clause or invariant they enforce; soft scoring never overrides them.
 board_size_mm: [42, 22.0]
+# The outline endmill cuts on the Edge.Cuts centreline; expand the board edge
+# outward so the Ø2 outline cut no longer clips the Ø3 registration holes.
+outline_margin_mm: 1.0
 edge_clearance_mm: 0.5
 courtyard_clearance_mm: 0.3
 grid_mm: 1.0

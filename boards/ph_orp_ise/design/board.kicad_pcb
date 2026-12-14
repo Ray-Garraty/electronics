@@ -2352,15 +2352,15 @@
 		(embedded_fonts no)
 	)
 	(gr_rect
-		(start 0 0)
-		(end 42 22)
+		(start -1 -1)
+		(end 43 23)
 		(stroke
 			(width 0.1)
 			(type default)
 		)
 		(fill no)
 		(layer "Edge.Cuts")
-		(uuid "b8454967-3939-4eca-9ace-fcfa7aed102a")
+		(uuid "005f2e24-1f13-446b-8686-7fc76c6f9740")
 	)
 	(segment
 		(start 34.55 14.31)

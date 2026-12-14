@@ -846,3 +846,23 @@ board_sha256: ad77dffbc5098ab782fe6da14d0fdbea4343133739e2a13868ba78e811a6dd32
 svg_sha256: d7ca7538685496f2cbff04c49f12d15587ead1a994b3a0f519ea6b4f39c406fe
 constraints_sha256: eee037c02067485d8bc20b3e7865f6bf65d09149202f2cca35bc0e925645a670
 ```
+
+## G5 re-approval 2026-12-14: outline expanded 1 mm
+
+Operator instructed expanding the outline outward by ~1 mm so the Ø2 contour
+endmill no longer clips the Ø3 registration holes, accepting a larger board
+(44 × 24 mm). `design/placement.yaml` gained `outline_margin_mm: 1.0`; the board
+Edge.Cuts rectangle moved to (-1,-1)..(43,23) with no footprint, hole or routing
+change. G5 re-run: G-Lib, parity, effective minima, layout invariants and DRC
+pass. Recorded at the operator's explicit instruction.
+
+```yaml
+gate: G5
+approved: true
+date: 2026-12-14
+actor: operator
+rationale: "Operator instructed expanding the outline by ~1 mm outward to clear the Ø2 outline cut from the four Ø3 registration holes; board becomes 44 x 24 mm with mounting holes and layout unchanged. G5 passes with 0 DRC errors."
+board_sha256: dce3473021c5db3f2be222915df1e57bfc6cc77ac307d1c6be23acb421ff26c4
+svg_sha256: 2fa3508898cd1906834b53d4d8f07b9c9a6cb29f0107b1717f19a5c7c54b5ae2
+constraints_sha256: eee037c02067485d8bc20b3e7865f6bf65d09149202f2cca35bc0e925645a670
+```

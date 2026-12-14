@@ -163,6 +163,7 @@ class PlacementSpec:
     orientations: tuple[tuple[str, float], ...] = ()
     orientation_search: OrientationSearch | None = None
     routing: RoutingConfig = RoutingConfig()
+    outline_margin: float = 0.0
 
     def group_of(self) -> dict[str, Group]:
         return {ref: group for group in self.groups for ref in group.refs}
@@ -285,6 +286,13 @@ def _number(value: object, label: str) -> float:
     return float(value)
 
 
+def _outline_margin(document: dict[str, object]) -> float:
+    value = _number(document.get("outline_margin_mm", 0.0), "outline_margin_mm")
+    if value < 0:
+        raise PlacementError("design/placement.yaml: 'outline_margin_mm' must be >= 0")
+    return value
+
+
 def _integer(value: object, label: str) -> int:
     if not isinstance(value, int) or isinstance(value, bool):
         raise PlacementError(f"design/placement.yaml: '{label}' must be an integer")
@@ -401,6 +409,7 @@ def load_spec(board_root: Path) -> PlacementSpec:
     if _integer(document.get("schema_version"), "schema_version") != 1:
         raise PlacementError("design/placement.yaml: unsupported schema_version")
     size = _numbers(document.get("board_size_mm"), "board_size_mm", 2)
+    outline_margin = _outline_margin(document)
     anchors_doc = _mapping(document.get("anchors"), "anchors")
     anchors = tuple(
         Anchor(
@@ -502,6 +511,7 @@ def load_spec(board_root: Path) -> PlacementSpec:
     routing = _routing_spec(document)
     return PlacementSpec(
         board_size=(size[0], size[1]),
+        outline_margin=outline_margin,
         edge_clearance=_number(document.get("edge_clearance_mm"), "edge_clearance_mm"),
         courtyard_clearance=_number(
             document.get("courtyard_clearance_mm"), "courtyard_clearance_mm"
@@ -1501,6 +1511,28 @@ def place_variant(
     }
 
 
+def _draw_outline(board: Any, module: Any, spec: PlacementSpec) -> None:
+    for drawing in list(board.GetDrawings()):
+        if drawing.GetLayer() == module.Edge_Cuts:
+            board.RemoveNative(drawing)
+    margin = spec.outline_margin
+    shape = module.PCB_SHAPE(board)
+    shape.SetShape(module.SHAPE_T_RECT)
+    shape.SetStart(module.VECTOR2I_MM(-margin, -margin))
+    shape.SetEnd(module.VECTOR2I_MM(spec.board_size[0] + margin, spec.board_size[1] + margin))
+    shape.SetLayer(module.Edge_Cuts)
+    shape.SetWidth(module.FromMM(0.1))
+    board.Add(shape)
+
+
+def redraw_outline(board_path: Path, spec: PlacementSpec, output: Path) -> Path:
+    module = pcbnew()
+    board = load_board(board_path)
+    _draw_outline(board, module, spec)
+    save_board(board, output)
+    return output
+
+
 def prepare_base(
     board_root: Path,
     board_path: Path,
@@ -1511,16 +1543,7 @@ def prepare_base(
     board = load_board(board_path)
     for track in list(board.GetTracks()):
         board.RemoveNative(track)
-    for drawing in list(board.GetDrawings()):
-        if drawing.GetLayer() == module.Edge_Cuts:
-            board.RemoveNative(drawing)
-    shape = module.PCB_SHAPE(board)
-    shape.SetShape(module.SHAPE_T_RECT)
-    shape.SetStart(module.VECTOR2I_MM(0, 0))
-    shape.SetEnd(module.VECTOR2I_MM(*spec.board_size))
-    shape.SetLayer(module.Edge_Cuts)
-    shape.SetWidth(module.FromMM(0.1))
-    board.Add(shape)
+    _draw_outline(board, module, spec)
     feet = oriented_feet(spec, load_feet(board_path))
     for ref, (x, y, rotation) in _pinned(spec, feet).items():
         footprint = board.FindFootprintByReference(ref)

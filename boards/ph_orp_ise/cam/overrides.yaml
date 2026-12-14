@@ -2,6 +2,9 @@
 # 3.0 mm corn endmill; keep the drill feed low so axial pressure does not
 # deform the board or shift it on the spoil board.
 drill_feed: 50
+# Outline endmill vibrated and tore copper edges at the 200 mm/min profile max;
+# cut the board outline at half that speed.
+cut_feed: 100
 # The four Ø3 NPTH corner holes are registration holes. They are drilled past
 # the material into the spoil board (limits.spoilboard_penetration_mm) so the
 # alignment pins seat there.

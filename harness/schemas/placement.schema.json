@@ -26,6 +26,7 @@
       "minItems": 2,
       "maxItems": 2
     },
+    "outline_margin_mm": { "type": "number", "minimum": 0 },
     "edge_clearance_mm": { "type": "number", "minimum": 0 },
     "courtyard_clearance_mm": { "type": "number", "minimum": 0 },
     "grid_mm": { "type": "number", "exclusiveMinimum": 0 },
