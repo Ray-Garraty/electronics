@@ -248,7 +248,7 @@ Each item gets its own flat numbered plan; this list is orientation only.
       VERIFICATION: the pytest command and the `rg` control.
       VALIDATES: `AGENTS.md` evidence-over-invention.
 
-- [ ] TASK-7: Adapt the proven serial utilities and add the transport, fake Grbl and transcript replay
+- [x] TASK-7: Adapt the proven serial utilities and add the transport, fake Grbl and transcript replay
       PRECONDITIONS: TASK-6 done; `make check-all` PASS.
       ACTIONS: adapt the operator's proven serial utilities into `tools/cnc_sender/serial_io.py`:
         `SerialLineFramer`, `open_serial` (default `reset_pins=False` for Grbl) and `resolve_port`, with a
@@ -405,5 +405,5 @@ Each item gets its own flat numbered plan; this list is orientation only.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same step as
 the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-7
+current_task: TASK-8
 last_updated: 2026-12-14
