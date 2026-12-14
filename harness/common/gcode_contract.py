@@ -60,6 +60,7 @@ class MessageMarker:
 class MessageMarkers:
     source: str
     version: int
+    prefix: str
     markers: Mapping[str, MessageMarker]
     path: Path
     sha256: str
@@ -260,6 +261,7 @@ def load_message_markers(repo_root: Path) -> MessageMarkers:
     return MessageMarkers(
         source=_string(document.get("source"), "msg_markers.source"),
         version=_integer(document.get("version"), "msg_markers.version"),
+        prefix=_string(document.get("prefix"), "msg_markers.prefix"),
         markers=markers,
         path=path,
         sha256=sha256,

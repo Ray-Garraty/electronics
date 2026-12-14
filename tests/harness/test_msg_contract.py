@@ -19,6 +19,11 @@ def test_marker_kinds_match_the_contract() -> None:
     assert set(contract.markers) == EXPECTED_KINDS
 
 
+def test_message_prefix_is_the_grammar() -> None:
+    contract = load_message_markers(REPO_ROOT)
+    assert contract.prefix == "MSG,"
+
+
 def test_loader_reads_the_single_committed_file() -> None:
     contract = load_message_markers(REPO_ROOT)
     assert contract.path == REPO_ROOT / MESSAGE_MARKERS_PATH

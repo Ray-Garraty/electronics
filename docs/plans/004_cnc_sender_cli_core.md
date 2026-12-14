@@ -156,7 +156,7 @@ the NC already carries. The future GUI consumes the same `alert` events.
         `rg -c 'job_start' tools/cnc_sender/events.py`.
       VALIDATES: ADR 0007 D-4; AGENTS evidence-over-invention.
 
-- [ ] TASK-3: Add the MSG alert grammar and the job plan
+- [x] TASK-3: Add the MSG alert grammar and the job plan
       PRECONDITIONS: TASK-2 done; `make check-all` PASS.
       ACTIONS: add `prefix: "MSG,"` to `lib/sender/msg_markers.yaml`; load it in
         `harness/common/gcode_contract.py`; add `tools/cnc_sender/job.py` with
@@ -397,5 +397,5 @@ the NC already carries. The future GUI consumes the same `alert` events.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick
 it in the same step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-3
+current_task: TASK-4
 last_updated: 2026-12-14

@@ -1,6 +1,7 @@
 source: "https://github.com/gnea/grbl/wiki/Grbl-v1.1-Commands"
 contract: msg_markers
 version: 1
+prefix: "MSG,"
 markers:
   notice:
     pauses: false
