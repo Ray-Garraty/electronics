@@ -117,13 +117,9 @@ def test_mid_file_error_correlates_the_exact_line(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(("name", "code"), [("alarm4", "ALARM:4"), ("alarm5", "ALARM:5")])
-def test_probe_alarms_end_in_alarm(tmp_path: Path, name: str, code: str) -> None:
-    machine, events = _run(
-        tmp_path,
-        name,
-        [("cmd", "G38.2 Z-1"), ("cmd", "?")],
-    )
-    assert machine.state == "Alarm"
+def test_probe_alarms_are_classified_and_cleared(tmp_path: Path, name: str, code: str) -> None:
+    machine, events = _run(tmp_path, name, [("cmd", "G38.2 Z-1")])
+    assert machine.state == "Idle"
     assert machine.alarms == (code,)
     error = machine.last_error
     assert error is not None
@@ -131,14 +127,11 @@ def test_probe_alarms_end_in_alarm(tmp_path: Path, name: str, code: str) -> None
     assert error.known is True
     assert error.checks
     assert _sent(events, "G38.2 Z-1").corr_id == error.corr_id
+    assert _sent(events, "$X").actor == "sender"
 
 
-def test_alarm_unlock_with_x_message(tmp_path: Path) -> None:
-    machine, events = _run(
-        tmp_path,
-        "alarm_unlock",
-        [("cmd", "G38.2 Z-1"), ("cmd", "$X"), ("cmd", "?")],
-    )
+def test_alarm_unlock_is_automatic_and_records_the_cause(tmp_path: Path) -> None:
+    machine, events = _run(tmp_path, "alarm_unlock", [("cmd", "G38.2 Z-1")])
     assert machine.state == "Idle"
     assert machine.alarms == ("ALARM:4",)
     assert "Caution: Unlocked" in machine.messages
@@ -147,6 +140,10 @@ def test_alarm_unlock_with_x_message(tmp_path: Path) -> None:
     history = _states(events)
     assert "Alarm" in history
     assert history.index("Alarm") < len(history) - 1
+    unlock = _sent(events, "$X")
+    assert unlock.payload.get("reason") == "auto_unlock"
+    assert unlock.payload.get("alarm_code") == "ALARM:4"
+    assert unlock.payload.get("alarm_cause") == machine.last_error.cause
 
 
 def test_soft_reset_marks_state_unknown_until_a_baseline(tmp_path: Path) -> None:
@@ -157,8 +154,10 @@ def test_soft_reset_marks_state_unknown_until_a_baseline(tmp_path: Path) -> None
     )
     history = _states(events)
     assert "Unknown" in history
-    assert machine.state == "Alarm"
+    assert "Alarm" in history
+    assert machine.state == "Idle"
     assert any("to unlock" in message for message in machine.messages)
+    assert "Caution: Unlocked" in machine.messages
 
 
 def test_settings_variant_selects_wpos_buffer_and_probe_polarity(tmp_path: Path) -> None:

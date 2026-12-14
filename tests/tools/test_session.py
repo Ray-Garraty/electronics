@@ -178,3 +178,63 @@ def test_no_adapter_opens_the_serial_port() -> None:
             text = path.read_text(encoding="utf-8")
             assert "open_serial" not in text
             assert "SerialTransport" not in text
+
+
+def test_open_clears_a_connection_time_alarm(tmp_path: Path) -> None:
+    session, journal, fake = _session(tmp_path)
+    fake.set_state("Alarm")
+    projection = session.open("fake")
+    session.release()
+    assert projection.state == "Idle"
+    events = list(read_events(journal))
+    sent = [
+        event for event in events if event.type == "line_sent" and event.payload.get("line") == "$X"
+    ]
+    assert len(sent) == 1
+    assert sent[0].actor == "sender"
+    assert any(event.type == "ack" and event.payload.get("line") == "$X" for event in events)
+
+
+def test_command_alarm_is_cleared_immediately(tmp_path: Path) -> None:
+    session, journal, fake = _session(tmp_path)
+    session.open("fake")
+    fake.alarm_next(4)
+    session.command("G38.2 Z-1", actor="cli")
+    projection = session.projection
+    session.release()
+    assert projection.state == "Idle"
+    events = list(read_events(journal))
+    errors = [event for event in events if event.type == "line_error"]
+    assert [event.payload.get("code") for event in errors] == ["ALARM:4"]
+    unlocked = [
+        event for event in events if event.type == "line_sent" and event.payload.get("line") == "$X"
+    ]
+    assert len(unlocked) == 1
+    assert events.index(errors[0]) < events.index(unlocked[0])
+
+
+def test_reconnect_clears_an_alarm_on_the_new_transport(tmp_path: Path) -> None:
+    fakes: list[FakeGrbl] = []
+
+    def factory(port: str, baud: int) -> FakeGrbl:
+        fake = FakeGrbl()
+        if len(fakes) == 1:
+            fake.set_state("Alarm")
+        fakes.append(fake)
+        return fake
+
+    journal = tmp_path / "events.jsonl"
+    session = Session(
+        journal,
+        repo_root=REPO_ROOT,
+        transport_factory=factory,
+        clock=lambda: FIXED_TS,
+        timeout=1.0,
+    )
+    session.open("fake")
+    projection = session.reconnect("fake")
+    session.release()
+    assert len(fakes) == 2
+    assert projection.state == "Idle"
+    events = list(read_events(journal))
+    assert any(event.type == "line_sent" and event.payload.get("line") == "$X" for event in events)

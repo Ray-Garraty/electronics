@@ -49,6 +49,17 @@ min_copper_width_mm: 0.2
   spoil board, not just in the 1.5 mm board. For this 1.5 mm stock that is
   Z = -6.5 mm. G7 evidence must be regenerated.
 
+## Alarm handling
+
+- 2026-12-14: operator treats a limit-switch trigger as a normal event, not an
+  emergency. Every axis has limit switches at both ends, and the firmware stops
+  motion on the corresponding axis when a switch closes. The sender must clear
+  `Alarm` with `$X` immediately after it is observed (connection, reconnect or a
+  command result) and continue; it must not block work just because `Alarm` is
+  latched. The unlock event records the last `ALARM` code and cause when one is
+  known. This is a state reset only: the sender never homes or moves the machine
+  implicitly.
+
 ## CAM and process
 
 - Outline through-cut: 1.5 mm stock in 3 passes; `max_z_cut: -1.6`,

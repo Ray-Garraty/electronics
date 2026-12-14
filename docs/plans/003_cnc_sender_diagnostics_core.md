@@ -310,7 +310,7 @@ Each item gets its own flat numbered plan; this list is orientation only.
 
 ### Preflight and diagnostics
 
-- [ ] TASK-9: Implement the preflight checks that gate probe and motion actions
+- [x] TASK-9: Implement the preflight checks that gate probe and motion actions
       PRECONDITIONS: TASK-8 done; `make check-all` PASS.
       ACTIONS: add `tools/cnc_sender/preflight.py` with named checks (connection, `Idle`, homing, probe pin
         from `Pn:` with `$6` polarity, soft limits, numeric parameters) that emit events and return a
@@ -408,5 +408,5 @@ Each item gets its own flat numbered plan; this list is orientation only.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same step as
 the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-9
+current_task: TASK-10
 last_updated: 2026-12-14

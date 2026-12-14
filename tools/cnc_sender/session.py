@@ -23,7 +23,7 @@ from tools.cnc_sender.serial_io import (
     open_serial,
     resolve_port,
 )
-from tools.cnc_sender.state import project_events
+from tools.cnc_sender.state import MachineState, project_events
 from tools.cnc_sender.transport import SerialTransport, Transport
 
 TransportFactory = Callable[[str, int], Transport]
@@ -83,6 +83,7 @@ class Session:
         self._transport: Transport | None = None
         self._lock_fd: int | None = None
         self._corr = 0
+        self._auto_unlocking = False
 
     def open(self, port: str | None = None, baud: int = DEFAULT_BAUD) -> SessionProjection:
         if self._log is not None:
@@ -119,23 +120,29 @@ class Session:
         *,
         actor: str | None = None,
         subsystem: str = "stream",
+        metadata: Mapping[str, object] | None = None,
     ) -> tuple[str, ...]:
         log, transport = self._require_open()
         resolved_actor = actor or self._actor
         self._corr += 1
         corr_id = f"c{self._corr}"
         wire = "?" if text.strip() == "?" else text + "\n"
-        payload = wire.encode("utf-8")
+        wire_bytes = wire.encode("utf-8")
+        sent_payload: dict[str, object] = {"line": text, "bytes": len(wire_bytes)}
+        if metadata is not None:
+            sent_payload.update(metadata)
         log.append(
             "line_sent",
             subsystem=subsystem,
             actor=resolved_actor,
             corr_id=corr_id,
-            payload={"line": text, "bytes": len(payload)},
+            payload=sent_payload,
         )
         self._protocol.push_sent(corr_id, text)
-        transport.write(payload)
-        return self._read(text, corr_id, resolved_actor, subsystem)
+        transport.write(wire_bytes)
+        responses = self._read(text, corr_id, resolved_actor, subsystem)
+        self._auto_unlock_alarm()
+        return responses
 
     def _read(self, text: str, corr_id: str, actor: str, subsystem: str) -> tuple[str, ...]:
         log, transport = self._require_open()
@@ -264,11 +271,19 @@ class Session:
         return self.projection
 
     @property
-    def projection(self) -> SessionProjection:
-        if not self._journal_path.is_file():
-            return SessionProjection(0, 0, "Unknown", {}, None)
+    def machine(self) -> MachineState:
         if self._log is not None:
             self._log.flush()
+        if not self._journal_path.is_file():
+            return MachineState()
+        return project_events(read_events(self._journal_path), responses=self._responses)
+
+    @property
+    def projection(self) -> SessionProjection:
+        if self._log is not None:
+            self._log.flush()
+        if not self._journal_path.is_file():
+            return SessionProjection(0, 0, "Unknown", {}, None)
         events = list(read_events(self._journal_path))
         machine = project_events(events, responses=self._responses)
         return SessionProjection(
@@ -278,6 +293,27 @@ class Session:
             baseline=machine.baseline,
             last_error=None if machine.last_error is None else machine.last_error.code,
         )
+
+    def _auto_unlock_alarm(self) -> None:
+        if self._auto_unlocking or self._log is None:
+            return
+        machine = self.machine
+        if machine.state != "Alarm":
+            return
+        metadata: dict[str, object] = {"reason": "auto_unlock"}
+        if machine.last_error is not None:
+            metadata["alarm_code"] = machine.last_error.code
+            metadata["alarm_cause"] = machine.last_error.cause
+        else:
+            metadata["alarm_cause"] = "latched at the session baseline or a status report"
+        self._auto_unlocking = True
+        try:
+            self.command("$X", actor=self._actor, subsystem="session", metadata=metadata)
+            self.command("?", actor=self._actor, subsystem="session")
+        except SessionError:
+            return
+        finally:
+            self._auto_unlocking = False
 
     def release(self) -> None:
         if self._transport is not None:

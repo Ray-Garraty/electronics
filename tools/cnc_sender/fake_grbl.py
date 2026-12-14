@@ -42,7 +42,18 @@ _SUPPORTED = frozenset(
 )
 _CODE = re.compile(r"^([GM])([0-9]+(?:\.[0-9]+)?)$")
 
-_SETTINGS = ("$0=10", "$1=25", "$6=0", "$10=0", "$20=0", "$22=0", "$32=0")
+_SETTINGS = (
+    "$0=10",
+    "$1=25",
+    "$6=0",
+    "$10=1",
+    "$20=0",
+    "$22=1",
+    "$32=0",
+    "$130=200.000",
+    "$131=200.000",
+    "$132=200.000",
+)
 _PARAMETERS = (
     "[G54:0.000,0.000,0.000]",
     "[G55:0.000,0.000,0.000]",
@@ -71,12 +82,16 @@ class FakeGrbl:
         self._framer = SerialLineFramer()
         self._rx = bytearray()
         self._pins = ""
+        self._state = "Idle"
         self._pending_alarm: int | None = None
         self.written: list[str] = []
         self.closed = False
 
     def set_pins(self, pins: str) -> None:
         self._pins = pins
+
+    def set_state(self, state: str) -> None:
+        self._state = state
 
     def alarm_next(self, number: int) -> None:
         self._pending_alarm = number
@@ -101,7 +116,7 @@ class FakeGrbl:
             self._respond(line)
 
     def _status(self) -> None:
-        line = "<Idle|MPos:0.000,0.000,0.000|FS:0,0"
+        line = f"<{self._state}|MPos:0.000,0.000,0.000|FS:0,0"
         if self._pins:
             line += f"|Pn:{self._pins}"
         self._send(line + ">")
@@ -110,6 +125,7 @@ class FakeGrbl:
         if self._pending_alarm is not None:
             number = self._pending_alarm
             self._pending_alarm = None
+            self._state = "Alarm"
             self._send(f"ALARM:{number}")
             return
         if not line or line.startswith(("(", ";")):
@@ -121,6 +137,12 @@ class FakeGrbl:
                 self._send(item)
             return
         if line.startswith("$J="):
+            self._send("ok")
+            return
+        if line == "$X":
+            if self._state == "Alarm":
+                self._state = "Idle"
+                self._send("[MSG:Caution: Unlocked]")
             self._send("ok")
             return
         if line.startswith("$"):

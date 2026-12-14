@@ -3,3 +3,8 @@
 {"data":"[MSG:'$H'|'$X' to unlock]\r\n","direction":"rx"}
 {"data":"?","direction":"tx"}
 {"data":"<Alarm|MPos:0.000,0.000,0.000|FS:0,0>\r\n","direction":"rx"}
+{"data":"$X","direction":"tx"}
+{"data":"[MSG:Caution: Unlocked]\r\n","direction":"rx"}
+{"data":"ok\r\n","direction":"rx"}
+{"data":"?","direction":"tx"}
+{"data":"<Idle|MPos:0.000,0.000,0.000|FS:0,0>\r\n","direction":"rx"}

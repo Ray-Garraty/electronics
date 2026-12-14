@@ -1,0 +1,179 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from tools.cnc_sender.events import read_events
+from tools.cnc_sender.fake_grbl import FakeGrbl
+from tools.cnc_sender.preflight import PreflightReport, evaluate, refresh, run
+from tools.cnc_sender.protocol import GrblSettings
+from tools.cnc_sender.session import Session
+from tools.cnc_sender.state import BASELINE_COMMANDS, MachineState
+
+REPO_ROOT = Path(__file__).parents[2]
+FIXED_TS = "2026-12-14T00:00:00+00:00"
+GOOD_VALUES: dict[int, float] = {
+    6: 0.0,
+    10: 1.0,
+    20: 0.0,
+    22: 1.0,
+    130: 200.0,
+    131: 200.0,
+    132: 200.0,
+}
+
+
+def _baseline() -> dict[str, tuple[str, ...]]:
+    return dict.fromkeys(BASELINE_COMMANDS, ("ok",))
+
+
+def _machine(
+    *,
+    state: str = "Idle",
+    values: dict[int, float] | None = None,
+    baseline: dict[str, tuple[str, ...]] | None = None,
+    pins: frozenset[str] = frozenset(),
+    gap_pending: bool = False,
+) -> MachineState:
+    settings = GrblSettings(GOOD_VALUES if values is None else values)
+    return MachineState(
+        state=state,
+        settings=settings,
+        baseline=_baseline() if baseline is None else baseline,
+        pins=pins,
+        gap_pending=gap_pending,
+    )
+
+
+def _check(report: PreflightReport, name: str) -> bool:
+    return next(check.ok for check in report.checks if check.name == name)
+
+
+def test_healthy_machine_passes_every_check() -> None:
+    report = evaluate(_machine())
+    assert report.ok is True
+    assert report.failed == ()
+    assert {check.name for check in report.checks} == {
+        "connection",
+        "baseline",
+        "idle",
+        "homing",
+        "soft_limits",
+        "probe_pin",
+        "numeric_parameters",
+    }
+
+
+def test_unknown_state_fails_closed() -> None:
+    report = evaluate(_machine(state="Unknown"))
+    assert report.ok is False
+    assert _check(report, "connection") is False
+    assert _check(report, "idle") is False
+
+
+def test_pending_gap_fails_closed() -> None:
+    report = evaluate(_machine(gap_pending=True))
+    assert report.ok is False
+    assert _check(report, "connection") is False
+    assert _check(report, "baseline") is False
+
+
+def test_missing_baseline_fails_closed() -> None:
+    baseline = _baseline()
+    del baseline["$G"]
+    report = evaluate(_machine(baseline=baseline))
+    assert report.ok is False
+    assert _check(report, "baseline") is False
+
+
+def test_run_state_fails_the_idle_check() -> None:
+    report = evaluate(_machine(state="Run"))
+    assert report.ok is False
+    assert _check(report, "idle") is False
+
+
+def test_homing_disabled_fails() -> None:
+    values = {**GOOD_VALUES, 22: 0.0}
+    report = evaluate(_machine(values=values))
+    assert report.ok is False
+    assert _check(report, "homing") is False
+
+
+def test_soft_limits_without_homing_fails() -> None:
+    values = {**GOOD_VALUES, 20: 1.0, 22: 0.0}
+    report = evaluate(_machine(values=values))
+    assert report.ok is False
+    assert _check(report, "soft_limits") is False
+
+
+def test_soft_limits_disabled_passes_with_hard_limits() -> None:
+    values = {**GOOD_VALUES, 20: 0.0, 22: 1.0}
+    report = evaluate(_machine(values=values))
+    assert report.ok is True
+    assert _check(report, "soft_limits") is True
+
+
+def test_active_probe_pin_fails() -> None:
+    report = evaluate(_machine(pins=frozenset({"P"})))
+    assert report.ok is False
+    assert _check(report, "probe_pin") is False
+
+
+def test_inactive_probe_pin_passes() -> None:
+    report = evaluate(_machine(pins=frozenset()))
+    assert report.ok is True
+    assert _check(report, "probe_pin") is True
+
+
+def test_missing_numeric_parameter_fails() -> None:
+    values = {key: value for key, value in GOOD_VALUES.items() if key != 130}
+    report = evaluate(_machine(values=values))
+    assert report.ok is False
+    assert _check(report, "numeric_parameters") is False
+
+
+def test_out_of_range_numeric_parameter_fails() -> None:
+    values = {**GOOD_VALUES, 6: 2.0}
+    report = evaluate(_machine(values=values))
+    assert report.ok is False
+    assert _check(report, "numeric_parameters") is False
+
+
+def _session(tmp_path: Path) -> tuple[Session, Path]:
+    journal = tmp_path / "events.jsonl"
+    session = Session(
+        journal,
+        repo_root=REPO_ROOT,
+        transport_factory=lambda port, baud: FakeGrbl(),
+        clock=lambda: FIXED_TS,
+        timeout=1.0,
+    )
+    return session, journal
+
+
+def test_refresh_query_is_recorded(tmp_path: Path) -> None:
+    session, journal = _session(tmp_path)
+    session.open("fake")
+    machine = refresh(session, actor="preflight")
+    session.release()
+    assert machine.state == "Idle"
+    events = list(read_events(journal))
+    queries = [
+        event for event in events if event.type == "line_sent" and event.payload.get("line") == "?"
+    ]
+    assert any(event.actor == "preflight" for event in queries)
+    assert any(event.subsystem == "preflight" for event in queries)
+
+
+def test_run_passes_on_a_healthy_session(tmp_path: Path) -> None:
+    session, _journal = _session(tmp_path)
+    session.open("fake")
+    report = run(session)
+    session.release()
+    assert report.ok is True
+
+
+def test_run_fails_closed_when_the_session_is_closed(tmp_path: Path) -> None:
+    session, _journal = _session(tmp_path)
+    report = run(session)
+    assert report.ok is False
+    assert report.checks[0].name == "connection"

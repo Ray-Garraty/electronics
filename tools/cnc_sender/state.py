@@ -55,6 +55,7 @@ class MachineState:
     messages: tuple[str, ...] = ()
     alarms: tuple[str, ...] = ()
     gaps: int = 0
+    gap_pending: bool = False
     reconnects: int = 0
     lines_sent: int = 0
     acks: int = 0
@@ -89,6 +90,7 @@ class _Accumulator:
     messages: list[str] = field(default_factory=list[str])
     alarms: list[str] = field(default_factory=list[str])
     gaps: int = 0
+    gap_pending: bool = False
     reconnects: int = 0
     lines_sent: int = 0
     acks: int = 0
@@ -140,6 +142,8 @@ def _apply_ack(acc: _Accumulator, protocol: GrblProtocol, event: Event) -> None:
     lines = tuple(str(item) for item in cast(list[object], response))
     if line in BASELINE_COMMANDS:
         acc.baseline[line] = lines
+        if acc.baseline.keys() >= BASELINE_COMMANDS:
+            acc.gap_pending = False
     for raw in lines:
         parsed = protocol.consume(raw)
         if isinstance(parsed, StatusReport):
@@ -257,6 +261,7 @@ def _reset_machine(acc: _Accumulator) -> None:
     acc.buffer = None
     acc.overrides = None
     acc.baseline.clear()
+    acc.gap_pending = False
     acc.last_error = None
     acc.messages.clear()
     acc.alarms.clear()
@@ -275,6 +280,7 @@ def _on_gap(
 ) -> GrblProtocol:
     acc.gaps += 1
     _reset_machine(acc)
+    acc.gap_pending = True
     return GrblProtocol(responses)
 
 
@@ -321,6 +327,7 @@ def project_events(
         messages=tuple(acc.messages),
         alarms=tuple(acc.alarms),
         gaps=acc.gaps,
+        gap_pending=acc.gap_pending,
         reconnects=acc.reconnects,
         lines_sent=acc.lines_sent,
         acks=acc.acks,
