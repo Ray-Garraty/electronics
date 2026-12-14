@@ -11,7 +11,9 @@ from tools.cnc_sender.motion import (
     JOG_STEPS,
     MotionError,
     cancel_jog,
+    goto_work_xy,
     jog,
+    set_work_xy_zero,
     wait_idle,
 )
 from tools.cnc_sender.session import Session
@@ -178,3 +180,74 @@ def test_wait_idle_times_out_on_a_stuck_machine(tmp_path: Path) -> None:
 
 def test_limits_are_a_valid_limits_config() -> None:
     assert isinstance(LIMITS, LimitsConfig)
+
+
+def _g54_lines(session: Session) -> list[str]:
+    return [line for line in session.command("$#", actor="manual") if line.startswith("[G54:")]
+
+
+def test_work_zero_changes_only_g54_xy(tmp_path: Path) -> None:
+    session, journal, fake = _session(tmp_path)
+    session.command("G0 X10 Y5 Z2", actor="manual")
+    session.command("G10 L20 P1 Z0", actor="manual")
+    assert _g54_lines(session) == ["[G54:0.000,0.000,2.000]"]
+    start = len(fake.written)
+    set_work_xy_zero(session)
+    g10 = [line for line in fake.written[start:] if line.startswith("G10")]
+    assert g10 == ["G10 L20 P1 X0 Y0"]
+    assert _g54_lines(session) == ["[G54:10.000,5.000,2.000]"]
+    assert "[G54:10.000,5.000,2.000]" in session.machine.baseline["$#"]
+    session.release()
+    events = list(read_events(journal))
+    zeros = [event for event in events if event.type == "work_zero"]
+    assert len(zeros) == 1
+    payload = zeros[0].payload
+    assert payload.get("old_g54_x") == 0.0
+    assert payload.get("old_g54_y") == 0.0
+    assert payload.get("new_g54_x") == 10.0
+    assert payload.get("new_g54_y") == 5.0
+
+
+def test_work_zero_rejects_a_non_idle_machine(tmp_path: Path) -> None:
+    session, _journal, fake = _session(tmp_path)
+    fake.set_state("Hold")
+    with pytest.raises(MotionError, match="Idle"):
+        set_work_xy_zero(session)
+    session.release()
+
+
+def test_goto_work_raises_z_before_xy(tmp_path: Path) -> None:
+    session, journal, fake = _session(tmp_path)
+    start = len(fake.written)
+    goto_work_xy(session, 3.0)
+    lines = [line for line in fake.written[start:] if line != "?"]
+    assert lines == ["G21 G90 G94", "G0 Z3.000", "G0 X0 Y0"]
+    assert _g54_lines(session) == ["[G54:0.000,0.000,0.000]"]
+    session.release()
+    events = list(read_events(journal))
+    starts = [event for event in events if event.type == "goto_work_start"]
+    ends = [event for event in events if event.type == "goto_work_end"]
+    assert len(starts) == 1
+    assert starts[0].payload.get("safe_z") == 3.0
+    assert len(ends) == 1
+    assert ends[0].payload.get("outcome") == "completed"
+    assert ends[0].payload.get("position") == [0.0, 0.0, 3.0]
+
+
+def test_goto_work_fails_closed_without_safe_z(tmp_path: Path) -> None:
+    session, _journal, _fake = _session(tmp_path)
+    with pytest.raises(MotionError, match="safe_z"):
+        goto_work_xy(session, None)
+    with pytest.raises(MotionError, match="safe_z"):
+        goto_work_xy(session, 0)
+    with pytest.raises(MotionError, match="safe_z"):
+        goto_work_xy(session, float("nan"))
+    session.release()
+
+
+def test_goto_work_rejects_a_non_idle_machine(tmp_path: Path) -> None:
+    session, _journal, fake = _session(tmp_path)
+    fake.set_state("Hold")
+    with pytest.raises(MotionError, match="Idle"):
+        goto_work_xy(session, 3.0)
+    session.release()

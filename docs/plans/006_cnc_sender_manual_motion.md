@@ -193,7 +193,7 @@ homes or reboots on its own. The deliverable is a tested headless core and CLI; 
       VERIFICATION: the pytest command in DONE WHEN; `rg -n 'JOG_STEPS' tools/cnc_sender/motion.py` exits 0.
       VALIDATES: D-3; D-9; D-10.
 
-- [ ] TASK-5: Add G54 X/Y work-zero and the move-to-work-origin action
+- [x] TASK-5: Add G54 X/Y work-zero and the move-to-work-origin action
       PRECONDITIONS: TASK-4 done; `make check-all` PASS.
       ACTIONS: add `set_work_xy_zero(session)` to `motion.py`: require `Idle`, send `G10 L20 P1 X0 Y0`, refresh the
         `$#` baseline and record `work_zero` with the old and new G54 X/Y values; Z is never written. Add

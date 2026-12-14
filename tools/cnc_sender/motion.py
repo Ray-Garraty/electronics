@@ -9,6 +9,8 @@ changes an offset.
 from __future__ import annotations
 
 import contextlib
+import math
+import re
 import time
 from weakref import WeakKeyDictionary
 
@@ -20,6 +22,8 @@ JOG_STEPS: tuple[float, ...] = (0.01, 0.1, 1.0, 10.0)
 _AXES = ("X", "Y", "Z")
 _DIRECTIONS = frozenset({-1, 1})
 _WAIT_TIMEOUT_SECONDS = 10.0
+_NUMBER = r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)"
+_G54_LINE = re.compile(rf"^\[G54:({_NUMBER}),({_NUMBER}),({_NUMBER})\]$")
 
 
 class MotionError(ValueError):
@@ -69,10 +73,36 @@ def _blocked(session: Session) -> dict[str, int]:
     return _blocks.setdefault(session, {})
 
 
-def _prepare(session: Session, axis: str, direction: int, action: str, actor: str) -> None:
+def _require_idle(session: Session, action: str, actor: str) -> MachineState:
     state = session.poll_status(actor=actor)
     if state.state != "Idle":
         raise MotionError(f"{action} requires Idle, machine is {state.state}")
+    return state
+
+
+def _mm(value: float) -> str:
+    return f"{value:.3f}"
+
+
+def _safe_z(value: float | None) -> float:
+    if value is None or isinstance(value, bool):
+        raise MotionError("safe_z is required")
+    safe_z = float(value)
+    if not math.isfinite(safe_z) or safe_z <= 0:
+        raise MotionError("safe_z must be a positive finite number")
+    return safe_z
+
+
+def _g54_xy(responses: tuple[str, ...]) -> tuple[float, float]:
+    for response in responses:
+        match = _G54_LINE.fullmatch(response)
+        if match is not None:
+            return (float(match.group(1)), float(match.group(2)))
+    raise MotionError("$# did not report the G54 offset")
+
+
+def _prepare(session: Session, axis: str, direction: int, action: str, actor: str) -> None:
+    state = _require_idle(session, action, actor)
     block = _blocked(session)
     if axis not in state.pins:
         block.pop(axis, None)
@@ -236,11 +266,90 @@ def cancel_jog(
     )
 
 
+def set_work_xy_zero(session: Session, *, actor: str = "motion") -> None:
+    """Set G54 X0 Y0 at the current point and leave Z untouched (plan 006 D-7)."""
+    _require_idle(session, "work-zero", actor)
+    before = _g54_xy(session.command("$#", actor=actor, subsystem="motion"))
+    responses = session.command(
+        "G10 L20 P1 X0 Y0",
+        actor=actor,
+        subsystem="motion",
+        metadata={"axes": ["X", "Y"]},
+    )
+    error = _error_code(responses)
+    if error is not None:
+        raise MotionError(f"work-zero returned {error}")
+    after = _g54_xy(session.command("$#", actor=actor, subsystem="motion"))
+    machine = session.machine
+    session.record(
+        "work_zero",
+        subsystem="motion",
+        actor=actor,
+        payload={
+            "old_g54_x": before[0],
+            "old_g54_y": before[1],
+            "new_g54_x": after[0],
+            "new_g54_y": after[1],
+            "position": None if machine.position is None else list(machine.position),
+        },
+    )
+
+
+def goto_work_xy(
+    session: Session,
+    safe_z: float | None,
+    *,
+    actor: str = "motion",
+    timeout: float = _WAIT_TIMEOUT_SECONDS,
+) -> None:
+    """Raise Z to ``safe_z`` and then move to the G54 X0 Y0 origin (plan 006 D-7)."""
+    resolved_safe_z = _safe_z(safe_z)
+    _require_idle(session, "goto-work", actor)
+    machine = session.machine
+    start: dict[str, object] = {
+        "safe_z": resolved_safe_z,
+        "position": None if machine.position is None else list(machine.position),
+    }
+    session.record("goto_work_start", subsystem="motion", actor=actor, payload=start)
+    for line in ("G21 G90 G94", f"G0 Z{_mm(resolved_safe_z)}", "G0 X0 Y0"):
+        responses = session.command(line, actor=actor, subsystem="motion")
+        error = _error_code(responses)
+        if error is not None:
+            current = session.machine
+            session.record(
+                "goto_work_end",
+                subsystem="motion",
+                actor=actor,
+                payload={
+                    "safe_z": resolved_safe_z,
+                    "outcome": "error",
+                    "reason": error,
+                    "state": current.state,
+                    "position": None if current.position is None else list(current.position),
+                },
+            )
+            raise MotionError(f"goto-work line '{line}' returned {error}")
+    state = wait_idle(session, timeout=timeout, actor=actor)
+    session.record(
+        "goto_work_end",
+        subsystem="motion",
+        actor=actor,
+        payload={
+            "safe_z": resolved_safe_z,
+            "outcome": "completed",
+            "state": state.state,
+            "position": None if state.position is None else list(state.position),
+        },
+    )
+
+
 __all__ = [
     "JOG_STEPS",
     "MotionError",
     "cancel_jog",
+    "goto_work_xy",
     "handle_limit",
     "jog",
+    "set_work_xy_zero",
     "wait_idle",
 ]

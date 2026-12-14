@@ -49,6 +49,9 @@ MOTION_EVENT_TYPES: frozenset[str] = frozenset(
         "jog_end",
         "jog_cancel",
         "limit_hit",
+        "work_zero",
+        "goto_work_start",
+        "goto_work_end",
     }
 )
 EVENT_TYPES: frozenset[str] = (
