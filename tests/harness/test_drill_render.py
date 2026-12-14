@@ -79,12 +79,14 @@ SOURCE = (
 )
 
 
-def _render() -> tuple:
+def _render(**overrides: object) -> tuple:
     return render_drill_files(
         SOURCE,
         z_safe_mm=LIMITS.z_safe_mm,
         z_change_mm=LIMITS.z_change_mm,
         feed_mm_min=50.0,
+        max_peck_mm=0.5,
+        **overrides,
     )
 
 
@@ -116,12 +118,45 @@ def test_program_retracts_to_safe_z_before_holes() -> None:
     assert retract < first_hole
 
 
-def test_peck_splits_small_drill_only() -> None:
+def test_peck_caps_thick_drill() -> None:
     small, large = _render()[1], _render()[0]
     for level in ("-0.40000", "-0.80000", "-1.20000", "-1.60000"):
         assert f"G1 Z{level}" in small.text
     assert "G1 Z-1.60000" in large.text
-    assert "G1 Z-0.80000" not in large.text
+    for level in ("-0.50000", "-1.00000", "-1.50000"):
+        assert f"G1 Z{level}" in large.text
+    assert "G1 Z-1.60000\n" in large.text
+
+
+def test_registration_diameter_uses_deep_depth() -> None:
+    programs = _render(
+        registration_drill_diameters_mm=(1.8,),
+        registration_depth_mm=-6.5,
+    )
+    large, small = programs[0], programs[1]
+    assert large.depth_mm == pytest.approx(-6.5)
+    assert small.depth_mm == pytest.approx(-1.6)
+    assert "G1 Z-6.50000" in large.text
+    assert "G1 Z-6.50000" not in small.text
+    for level in ("-0.50000", "-1.00000", "-6.00000"):
+        assert f"G1 Z{level}" in large.text
+    deep_limits = GcodeLimits(
+        max_z_cut_mm=-6.5,
+        z_safe_mm=LIMITS.z_safe_mm,
+        z_change_mm=LIMITS.z_change_mm,
+        max_feed_xy_mm_min=LIMITS.max_feed_xy_mm_min,
+        max_feed_z_mm_min=LIMITS.max_feed_z_mm_min,
+        max_spindle_rpm=LIMITS.max_spindle_rpm,
+    )
+    deep_expected = GcodeExpectation(
+        kind="drill",
+        depth_mm=-6.5,
+        drill_diameters_mm=(0.4, 1.8),
+        max_stepdown_mm=0.5,
+    )
+    assert lint_gcode(large.text, deep_limits, deep_expected, DIALECT).min_z_mm == pytest.approx(
+        -6.5
+    )
 
 
 def test_each_program_passes_gcode_lint() -> None:
@@ -138,6 +173,19 @@ def test_missing_diameter_is_rejected() -> None:
             z_safe_mm=LIMITS.z_safe_mm,
             z_change_mm=LIMITS.z_change_mm,
             feed_mm_min=50.0,
+            max_peck_mm=0.5,
+        )
+
+
+def test_registration_diameter_requires_depth() -> None:
+    with pytest.raises(DrillRenderError, match="registration"):
+        render_drill_files(
+            SOURCE,
+            z_safe_mm=LIMITS.z_safe_mm,
+            z_change_mm=LIMITS.z_change_mm,
+            feed_mm_min=50.0,
+            max_peck_mm=0.5,
+            registration_drill_diameters_mm=(1.8,),
         )
 
 
@@ -149,6 +197,7 @@ def test_file_without_tools_returns_nothing() -> None:
             z_safe_mm=LIMITS.z_safe_mm,
             z_change_mm=LIMITS.z_change_mm,
             feed_mm_min=50.0,
+            max_peck_mm=0.5,
         )
         == ()
     )

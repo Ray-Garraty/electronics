@@ -160,7 +160,7 @@ def _runbook_data(
                 operation="drill",
                 tool="drill bits",
                 diameters_mm=(artifact.diameter_mm,),
-                depth_mm=limits.max_z_cut,
+                depth_mm=artifact.depth_mm,
                 feed_mm_min=g7.settings.drill_feed_mm_min,
                 spindle_rpm=g7.settings.spindle_rpm,
                 sha256=_sha256_file(board_root / artifact.path),

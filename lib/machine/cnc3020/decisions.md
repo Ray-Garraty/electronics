@@ -24,6 +24,8 @@ z_change: 25.0
 max_z_work: -0.15
 max_z_cut: -1.6
 max_cut_infeed_mm: 0.54
+max_peck_mm: 0.5
+spoilboard_penetration_mm: 5.0
 max_spindle_rpm: 12000
 spindle_s_max: 1000
 gcode_dialect: grbl_1_1
@@ -37,6 +39,15 @@ min_copper_width_mm: 0.2
 - 2026-12-13: operator lowered `max_feed_xy` to 200 because the isolation
   V-bit tip breaks at the previous horizontal feed. G0/G7 evidence must be
   regenerated.
+- 2026-12-14: operator capped the drill peck step at 1×D only for thin bits by
+  adding `max_peck_mm: 0.5`; the step is now `min(drill_diameter, max_peck_mm)`.
+  Thick bits (Ø1.8, Ø3.0) no longer remove the full depth in one plunge, which
+  caused bending load and vibration. G7 evidence must be regenerated.
+- 2026-12-14: operator added `spoilboard_penetration_mm: 5.0`: the board's
+  registration drill diameters (listed in `cam/overrides.yaml`) are drilled to
+  `-(material.thickness_mm + spoilboard_penetration_mm)` so Ø3 pins seat in the
+  spoil board, not just in the 1.5 mm board. For this 1.5 mm stock that is
+  Z = -6.5 mm. G7 evidence must be regenerated.
 
 ## CAM and process
 

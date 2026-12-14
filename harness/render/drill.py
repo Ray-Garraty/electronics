@@ -126,10 +126,21 @@ def _preamble(header: tuple[str, ...], diameter_mm: float) -> list[str]:
     return lines
 
 
+def _is_registration(diameter_mm: float, registration_mm: tuple[float, ...]) -> bool:
+    return any(abs(diameter_mm - value) <= 1e-9 for value in registration_mm)
+
+
 def _program(
-    tool: DrillTool, z_safe_mm: float, z_change_mm: float, feed_mm_min: float
+    tool: DrillTool,
+    z_safe_mm: float,
+    z_change_mm: float,
+    feed_mm_min: float,
+    *,
+    max_peck_mm: float,
+    depth_mm: float,
 ) -> list[str]:
-    levels = _peck_levels(tool.depth_mm, tool.diameter_mm)
+    step = min(tool.diameter_mm, max_peck_mm)
+    levels = _peck_levels(depth_mm, step)
     lines = [
         f"G00 Z{_coordinate(z_safe_mm)} (Retract to safe Z)",
         "M3      (Spindle on clockwise.)",
@@ -174,6 +185,9 @@ def render_drill_files(
     z_safe_mm: float,
     z_change_mm: float,
     feed_mm_min: float,
+    max_peck_mm: float,
+    registration_drill_diameters_mm: tuple[float, ...] = (),
+    registration_depth_mm: float | None = None,
 ) -> tuple[DrillProgram, ...]:
     """Split a pcb2gcode drill file into one guarded program per drill diameter."""
     header, blocks = _tool_blocks(text)
@@ -189,14 +203,31 @@ def render_drill_files(
     tokens = _tokens(tools)
     programs: list[DrillProgram] = []
     for tool, token in zip(tools, tokens, strict=True):
+        depth_mm = tool.depth_mm
+        if _is_registration(tool.diameter_mm, registration_drill_diameters_mm):
+            if registration_depth_mm is None:
+                raise DrillRenderError(
+                    f"drill tool T{tool.number} ({tool.diameter_mm:g} mm) is a registration "
+                    "diameter but no registration depth was supplied"
+                )
+            depth_mm = registration_depth_mm
         lines = _preamble(header, tool.diameter_mm)
-        lines.extend(_program(tool, z_safe_mm, z_change_mm, feed_mm_min))
+        lines.extend(
+            _program(
+                tool,
+                z_safe_mm,
+                z_change_mm,
+                feed_mm_min,
+                max_peck_mm=max_peck_mm,
+                depth_mm=depth_mm,
+            )
+        )
         programs.append(
             DrillProgram(
                 diameter_mm=tool.diameter_mm,
                 token=token,
                 hole_count=len(tool.holes),
-                depth_mm=tool.depth_mm,
+                depth_mm=depth_mm,
                 text="\n".join(lines) + "\n",
             )
         )

@@ -9,6 +9,12 @@ z_change: 25.0
 max_z_work: -0.15
 max_z_cut: -1.6
 max_cut_infeed_mm: 0.54
+# Peck step cap for drilling: the step is min(drill diameter, max_peck_mm), so
+# thick bits cannot remove the full depth in one plunge (bending load, vibration).
+max_peck_mm: 0.5
+# Registration holes are drilled this far past the material bottom into the spoil
+# board so alignment pins have something to seat in.
+spoilboard_penetration_mm: 5.0
 max_spindle_rpm: 12000
 gcode_dialect: grbl_1_1
 # Legacy fields required by limits.schema.json. Their removal (stock_xy_mm,

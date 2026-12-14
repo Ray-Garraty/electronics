@@ -9,6 +9,11 @@
     "mill_feed": { "type": "number", "exclusiveMinimum": 0 },
     "cut_feed": { "type": "number", "exclusiveMinimum": 0 },
     "drill_feed": { "type": "number", "exclusiveMinimum": 0 },
-    "spindle_rpm": { "type": "integer", "exclusiveMinimum": 0 }
+    "spindle_rpm": { "type": "integer", "exclusiveMinimum": 0 },
+    "registration_drill_diameters_mm": {
+      "type": "array",
+      "items": { "type": "number", "exclusiveMinimum": 0 },
+      "uniqueItems": true
+    }
   }
 }

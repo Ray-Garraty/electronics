@@ -68,6 +68,8 @@ class Limits:
     max_z_work: float
     max_z_cut: float
     max_cut_infeed_mm: float
+    max_peck_mm: float
+    spoilboard_penetration_mm: float
     max_spindle_rpm: int
     gcode_dialect: str
     require_height_map: bool
@@ -283,6 +285,10 @@ def load_limits(path: Path) -> Limits:
         max_z_work=_as_float(document.get("max_z_work"), "limits.max_z_work"),
         max_z_cut=_as_float(document.get("max_z_cut"), "limits.max_z_cut"),
         max_cut_infeed_mm=_as_float(document.get("max_cut_infeed_mm"), "limits.max_cut_infeed_mm"),
+        max_peck_mm=_as_float(document.get("max_peck_mm"), "limits.max_peck_mm"),
+        spoilboard_penetration_mm=_as_float(
+            document.get("spoilboard_penetration_mm"), "limits.spoilboard_penetration_mm"
+        ),
         max_spindle_rpm=_as_int(document.get("max_spindle_rpm"), "limits.max_spindle_rpm"),
         gcode_dialect=_as_string(document.get("gcode_dialect"), "limits.gcode_dialect"),
         require_height_map=_as_bool(

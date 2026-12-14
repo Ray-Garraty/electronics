@@ -315,14 +315,18 @@ min_clearance  = d_eff(isolation tool)
 min_width      = min_copper_width_mm
 corner radius  >= d_eff(outline)/2
 outline passes = ceil(|max_z_cut| / max_cut_infeed_mm)   # one full-thickness pass fails G7
+peck step      = min(drill_diameter, max_peck_mm)        # caps thick bits; no full-depth plunge
+registration Z = -(material.thickness_mm + spoilboard_penetration_mm)
 annular ring   = (pad_diameter - drill_diameter)/2 >= min_annular_ring_mm
 z_work         = board CAM override else default_z_work, with max_z_work <= z_work < 0
 ```
 
-Semantics: `max_cut_infeed_mm` = per-pass outline step-down; `min_annular_ring_mm` /
-`min_copper_width_mm` = process minima; `stock_xy_mm` = stock envelope;
-`require_height_map` selects the probing procedure. The dialect is a firmware
-contract, not a limit.
+Semantics: `max_cut_infeed_mm` = per-pass outline step-down; `max_peck_mm` = per-plunge
+drill step cap; `spoilboard_penetration_mm` = how far the board's registration drill
+diameters (listed in its CAM overrides) go past the material bottom into the spoil
+board; `min_annular_ring_mm` / `min_copper_width_mm` = process minima; `stock_xy_mm` =
+stock envelope; `require_height_map` selects the probing procedure. The dialect is a
+firmware contract, not a limit.
 
 ### 6.3 Generated constraints and DRC rules
 Both generated and ignored, regenerated before G5 and G7, hash recorded in the

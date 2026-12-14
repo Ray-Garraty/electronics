@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import shutil
@@ -11,6 +10,7 @@ from typing import cast
 
 import yaml
 
+from harness.common.hashing import sha256_file
 from harness.gates.constraints import ConstraintsError, LoadedConstraints, load_constraints
 from harness.gates.decisions import Decision, DecisionError, require_approval
 from harness.gates.fabrication import MANIFEST_PATH
@@ -84,6 +84,7 @@ class DrillArtifact:
     path: Path
     diameter_mm: float
     hole_count: int
+    depth_mm: float
     lint: GcodeLint
 
 
@@ -111,9 +112,9 @@ class G7Result:
     mirror_axis_mm: float = 0.0
 
 
-def _sha256_file(path: Path) -> str:
+def _hash_file(path: Path) -> str:
     try:
-        return hashlib.sha256(path.read_bytes()).hexdigest()
+        return sha256_file(path)
     except OSError as exc:
         raise CamError(f"{GATE}: cannot hash '{path}': {exc}") from exc
 
@@ -140,7 +141,7 @@ def _limit(name: str, value: object) -> float:
     return float(value)
 
 
-def _override_values(path: Path) -> dict[str, float]:
+def _override_document(path: Path) -> dict[str, object]:
     if not path.is_file():
         return {}
     try:
@@ -156,11 +157,24 @@ def _override_values(path: Path) -> dict[str, float]:
         validate_document(document, CAM_OVERRIDES_SCHEMA, "cam/overrides.yaml")
     except ManifestError as exc:
         raise CamError(f"{GATE}: {exc}") from exc
+    return document
+
+
+def _override_values(document: dict[str, object]) -> dict[str, float]:
     return {name: _limit(name, document[name]) for name in _KNOWN_OVERRIDES if name in document}
 
 
-def load_cam_settings(board_root: Path, limits: Limits) -> CamSettings:
-    overrides = _override_values(board_root / OVERRIDES_PATH)
+def _registration_diameters(document: dict[str, object]) -> tuple[float, ...]:
+    raw = document.get("registration_drill_diameters_mm", [])
+    if not isinstance(raw, list):
+        raise CamError(f"{GATE}: cam override 'registration_drill_diameters_mm' must be a list")
+    return tuple(
+        _limit("registration_drill_diameters_mm", item) for item in cast(list[object], raw)
+    )
+
+
+def load_cam_settings(document: dict[str, object], limits: Limits) -> CamSettings:
+    overrides = _override_values(document)
     mill_feed = overrides.get("mill_feed", limits.max_feed_xy)
     cut_feed = overrides.get("cut_feed", limits.max_feed_xy)
     drill_feed = overrides.get("drill_feed", limits.max_feed_z)
@@ -258,7 +272,7 @@ def _layers(board_root: Path, document: dict[str, object]) -> dict[str, Path]:
         if not isinstance(function, str) or not isinstance(file, str):
             raise CamError(f"{GATE}: manufacturing manifest layer lacks function or file")
         path = Path(file)
-        if _sha256_file(board_root / path) != digest:
+        if _hash_file(board_root / path) != digest:
             raise CamError(f"{GATE}: '{file}' was modified after G6; re-run pcb gerbers")
         layers[function] = path
     if not ({"copper", "copper_front"} & set(layers)) or "outline" not in layers:
@@ -276,7 +290,7 @@ def _file_entry(board_root: Path, document: dict[str, object], key: str) -> Path
     if not isinstance(file, str):
         raise CamError(f"{GATE}: manufacturing manifest '{key}' has no file")
     path = Path(file)
-    if _sha256_file(board_root / path) != digest:
+    if _hash_file(board_root / path) != digest:
         raise CamError(f"{GATE}: '{file}' was modified after G6; re-run pcb gerbers")
     return path
 
@@ -490,7 +504,12 @@ def _apply_multipass(board_root: Path, path: Path) -> None:
 
 
 def _split_drill(
-    board_root: Path, limits: Limits, settings: CamSettings
+    board_root: Path,
+    limits: Limits,
+    settings: CamSettings,
+    *,
+    registration_drill_diameters_mm: tuple[float, ...],
+    registration_depth_mm: float | None,
 ) -> tuple[DrillProgram, ...]:
     path = board_root / DRILL_PATH
     try:
@@ -503,6 +522,9 @@ def _split_drill(
             z_safe_mm=limits.safe_z,
             z_change_mm=limits.z_change,
             feed_mm_min=settings.drill_feed_mm_min,
+            max_peck_mm=limits.max_peck_mm,
+            registration_drill_diameters_mm=registration_drill_diameters_mm,
+            registration_depth_mm=registration_depth_mm,
         )
     except DrillRenderError as exc:
         raise CamError(f"{GATE}: {exc}") from exc
@@ -616,9 +638,11 @@ def _lint_drill(
     constraints: LoadedConstraints,
     dialect: Dialect,
     path: Path,
+    *,
+    depth_mm: float,
 ) -> GcodeLint:
     gcode_limits = GcodeLimits(
-        max_z_cut_mm=limits.max_z_cut,
+        max_z_cut_mm=min(limits.max_z_cut, depth_mm),
         z_safe_mm=limits.safe_z,
         z_change_mm=limits.z_change,
         max_feed_xy_mm_min=limits.max_feed_xy,
@@ -627,8 +651,9 @@ def _lint_drill(
     )
     expected = GcodeExpectation(
         kind="drill",
-        depth_mm=limits.max_z_cut,
+        depth_mm=depth_mm,
         drill_diameters_mm=constraints.drill_diameters_mm,
+        max_stepdown_mm=limits.max_peck_mm,
     )
     full = board_root / path
     try:
@@ -705,7 +730,7 @@ def _write_report(
         f"{constraints.material.copper_um_per_side} um/side, "
         f"{constraints.material.sides} sides, back={constraints.material.back_copper}, "
         f"finish={constraints.material.surface_finish}",
-        f"- millproject_sha256: {_sha256_file(millproject)}",
+        f"- millproject_sha256: {_hash_file(millproject)}",
         f"- gcode_dialect: {dialect.dialect}",
         f"- gcode_dialect_sha256: {dialect.sha256}",
         f"- pcb2gcode_version: {_pcb2gcode_version()}",
@@ -722,7 +747,7 @@ def _write_report(
     rows.extend((artifact.path.as_posix(), artifact.lint) for artifact in drills)
     rows.append((outline_path.as_posix(), outline))
     for name, lint in rows:
-        digest = _sha256_file(board_root / name)
+        digest = _hash_file(board_root / name)
         lines.append(
             f"| {name} | {digest} | {lint.min_z_mm:g} | {lint.max_feed_mm_min:g} | {lint.moves} |"
         )
@@ -741,7 +766,7 @@ def check_g7(repo_root: Path, board_root: Path, board_id: str, machine: str) -> 
         constraints = load_constraints(board_root, board_id)
     except ConstraintsError as exc:
         raise CamError(f"{GATE}: {exc}") from exc
-    board_sha = _sha256_file(_board_path(board_root))
+    board_sha = _hash_file(_board_path(board_root))
     approval = _require_g5(board_root, board_sha, constraints.constraints_sha256)
     try:
         _, limits_path = profile_paths(repo_root, machine)
@@ -753,7 +778,14 @@ def check_g7(repo_root: Path, board_root: Path, board_id: str, machine: str) -> 
     except GcodeError as exc:
         raise CamError(str(exc)) from exc
     source = _load_g6(board_root, board_sha, constraints.constraints_sha256)
-    settings = load_cam_settings(board_root, limits)
+    overrides = _override_document(board_root / OVERRIDES_PATH)
+    settings = load_cam_settings(overrides, limits)
+    registration_diameters = _registration_diameters(overrides)
+    registration_depth = (
+        -(constraints.material.thickness_mm + limits.spoilboard_penetration_mm)
+        if registration_diameters
+        else None
+    )
     mirror_axis = 0.0
     if source.copper_back is not None:
         probe = _render_millproject(
@@ -774,7 +806,13 @@ def check_g7(repo_root: Path, board_root: Path, board_id: str, machine: str) -> 
         repo_root, machine, board_root, constraints, limits, settings, mirror_axis
     )
     _run_pcb2gcode(board_root, millproject, source, dialect)
-    programs = _split_drill(board_root, limits, settings)
+    programs = _split_drill(
+        board_root,
+        limits,
+        settings,
+        registration_drill_diameters_mm=registration_diameters,
+        registration_depth_mm=registration_depth,
+    )
     isolation_path, isolation_back_path, drill_paths, outline_path = _finalize_outputs(
         board_root, programs, with_back=source.copper_back is not None
     )
@@ -801,7 +839,15 @@ def check_g7(repo_root: Path, board_root: Path, board_id: str, machine: str) -> 
             path=drill_paths[index],
             diameter_mm=program.diameter_mm,
             hole_count=program.hole_count,
-            lint=_lint_drill(board_root, limits, constraints, dialect, drill_paths[index]),
+            depth_mm=program.depth_mm,
+            lint=_lint_drill(
+                board_root,
+                limits,
+                constraints,
+                dialect,
+                drill_paths[index],
+                depth_mm=program.depth_mm,
+            ),
         )
         for index, program in enumerate(programs)
     )
@@ -828,7 +874,7 @@ def check_g7(repo_root: Path, board_root: Path, board_id: str, machine: str) -> 
         board_sha256=board_sha,
         constraints_sha256=constraints.constraints_sha256,
         millproject_path=millproject,
-        millproject_sha256=_sha256_file(millproject),
+        millproject_sha256=_hash_file(millproject),
         isolation_path=board_root / isolation_path,
         isolation_back_path=(
             board_root / isolation_back_path if isolation_back_path is not None else None

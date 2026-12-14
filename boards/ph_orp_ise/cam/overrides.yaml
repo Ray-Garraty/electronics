@@ -2,3 +2,7 @@
 # 3.0 mm corn endmill; keep the drill feed low so axial pressure does not
 # deform the board or shift it on the spoil board.
 drill_feed: 50
+# The four Ø3 NPTH corner holes are registration holes. They are drilled past
+# the material into the spoil board (limits.spoilboard_penetration_mm) so the
+# alignment pins seat there.
+registration_drill_diameters_mm: [3.0]
