@@ -13,7 +13,7 @@ from tools.cnc_sender.events import Event, read_events
 from tools.cnc_sender.session import Session
 from tools.cnc_sender.state import MachineState
 
-SNAPSHOT_SCHEMA_VERSION = 2
+SNAPSHOT_SCHEMA_VERSION = 3
 
 
 def sha256_stream(path: Path, chunk_size: int = 1 << 20) -> str:
@@ -65,6 +65,48 @@ def _preflight_summary(machine: MachineState) -> list[dict[str, object]] | None:
     ]
 
 
+def _probe_summary(machine: MachineState) -> dict[str, object]:
+    probe = machine.probe
+    return {
+        "status": probe.status,
+        "points_done": probe.points_done,
+        "points_total": probe.points_total,
+        "grid": None
+        if probe.grid_x is None or probe.grid_y is None
+        else [probe.grid_x, probe.grid_y],
+        "border": None if probe.border is None else list(probe.border),
+        "reference": None if probe.reference is None else list(probe.reference),
+        "reason": probe.reason,
+        "runs": probe.runs,
+        "failures": probe.failures,
+    }
+
+
+def _map_summary(machine: MachineState) -> dict[str, object]:
+    height_map = machine.map
+    return {
+        "path": height_map.path,
+        "sha256": height_map.sha256,
+        "grid": None
+        if height_map.grid_x is None or height_map.grid_y is None
+        else [height_map.grid_x, height_map.grid_y],
+        "points_done": height_map.points_done,
+        "points_total": height_map.points_total,
+    }
+
+
+def _transform_summary(machine: MachineState) -> dict[str, object]:
+    transform = machine.transform
+    return {
+        "original_sha256": transform.original_sha256,
+        "map_sha256": transform.map_sha256,
+        "original_line_count": transform.original_line_count,
+        "transformed_line_count": transform.transformed_line_count,
+        "segments": transform.segments,
+        "uncorrected_z_moves": transform.uncorrected_z_moves,
+    }
+
+
 def _machine_summary(machine: MachineState) -> dict[str, object]:
     last_error = None
     if machine.last_error is not None:
@@ -104,6 +146,9 @@ def _machine_summary(machine: MachineState) -> dict[str, object]:
         "messages": list(machine.messages),
         "alarms": list(machine.alarms),
         "job": _job_summary(machine),
+        "probe": _probe_summary(machine),
+        "map": _map_summary(machine),
+        "transform": _transform_summary(machine),
         "alerts": _alert_summary(machine),
         "preflight": _preflight_summary(machine),
         "preflight_ok": machine.preflight_ok,

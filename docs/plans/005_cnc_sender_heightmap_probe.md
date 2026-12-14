@@ -275,7 +275,7 @@ CNC3020 is connected, exactly like plan 004 TASK-8. The GUI, arcs, jog and MCP s
       VERIFICATION: the pytest command and the two `rg` controls.
       VALIDATES: ADR 0007 D-6; README §5.
 
-- [ ] TASK-7: Project probe, map and transform state into events and the snapshot
+- [x] TASK-7: Project probe, map and transform state into events and the snapshot
       PRECONDITIONS: TASK-5 done; TASK-6 done; `make check-all` PASS.
       ACTIONS: add `probe_start`, `probe_point`, `probe_end`, `probe_fail` to the event types;
         add `ProbeState`, `MapState` and a last-transform record to `state.py`; project them
@@ -411,5 +411,5 @@ CNC3020 is connected, exactly like plan 004 TASK-8. The GUI, arcs, jog and MCP s
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the
 same step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-7
+current_task: TASK-8
 last_updated: 2026-12-14

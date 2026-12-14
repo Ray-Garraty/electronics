@@ -70,6 +70,40 @@ class JobState:
 
 
 @dataclass(frozen=True)
+class ProbeState:
+    status: str = "idle"
+    points_done: int = 0
+    points_total: int = 0
+    grid_x: int | None = None
+    grid_y: int | None = None
+    border: tuple[float, float, float, float] | None = None
+    reference: tuple[float, float] | None = None
+    reason: str | None = None
+    runs: int = 0
+    failures: int = 0
+
+
+@dataclass(frozen=True)
+class MapState:
+    path: str | None = None
+    sha256: str | None = None
+    grid_x: int | None = None
+    grid_y: int | None = None
+    points_done: int = 0
+    points_total: int = 0
+
+
+@dataclass(frozen=True)
+class TransformState:
+    original_sha256: str | None = None
+    map_sha256: str | None = None
+    original_line_count: int = 0
+    transformed_line_count: int = 0
+    segments: int = 0
+    uncorrected_z_moves: int = 0
+
+
+@dataclass(frozen=True)
 class MachineState:
     state: str = "Unknown"
     substate: int | None = None
@@ -85,6 +119,9 @@ class MachineState:
     messages: tuple[str, ...] = ()
     alarms: tuple[str, ...] = ()
     job: JobState = field(default_factory=JobState)
+    probe: ProbeState = field(default_factory=ProbeState)
+    map: MapState = field(default_factory=MapState)
+    transform: TransformState = field(default_factory=TransformState)
     alerts: tuple[Alert, ...] = ()
     preflight: tuple[CheckSummary, ...] | None = None
     preflight_ok: bool | None = None
@@ -124,6 +161,9 @@ class _Accumulator:
     messages: list[str] = field(default_factory=list[str])
     alarms: list[str] = field(default_factory=list[str])
     job: JobState = field(default_factory=JobState)
+    probe: ProbeState = field(default_factory=ProbeState)
+    map: MapState = field(default_factory=MapState)
+    transform: TransformState = field(default_factory=TransformState)
     alerts: list[Alert] = field(default_factory=list[Alert])
     preflight: tuple[CheckSummary, ...] | None = None
     preflight_ok: bool | None = None
@@ -146,6 +186,20 @@ def _as_str(value: object) -> str | None:
 
 def _as_bool(value: object) -> bool | None:
     return value if isinstance(value, bool) else None
+
+
+def _as_numbers(value: object, count: int) -> tuple[float, ...] | None:
+    if not isinstance(value, list):
+        return None
+    items = cast(list[object], value)
+    if len(items) != count:
+        return None
+    numbers: list[float] = []
+    for item in items:
+        if not isinstance(item, int | float) or isinstance(item, bool):
+            return None
+        numbers.append(float(item))
+    return tuple(numbers)
 
 
 def _check_summaries(value: object) -> tuple[CheckSummary, ...] | None:
@@ -408,6 +462,90 @@ def _on_preflight(
     return protocol
 
 
+def _on_probe_start(
+    acc: _Accumulator, protocol: GrblProtocol, event: Event, responses: GrblResponses | None
+) -> GrblProtocol:
+    grid = _as_numbers(event.payload.get("grid"), 2)
+    border = _as_numbers(event.payload.get("border"), 4)
+    reference = _as_numbers(event.payload.get("reference"), 2)
+    acc.probe = ProbeState(
+        status="running",
+        points_total=_as_int(event.payload.get("points_total")) or 0,
+        grid_x=None if grid is None else int(grid[0]),
+        grid_y=None if grid is None else int(grid[1]),
+        border=None if border is None else (border[0], border[1], border[2], border[3]),
+        reference=None if reference is None else (reference[0], reference[1]),
+        runs=acc.probe.runs + 1,
+    )
+    return protocol
+
+
+def _on_probe_point(
+    acc: _Accumulator, protocol: GrblProtocol, event: Event, responses: GrblResponses | None
+) -> GrblProtocol:
+    done = _as_int(event.payload.get("points_done"))
+    total = _as_int(event.payload.get("points_total"))
+    acc.probe = replace(
+        acc.probe,
+        status="running",
+        points_done=acc.probe.points_done if done is None else done,
+        points_total=acc.probe.points_total if total is None else total,
+    )
+    return protocol
+
+
+def _on_probe_end(
+    acc: _Accumulator, protocol: GrblProtocol, event: Event, responses: GrblResponses | None
+) -> GrblProtocol:
+    done = _as_int(event.payload.get("points_done"))
+    total = _as_int(event.payload.get("points_total"))
+    probe = replace(
+        acc.probe,
+        status="completed",
+        points_done=acc.probe.points_done if done is None else done,
+        points_total=acc.probe.points_total if total is None else total,
+        reason=None,
+    )
+    acc.probe = probe
+    acc.map = MapState(
+        path=_as_str(event.payload.get("map_path")),
+        sha256=_as_str(event.payload.get("map_sha256")),
+        grid_x=probe.grid_x,
+        grid_y=probe.grid_y,
+        points_done=probe.points_done,
+        points_total=probe.points_total,
+    )
+    return protocol
+
+
+def _on_probe_fail(
+    acc: _Accumulator, protocol: GrblProtocol, event: Event, responses: GrblResponses | None
+) -> GrblProtocol:
+    done = _as_int(event.payload.get("points_done"))
+    acc.probe = replace(
+        acc.probe,
+        status="failed",
+        points_done=acc.probe.points_done if done is None else done,
+        reason=_as_str(event.payload.get("reason")),
+        failures=acc.probe.failures + 1,
+    )
+    return protocol
+
+
+def _on_transform(
+    acc: _Accumulator, protocol: GrblProtocol, event: Event, responses: GrblResponses | None
+) -> GrblProtocol:
+    acc.transform = TransformState(
+        original_sha256=_as_str(event.payload.get("original_sha256")),
+        map_sha256=_as_str(event.payload.get("map_sha256")),
+        original_line_count=_as_int(event.payload.get("original_line_count")) or 0,
+        transformed_line_count=_as_int(event.payload.get("transformed_line_count")) or 0,
+        segments=_as_int(event.payload.get("segments")) or 0,
+        uncorrected_z_moves=_as_int(event.payload.get("uncorrected_z_moves")) or 0,
+    )
+    return protocol
+
+
 def _reset_machine(acc: _Accumulator) -> None:
     acc.state = "Unknown"
     acc.substate = None
@@ -466,6 +604,11 @@ _EVENT_HANDLERS: dict[str, Handler] = {
     "job_abort": _on_job_abort,
     "alert": _on_alert,
     "preflight": _on_preflight,
+    "probe_start": _on_probe_start,
+    "probe_point": _on_probe_point,
+    "probe_end": _on_probe_end,
+    "probe_fail": _on_probe_fail,
+    "transform_applied": _on_transform,
 }
 
 
@@ -493,6 +636,9 @@ def project_events(
         messages=tuple(acc.messages),
         alarms=tuple(acc.alarms),
         job=acc.job,
+        probe=acc.probe,
+        map=acc.map,
+        transform=acc.transform,
         alerts=tuple(acc.alerts),
         preflight=acc.preflight,
         preflight_ok=acc.preflight_ok,
@@ -519,6 +665,9 @@ __all__ = [
     "JobState",
     "LineError",
     "MachineState",
+    "MapState",
+    "ProbeState",
+    "TransformState",
     "project_events",
     "project_file",
 ]

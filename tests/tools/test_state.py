@@ -236,3 +236,37 @@ def test_line_sent_outside_the_job_does_not_advance_the_job() -> None:
     assert machine.job.line_no == 0
     assert machine.job.lines_sent == 0
     assert machine.lines_sent == 1
+
+
+def test_job_fixture_projects_probe_map_and_transform() -> None:
+    events = list(read_events(JOB_FIXTURE))
+    machine = project_events(events, responses=RESPONSES)
+    assert machine.probe.status == "failed"
+    assert machine.probe.runs == 2
+    assert machine.probe.failures == 1
+    assert machine.probe.points_done == 1
+    assert machine.probe.reason
+    assert machine.map.sha256 == "probe-map-sha256"
+    assert machine.map.path == "heightmap.map"
+    assert machine.map.grid_x == 3
+    assert machine.map.grid_y == 2
+    assert machine.map.points_done == 7
+    assert machine.map.points_total == 7
+    assert machine.transform.original_sha256 == "orig-sha256"
+    assert machine.transform.map_sha256 == "map-sha256"
+    assert machine.transform.original_line_count == 4
+    assert machine.transform.transformed_line_count == 9
+    assert machine.transform.segments == 3
+    assert machine.transform.uncorrected_z_moves == 1
+
+
+def test_probe_projection_reaches_running_then_completed() -> None:
+    events = list(read_events(JOB_FIXTURE))
+    statuses = [
+        project_events(events[:index], responses=RESPONSES).probe.status
+        for index in range(len(events) + 1)
+    ]
+    assert "running" in statuses
+    assert "completed" in statuses
+    assert statuses.index("running") < statuses.index("completed")
+    assert statuses[-1] == "failed"
