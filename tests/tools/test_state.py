@@ -12,6 +12,7 @@ from tools.cnc_sender.transcript import TranscriptTransport, read_transcript
 
 REPO_ROOT = Path(__file__).parents[2]
 FIXTURES = Path(__file__).parent / "fixtures" / "protocol"
+JOB_FIXTURE = Path(__file__).parent / "fixtures" / "events" / "job.jsonl"
 FIXED_TS = "2026-12-14T00:00:00+00:00"
 RESPONSES = load_grbl_responses(REPO_ROOT)
 Action = tuple[str, str | bytes]
@@ -189,3 +190,49 @@ def test_default_baseline_selects_mpos_without_a_buffer_field(tmp_path: Path) ->
     assert machine.settings.reports_buffer is False
     assert machine.position_kind == "MPos"
     assert machine.buffer is None
+
+
+def test_job_fixture_projects_pause_alert_and_completion() -> None:
+    events = list(read_events(JOB_FIXTURE))
+    machine = project_events(events, responses=RESPONSES)
+    assert machine.preflight_ok is True
+    assert machine.preflight is not None
+    assert [check.name for check in machine.preflight] == ["idle", "baseline"]
+    assert machine.job.status == "completed"
+    assert machine.job.file_sha256 == "abc"
+    assert machine.job.line_count == 4
+    assert machine.job.line_no == 4
+    assert machine.job.lines_sent == 2
+    assert machine.job.lines_skipped == 2
+    assert machine.job.outcome == "completed"
+    assert machine.alerts[0].text == "install the 0.4 mm drill"
+    assert machine.alerts[0].source == "file"
+    assert machine.alerts[0].line_no == 2
+
+
+def test_job_state_transitions_from_the_fixture() -> None:
+    events = list(read_events(JOB_FIXTURE))
+    statuses = [
+        project_events(events[:index], responses=RESPONSES).job.status
+        for index in range(len(events) + 1)
+    ]
+    assert "running" in statuses
+    assert "paused" in statuses
+    assert statuses.index("paused") < statuses.index("completed")
+
+
+def test_line_sent_outside_the_job_does_not_advance_the_job() -> None:
+    start = next(event for event in read_events(JOB_FIXTURE) if event.type == "job_start")
+    sent = Event(
+        seq=2,
+        ts=FIXED_TS,
+        actor="cli",
+        type="line_sent",
+        subsystem="stream",
+        payload={"line": "G21", "line_no": 9},
+        corr_id="c9",
+    )
+    machine = project_events([start, sent], responses=RESPONSES)
+    assert machine.job.line_no == 0
+    assert machine.job.lines_sent == 0
+    assert machine.lines_sent == 1

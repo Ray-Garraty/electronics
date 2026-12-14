@@ -24,7 +24,18 @@ RESERVED_EVENT_TYPES: frozenset[str] = frozenset(
         "transform_applied",
     }
 )
-EVENT_TYPES: frozenset[str] = RESERVED_EVENT_TYPES | {"overflow"}
+JOB_EVENT_TYPES: frozenset[str] = frozenset(
+    {
+        "job_start",
+        "job_end",
+        "job_pause",
+        "job_resume",
+        "job_abort",
+        "alert",
+        "preflight",
+    }
+)
+EVENT_TYPES: frozenset[str] = RESERVED_EVENT_TYPES | JOB_EVENT_TYPES | {"overflow"}
 
 
 class EventError(Exception):
@@ -257,6 +268,7 @@ class EventLog:
 
 __all__ = [
     "EVENT_TYPES",
+    "JOB_EVENT_TYPES",
     "RESERVED_EVENT_TYPES",
     "SCHEMA_VERSION",
     "Event",

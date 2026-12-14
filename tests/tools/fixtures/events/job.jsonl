@@ -1,0 +1,11 @@
+{"actor":"sender","corr_id":null,"payload":{"port":"fake"},"schema_version":1,"seq":1,"subsystem":"session","ts":"2026-12-14T00:00:00.000+00:00","type":"session_start"}
+{"actor":"preflight","corr_id":null,"payload":{"checks":[{"detail":"state is Idle","name":"idle","ok":true},{"detail":"session baseline is complete","name":"baseline","ok":true}],"ok":true},"schema_version":1,"seq":2,"subsystem":"preflight","ts":"2026-12-14T00:00:00.100+00:00","type":"preflight"}
+{"actor":"job","corr_id":null,"payload":{"check_mode":false,"file_sha256":"abc","line_count":4},"schema_version":1,"seq":3,"subsystem":"job","ts":"2026-12-14T00:00:00.200+00:00","type":"job_start"}
+{"actor":"job","corr_id":"c1","payload":{"bytes":4,"line":"G21","line_no":1},"schema_version":1,"seq":4,"subsystem":"job","ts":"2026-12-14T00:00:00.300+00:00","type":"line_sent"}
+{"actor":"job","corr_id":"c1","payload":{"line":"G21","response":["ok"]},"schema_version":1,"seq":5,"subsystem":"job","ts":"2026-12-14T00:00:00.400+00:00","type":"ack"}
+{"actor":"job","corr_id":null,"payload":{"line_no":2,"source":"file","text":"install the 0.4 mm drill"},"schema_version":1,"seq":6,"subsystem":"job","ts":"2026-12-14T00:00:00.500+00:00","type":"alert"}
+{"actor":"job","corr_id":null,"payload":{"line_no":2,"reason":"m0"},"schema_version":1,"seq":7,"subsystem":"job","ts":"2026-12-14T00:00:00.600+00:00","type":"job_pause"}
+{"actor":"job","corr_id":null,"payload":{"line_no":2},"schema_version":1,"seq":8,"subsystem":"job","ts":"2026-12-14T00:00:00.700+00:00","type":"job_resume"}
+{"actor":"job","corr_id":"c2","payload":{"bytes":4,"line":"G90","line_no":4},"schema_version":1,"seq":9,"subsystem":"job","ts":"2026-12-14T00:00:00.800+00:00","type":"line_sent"}
+{"actor":"job","corr_id":"c2","payload":{"line":"G90","response":["ok"]},"schema_version":1,"seq":10,"subsystem":"job","ts":"2026-12-14T00:00:00.900+00:00","type":"ack"}
+{"actor":"job","corr_id":null,"payload":{"check_mode":false,"last_line_no":4,"lines_sent":2,"lines_skipped":2,"outcome":"completed"},"schema_version":1,"seq":11,"subsystem":"job","ts":"2026-12-14T00:00:01.000+00:00","type":"job_end"}

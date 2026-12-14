@@ -31,9 +31,13 @@ def test_snapshot_contains_hashes_and_state(capsys: pytest.CaptureFixture[str]) 
     payload = json.loads(capsys.readouterr().out)
     assert payload["event_count"] == 33
     assert payload["last_seq"] == 33
+    assert payload["schema_version"] == 2
     assert len(payload["journal_sha256"]) == 64
     assert set(payload["contracts"]) == {"grbl_responses", "msg_markers"}
     assert payload["machine"]["state"] == "Idle"
+    assert payload["machine"]["job"]["status"] == "idle"
+    assert payload["machine"]["alerts"] == []
+    assert payload["machine"]["preflight"] is None
 
 
 def test_snapshot_can_skip_hashes(capsys: pytest.CaptureFixture[str]) -> None:

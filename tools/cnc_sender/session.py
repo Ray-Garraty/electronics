@@ -335,6 +335,24 @@ class Session:
     def close(self) -> None:
         self.release()
 
+    def record(
+        self,
+        event_type: str,
+        *,
+        subsystem: str,
+        payload: Mapping[str, object],
+        actor: str | None = None,
+        corr_id: str | None = None,
+    ) -> None:
+        """Append a caller-defined event to the session journal."""
+        self._emit(
+            event_type,
+            subsystem=subsystem,
+            payload=payload,
+            actor=actor,
+            corr_id=corr_id,
+        )
+
     def _emit(
         self,
         event_type: str,

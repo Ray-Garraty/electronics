@@ -8,7 +8,7 @@ the diagnostics digest consume.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import MappingProxyType
 from typing import cast
@@ -27,6 +27,8 @@ from tools.cnc_sender.protocol import (
 
 BASELINE_COMMANDS = frozenset({"$I", "$$", "$#", "$G", "?"})
 _HOLDING_STATES = frozenset({"Run", "Jog", "Home"})
+_ALERT_LIMIT = 64
+_JOB_RUNNING = frozenset({"running", "paused"})
 
 
 @dataclass(frozen=True)
@@ -37,6 +39,34 @@ class LineError:
     cause: str
     checks: tuple[str, ...]
     known: bool
+
+
+@dataclass(frozen=True)
+class Alert:
+    text: str
+    source: str
+    line_no: int | None
+    seq: int
+
+
+@dataclass(frozen=True)
+class CheckSummary:
+    name: str
+    ok: bool
+    detail: str
+
+
+@dataclass(frozen=True)
+class JobState:
+    status: str = "idle"
+    file_sha256: str | None = None
+    line_count: int = 0
+    line_no: int = 0
+    lines_sent: int = 0
+    lines_skipped: int = 0
+    check_mode: bool = False
+    outcome: str | None = None
+    reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -54,6 +84,10 @@ class MachineState:
     last_error: LineError | None = None
     messages: tuple[str, ...] = ()
     alarms: tuple[str, ...] = ()
+    job: JobState = field(default_factory=JobState)
+    alerts: tuple[Alert, ...] = ()
+    preflight: tuple[CheckSummary, ...] | None = None
+    preflight_ok: bool | None = None
     gaps: int = 0
     gap_pending: bool = False
     reconnects: int = 0
@@ -89,6 +123,10 @@ class _Accumulator:
     last_error: LineError | None = None
     messages: list[str] = field(default_factory=list[str])
     alarms: list[str] = field(default_factory=list[str])
+    job: JobState = field(default_factory=JobState)
+    alerts: list[Alert] = field(default_factory=list[Alert])
+    preflight: tuple[CheckSummary, ...] | None = None
+    preflight_ok: bool | None = None
     gaps: int = 0
     gap_pending: bool = False
     reconnects: int = 0
@@ -104,6 +142,26 @@ def _as_int(value: object) -> int | None:
 
 def _as_str(value: object) -> str | None:
     return value if isinstance(value, str) else None
+
+
+def _as_bool(value: object) -> bool | None:
+    return value if isinstance(value, bool) else None
+
+
+def _check_summaries(value: object) -> tuple[CheckSummary, ...] | None:
+    if not isinstance(value, list):
+        return None
+    summaries: list[CheckSummary] = []
+    for item in cast(list[object], value):
+        if not isinstance(item, Mapping):
+            continue
+        record = cast(Mapping[str, object], item)
+        name = _as_str(record.get("name"))
+        ok = _as_bool(record.get("ok"))
+        detail = _as_str(record.get("detail"))
+        if name is not None and ok is not None and detail is not None:
+            summaries.append(CheckSummary(name=name, ok=ok, detail=detail))
+    return tuple(summaries) if summaries else None
 
 
 def _apply_status(acc: _Accumulator, status: StatusReport) -> None:
@@ -218,6 +276,14 @@ def _on_line_sent(
     acc: _Accumulator, protocol: GrblProtocol, event: Event, responses: GrblResponses | None
 ) -> GrblProtocol:
     acc.lines_sent += 1
+    if event.subsystem == "job" and acc.job.status in _JOB_RUNNING:
+        line_no = _as_int(event.payload.get("line_no"))
+        if line_no is not None:
+            acc.job = replace(
+                acc.job,
+                line_no=line_no,
+                lines_sent=acc.job.lines_sent + 1,
+            )
     return protocol
 
 
@@ -250,6 +316,98 @@ def _on_realtime(
     return protocol
 
 
+def _on_job_start(
+    acc: _Accumulator, protocol: GrblProtocol, event: Event, responses: GrblResponses | None
+) -> GrblProtocol:
+    line_count = _as_int(event.payload.get("line_count"))
+    acc.job = JobState(
+        status="running",
+        file_sha256=_as_str(event.payload.get("file_sha256")),
+        line_count=line_count if line_count is not None else 0,
+        check_mode=bool(_as_bool(event.payload.get("check_mode"))),
+    )
+    return protocol
+
+
+def _on_job_end(
+    acc: _Accumulator, protocol: GrblProtocol, event: Event, responses: GrblResponses | None
+) -> GrblProtocol:
+    outcome = _as_str(event.payload.get("outcome")) or "failed"
+    status = "completed" if outcome == "completed" else outcome
+    if status not in {"completed", "aborted", "failed"}:
+        status = "failed"
+    line_no = _as_int(event.payload.get("last_line_no"))
+    lines_sent = _as_int(event.payload.get("lines_sent"))
+    lines_skipped = _as_int(event.payload.get("lines_skipped"))
+    acc.job = replace(
+        acc.job,
+        status=status,
+        outcome=outcome,
+        reason=_as_str(event.payload.get("reason")),
+        line_no=acc.job.line_no if line_no is None else line_no,
+        lines_sent=acc.job.lines_sent if lines_sent is None else lines_sent,
+        lines_skipped=acc.job.lines_skipped if lines_skipped is None else lines_skipped,
+    )
+    return protocol
+
+
+def _on_job_pause(
+    acc: _Accumulator, protocol: GrblProtocol, event: Event, responses: GrblResponses | None
+) -> GrblProtocol:
+    acc.job = replace(acc.job, status="paused")
+    return protocol
+
+
+def _on_job_resume(
+    acc: _Accumulator, protocol: GrblProtocol, event: Event, responses: GrblResponses | None
+) -> GrblProtocol:
+    if acc.job.status == "paused":
+        acc.job = replace(acc.job, status="running")
+    return protocol
+
+
+def _on_job_abort(
+    acc: _Accumulator, protocol: GrblProtocol, event: Event, responses: GrblResponses | None
+) -> GrblProtocol:
+    acc.job = replace(
+        acc.job,
+        status="aborted",
+        reason=_as_str(event.payload.get("reason")),
+    )
+    return protocol
+
+
+def _on_alert(
+    acc: _Accumulator, protocol: GrblProtocol, event: Event, responses: GrblResponses | None
+) -> GrblProtocol:
+    text = _as_str(event.payload.get("text"))
+    if text is None:
+        return protocol
+    acc.alerts.append(
+        Alert(
+            text=text,
+            source=_as_str(event.payload.get("source")) or "file",
+            line_no=_as_int(event.payload.get("line_no")),
+            seq=event.seq,
+        )
+    )
+    if len(acc.alerts) > _ALERT_LIMIT:
+        del acc.alerts[:-_ALERT_LIMIT]
+    return protocol
+
+
+def _on_preflight(
+    acc: _Accumulator, protocol: GrblProtocol, event: Event, responses: GrblResponses | None
+) -> GrblProtocol:
+    ok = _as_bool(event.payload.get("ok"))
+    if ok is not None:
+        acc.preflight_ok = ok
+    summaries = _check_summaries(event.payload.get("checks"))
+    if summaries is not None:
+        acc.preflight = summaries
+    return protocol
+
+
 def _reset_machine(acc: _Accumulator) -> None:
     acc.state = "Unknown"
     acc.substate = None
@@ -272,6 +430,7 @@ def _on_session_start(
 ) -> GrblProtocol:
     acc.sessions += 1
     _reset_machine(acc)
+    acc.job = JobState()
     return GrblProtocol(responses)
 
 
@@ -300,6 +459,13 @@ _EVENT_HANDLERS: dict[str, Handler] = {
     "session_start": _on_session_start,
     "gap": _on_gap,
     "reconnect": _on_reconnect,
+    "job_start": _on_job_start,
+    "job_end": _on_job_end,
+    "job_pause": _on_job_pause,
+    "job_resume": _on_job_resume,
+    "job_abort": _on_job_abort,
+    "alert": _on_alert,
+    "preflight": _on_preflight,
 }
 
 
@@ -326,6 +492,10 @@ def project_events(
         last_error=acc.last_error,
         messages=tuple(acc.messages),
         alarms=tuple(acc.alarms),
+        job=acc.job,
+        alerts=tuple(acc.alerts),
+        preflight=acc.preflight,
+        preflight_ok=acc.preflight_ok,
         gaps=acc.gaps,
         gap_pending=acc.gap_pending,
         reconnects=acc.reconnects,
@@ -344,6 +514,9 @@ def project_file(path: Path, *, responses: GrblResponses | None = None) -> Machi
 
 __all__ = [
     "BASELINE_COMMANDS",
+    "Alert",
+    "CheckSummary",
+    "JobState",
     "LineError",
     "MachineState",
     "project_events",

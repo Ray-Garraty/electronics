@@ -13,7 +13,7 @@ from tools.cnc_sender.events import Event, read_events
 from tools.cnc_sender.session import Session
 from tools.cnc_sender.state import MachineState
 
-SNAPSHOT_SCHEMA_VERSION = 1
+SNAPSHOT_SCHEMA_VERSION = 2
 
 
 def sha256_stream(path: Path, chunk_size: int = 1 << 20) -> str:
@@ -28,6 +28,41 @@ def _baseline_hashes(machine: MachineState) -> dict[str, str]:
     return {
         command: canonical_sha(list(lines)) for command, lines in sorted(machine.baseline.items())
     }
+
+
+def _job_summary(machine: MachineState) -> dict[str, object]:
+    job = machine.job
+    return {
+        "status": job.status,
+        "file_sha256": job.file_sha256,
+        "line_count": job.line_count,
+        "line_no": job.line_no,
+        "lines_sent": job.lines_sent,
+        "lines_skipped": job.lines_skipped,
+        "check_mode": job.check_mode,
+        "outcome": job.outcome,
+        "reason": job.reason,
+    }
+
+
+def _alert_summary(machine: MachineState) -> list[dict[str, object]]:
+    return [
+        {
+            "text": alert.text,
+            "source": alert.source,
+            "line_no": alert.line_no,
+            "seq": alert.seq,
+        }
+        for alert in machine.alerts
+    ]
+
+
+def _preflight_summary(machine: MachineState) -> list[dict[str, object]] | None:
+    if machine.preflight is None:
+        return None
+    return [
+        {"name": check.name, "ok": check.ok, "detail": check.detail} for check in machine.preflight
+    ]
 
 
 def _machine_summary(machine: MachineState) -> dict[str, object]:
@@ -68,6 +103,10 @@ def _machine_summary(machine: MachineState) -> dict[str, object]:
         "last_error": last_error,
         "messages": list(machine.messages),
         "alarms": list(machine.alarms),
+        "job": _job_summary(machine),
+        "alerts": _alert_summary(machine),
+        "preflight": _preflight_summary(machine),
+        "preflight_ok": machine.preflight_ok,
         "gaps": machine.gaps,
         "gap_pending": machine.gap_pending,
         "reconnects": machine.reconnects,

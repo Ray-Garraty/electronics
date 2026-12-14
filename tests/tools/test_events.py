@@ -6,6 +6,7 @@ import pytest
 
 from tools.cnc_sender.events import (
     EVENT_TYPES,
+    JOB_EVENT_TYPES,
     RESERVED_EVENT_TYPES,
     SCHEMA_VERSION,
     Event,
@@ -112,7 +113,13 @@ def test_reserved_types_cover_d11() -> None:
     assert "overflow" in EVENT_TYPES
 
 
+def test_job_types_are_additive_and_disjoint() -> None:
+    assert JOB_EVENT_TYPES <= EVENT_TYPES
+    assert not JOB_EVENT_TYPES & RESERVED_EVENT_TYPES
+    assert "alert" in JOB_EVENT_TYPES
+
+
 def test_every_reserved_type_round_trips() -> None:
-    for event_type in sorted(RESERVED_EVENT_TYPES | {"overflow"}):
+    for event_type in sorted(RESERVED_EVENT_TYPES | JOB_EVENT_TYPES | {"overflow"}):
         event = _event(event_type)
         assert Event.from_json(event.to_json()) == event
