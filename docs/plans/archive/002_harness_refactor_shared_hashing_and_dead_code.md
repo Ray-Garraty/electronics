@@ -220,7 +220,7 @@ merge.
 
 ### Acceptance
 
-- [ ] TASK-8: Run the closing gate and record evidence
+- [x] TASK-8: Run the closing gate and record evidence
       PRECONDITIONS: TASK-1 through TASK-7 ticked.
       ACTIONS: run the static gate and the full affected test suite; re-run every zero-match assertion
         from TASK-4..TASK-7 and confirm each positive control is non-empty in the same scope.
@@ -250,6 +250,6 @@ merge.
 ## Progress
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same
 step as the work, and an unticked card is not done.
-status: in_progress
-current_task: TASK-8
+status: completed
+current_task: none
 last_updated: 2026-12-14
