@@ -75,6 +75,7 @@ points.
 | Board data + machine binding | `boards/<id>/board.yaml` (no CLI/env machine override) |
 | Machine profiles | `lib/machine/<profile>/` |
 | G-code dialect | `lib/gcode/<dialect>.yaml` (selected by `limits.yaml`) |
+| Sender message markers | `lib/sender/msg_markers.yaml` |
 | Component catalog | `lib/components/` (new placements only) |
 | Embedded symbol/footprint snapshots | `boards/<id>/design/` (committed; manufacturing truth) |
 | Shared sheets | `lib/blocks/<id>/` (plain `.kicad_sch`, no versioning) |
@@ -127,7 +128,7 @@ project-root/
 ├── workspace.yaml     # active board selection only
 ├── harness/           # board-agnostic: cli, stages, gates, schemas, resolve, render, common, templates
 ├── vendor/            # pinned third-party engines with provenance
-├── lib/               # shared: components, blocks, machine profiles, dialects, vendors
+├── lib/               # shared: components, blocks, machine profiles, dialects, sender contract, vendors
 ├── tools/             # bounded leaf: cnc_sender imports only harness.common and harness.schemas
 ├── boards/<id>/       # spec/ bom/ design/ sim/ fabrication/ cam/ gcode/ reports/
 │   ├── output/        # candidate evidence (ignored)

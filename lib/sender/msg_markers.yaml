@@ -1,0 +1,22 @@
+source: "https://github.com/gnea/grbl/wiki/Grbl-v1.1-Commands"
+contract: msg_markers
+version: 1
+markers:
+  notice:
+    pauses: false
+    description: "informational alert during a job"
+  pause:
+    pauses: true
+    requires: ["M0"]
+    description: "hard stop; the Candle backup also holds on M0"
+  tool_change:
+    pauses: true
+    requires: ["M0"]
+    description: "bit-change prompt before the next file"
+  probe:
+    pauses: true
+    requires: ["M0"]
+    description: "operator probe prompt before resuming"
+  job_end:
+    pauses: false
+    description: "file finished"

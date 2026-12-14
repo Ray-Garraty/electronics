@@ -184,7 +184,7 @@ Each item gets its own flat numbered plan; this list is orientation only.
 
 ### Shared contract
 
-- [ ] TASK-4: Extract the shared G-code contract loader and add the MSG marker grammar
+- [x] TASK-4: Extract the shared G-code contract loader and add the MSG marker grammar
       PRECONDITIONS: TASK-3 done; `make check-all` PASS.
       ACTIONS: move the dialect loading logic from `harness/gates/gcode.py` into
         `harness/common/gcode_contract.py`, leaving `harness/gates/gcode.py` importing and re-exporting
@@ -405,5 +405,5 @@ Each item gets its own flat numbered plan; this list is orientation only.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same step as
 the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-4
+current_task: TASK-5
 last_updated: 2026-12-14
