@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -10,6 +9,7 @@ from typing import Any, cast
 import jsonschema
 import yaml
 
+from harness.common.hashing import sha256_bytes, sha256_file
 from harness.gates.checks.registry import CheckerRegistryError, CheckerSpec, load_checkers
 from harness.gates.decisions import Decision, DecisionError, require_approval
 from harness.render.invariants import render_markdown
@@ -65,14 +65,6 @@ class RenderedInvariants:
     markdown_path: Path
     invariants_sha256: str
     invariants_md_sha256: str
-
-
-def _sha256_bytes(payload: bytes) -> str:
-    return hashlib.sha256(payload).hexdigest()
-
-
-def _sha256_file(path: Path) -> str:
-    return _sha256_bytes(path.read_bytes())
 
 
 def _load_yaml(path: Path, label: str) -> object:
@@ -296,8 +288,8 @@ def render_board(board_root: Path) -> RenderedInvariants:
     return RenderedInvariants(
         invariants=invariants,
         markdown_path=path,
-        invariants_sha256=_sha256_file(board_root / INVARIANTS_PATH),
-        invariants_md_sha256=_sha256_bytes(rendered.encode("utf-8")),
+        invariants_sha256=sha256_file(board_root / INVARIANTS_PATH),
+        invariants_md_sha256=sha256_bytes(rendered.encode("utf-8")),
     )
 
 
@@ -317,8 +309,8 @@ def check_g1(board_root: Path) -> G1Result:
             f"{GATE}: spec/invariants.md does not match spec/invariants.yaml; "
             "run pcb invariants render"
         )
-    invariants_sha = _sha256_file(board_root / INVARIANTS_PATH)
-    markdown_sha = _sha256_bytes(expected.encode("utf-8"))
+    invariants_sha = sha256_file(board_root / INVARIANTS_PATH)
+    markdown_sha = sha256_bytes(expected.encode("utf-8"))
     approval = _require_approval(board_root, invariants_sha, markdown_sha, GATE)
     return G1Result(
         invariants=invariants,
@@ -332,7 +324,7 @@ def require_g1_approval(board_root: Path, consumer: str) -> Invariants:
     document = _load_document(board_root)
     invariants = validate_invariants(document, _load_ts(board_root))
     expected = render_markdown(document)
-    invariants_sha = _sha256_file(board_root / INVARIANTS_PATH)
-    markdown_sha = _sha256_bytes(expected.encode("utf-8"))
+    invariants_sha = sha256_file(board_root / INVARIANTS_PATH)
+    markdown_sha = sha256_bytes(expected.encode("utf-8"))
     _require_approval(board_root, invariants_sha, markdown_sha, consumer)
     return invariants

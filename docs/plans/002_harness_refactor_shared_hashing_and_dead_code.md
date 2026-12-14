@@ -85,7 +85,7 @@ merge.
         `make check-all`.
       VALIDATES: `README.md` §7.
 
-- [ ] TASK-2: Migrate gate hashing helpers, set A
+- [x] TASK-2: Migrate gate hashing helpers, set A
       PRECONDITIONS: TASK-1 done; `harness/common/hashing.py` exports the three helpers.
       ACTIONS: in `harness/gates/schematic.py`, `cam.py`, `simulation.py` and `invariants.py`, delete the
         local `_sha256_bytes`/`_sha256_file`/`_canonical_sha` bodies, import from `harness.common.hashing`,
@@ -248,5 +248,5 @@ merge.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same
 step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-2
+current_task: TASK-3
 last_updated: 2026-12-14

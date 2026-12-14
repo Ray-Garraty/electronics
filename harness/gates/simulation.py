@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import re
@@ -11,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
+from harness.common.hashing import sha256_bytes, sha256_file
 from harness.gates.decisions import Decision, DecisionError, require_approval
 from harness.gates.netlist import NetlistError, load_netlist
 from harness.gates.schematic import SCHEMATIC_PATH
@@ -93,17 +93,6 @@ class Testbench:
     analyses: frozenset[str]
     measurements: Mapping[str, str]
     emitted: frozenset[str]
-
-
-def _sha256_bytes(payload: bytes) -> str:
-    return hashlib.sha256(payload).hexdigest()
-
-
-def _sha256_file(path: Path) -> str:
-    try:
-        return _sha256_bytes(path.read_bytes())
-    except OSError as exc:
-        raise SimulationError(f"{GATE}: cannot hash '{path}': {exc}") from exc
 
 
 def _load_parsed(board_root: Path) -> dict[str, object]:
@@ -467,18 +456,21 @@ def check_g4(_repo_root: Path, context: Context) -> G4Result:
         netlist = load_netlist(board_root)
     except NetlistError as exc:
         raise SimulationError(str(exc)) from exc
-    netlist_sha = _sha256_bytes(netlist.canonical().encode("utf-8"))
+    netlist_sha = sha256_bytes(netlist.canonical().encode("utf-8"))
     schematic_path = board_root / SCHEMATIC_PATH
     if not schematic_path.is_file():
         raise SimulationError(f"{GATE}: design/schematic.kicad_sch is missing; run pcb erc first")
-    schematic_sha = _sha256_file(schematic_path)
+    try:
+        schematic_sha = sha256_file(schematic_path)
+    except OSError as exc:
+        raise SimulationError(f"{GATE}: cannot hash '{schematic_path}': {exc}") from exc
     approval = _approval(board_root, schematic_sha, netlist_sha)
     plan = load_plan(board_root)
     try:
         text = plan.testbench.read_text(encoding="utf-8")
     except OSError as exc:
         raise SimulationError(f"{GATE}: testbench cannot be read: {exc}") from exc
-    testbench_sha = _sha256_bytes(text.encode("utf-8"))
+    testbench_sha = sha256_bytes(text.encode("utf-8"))
     try:
         testbench = parse_testbench(text)
         _validate_testbench(plan, testbench)

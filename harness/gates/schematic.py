@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import shutil
@@ -10,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
+from harness.common.hashing import sha256_bytes, sha256_file
 from harness.gates.connectivity import (
     ConnectivitySummary,
     WireConnectivityError,
@@ -766,13 +766,9 @@ def _check_erc(report: ErcReport, board_root: Path) -> None:
         )
 
 
-def _sha256_bytes(payload: bytes) -> str:
-    return hashlib.sha256(payload).hexdigest()
-
-
-def _sha256_file(path: Path) -> str:
+def _hash_file(path: Path) -> str:
     try:
-        return _sha256_bytes(path.read_bytes())
+        return sha256_file(path)
     except OSError as exc:
         raise SchematicError(f"{GATE}: cannot hash '{path}': {exc}") from exc
 
@@ -891,10 +887,10 @@ def check_g3(repo_root: Path, context: Context, diagen: DiagenEvidence | None = 
             f"{GATE}: schematic SVG semantic layer has "
             f"{len(semantic_findings)} violation(s): " + "; ".join(semantic_findings[:10])
         )
-    schematic_sha = _sha256_file(board_root / SCHEMATIC_PATH)
-    netlist_sha = _sha256_bytes(netlist.canonical().encode("utf-8"))
+    schematic_sha = _hash_file(board_root / SCHEMATIC_PATH)
+    netlist_sha = sha256_bytes(netlist.canonical().encode("utf-8"))
     svg_sha = _svg_sha256(svg_path)
-    sidecar_sha = _sha256_file(board_root / SIDECAR_PATH)
+    sidecar_sha = _hash_file(board_root / SIDECAR_PATH)
     approval = _require_g3_approval(board_root, schematic_sha, netlist_sha, svg_sha, sidecar_sha)
     return G3Result(
         glib=glib,
