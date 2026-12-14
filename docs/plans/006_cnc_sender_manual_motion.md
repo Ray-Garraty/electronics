@@ -7,7 +7,7 @@ Normative sources: `README.md` §5 and §7; `AGENTS.md`; `docs/code_style.md`;
 `docs/adr/0007_diagnostics_first_sender.md`; `lib/machine/cnc3020/decisions.md`.
 On conflict, `README.md` wins and this file is wrong.
 
-Related: `docs/plans/004_cnc_sender_cli_core.md`, `docs/plans/005_cnc_sender_heightmap_probe.md` and ADR 0007.
+Related: `docs/plans/archive/004_cnc_sender_cli_core.md`, `docs/plans/005_cnc_sender_heightmap_probe.md` and ADR 0007.
 This plan is a sequencing document, not a second specification. It adds the headless core for manual motion:
 homing, jog, G54 work coordinates, a single Z probe, raise-Z to the upper limit and normal limit-contact handling.
 The GUI is plan 007 and consumes the same core; no GUI code lives here. The height map stays owned by plan 005.
@@ -115,7 +115,7 @@ homes or reboots on its own. The deliverable is a tested headless core and CLI; 
         unchanged and G54 is untouched.
       AFFECTS: none (scratch only).
       READ SET: `tools/cnc_sender/session.py`; `tools/cnc_sender/fake_grbl.py`; `tools/cnc_sender/preflight.py`;
-        `lib/machine/cnc3020/decisions.md`; `docs/plans/004_cnc_sender_cli_core.md` TASK-8; the pinned Grbl
+        `lib/machine/cnc3020/decisions.md`; `docs/plans/archive/004_cnc_sender_cli_core.md` TASK-8; the pinned Grbl
         `commands.md` and `interface.md` at `bfb67f0c7963fe3ce4aaf8a97f9009ea5a8db36e`.
       LOCKED DECISIONS: D-2; D-3; D-4; D-5; D-6; D-13.
       EVIDENCE: `/tmp/opencode/sender_006_live/RESULTS.md`, the raw journal and the operator's confirmation.
@@ -315,7 +315,7 @@ homes or reboots on its own. The deliverable is a tested headless core and CLI; 
         plan 006; the repository is clean except the intended files.
       AFFECTS: docs/adr/0007_diagnostics_first_sender.md
       READ SET: this plan's `## Acceptance`; `scripts/checks/plans.py`; `Makefile`; ADR 0007;
-        `docs/plans/004_cnc_sender_cli_core.md` TASK-9.
+        `docs/plans/archive/004_cnc_sender_cli_core.md` TASK-9.
       LOCKED DECISIONS: D-2; D-3; D-4; D-5; D-7; D-8; D-11; D-13.
       EVIDENCE: the scratch probe log and the `make check-all` PASS in the card session.
       NO-GO: do not report a scratch GREEN as a live PASS; do not tick a card on intent; do not weaken a gate.
@@ -336,7 +336,7 @@ homes or reboots on its own. The deliverable is a tested headless core and CLI; 
         repository is unchanged; the raw evidence is under `/tmp/opencode/sender_006_live/`.
       AFFECTS: none (scratch only).
       READ SET: this plan's TASK-1 and `## Acceptance`; `lib/machine/cnc3020/decisions.md`; ADR 0007;
-        `docs/plans/004_cnc_sender_cli_core.md` TASK-8.
+        `docs/plans/archive/004_cnc_sender_cli_core.md` TASK-8.
       LOCKED DECISIONS: D-2; D-3; D-4; D-6; D-7; D-8; D-13.
       EVIDENCE: `/tmp/opencode/sender_006_live/RESULTS.md` and the live journal.
       NO-GO: no spindle; no work for the motion checks; no automatic homing after Alarm; do not call a scratch PASS

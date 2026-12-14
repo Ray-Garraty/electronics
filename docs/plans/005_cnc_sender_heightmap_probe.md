@@ -7,7 +7,7 @@ Normative sources: `README.md` §5 and §7; `AGENTS.md`; `docs/code_style.md`;
 `docs/adr/0007_diagnostics_first_sender.md`; `lib/machine/cnc3020/decisions.md`.
 On conflict, `README.md` wins and this file is wrong.
 
-Related: `docs/plans/004_cnc_sender_cli_core.md`; this plan is a sequencing document, not a
+Related: `docs/plans/archive/004_cnc_sender_cli_core.md`; this plan is a sequencing document, not a
 second specification. It adds the height-map file contract, probing, and pre-warp application.
 
 Pinned external evidence (read, not copied):
@@ -267,7 +267,7 @@ CNC3020 is connected, exactly like plan 004 TASK-8. The GUI, arcs, jog and MCP s
       AFFECTS: tools/cnc_sender/cli.py; tests/tools/test_cli.py
       READ SET: `tools/cnc_sender/cli.py`; `tools/cnc_sender/probe.py`;
         `tools/cnc_sender/heightmap.py`; `tools/cnc_sender/mapfile.py`;
-        `tests/tools/test_cli.py`; `docs/plans/004_cnc_sender_cli_core.md` D-2/D-5.
+        `tests/tools/test_cli.py`; `docs/plans/archive/004_cnc_sender_cli_core.md` D-2/D-5.
       LOCKED DECISIONS: D-7; D-10; D-12.
       EVIDENCE: pytest output; the exit-code map; the source control.
       NO-GO: no implicit map path; no second session owner; no GUI code; no port in `map
@@ -369,7 +369,7 @@ CNC3020 is connected, exactly like plan 004 TASK-8. The GUI, arcs, jog and MCP s
         in `RESULTS.md`.
       AFFECTS: lib/machine/cnc3020/probing.yaml
       READ SET: `README.md` §5; ADR 0007;
-        `docs/plans/004_cnc_sender_cli_core.md` TASK-8;
+        `docs/plans/archive/004_cnc_sender_cli_core.md` TASK-8;
         `lib/machine/cnc3020/decisions.md`; `docs/plans/005_cnc_sender_heightmap_probe.md`
         §Resolved decisions.
       LOCKED DECISIONS: D-1; D-2; D-3; D-5; D-6; D-8; D-9.

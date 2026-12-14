@@ -4,7 +4,8 @@
 - Date: 2026-12-14
 - Scope: CNC sender (`tools/cnc_sender/`), append-only event log, deterministic digest, headless CLI and
 the PySide6 desktop adapter
-- Related: `README.md` §5; `docs/plans/archive/003_cnc_sender_diagnostics_core.md`; `AGENTS.md` Repo shape.
+- Related: `README.md` §5; `docs/plans/archive/003_cnc_sender_diagnostics_core.md`;
+  `docs/plans/archive/004_cnc_sender_cli_core.md`; `AGENTS.md` Repo shape.
 
 This ADR owns the diagnostics-first decision and the sender/backup split. Board
 artifacts and the generated runbook do not restate the rationale.
@@ -44,6 +45,21 @@ vanilla Grbl, so the sender choice must never change the G-code contract or the 
    (`job run --map`), never as a live Z mutation (D-3). The original file hash and the map
    hash stay in job metadata; an outside-border coordinate, a `nan` point or a map below
    2x2 fails closed (D-9).
+5. **The headless CLI core owns the job loop (plan 004 D-0/D-2).** One foreground
+   process owns the port and the journal and exposes `status`, `preflight` and
+   `job run`; `status` never opens a port. A running job is controlled through
+   foreground stdin (`!` feed hold, `~` resume, `q` stop, `?` status); there is no
+   control socket. Plan 004 owns the exit-code map and the stop sequence.
+6. **`(MSG, ...)` is an operator alert, never a firmware command (plan 004 D-1/D-10).**
+   The job plan removes MSG comments from the wire text and records each as an
+   `alert` event; the CLI prints `ALERT: <text>` on stderr and the GUI consumes the
+   same `alert` events and `MachineState.alerts`. MSG is not a pause trigger: the
+   `M0` line in the NC is the pause, so Candle remains a working backup.
+7. **Streaming uses Grbl's send-response protocol (plan 004 D-4/D-3/D-11).** One line
+   is in flight at a time and the sender waits for `ok` or `error:`; the first
+   `line_error` stops the stream and no later line is sent. A tool-change `M0` waits
+   through `Hold` until `~` and consumes the deferred `ok` with a `?`. Stop is feed
+   hold `!` followed by a soft reset `^X`, then re-baseline with no auto-resume.
 
 ## Consequences
 
@@ -150,14 +166,24 @@ touched the CNC3020, so this is not a hardware pass and live acceptance remains 
   modules are 1,645 lines; the adapter plus runtime is 61,158 bytes and the GUI tests 25,799 bytes.
 - Deferred: live GUI acceptance on the CNC3020 is plan 007 TASK-12 and stays open.
 
+## Plan 004 close evidence (2026-12-15)
+
+Plan 004 adds the headless CLI core (`status`, `preflight`, `job run`) and the
+send-response job engine with pause/resume/stop. The TASK-9 close probes ran on
+scratch (`/tmp/opencode/sender_004_close/RESULTS.md`), importing the committed
+modules against `FakeGrbl`; all ten were GREEN (`10/10 PASS`). The live check-mode
+and stop acceptance is plan 004 TASK-8 on the CNC3020
+(`/tmp/opencode/sender_004_live/RESULTS.md`); no motion or spindle ran outside check
+mode, so a check-mode PASS is not reported as a milling PASS. The decisions, probe
+list and evidence are owned by plan 004 and are not restated here.
+
 ## Confirmed roadmap
 
 The live probe confirms the plan sequence; each item keeps its own flat plan.
 
-- 004: Grbl streaming, job runner, `(MSG, ...)` interpretation and pause semantics,
-  headless. Live Grbl 1.1f echoes `ok` for a `(MSG, ...)` comment but does not emit
-  `[MSG:...]`; the plan must verify this before relying on it, and D-3 stays pending an
-  operator decision.
+- 004: headless CLI core and job engine: `status`, `preflight`, `job run`,
+  `(MSG, ...)` alerts and pause semantics. The close and live check-mode acceptance are
+  recorded above and owned by plan 004.
 - 005: probe and height map, clean-room implementation; no copied Candle code. The
   headless close is recorded above; live probing acceptance is TASK-10.
 - 006: headless manual motion (homing, jog, G54 X/Y work zero, single Z probe,

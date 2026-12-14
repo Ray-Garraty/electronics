@@ -1,8 +1,8 @@
 # CNC Sender Plan 004: CLI Core and Headless Job Control
 
 Document type: implementation plan
-Status: pending
-Last updated: 2026-12-14
+Status: completed
+Last updated: 2026-12-15
 Normative sources: `README.md` §5 and §7; `AGENTS.md`; `docs/code_style.md`;
 `docs/adr/0007_diagnostics_first_sender.md`. On conflict, `README.md` wins and
 this file is wrong.
@@ -309,7 +309,7 @@ the NC already carries. The future GUI consumes the same `alert` events.
       VERIFICATION: the pytest command and the adapter source control.
       VALIDATES: ADR 0007 D-6; AGENTS DRY.
 
-- [ ] TASK-8: Run the live check-mode and stop acceptance on the CNC3020
+- [x] TASK-8: Run the live check-mode and stop acceptance on the CNC3020
       PRECONDITIONS: TASK-1 through TASK-7 done; `/dev/ttyUSB0` free; the machine
         is idle; a scratch journal path under `/tmp/opencode/sender_004_live/`.
       ACTIONS: run `pcb-sender preflight` live; run
@@ -336,7 +336,7 @@ the NC already carries. The future GUI consumes the same `alert` events.
       VERIFICATION: the CLI exit codes and the journal event sequence.
       VALIDATES: plan-level live-verification requirement; ADR 0007 honesty rule.
 
-- [ ] TASK-9: Close with adversarial evidence and the ADR update
+- [x] TASK-9: Close with adversarial evidence and the ADR update
       PRECONDITIONS: TASK-1 through TASK-8 ticked.
       ACTIONS: on scratch, re-run the probes: a mid-file error stops at that line;
         an ack timeout stops without later sends; a preflight failure rejects; a
@@ -350,8 +350,8 @@ the NC already carries. The future GUI consumes the same `alert` events.
       DONE WHEN: every probe is GREEN and recorded AND `make check-all` exits 0
         AND `.venv/bin/pytest tests/tools tests/checks -q` exits 0 AND
         `.venv/bin/python -m scripts.checks.plans
-        docs/plans/004_cnc_sender_cli_core.md` exits 0 AND
-        `awk 'length($0)>120' docs/plans/004_cnc_sender_cli_core.md` prints
+        docs/plans/archive/004_cnc_sender_cli_core.md` exits 0 AND
+        `awk 'length($0)>120' docs/plans/archive/004_cnc_sender_cli_core.md` prints
         nothing AND the ADR names plan 004.
       AFFECTS: docs/adr/0007_diagnostics_first_sender.md
       READ SET: this plan's `## Acceptance`; `scripts/checks/plans.py`;
@@ -396,6 +396,6 @@ the NC already carries. The future GUI consumes the same `alert` events.
 ## Progress
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick
 it in the same step as the work, and an unticked card is not done.
-status: in_progress
-current_task: TASK-8
-last_updated: 2026-12-14
+status: completed
+current_task: none
+last_updated: 2026-12-15

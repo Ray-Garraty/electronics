@@ -7,7 +7,7 @@ Normative sources: `README.md` §5 and §7; `AGENTS.md`; `docs/code_style.md`;
 `docs/adr/0007_diagnostics_first_sender.md`.
 On conflict, `README.md` wins and this file is wrong.
 
-Related: `docs/plans/004_cnc_sender_cli_core.md`, `docs/plans/005_cnc_sender_heightmap_probe.md`,
+Related: `docs/plans/archive/004_cnc_sender_cli_core.md`, `docs/plans/005_cnc_sender_heightmap_probe.md`,
 `docs/plans/006_cnc_sender_manual_motion.md`. This plan is a sequencing document, not a second
 specification. It adds a desktop adapter over the existing headless sender core; no machine
 semantics move into the GUI and the CLI stays the reference client.
