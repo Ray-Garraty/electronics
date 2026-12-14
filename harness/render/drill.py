@@ -7,7 +7,6 @@ from harness.render.cam import format_number
 
 _TOOL_LINE = re.compile(r"^\s*T(\d+)\b")
 _G0_LINE = re.compile(r"^\s*G0+\b", re.IGNORECASE)
-_RETRACT_LINE = re.compile(r"^\s*G0+\s+Z", re.IGNORECASE)
 _SPINDLE_LINE = re.compile(r"^\s*G0+\s+S([0-9.]+)", re.IGNORECASE)
 _VERSION_LINE = re.compile(r"^\s*\(\s*pcb2gcode\b", re.IGNORECASE)
 _XY = re.compile(

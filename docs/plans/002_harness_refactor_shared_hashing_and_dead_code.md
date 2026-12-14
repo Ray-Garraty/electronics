@@ -147,14 +147,14 @@ merge.
       VERIFICATION: the rg pair and pytest command in DONE WHEN.
       VALIDATES: `docs/code_style.md` unused-import rule.
 
-- [ ] TASK-5: Delete dead render and script symbols
+- [x] TASK-5: Delete dead render and script symbols
       PRECONDITIONS: TASK-4 done; `make check-all` passes.
-      ACTIONS: in `harness/layout/tools.py` remove `from_mm`, `to_mm`, `java_command` and now-unused
-        imports; in `harness/layout/ses_cache.py` remove `SesCacheError` and its `__all__` entry; in
-        `harness/render/drill.py` remove `_RETRACT_LINE` and the unused `DrillTool.number` field and its
-        constructor plumbing; in `harness/render/schematic.py` remove `CROP_MARGIN_MM`, `FRAME_OUTER_MM`,
-        `_SEMANTIC_RADIUS_MM` and the `CROP_MARGIN_MM` `__all__` entry. Delete
-        `scripts/postprocessing/scale_gcode_z.py` and update `tests/scripts/test_gcode_multipass.py`
+      ACTIONS: in `harness/layout/tools.py` remove `from_mm`, `to_mm`, `java_command` and the now-unused
+        `import os`; in `harness/layout/ses_cache.py` remove `SesCacheError` and its `__all__` entry; in
+        `harness/render/drill.py` remove only `_RETRACT_LINE` (keep `DrillTool.number`, now read by the
+        registration-drill error); in `harness/render/schematic.py` remove `CROP_MARGIN_MM`,
+        `FRAME_OUTER_MM`, `_SEMANTIC_RADIUS_MM` and the `CROP_MARGIN_MM` `__all__` entry. Delete
+        scripts/postprocessing/scale_gcode_z.py and update `tests/scripts/test_gcode_multipass.py`
         so its oracle is an inline literal, not an import of the deleted script.
       DONE WHEN: `rg -nw 'from_mm|to_mm|java_command|SesCacheError|_RETRACT_LINE|CROP_MARGIN_MM'
         harness tests scripts` exits 1 AND `rg -nw 'FRAME_OUTER_MM|_SEMANTIC_RADIUS_MM' harness tests scripts`
@@ -166,7 +166,8 @@ merge.
         tests/scripts/test_gcode_multipass.py
       READ SET: the six `AFFECTS` files; `docs/code_style.md`.
       LOCKED DECISIONS: D-3.
-      EVIDENCE: the zero-matches plus the `render_drill_files` control; pytest output.
+      EVIDENCE: zero-matches plus the `render_drill_files` control; pytest 747 passed.
+        `DrillTool.number` retained: the registration-drill feature reads `tool.number` in `drill.py`.
       NO-GO: do not delete `DrillTool` itself (it is used by `render_drill_files`); do not drop coverage.
       ROLLBACK: restore from git, including the deleted script.
       VERIFICATION: the rg triple and pytest command in DONE WHEN.
@@ -248,5 +249,5 @@ merge.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same
 step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-5
+current_task: TASK-6
 last_updated: 2026-12-14

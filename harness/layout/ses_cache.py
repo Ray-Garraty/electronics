@@ -16,10 +16,6 @@ CACHE_DIR = Path("output") / "ses-cache"
 _SESSION_PREFIX = "(session"
 
 
-class SesCacheError(Exception):
-    """The SES cache cannot be read or written."""
-
-
 @dataclass(frozen=True)
 class CacheResult:
     unrouted: int
@@ -137,7 +133,6 @@ def key_lock(board_root: Path, key: str) -> Generator[None]:
 __all__ = [
     "CACHE_VERSION",
     "CacheResult",
-    "SesCacheError",
     "cache_key",
     "key_lock",
     "load_result",

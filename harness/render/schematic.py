@@ -15,7 +15,6 @@ import yaml
 from diagen import geom as dgeom
 
 SCHEMA_VERSION = 1
-CROP_MARGIN_MM = 5.0
 VISUAL_RULES_PATH = Path(__file__).resolve().parents[2] / "lib" / "components" / "visual_rules.yaml"
 _A_SIZES = {
     "A0": (1189.0, 841.0),
@@ -75,7 +74,6 @@ _COLOUR_PIN = "#8a1c1c"
 _COLOUR_HEAD = "#123a6b"
 _PALETTE = frozenset({*_FILL, _COLOUR_WIRE, _COLOUR_PIN, _COLOUR_HEAD})
 FRAME_INNER_MM = 20.0
-FRAME_OUTER_MM = 15.0
 _FRAME_COLUMNS = 8
 _FRAME_ROWS = 6
 _PATH_TAG_RE = re.compile(r"<path\b[^>]*?/>", re.DOTALL)
@@ -881,7 +879,6 @@ GRID_MM = 1.27
 _PIN_FONT_MM = 1.3
 _PIN_NUMBER_OFFSET_MM = 0.4
 _DOT_RADIUS_MM = 0.508
-_SEMANTIC_RADIUS_MM = 0.3
 _STROKE_MM = 0.3
 _HEADING_FONT_MM = 2.2
 _HEADING_WIDTH = 0.62
@@ -1818,7 +1815,6 @@ def render_diagen_svg(
 
 
 __all__ = [
-    "CROP_MARGIN_MM",
     "GRID_MM",
     "MIN_TEXT_MM",
     "SCHEMA_VERSION",

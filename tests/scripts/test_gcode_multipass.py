@@ -70,19 +70,41 @@ def test_scales_each_pass_and_pauses_between() -> None:
     assert "Pass 3/3: 100% depth, Z -0.12000 mm, start" in generated
 
 
-def test_scaling_matches_scale_gcode_z() -> None:
-    from scripts.postprocessing.scale_gcode_z import _scale_line as reference
-
-    lines = [
-        "G01 Z-0.12000",
-        "G01 X1.0 Y2.0 Z-0.12 ( comment Z-9 )",
-        "G00 Z3.00000 ( retract )",
-        "G01 Z-0.100 F200",
-        "; Z-0.5 in a semicolon comment",
+def test_scaling_scales_only_negative_z_and_keeps_comments() -> None:
+    cases = [
+        ("G01 Z-0.12000", {0.5: "G01 Z-0.06000", 0.75: "G01 Z-0.09000", 1.0: "G01 Z-0.12000"}),
+        (
+            "G01 X1.0 Y2.0 Z-0.12 ( comment Z-9 )",
+            {
+                0.5: "G01 X1.0 Y2.0 Z-0.06 ( comment Z-9 )",
+                0.75: "G01 X1.0 Y2.0 Z-0.09 ( comment Z-9 )",
+                1.0: "G01 X1.0 Y2.0 Z-0.12 ( comment Z-9 )",
+            },
+        ),
+        (
+            "G00 Z3.00000 ( retract )",
+            {
+                0.5: "G00 Z3.00000 ( retract )",
+                0.75: "G00 Z3.00000 ( retract )",
+                1.0: "G00 Z3.00000 ( retract )",
+            },
+        ),
+        (
+            "G01 Z-0.100 F200",
+            {0.5: "G01 Z-0.050 F200", 0.75: "G01 Z-0.075 F200", 1.0: "G01 Z-0.100 F200"},
+        ),
+        (
+            "; Z-0.5 in a semicolon comment",
+            {
+                0.5: "; Z-0.5 in a semicolon comment",
+                0.75: "; Z-0.5 in a semicolon comment",
+                1.0: "; Z-0.5 in a semicolon comment",
+            },
+        ),
     ]
-    for line in lines:
-        for coefficient in (0.5, 0.75, 1.0):
-            assert _scale_line(line, coefficient) == reference(line, coefficient)
+    for line, expected in cases:
+        for coefficient, wanted in expected.items():
+            assert _scale_line(line, coefficient) == wanted
 
 
 def _write_source(tmp_path: Path, text: str = NC) -> Path:

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import contextlib
 import importlib
-import os
 import site
 import sys
 from pathlib import Path
@@ -63,19 +62,3 @@ def save_board(board: Any, board_path: Path) -> None:
     board_path.parent.mkdir(parents=True, exist_ok=True)
     if not pcbnew().SaveBoard(str(board_path), board):
         raise LayoutToolError(f"KiCad could not save board: {board_path}")
-
-
-def from_mm(value: float) -> int:
-    return int(pcbnew().FromMM(value))
-
-
-def to_mm(value: int) -> float:
-    return float(value) / 1e6
-
-
-def java_command(env: dict[str, str] | None = None) -> str:
-    source = env if env is not None else os.environ
-    explicit = source.get("FREEROUTING_JAVA", "").strip()
-    if explicit:
-        return explicit
-    return "java"
