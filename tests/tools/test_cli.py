@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -12,6 +13,9 @@ from tools.cnc_sender.fake_grbl import FakeGrbl
 
 FIXTURES = Path(__file__).parent / "fixtures" / "digest"
 GOLDEN = FIXTURES / "golden.jsonl"
+MAPS = Path(__file__).parent / "fixtures" / "maps"
+PROBING = Path(__file__).parent / "fixtures" / "probing" / "probing.yaml"
+SIMPLE_MAP = MAPS / "candle_v3_3x2_lf.map"
 
 
 def test_digest_prints_the_golden_digest(capsys: pytest.CaptureFixture[str]) -> None:
@@ -251,3 +255,188 @@ def test_exit_code_map() -> None:
     assert cli._exit_code("aborted") == 2
     assert cli._exit_code("rejected") == 3
     assert cli._exit_code("unknown") == 1
+
+
+def test_map_check_prints_the_summary(capsys: pytest.CaptureFixture[str]) -> None:
+    assert cli.main(["map", "check", str(SIMPLE_MAP)]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["grid"] == {"x": 3, "y": 2}
+    assert payload["border"] == {"x": 0.0, "y": 0.0, "width": 20.0, "height": 10.0}
+    assert payload["unprobed"] == 0
+    assert payload["sha256"] == hashlib.sha256(SIMPLE_MAP.read_bytes()).hexdigest()
+
+
+def test_map_check_rejects_a_bad_map(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    bad = tmp_path / "bad.map"
+    bad.write_text("wrong\n", encoding="utf-8")
+    assert cli.main(["map", "check", str(bad)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith("pcb-sender: ")
+
+
+def test_probe_run_writes_a_map(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = FakeGrbl()
+    fake.set_probe_surface(lambda x, y: 0.0)
+    monkeypatch.setattr(session_module, "_default_transport", lambda port, baud: fake)
+    out = tmp_path / "heightmap.map"
+    journal = tmp_path / "journal.jsonl"
+    assert (
+        cli.main(
+            [
+                "probe",
+                "run",
+                "--probing",
+                str(PROBING),
+                "--map",
+                str(out),
+                "--border",
+                "0",
+                "0",
+                "20",
+                "10",
+                "--journal",
+                str(journal),
+                "--port",
+                "fake",
+            ]
+        )
+        == 0
+    )
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["points_total"] == 7
+    assert payload["grid"] == [3, 2]
+    assert payload["map_sha256"] == hashlib.sha256(out.read_bytes()).hexdigest()
+    types = [event.type for event in read_events(journal)]
+    assert "probe_start" in types
+    assert "probe_end" in types
+
+
+def test_probe_run_requires_exactly_one_border_source(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base = ["probe", "run", "--probing", str(PROBING), "--map", str(tmp_path / "h.map")]
+    assert cli.main(base) == 1
+    both = [
+        *base,
+        "--job",
+        str(tmp_path / "job.nc"),
+        "--border",
+        "0",
+        "0",
+        "10",
+        "10",
+    ]
+    assert cli.main(both) == 1
+    assert capsys.readouterr().out == ""
+
+
+def test_job_run_with_map_pretransforms(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = FakeGrbl()
+    monkeypatch.setattr(session_module, "_default_transport", lambda port, baud: fake)
+    nc = tmp_path / "map_job.nc"
+    nc.write_text(
+        "G21 G90\n(MSG, Start job)\nG0 Z5\nG0 X10 Y5\nG1 Z-0.5 F100\nG1 X20 Y5\nM2\n",
+        encoding="utf-8",
+    )
+    journal = tmp_path / "journal.jsonl"
+    assert (
+        cli.main(
+            [
+                "job",
+                "run",
+                str(nc),
+                "--map",
+                str(SIMPLE_MAP),
+                "--journal",
+                str(journal),
+                "--port",
+                "fake",
+            ]
+        )
+        == 0
+    )
+    captured = capsys.readouterr()
+    payload = json.loads(captured.out)
+    assert payload["outcome"] == "completed"
+    assert (
+        payload["height_map"]["map_sha256"] == hashlib.sha256(SIMPLE_MAP.read_bytes()).hexdigest()
+    )
+    assert payload["height_map"]["original_sha256"] == hashlib.sha256(nc.read_bytes()).hexdigest()
+    assert payload["height_map"]["segments"] >= 1
+    assert "ALERT: Start job" in captured.err
+    events = list(read_events(journal))
+    assert any(event.type == "transform_applied" for event in events)
+    sent = [
+        event.payload.get("line")
+        for event in events
+        if event.type == "line_sent" and event.payload.get("line")
+    ]
+    assert any("Z-0.4875" in line for line in sent)
+
+
+def test_job_run_rejects_an_invalid_map(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = FakeGrbl()
+    monkeypatch.setattr(session_module, "_default_transport", lambda port, baud: fake)
+    nc = tmp_path / "simple.nc"
+    nc.write_text("G21 G90\nG0 X0 Y0 Z5\nM2\n", encoding="utf-8")
+    bad = tmp_path / "bad.map"
+    bad.write_text("wrong\n", encoding="utf-8")
+    assert (
+        cli.main(
+            [
+                "job",
+                "run",
+                str(nc),
+                "--map",
+                str(bad),
+                "--journal",
+                str(tmp_path / "journal.jsonl"),
+                "--port",
+                "fake",
+            ]
+        )
+        == 1
+    )
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith("pcb-sender: ")
+
+
+def test_probe_run_borders_the_job_with_the_profile_margin(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = FakeGrbl()
+    fake.set_probe_surface(lambda x, y: 0.0)
+    monkeypatch.setattr(session_module, "_default_transport", lambda port, baud: fake)
+    nc = tmp_path / "border_job.nc"
+    nc.write_text("G21 G90\nG0 X0 Y0 Z5\nG1 X10 Y5 F100\nM2\n", encoding="utf-8")
+    out = tmp_path / "heightmap.map"
+    assert (
+        cli.main(
+            [
+                "probe",
+                "run",
+                "--probing",
+                str(PROBING),
+                "--map",
+                str(out),
+                "--job",
+                str(nc),
+                "--journal",
+                str(tmp_path / "journal.jsonl"),
+                "--port",
+                "fake",
+            ]
+        )
+        == 0
+    )
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["border"] == [-2.0, -2.0, 14.0, 9.0]
+    assert out.is_file()

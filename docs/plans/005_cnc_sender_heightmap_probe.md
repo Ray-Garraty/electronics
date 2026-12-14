@@ -249,7 +249,7 @@ CNC3020 is connected, exactly like plan 004 TASK-8. The GUI, arcs, jog and MCP s
       VERIFICATION: the pytest command and the failure-path assertions.
       VALIDATES: ADR 0007 D-3/D-4; Grbl 1.1 probing source.
 
-- [ ] TASK-6: Add `map check`, `probe run` and `job run --map` to the CLI
+- [x] TASK-6: Add `map check`, `probe run` and `job run --map` to the CLI
       PRECONDITIONS: TASK-3 done; TASK-5 done; `make check-all` PASS.
       ACTIONS: extend `tools/cnc_sender/cli.py`: `map check MAP` parses and prints the map
         summary without opening a port; `probe run --probing FILE --map FILE` with a required
@@ -411,5 +411,5 @@ CNC3020 is connected, exactly like plan 004 TASK-8. The GUI, arcs, jog and MCP s
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the
 same step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-6
+current_task: TASK-7
 last_updated: 2026-12-14

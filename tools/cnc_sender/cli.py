@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import math
 import os
+import re
 import select
 import sys
 from collections.abc import Callable, Generator, Sequence
@@ -22,8 +24,12 @@ from tools.cnc_sender.diagnostics.digest import (
     digest_markdown,
 )
 from tools.cnc_sender.events import EventError, read_events
+from tools.cnc_sender.heightmap import TransformResult, transform_plan
 from tools.cnc_sender.job import Control, JobPlan, JobPlanError, JobResult, run_job
+from tools.cnc_sender.mapfile import CandleMap, load_map
 from tools.cnc_sender.preflight import PreflightReport
+from tools.cnc_sender.probe import Border, ProbeResult, build_probe_plan, run_probe
+from tools.cnc_sender.probe_config import ProbeConfig, load_probe_config
 from tools.cnc_sender.serial_io import DEFAULT_BAUD
 from tools.cnc_sender.session import Session, SessionError
 
@@ -145,6 +151,108 @@ def _run_preflight(args: argparse.Namespace) -> int:
     return EXIT_OK if report.ok else EXIT_REJECT
 
 
+_XY_WORD = re.compile(r"([XY])([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))", re.IGNORECASE)
+
+
+def _map_summary(heightmap: CandleMap) -> dict[str, object]:
+    return {
+        "path": None if heightmap.path is None else str(heightmap.path),
+        "sha256": heightmap.sha256,
+        "border": {
+            "x": heightmap.border_x,
+            "y": heightmap.border_y,
+            "width": heightmap.border_width,
+            "height": heightmap.border_height,
+        },
+        "origin": {"x": heightmap.origin_x, "y": heightmap.origin_y},
+        "grid": {"x": heightmap.grid_x, "y": heightmap.grid_y},
+        "z": {"bottom": heightmap.z_bottom, "top": heightmap.z_top},
+        "probe_feed": heightmap.probe_feed,
+        "interpolation": {
+            "kind": heightmap.interpolation_kind,
+            "points_x": heightmap.interpolation_points_x,
+            "points_y": heightmap.interpolation_points_y,
+        },
+        "rows": len(heightmap.values),
+        "columns": len(heightmap.values[0]) if heightmap.values else 0,
+        "unprobed": sum(1 for row in heightmap.values for value in row if math.isnan(value)),
+    }
+
+
+def _run_map(args: argparse.Namespace) -> int:
+    if args.map_command != "check":
+        return _fail("a map command is required")
+    try:
+        heightmap = load_map(Path(args.path))
+    except (OSError, ValueError) as exc:
+        return _fail(exc)
+    print(canonical_json(_map_summary(heightmap)))
+    return EXIT_OK
+
+
+def _job_border(plan: JobPlan, margin: float) -> Border:
+    xs: list[float] = []
+    ys: list[float] = []
+    for line in plan.wire_lines:
+        for match in _XY_WORD.finditer(line.text):
+            value = float(match.group(2))
+            (xs if match.group(1).upper() == "X" else ys).append(value)
+    if not xs or not ys:
+        raise ValueError("the job has no X/Y moves to border")
+    return Border(
+        x=min(xs) - margin,
+        y=min(ys) - margin,
+        width=max(xs) - min(xs) + 2 * margin,
+        height=max(ys) - min(ys) + 2 * margin,
+    )
+
+
+def _probe_border(args: argparse.Namespace, config: ProbeConfig) -> Border:
+    if args.border is not None:
+        x, y, width, height = args.border
+        return Border(x=x, y=y, width=width, height=height)
+    plan = JobPlan.from_path(Path(args.job), repo_root=_find_repo_root())
+    return _job_border(plan, config.border_margin_mm)
+
+
+def _probe_payload(result: ProbeResult, border: Border, config: ProbeConfig) -> dict[str, object]:
+    return {
+        "map_path": str(result.path),
+        "map_sha256": result.sha256,
+        "points_done": result.points_done,
+        "points_total": result.points_total,
+        "grid": [config.grid_points_x, config.grid_points_y],
+        "border": [border.x, border.y, border.width, border.height],
+        "reference": [config.reference_x_mm, config.reference_y_mm],
+    }
+
+
+def _run_probe(args: argparse.Namespace) -> int:
+    if args.probe_command != "run":
+        return _fail("a probe command is required")
+    if args.probing is None:
+        return _fail("probe run requires --probing")
+    if args.map is None:
+        return _fail("probe run requires --map")
+    if (args.job is None) == (args.border is None):
+        return _fail("probe run requires exactly one of --job or --border")
+    journal = _journal(args)
+    try:
+        config = load_probe_config(Path(args.probing))
+        border = _probe_border(args, config)
+        with open_session(journal, port=args.port, baud=args.baud) as session:
+            report = preflight.run(session, actor=args.actor)
+            if not report.ok:
+                print(canonical_json(_preflight_payload(report)))
+                return EXIT_REJECT
+            plan = build_probe_plan(config, border)
+            result = run_probe(session, plan, map_path=Path(args.map), actor=args.actor)
+    except (OSError, EventError, SessionError, GcodeError, ValueError) as exc:
+        return _fail(exc)
+    print(canonical_json(_probe_payload(result, border, config)))
+    return EXIT_OK
+
+
 def _exit_code(outcome: str) -> int:
     return {
         "completed": EXIT_OK,
@@ -154,8 +262,21 @@ def _exit_code(outcome: str) -> int:
     }.get(outcome, EXIT_FAILURE)
 
 
-def _result_payload(result: JobResult) -> dict[str, object]:
+def _transform_payload(transform: TransformResult) -> dict[str, object]:
     return {
+        "original_sha256": transform.original_sha256,
+        "map_sha256": transform.map_sha256,
+        "original_line_count": transform.original_line_count,
+        "transformed_line_count": transform.transformed_line_count,
+        "segments": transform.segments,
+        "uncorrected_z_moves": transform.uncorrected_z_moves,
+    }
+
+
+def _result_payload(
+    result: JobResult, transform: TransformResult | None = None
+) -> dict[str, object]:
+    payload: dict[str, object] = {
         "outcome": result.outcome,
         "reason": result.reason,
         "file_sha256": result.file_sha256,
@@ -165,6 +286,9 @@ def _result_payload(result: JobResult) -> dict[str, object]:
         "last_line_no": result.last_line_no,
         "check_mode": result.check_mode,
     }
+    if transform is not None:
+        payload["height_map"] = _transform_payload(transform)
+    return payload
 
 
 def _print_alert(text: str) -> None:
@@ -206,8 +330,23 @@ def _run_job(args: argparse.Namespace) -> int:
         plan = JobPlan.from_path(Path(args.file), repo_root=_find_repo_root())
     except (OSError, GcodeError, JobPlanError) as exc:
         return _fail(exc)
+    transform: TransformResult | None = None
+    if args.map is not None:
+        try:
+            heightmap = load_map(Path(args.map))
+            transform = transform_plan(plan, heightmap)
+        except (OSError, ValueError) as exc:
+            return _fail(exc)
+        plan = transform.plan
     try:
         with open_session(journal, port=args.port, baud=args.baud) as session:
+            if transform is not None:
+                session.record(
+                    "transform_applied",
+                    subsystem="transform",
+                    actor=args.actor,
+                    payload=_transform_payload(transform),
+                )
             result = run_job(
                 session,
                 plan,
@@ -218,7 +357,7 @@ def _run_job(args: argparse.Namespace) -> int:
             )
     except (OSError, EventError, SessionError, GcodeError, ValueError) as exc:
         return _fail(exc)
-    print(canonical_json(_result_payload(result)))
+    print(canonical_json(_result_payload(result, transform)))
     return _exit_code(result.outcome)
 
 
@@ -230,11 +369,15 @@ def _add_journal(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def _add_job_options(parser: argparse.ArgumentParser) -> None:
+def _add_connection_options(parser: argparse.ArgumentParser, *, actor: str) -> None:
     _add_journal(parser)
     parser.add_argument("--port", default=None, help="serial port")
     parser.add_argument("--baud", type=int, default=DEFAULT_BAUD, help="serial baud rate")
-    parser.add_argument("--actor", default="job", help="event actor")
+    parser.add_argument("--actor", default=actor, help="event actor")
+
+
+def _add_job_options(parser: argparse.ArgumentParser) -> None:
+    _add_connection_options(parser, actor="job")
     parser.add_argument("--check", action="store_true", help="Grbl check mode; no motion")
 
 
@@ -267,7 +410,27 @@ def _parser() -> argparse.ArgumentParser:
     job_commands = job.add_subparsers(dest="job_command")
     run = job_commands.add_parser("run", help="stream an NC file with foreground control")
     run.add_argument("file", help="NC file to stream")
+    run.add_argument("--map", default=None, help="candle map v3 height map to pre-warp")
     _add_job_options(run)
+    map_parser = commands.add_parser("map", help="inspect a height map")
+    map_commands = map_parser.add_subparsers(dest="map_command")
+    map_check = map_commands.add_parser("check", help="parse and summarize a height map")
+    map_check.add_argument("path", help="candle map v3 file")
+    probe = commands.add_parser("probe", help="probe the work surface")
+    probe_commands = probe.add_subparsers(dest="probe_command")
+    probe_run = probe_commands.add_parser("run", help="probe a grid and write a height map")
+    probe_run.add_argument("--probing", default=None, help="probing profile YAML")
+    probe_run.add_argument("--map", default=None, help="output candle map v3 file")
+    probe_run.add_argument("--job", default=None, help="job file that sets the border")
+    probe_run.add_argument(
+        "--border",
+        nargs=4,
+        type=float,
+        metavar=("X", "Y", "W", "H"),
+        default=None,
+        help="explicit probing border",
+    )
+    _add_connection_options(probe_run, actor="probe")
     return parser
 
 
@@ -285,6 +448,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _run_preflight(args)
     if args.command == "job":
         return _run_job(args)
+    if args.command == "map":
+        return _run_map(args)
+    if args.command == "probe":
+        return _run_probe(args)
     parser.print_help()
     return EXIT_FAILURE
 
