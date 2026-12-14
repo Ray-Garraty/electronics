@@ -29,7 +29,7 @@ from tools.cnc_sender.transport import SerialTransport, Transport
 
 TransportFactory = Callable[[str, int], Transport]
 _BASELINE_COMMANDS = ("$I", "$$", "$#", "$G", "?")
-_REALTIME_BYTES = frozenset({b"!", b"~", b"\x18"})
+_REALTIME_BYTES = frozenset({b"!", b"~", b"\x18", b"\x85"})
 _SERIAL_SETTLE_SECONDS = 1.5
 _RESET_DRAIN_SECONDS = 0.2
 
@@ -124,6 +124,7 @@ class Session:
         subsystem: str = "stream",
         metadata: Mapping[str, object] | None = None,
         on_poll: Callable[[], None] | None = None,
+        timeout: float | None = None,
     ) -> tuple[str, ...]:
         log, transport = self._require_open()
         resolved_actor = actor or self._actor
@@ -152,6 +153,7 @@ class Session:
             subsystem,
             status=status,
             on_poll=on_poll,
+            timeout=timeout,
         )
         self._auto_unlock_alarm()
         return responses
@@ -165,12 +167,13 @@ class Session:
         *,
         status: bool,
         on_poll: Callable[[], None] | None,
+        timeout: float | None = None,
     ) -> tuple[str, ...]:
         log, transport = self._require_open()
         framer = SerialLineFramer()
         responses: list[str] = []
         parsed: list[ParsedLine | None] = []
-        deadline = time.monotonic() + self._timeout
+        deadline = time.monotonic() + (self._timeout if timeout is None else timeout)
         while True:
             if on_poll is not None:
                 on_poll()
@@ -257,6 +260,23 @@ class Session:
                         "state": item.state,
                     },
                 )
+
+    def poll_status(self, *, actor: str | None = None) -> MachineState:
+        """Query ``?`` and return the projection, clearing one latched alarm.
+
+        A critical alarm may make Grbl ignore ``?``; that surfaces as a
+        ``SessionError`` so the caller applies the recovery primitive chosen by
+        the limit policy.
+        """
+        try:
+            self.command("?", actor=actor, subsystem="session")
+        except SessionError as exc:
+            if self.machine.state == "Alarm":
+                raise SessionError(
+                    "status query was ignored while the machine is in Alarm"
+                ) from exc
+            raise
+        return self.machine
 
     def realtime(self, byte: bytes, *, actor: str | None = None) -> None:
         log, transport = self._require_open()

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
@@ -352,3 +353,123 @@ def test_soft_reset_in_run_records_gap_before_the_baseline(tmp_path: Path) -> No
     baseline = next(i for i in baselines if i > gap)
     assert reset < gap < alarm < unlock
     assert gap < baseline
+
+
+class _RecordingFake(FakeGrbl):
+    def __init__(self) -> None:
+        super().__init__()
+        self.raw: list[bytes] = []
+
+    def write(self, data: bytes) -> None:
+        self.raw.append(data)
+        super().write(data)
+
+
+class _SlowFake(FakeGrbl):
+    def __init__(self) -> None:
+        super().__init__()
+        self.delay = 0.0
+        self._release_at = 0.0
+
+    def write(self, data: bytes) -> None:
+        super().write(data)
+        if self.delay:
+            self._release_at = time.monotonic() + self.delay
+
+    def read(self, timeout: float | None = None) -> bytes:
+        if time.monotonic() < self._release_at:
+            return b""
+        return super().read(timeout)
+
+
+class _AlarmSilentFake(FakeGrbl):
+    def _status(self) -> None:
+        if self._state == "Alarm":
+            return
+        super()._status()
+
+
+class _NoAutoUnlock(Session):
+    def _auto_unlock_alarm(self) -> None:
+        return
+
+
+def test_realtime_jog_cancel_is_forwarded(tmp_path: Path) -> None:
+    fake = _RecordingFake()
+    session = Session(
+        tmp_path / "jog.jsonl",
+        repo_root=REPO_ROOT,
+        transport_factory=lambda port, baud: fake,
+        clock=lambda: FIXED_TS,
+        timeout=1.0,
+    )
+    session.open("fake")
+    session.realtime(b"\x85", actor="cli")
+    session.release()
+    events = list(read_events(tmp_path / "jog.jsonl"))
+    realtime = [event for event in events if event.type == "realtime_cmd"]
+    assert [event.payload.get("byte") for event in realtime] == ["85"]
+    assert b"\x85" in fake.raw
+
+
+def test_per_command_timeout_overrides_the_default(tmp_path: Path) -> None:
+    fake = _SlowFake()
+    session = Session(
+        tmp_path / "slow.jsonl",
+        repo_root=REPO_ROOT,
+        transport_factory=lambda port, baud: fake,
+        clock=lambda: FIXED_TS,
+        timeout=0.05,
+    )
+    session.open("fake")
+    fake.delay = 0.2
+    assert session.command("G4 P0", actor="cli", timeout=2.0) == ("ok",)
+    session.release()
+
+
+def test_default_timeout_still_applies(tmp_path: Path) -> None:
+    fake = _SlowFake()
+    session = Session(
+        tmp_path / "deadline.jsonl",
+        repo_root=REPO_ROOT,
+        transport_factory=lambda port, baud: fake,
+        clock=lambda: FIXED_TS,
+        timeout=0.05,
+    )
+    session.open("fake")
+    fake.delay = 0.2
+    with pytest.raises(SessionError, match="timeout"):
+        session.command("G4 P0", actor="cli")
+    session.release()
+
+
+def test_poll_status_does_not_repeat_the_unlock(tmp_path: Path) -> None:
+    session, journal, fake = _session(tmp_path)
+    session.open("fake")
+    fake.alarm_next(4)
+    session.command("G38.2 Z-1", actor="cli")
+    state = session.poll_status(actor="cli")
+    session.release()
+    assert state.state == "Idle"
+    events = list(read_events(journal))
+    unlocked = [
+        event for event in events if event.type == "line_sent" and event.payload.get("line") == "$X"
+    ]
+    assert len(unlocked) == 1
+
+
+def test_poll_status_reports_an_ignored_status_during_alarm(tmp_path: Path) -> None:
+    fake = _AlarmSilentFake()
+    session = _NoAutoUnlock(
+        tmp_path / "alarm.jsonl",
+        repo_root=REPO_ROOT,
+        transport_factory=lambda port, baud: fake,
+        clock=lambda: FIXED_TS,
+        timeout=0.05,
+    )
+    session.open("fake")
+    fake.alarm_next(4)
+    session.command("G38.2 Z-1", actor="cli")
+    with pytest.raises(SessionError, match="Alarm"):
+        session.poll_status(actor="cli")
+    session.release()
