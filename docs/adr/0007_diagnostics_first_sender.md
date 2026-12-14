@@ -96,6 +96,31 @@ This is headless evidence: no probe touched the CNC3020, so it is not a hardware
 - Live acceptance of probing and `job run --check --map` is TASK-10 and stays open until
   the CNC3020 is connected.
 
+## Plan 006 close evidence (2026-12-14)
+
+Plan 006 adds headless manual motion on the same journal and session owner. The
+TASK-10 probes ran on scratch (`/tmp/opencode/sender_006_close/RESULTS.md`),
+importing the committed modules against `FakeGrbl`; the verdicts below are copied
+from that log, not inferred. This is headless evidence: no probe touched the
+CNC3020, and live manual-motion acceptance remains TASK-11.
+
+- Manual motion is explicit: `$H` runs only when asked, requires the live `$22=1`
+  and uses a 60 s timeout; jogs are discrete over 0.01/0.1/1/10 mm, capped by the
+  profile feed, cancelled by `0x85`, and never write a modal `G91`.
+- Work coordinates are G54: `G10 L20 P1 X0 Y0` changes X/Y only, `goto-work` raises
+  Z to `safe_z` before moving, and the single Z probe sets a temporary `G92 Z0`
+  with no map file. `G92 Z0` is cleared by a soft reset.
+- A limit switch is normal: `ALARM:1` and `ALARM:2` each produced exactly one `$X`
+  unlock and one `limit_hit`, blocked only the hitting direction while `Pn`
+  reported the axis, allowed the opposite direction, kept MPos, and never called
+  `$H` or changed Z0.
+- Fail-closed probes: a mid-move `error:20` stopped before the next command; a
+  status timeout stopped `raise_z` after one step; a preflight failure rejected a
+  job; a second jog while `Jog` was refused; `G10` was refused in `Hold`; and no
+  `(MSG, ...)` text reached the wire. The scratch summary is `9/9 PASS`.
+- Events stay schema 1 with additive motion types; the snapshot schema is 4; the
+  committed golden digest is unchanged.
+
 ## Confirmed roadmap
 
 The live probe confirms the plan sequence; each item keeps its own flat plan.
@@ -106,8 +131,12 @@ The live probe confirms the plan sequence; each item keeps its own flat plan.
   operator decision.
 - 005: probe and height map, clean-room implementation; no copied Candle code. The
   headless close is recorded above; live probing acceptance is TASK-10.
-- 006: MCP adapter over the diagnostics service; read-only plus pause/stop by default.
-- 007: PySide6 control panel with configurable macro buttons; no toolpath visualizer.
+- 006: headless manual motion (homing, jog, G54 X/Y work zero, single Z probe,
+  raise-Z, normal limit handling). The headless close is recorded above; live
+  acceptance is TASK-11.
+- 007: PySide6 control panel over the same motion core with configurable macro
+  buttons; no toolpath visualizer.
 - 008: harness generates `(MSG, ...)` markers; CAM follows `spec -> tests -> code`.
   The drift test must cover the CAM generator and the G7 comment grammar, not only the
   sender parser (D-15), and must account for the firmware echo result above.
+- MCP adapter: a later numbered plan, after 007; read-only plus pause/stop by default.

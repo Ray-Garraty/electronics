@@ -301,7 +301,7 @@ homes or reboots on its own. The deliverable is a tested headless core and CLI; 
         tools/cnc_sender/diagnostics/bundle.py` exits 0.
       VALIDATES: D-11; D-12; ADR 0007 D-4.
 
-- [ ] TASK-10: Close headless with adversarial evidence and the ADR update
+- [x] TASK-10: Close headless with adversarial evidence and the ADR update
       PRECONDITIONS: TASK-2 through TASK-9 done; `make check-all` PASS; TASK-1 is deferred to TASK-11.
       ACTIONS: on scratch, re-run the adversarial probes: a mid-move error stops without a later command; a status
         timeout stops the action; a preflight failure rejects the action; a jog spam attempt is refused while one
