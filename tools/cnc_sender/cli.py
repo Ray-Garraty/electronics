@@ -1,13 +1,16 @@
-"""Headless CLI for the CNC sender diagnostics."""
+"""Headless CLI for the CNC sender diagnostics and job control."""
 
 from __future__ import annotations
 
 import argparse
+import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Generator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 
-from tools.cnc_sender import __version__
+from harness.common.gcode_contract import GcodeError
+from tools.cnc_sender import __version__, preflight
 from tools.cnc_sender.diagnostics.bundle import snapshot, tail_events
 from tools.cnc_sender.diagnostics.digest import (
     DigestBudgetError,
@@ -17,7 +20,14 @@ from tools.cnc_sender.diagnostics.digest import (
     digest_markdown,
 )
 from tools.cnc_sender.events import EventError, read_events
-from tools.cnc_sender.session import Session
+from tools.cnc_sender.preflight import PreflightReport
+from tools.cnc_sender.serial_io import DEFAULT_BAUD
+from tools.cnc_sender.session import Session, SessionError
+
+EXIT_OK = 0
+EXIT_FAILURE = 1
+EXIT_ABORT = 2
+EXIT_REJECT = 3
 
 
 def _find_repo_root() -> Path:
@@ -28,11 +38,52 @@ def _find_repo_root() -> Path:
     return Path.cwd()
 
 
+def default_journal_path() -> Path:
+    """Return ``$XDG_STATE_HOME/pcb-sender/journal.jsonl`` or its home fallback."""
+    state_home = os.environ.get("XDG_STATE_HOME")
+    if state_home and Path(state_home).is_absolute():
+        base = Path(state_home)
+    else:
+        base = Path.home() / ".local" / "state"
+    return base / "pcb-sender" / "journal.jsonl"
+
+
+def _journal(args: argparse.Namespace) -> Path:
+    value = args.journal
+    return default_journal_path() if value is None else Path(value)
+
+
+def _fail(reason: object, code: int = EXIT_FAILURE) -> int:
+    print(f"pcb-sender: {reason}", file=sys.stderr)
+    return code
+
+
+@contextmanager
+def open_session(journal: Path, *, port: str | None, baud: int) -> Generator[Session, None, None]:
+    """Open the single session owner and always release it."""
+    repo_root = _find_repo_root()
+    session = Session(journal, repo_root=repo_root)
+    try:
+        session.open(port, baud)
+        yield session
+    finally:
+        session.release()
+
+
+def _preflight_payload(report: PreflightReport) -> dict[str, object]:
+    return {
+        "ok": report.ok,
+        "checks": [
+            {"name": check.name, "ok": check.ok, "detail": check.detail} for check in report.checks
+        ],
+    }
+
+
 def _diag_digest(path: Path, *, markdown: bool) -> int:
     digest = build_digest(read_events(path))
     text = digest_markdown(digest) if markdown else digest_json(digest)
     print(text)
-    return 0
+    return EXIT_OK
 
 
 def _diag_snapshot(path: Path, *, include_hashes: bool) -> int:
@@ -45,13 +96,13 @@ def _diag_snapshot(path: Path, *, include_hashes: bool) -> int:
         session=owner,
     )
     print(canonical_json(payload))
-    return 0
+    return EXIT_OK
 
 
 def _diag_tail(path: Path, *, lines: int) -> int:
     for event in tail_events(path, lines):
         print(event.to_json())
-    return 0
+    return EXIT_OK
 
 
 def _run_diag(args: argparse.Namespace) -> int:
@@ -63,11 +114,40 @@ def _run_diag(args: argparse.Namespace) -> int:
             return _diag_snapshot(path, include_hashes=not args.no_hashes)
         if args.diag_command == "tail":
             return _diag_tail(path, lines=args.lines)
-    except (OSError, EventError, DigestBudgetError, ValueError) as exc:
-        print(f"pcb-sender: {exc}", file=sys.stderr)
-        return 1
-    print("pcb-sender: a diag command is required", file=sys.stderr)
-    return 2
+    except (OSError, EventError, DigestBudgetError, ValueError, GcodeError) as exc:
+        return _fail(exc)
+    return _fail("a diag command is required")
+
+
+def _run_status(args: argparse.Namespace) -> int:
+    path = _journal(args)
+    try:
+        repo_root = _find_repo_root()
+        owner = Session(path, repo_root=repo_root)
+        payload = snapshot(path, repo_root=repo_root, include_hashes=False, session=owner)
+    except (OSError, EventError, ValueError, GcodeError) as exc:
+        return _fail(exc)
+    print(canonical_json(payload))
+    return EXIT_OK
+
+
+def _run_preflight(args: argparse.Namespace) -> int:
+    path = _journal(args)
+    try:
+        with open_session(path, port=args.port, baud=args.baud) as session:
+            report = preflight.run(session, actor="cli")
+    except (OSError, EventError, DigestBudgetError, ValueError, GcodeError, SessionError) as exc:
+        return _fail(exc)
+    print(canonical_json(_preflight_payload(report)))
+    return EXIT_OK if report.ok else EXIT_REJECT
+
+
+def _add_journal(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--journal",
+        default=None,
+        help="event journal JSONL (default: $XDG_STATE_HOME/pcb-sender/journal.jsonl)",
+    )
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -89,6 +169,12 @@ def _parser() -> argparse.ArgumentParser:
     tail = diag_commands.add_parser("tail", help="print the most recent events")
     tail.add_argument("path", help="event journal JSONL")
     tail.add_argument("--lines", type=int, default=20, help="number of events")
+    status = commands.add_parser("status", help="print the machine projection without a port")
+    _add_journal(status)
+    preflight_parser = commands.add_parser("preflight", help="run the fail-closed preflight checks")
+    _add_journal(preflight_parser)
+    preflight_parser.add_argument("--port", default=None, help="serial port")
+    preflight_parser.add_argument("--baud", type=int, default=DEFAULT_BAUD, help="serial baud rate")
     return parser
 
 
@@ -97,11 +183,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command is None:
         print(f"pcb-sender {__version__}")
-        return 0
+        return EXIT_OK
     if args.command == "diag":
         return _run_diag(args)
+    if args.command == "status":
+        return _run_status(args)
+    if args.command == "preflight":
+        return _run_preflight(args)
     parser.print_help()
-    return 2
+    return EXIT_FAILURE
 
 
 if __name__ == "__main__":

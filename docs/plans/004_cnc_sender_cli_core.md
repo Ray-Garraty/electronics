@@ -255,7 +255,7 @@ the NC already carries. The future GUI consumes the same `alert` events.
       VERIFICATION: the pytest command and the three explicit event assertions.
       VALIDATES: ADR 0007 D-3/D-5; Grbl 1.1 send-response.
 
-- [ ] TASK-6: Build the CLI core with status and preflight
+- [x] TASK-6: Build the CLI core with status and preflight
       PRECONDITIONS: TASK-2 done; TASK-4 done; `make check-all` PASS.
       ACTIONS: refactor `tools/cnc_sender/cli.py` into a command core: shared
         `default_journal_path()`, `open_session()` context manager, canonical JSON
@@ -397,5 +397,5 @@ the NC already carries. The future GUI consumes the same `alert` events.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick
 it in the same step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-6
+current_task: TASK-7
 last_updated: 2026-12-14
