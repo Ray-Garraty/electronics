@@ -2,7 +2,8 @@
 
 - Status: Accepted (operator decision 2026-12-14)
 - Date: 2026-12-14
-- Scope: Phase 1 CNC sender (`tools/cnc_sender/`), append-only event log, deterministic digest, headless CLI
+- Scope: CNC sender (`tools/cnc_sender/`), append-only event log, deterministic digest, headless CLI and
+the PySide6 desktop adapter
 - Related: `README.md` §5; `docs/plans/archive/003_cnc_sender_diagnostics_core.md`; `AGENTS.md` Repo shape.
 
 This ADR owns the diagnostics-first decision and the sender/backup split. Board
@@ -52,8 +53,9 @@ vanilla Grbl, so the sender choice must never change the G-code contract or the 
   state change is a defect, not an untracked detail.
 - Because the sender never owns the NC contract, Candle and the new sender can drive the
   same files, and no firmware or dialect change is required.
-- Phase 1 is headless (CLI plus JSON digest); the GUI, MCP adapter and the live height-map
-  acceptance arrive in later numbered plans without changing this decision.
+- The headless CLI plus JSON digest stay the reference client; the 007 desktop adapter is a
+  second client of the same core. The MCP adapter arrives in a later numbered plan; live GUI,
+  probing and height-map acceptance stay tracked per plan and are never implied by headless tests.
 
 ## Phase 1 acceptance evidence (2026-12-14)
 
@@ -121,6 +123,33 @@ CNC3020, and live manual-motion acceptance remains TASK-11.
 - Events stay schema 1 with additive motion types; the snapshot schema is 4; the
   committed golden digest is unchanged.
 
+## Plan 007 headless close evidence (2026-12-14)
+
+Plan 007 adds the PySide6 desktop adapter over the same session owner. The TASK-11 close ran
+headless on the dev PC; the numbers below are copied from that run, not inferred. No GUI probe
+touched the CNC3020, so this is not a hardware pass and live acceptance remains TASK-12.
+
+- Stack and entry point: PySide6 6.12.1 is an optional `gui` extra; the desktop entry point is
+  `pcb-sender-gui`; the GUI environment is provisioned with
+  `uv sync --group dev --extra sender --extra gui`.
+- Worker-thread contract: the Qt thread never calls `Session`. `SenderController` is Qt-free and
+  submits every session call to one `SerialWorker` thread; worker callbacks cross to the window
+  through Qt signals. `SenderController.refresh` returns while the worker is busy, so the
+  one-second status timer cannot queue behind a job or a probe (plan 007 D-9).
+- Panels: six fixed macros (Home, Work origin, Z probe, Set work XY, Raise Z, Height map), a
+  four-arrow jog cross with a centre stop, the four discrete jog steps, an NC
+  load/start/pause/resume/stop panel with progress and alerts, a height-map panel with X/Y point
+  counts and the `candle map v3` value table, and a free-form G-code command field with history
+  (operator decision: no Lua engine). Geometry, port, baud and grid points persist with QSettings.
+- Macro semantics stay in the core: Homing, Z probing and the height-map request ask for
+  confirmation; jog, work-zero and raise-Z do not; the jog stop sets the core cancellation hook
+  that sends `0x85`; a limit hit keeps the plan 006 policy and clears `Alarm` without homing.
+- Headless evidence: `38 passed` for `tests/tools/test_gui_*.py`; `415 passed in 15.42 s` for
+  `tests/tools tests/checks`; `make check-all` prints `PASS: commit gate`;
+  `QT_QPA_PLATFORM=offscreen python -m tools.cnc_sender.gui --self-check` exits 0. The GUI
+  modules are 1,645 lines; the adapter plus runtime is 61,158 bytes and the GUI tests 25,799 bytes.
+- Deferred: live GUI acceptance on the CNC3020 is plan 007 TASK-12 and stays open.
+
 ## Confirmed roadmap
 
 The live probe confirms the plan sequence; each item keeps its own flat plan.
@@ -134,8 +163,9 @@ The live probe confirms the plan sequence; each item keeps its own flat plan.
 - 006: headless manual motion (homing, jog, G54 X/Y work zero, single Z probe,
   raise-Z, normal limit handling). The headless close is recorded above; live
   acceptance is TASK-11.
-- 007: PySide6 control panel over the same motion core with configurable macro
-  buttons; no toolpath visualizer.
+- 007: PySide6 control panel over the same motion core: six fixed macros plus a free-form
+  G-code command field (operator decision replaces configurable macro buttons); no toolpath
+  visualizer. The headless close is recorded above; live acceptance is TASK-12.
 - 008: harness generates `(MSG, ...)` markers; CAM follows `spec -> tests -> code`.
   The drift test must cover the CAM generator and the G7 comment grammar, not only the
   sender parser (D-15), and must account for the firmware echo result above.

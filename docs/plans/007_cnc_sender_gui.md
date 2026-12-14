@@ -332,7 +332,7 @@ risk is dependency and offscreen execution, so the first card installs PySide6 a
       ROLLBACK: revert the window wiring; panels remain individually testable.
       VALIDATES: D-9 (single worker); AGENTS UI isolation intent.
 
-- [ ] TASK-11: Close the headless GUI acceptance and update ADR 0007
+- [x] TASK-11: Close the headless GUI acceptance and update ADR 0007
       PRECONDITIONS: TASK-10 done; all GUI tests green.
       ACTIONS: run the full suite and the gate; record the offscreen evidence; update
         `docs/adr/0007_diagnostics_first_sender.md` with the delivered GUI adapter, the worker-thread
@@ -385,5 +385,5 @@ risk is dependency and offscreen execution, so the first card installs PySide6 a
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick
 it in the same step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-11
+current_task: TASK-12
 last_updated: 2026-12-14
