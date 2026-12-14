@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
+from harness.common.hashing import canonical_sha
 from harness.gates.material import Material, MaterialError, material_from_mapping
 
 CONSTRAINTS_PATH = Path("design") / "machine_constraints.json"
@@ -32,11 +32,6 @@ class LoadedConstraints:
     min_annular_ring_mm: float
     drill_diameters_mm: tuple[float, ...]
     material: Material
-
-
-def canonical_sha(payload: object) -> str:
-    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()
 
 
 def _number(record: dict[str, object], key: str) -> float:

@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-import hashlib
 import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from harness.common.hashing import sha256_file
 from harness.gates.decisions import Decision, DecisionError, require_approval
 from harness.gates.drc import DrcError, DrcReport, check_drc, justifications, run_drc
 from harness.gates.invariants import InvariantsError, require_g1_approval
@@ -64,9 +64,9 @@ def _tool() -> str:
     return binary
 
 
-def _sha256_file(path: Path) -> str:
+def _hash_file(path: Path) -> str:
     try:
-        return hashlib.sha256(path.read_bytes()).hexdigest()
+        return sha256_file(path)
     except OSError as exc:
         raise G5Error(f"{GATE}: cannot hash '{path}': {exc}") from exc
 
@@ -266,7 +266,7 @@ def check_g5(
     svg_sha = _svg_sha(top)
     bottom = dict(svg_paths).get(SVG_BOTTOM)
     bottom_sha = _svg_sha(bottom) if bottom is not None else None
-    board_sha = _sha256_file(board_root / BOARD_PATH)
+    board_sha = _hash_file(board_root / BOARD_PATH)
     warning_types = {item.type for item in drc.warnings}
     try:
         reasons = {

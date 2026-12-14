@@ -105,7 +105,7 @@ merge.
       VERIFICATION: the rg pair and pytest command in DONE WHEN.
       VALIDATES: `README.md` §7.
 
-- [ ] TASK-3: Migrate gate hashing helpers, set B
+- [x] TASK-3: Migrate gate hashing helpers, set B
       PRECONDITIONS: TASK-1 done; TASK-2 shows the seam works.
       ACTIONS: in `harness/gates/handoff.py`, `bom.py`, `ledger.py`, `constraints.py`, `fabrication.py`,
         `parity.py`, `layout_gate.py` and `machine.py`, replace the local hash helpers with
@@ -248,5 +248,5 @@ merge.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same
 step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-3
+current_task: TASK-4
 last_updated: 2026-12-14

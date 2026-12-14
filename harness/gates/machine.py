@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import hashlib
-import json
 import math
 import re
 from collections.abc import Mapping
@@ -11,6 +9,7 @@ from typing import cast
 
 import yaml
 
+from harness.common.hashing import canonical_sha, sha256_file
 from harness.gates.material import Material, MaterialError, load_material
 from harness.resolve.context import BOARD_FILENAME
 from harness.schemas.manifest import (
@@ -163,15 +162,6 @@ def board_fits_stock(
 
 def _quantize(value: float) -> float:
     return round(value, 6)
-
-
-def _canonical_sha(payload: object) -> str:
-    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()
-
-
-def _file_sha(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def _load_yaml(path: Path, label: str) -> object:
@@ -430,11 +420,11 @@ def _derive(
     _check_cached(isolation, isolation_diameter)
     _check_cached(outline, outline_diameter)
     inputs = {
-        "inventory_sha256": _file_sha(inventory_path),
-        "limits_sha256": _file_sha(limits_path),
+        "inventory_sha256": sha256_file(inventory_path),
+        "limits_sha256": sha256_file(limits_path),
     }
     if board_manifest is not None:
-        inputs["board_sha256"] = _file_sha(board_manifest)
+        inputs["board_sha256"] = sha256_file(board_manifest)
     constraints = MachineConstraints(
         board_id=board_id,
         machine=machine,
@@ -452,7 +442,7 @@ def _derive(
         inputs=inputs,
         material=material,
     )
-    digest = _canonical_sha(
+    digest = canonical_sha(
         {"schema_version": 1, "machine": machine, "derived": constraints.derived()}
     )
     return replace(constraints, constraints_sha256=digest)

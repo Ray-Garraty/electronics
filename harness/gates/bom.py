@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import csv
-import hashlib
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from harness.common.hashing import sha256_file
 from harness.gates.catalog import CatalogError, Variant, load_variant
 from harness.gates.datasheet import ProvenanceError, check_datasheet_provenance
 from harness.gates.decisions import Decision, DecisionError, require_approval
@@ -309,10 +309,6 @@ def _check_feasibility(variant: Variant, constraints: MachineConstraints) -> Non
         )
 
 
-def _sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
 def _require_approval(
     board_root: Path,
     selected_sha: str,
@@ -363,8 +359,8 @@ def check_g2(
     if findings:
         details = "; ".join(f"{finding.ref}: {finding.message}" for finding in findings)
         raise BomError(f"{GATE}: datasheet provenance failed: {details}")
-    selected_sha = _sha256(board_root / SELECTED_PATH)
-    candidates_sha = _sha256(board_root / CANDIDATES_PATH)
+    selected_sha = sha256_file(board_root / SELECTED_PATH)
+    candidates_sha = sha256_file(board_root / CANDIDATES_PATH)
     approval = _require_approval(board_root, selected_sha, candidates_sha)
     return G2Result(
         selected=selected,

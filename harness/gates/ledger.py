@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import dataclasses
-import hashlib
 import json
 import shutil
 import subprocess
@@ -10,6 +9,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
+
+from harness.common.hashing import sha256_file
 
 LEDGER_PATH = Path("reports") / "gates.jsonl"
 MAX_REASONING_WORDS = 200
@@ -96,9 +97,9 @@ def result_hashes(result: object | None) -> dict[str, str]:
     return hashes
 
 
-def _sha256_file(path: Path) -> str | None:
+def _hash_file(path: Path) -> str | None:
     try:
-        return hashlib.sha256(path.read_bytes()).hexdigest()
+        return sha256_file(path)
     except OSError:
         return None
 
@@ -129,7 +130,7 @@ def record(
     if relative is not None:
         path = board_root / relative
         evidence = relative.as_posix()
-        evidence_sha = _sha256_file(path) if path.is_file() else None
+        evidence_sha = _hash_file(path) if path.is_file() else None
     entry = GateEntry(
         gate=gate,
         verdict=verdict,

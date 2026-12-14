@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-import hashlib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from harness.common.hashing import sha256_bytes, sha256_file
 from harness.gates.bom import BomError, load_selected
 from harness.gates.catalog import CatalogError, Variant, load_variant
 from harness.gates.decisions import Decision, DecisionError, require_approval
@@ -34,13 +34,9 @@ class ParityResult:
     approval: Decision
 
 
-def _sha256_bytes(payload: bytes) -> str:
-    return hashlib.sha256(payload).hexdigest()
-
-
-def _sha256_file(path: Path) -> str:
+def _hash_file(path: Path) -> str:
     try:
-        return _sha256_bytes(path.read_bytes())
+        return sha256_file(path)
     except OSError as exc:
         raise ParityError(f"{GATE}: cannot hash '{path}': {exc}") from exc
 
@@ -238,11 +234,11 @@ def check_parity(
         netlist = load_netlist(board_root)
     except NetlistError as exc:
         raise ParityError(str(exc)) from exc
-    netlist_sha = _sha256_bytes(netlist.canonical().encode("utf-8"))
+    netlist_sha = sha256_bytes(netlist.canonical().encode("utf-8"))
     schematic_path = board_root / SCHEMATIC_PATH
     if not schematic_path.is_file():
         raise ParityError(f"{GATE}: design/schematic.kicad_sch is missing; run pcb erc first")
-    schematic_sha = _sha256_file(schematic_path)
+    schematic_sha = _hash_file(schematic_path)
     approval = _require_g3_approval(board_root, schematic_sha, netlist_sha)
     try:
         pcb = load_pcb(board_root)
@@ -255,7 +251,7 @@ def check_parity(
     actual = pcb.net_pads()
     _check_mechanical_pads(pcb, variants)
     _check_partition(expected, actual)
-    board_sha = _sha256_file(board_root / BOARD_PATH)
+    board_sha = _hash_file(board_root / BOARD_PATH)
     result = ParityResult(
         pcb=pcb,
         schematic_sha256=schematic_sha,
