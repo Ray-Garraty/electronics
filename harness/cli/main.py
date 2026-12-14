@@ -848,10 +848,6 @@ def _datasheet_check(args: argparse.Namespace) -> int:
     return 0
 
 
-def _datasheet(args: argparse.Namespace) -> int:
-    return _datasheet_check(args)
-
-
 def _check_deps(_args: argparse.Namespace) -> int:
     try:
         root = _root()
@@ -1011,10 +1007,6 @@ def _bom_check(args: argparse.Namespace) -> int:
         f"approved_by={result.approval.actor} approved_on={result.approval.date}"
     )
     return 0
-
-
-def _bom(args: argparse.Namespace) -> int:
-    return _bom_check(args)
 
 
 def _erc(args: argparse.Namespace) -> int:
@@ -2196,9 +2188,9 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "regenerate": _regenerate,
     "new-board": _new_board,
     "machine": _machine,
-    "datasheet": _datasheet,
+    "datasheet": _datasheet_check,
     "invariants": _invariants,
-    "bom": _bom,
+    "bom": _bom_check,
     "erc": _erc,
     "schematic": _schematic,
     "circuit": _circuit,

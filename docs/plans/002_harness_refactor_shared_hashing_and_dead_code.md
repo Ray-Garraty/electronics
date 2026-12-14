@@ -198,7 +198,7 @@ merge.
       VERIFICATION: the rg group and pytest command in DONE WHEN.
       VALIDATES: `README.md` §3.
 
-- [ ] TASK-7: Collapse one-line forwarding wrappers
+- [x] TASK-7: Collapse one-line forwarding wrappers
       PRECONDITIONS: TASK-6 done; `make check-all` passes.
       ACTIONS: in `harness/cli/main.py` map `_HANDLERS["datasheet"]` to `_datasheet_check` and
         `_HANDLERS["bom"]` to `_bom_check`, then delete the `_datasheet` and `_bom` wrappers (keep the
@@ -251,5 +251,5 @@ merge.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same
 step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-7
+current_task: TASK-8
 last_updated: 2026-12-14

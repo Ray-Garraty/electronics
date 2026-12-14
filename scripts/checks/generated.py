@@ -11,18 +11,14 @@ from scripts.checks.findings import Finding, report
 RULE = "ARCH-002"
 
 
-def _git_executable() -> str:
-    git = shutil.which("git")
-    if git is None:
-        raise SystemExit("FAIL: git not found")
-    return git
-
-
 def check_paths(paths: list[str], repo_root: Path) -> list[Finding]:
     if not paths:
         return []
+    git = shutil.which("git")
+    if git is None:
+        raise SystemExit("FAIL: git not found")
     result = subprocess.run(  # noqa: S603  # ARCH-002: argv is git output, no shell
-        [_git_executable(), "check-ignore", "--no-index", "--stdin", "-z"],
+        [git, "check-ignore", "--no-index", "--stdin", "-z"],
         cwd=repo_root,
         input="\0".join(paths) + "\0",
         capture_output=True,

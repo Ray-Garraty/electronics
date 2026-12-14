@@ -12,12 +12,9 @@ class Finding:
     message: str
 
 
-def render(findings: list[Finding]) -> str:
-    return "\n".join(f"{item.path}:{item.line}: {item.rule}: {item.message}" for item in findings)
-
-
 def report(findings: list[Finding]) -> int:
     if not findings:
         return 0
-    sys.stderr.write(render(findings) + "\n")
+    lines = (f"{item.path}:{item.line}: {item.rule}: {item.message}" for item in findings)
+    sys.stderr.write("\n".join(lines) + "\n")
     return 1
