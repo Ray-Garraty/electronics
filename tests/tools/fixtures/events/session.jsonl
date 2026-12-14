@@ -1,0 +1,2 @@
+{"actor":"sender","corr_id":null,"payload":{"firmware":"Grbl 1.1h"},"schema_version":1,"seq":1,"subsystem":"session","ts":"2026-12-14T00:00:00+00:00","type":"session_start"}
+{"actor":"sender","corr_id":"c1","payload":{"bytes_in_flight":12},"schema_version":1,"seq":2,"subsystem":"stream","ts":"2026-12-14T00:00:01+00:00","type":"buffer_accounting"}

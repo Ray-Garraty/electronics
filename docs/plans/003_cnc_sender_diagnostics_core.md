@@ -228,7 +228,7 @@ Each item gets its own flat numbered plan; this list is orientation only.
 
 ### Event log, transport and protocol
 
-- [ ] TASK-6: Implement the event model and the append-only JSONL log
+- [x] TASK-6: Implement the event model and the append-only JSONL log
       PRECONDITIONS: TASK-3 done; `make check-all` PASS.
       ACTIONS: add `tools/cnc_sender/events.py` defining an immutable `Event` (`seq` monotonic, wall `ts`,
         `actor`, `type`, `subsystem`, `corr_id`, `payload`, `schema_version`) and a writer/reader with
@@ -405,5 +405,5 @@ Each item gets its own flat numbered plan; this list is orientation only.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same step as
 the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-6
+current_task: TASK-7
 last_updated: 2026-12-14
