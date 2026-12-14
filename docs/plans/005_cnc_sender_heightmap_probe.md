@@ -37,9 +37,10 @@ CNC3020 is connected, exactly like plan 004 TASK-8. The GUI, arcs, jog and MCP s
 
 ## Resolved decisions
 - D-1 The `.map` file is the contract, not the producer. Either Candle or `pcb-sender` may
-  build it; both must read the same `candle map v3` bytes. Operator: "карта высот - это файл
-  с расширением .map. Не имеет значения, кто её строит - наш pcb_sender или Candle" and
-  "Должен быть совместимый формат карты высот, чтобы обеспечить гибкость работы".
+  build it; both must read the same `candle map v3` bytes. Operator: "карта высот - это
+  файл с расширением .map. Не имеет значения, кто её строит - наш pcb_sender или
+  Candle" and "Должен быть совместимый формат карты высот, чтобы обеспечить гибкость
+  работы".
 - D-2 The CNC3020 uses the bit as the probe: the bit or spindle and the copper surface close
   the probe input. Z0 is set on the surface; no probe-plate thickness offset exists.
   Operator choice: "Бит как щуп".
@@ -327,7 +328,7 @@ CNC3020 is connected, exactly like plan 004 TASK-8. The GUI, arcs, jog and MCP s
       VERIFICATION: the pytest command and the runbook string control.
       VALIDATES: README §8 handoff; ADR 0007 005.
 
-- [ ] TASK-9: Close the headless plan with adversarial and compatibility evidence
+- [x] TASK-9: Close the headless plan with adversarial and compatibility evidence
       PRECONDITIONS: TASK-1 through TASK-8 done; `/tmp/opencode/sender_005_close/`.
       ACTIONS: on scratch, re-run: LF/CRLF map round-trip; a Candle-shaped map consumed by
         the transform; two transforms byte-identical after timestamp normalization; G2/G3,
@@ -411,5 +412,5 @@ CNC3020 is connected, exactly like plan 004 TASK-8. The GUI, arcs, jog and MCP s
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the
 same step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-9
+current_task: TASK-10
 last_updated: 2026-12-14

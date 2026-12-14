@@ -36,6 +36,13 @@ vanilla Grbl, so the sender choice must never change the G-code contract or the 
    stops motion on the triggered axis. The session sends `$X` after observing `Alarm`,
    records the last code and cause on the unlock event, and continues; it never homes or
    moves the machine implicitly. `Alarm` is not an organizational blocker for commands.
+4. **The height map is an interoperable file, not a producer (plan 005 D-1).** A
+   `candle map v3` `.map` written by Candle or by `pcb-sender` is interchangeable: either
+   producer's map loads in the other. The CNC3020 uses the bit as the probe (D-2), and the
+   sender applies the surface as a deterministic pre-warp of a derived job plan
+   (`job run --map`), never as a live Z mutation (D-3). The original file hash and the map
+   hash stay in job metadata; an outside-border coordinate, a `nan` point or a map below
+   2x2 fails closed (D-9).
 
 ## Consequences
 
@@ -45,8 +52,8 @@ vanilla Grbl, so the sender choice must never change the G-code contract or the 
   state change is a defect, not an untracked detail.
 - Because the sender never owns the NC contract, Candle and the new sender can drive the
   same files, and no firmware or dialect change is required.
-- Phase 1 is headless (CLI plus JSON digest); the GUI, height map and MCP adapter arrive
-  in later numbered plans without changing this decision.
+- Phase 1 is headless (CLI plus JSON digest); the GUI, MCP adapter and the live height-map
+  acceptance arrive in later numbered plans without changing this decision.
 
 ## Phase 1 acceptance evidence (2026-12-14)
 
@@ -71,6 +78,24 @@ from that log, not inferred.
   session. No motion, homing or probing command was issued, so a scratch GREEN is not
   reported as a hardware PASS.
 
+## Plan 005 close evidence (2026-12-14)
+
+Plan 005 adds the interoperable `.map` height map, probing and the pre-warp transform.
+The TASK-9 close probes ran on scratch (`/tmp/opencode/sender_005_close/RESULTS.md`),
+importing the committed modules; the numbers below are copied from that log, not inferred.
+This is headless evidence: no probe touched the CNC3020, so it is not a hardware pass.
+
+- Map compatibility: the committed `candle_v3_3x2` LF and CRLF fixtures parse equal and
+  rewrite deterministically as 84 CRLF bytes; the Candle-shaped fixture drives the
+  transform to 13 segments over 18 lines, and two transforms are byte-identical.
+- Fail-closed: G2, G3, G20, G91 and an outside-border coordinate each raise; a `nan` map
+  raises `unprobed`; a failed probe writes no map and records `probe_fail`.
+- Boundaries: no `(MSG, ...)` text reaches the wire or the map; a probing profile with a
+  missing field exits `probe run` with status 1; `map check` exits 0 with the serial opener
+  patched to raise, so it cannot open a port.
+- Live acceptance of probing and `job run --check --map` is TASK-10 and stays open until
+  the CNC3020 is connected.
+
 ## Confirmed roadmap
 
 The live probe confirms the plan sequence; each item keeps its own flat plan.
@@ -79,7 +104,8 @@ The live probe confirms the plan sequence; each item keeps its own flat plan.
   headless. Live Grbl 1.1f echoes `ok` for a `(MSG, ...)` comment but does not emit
   `[MSG:...]`; the plan must verify this before relying on it, and D-3 stays pending an
   operator decision.
-- 005: probe and height map, clean-room implementation; no copied Candle code.
+- 005: probe and height map, clean-room implementation; no copied Candle code. The
+  headless close is recorded above; live probing acceptance is TASK-10.
 - 006: MCP adapter over the diagnostics service; read-only plus pause/stop by default.
 - 007: PySide6 control panel with configurable macro buttons; no toolpath visualizer.
 - 008: harness generates `(MSG, ...)` markers; CAM follows `spec -> tests -> code`.
