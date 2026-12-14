@@ -8,10 +8,12 @@ from tools.cnc_sender.events import read_events
 from tools.cnc_sender.fake_grbl import FakeGrbl
 from tools.cnc_sender.limits_config import LimitsConfig, load_limits_config
 from tools.cnc_sender.motion import (
+    HOMING_TIMEOUT_SECONDS,
     JOG_STEPS,
     MotionError,
     cancel_jog,
     goto_work_xy,
+    home,
     jog,
     set_work_xy_zero,
     wait_idle,
@@ -251,3 +253,90 @@ def test_goto_work_rejects_a_non_idle_machine(tmp_path: Path) -> None:
     with pytest.raises(MotionError, match="Idle"):
         goto_work_xy(session, 3.0)
     session.release()
+
+
+def test_home_requires_the_setting_and_never_sends_h_on_a_refusal(tmp_path: Path) -> None:
+    session, _journal, fake = _session(tmp_path)
+    fake.set_setting(22, 0)
+    with pytest.raises(MotionError, match="22"):
+        home(session)
+    session.release()
+    assert "$H" not in fake.written
+    assert not any("HZ" in line for line in fake.written)
+
+
+def test_home_runs_one_cycle_and_records_success(tmp_path: Path) -> None:
+    session, journal, fake = _session(tmp_path)
+    home(session)
+    session.release()
+    assert fake.written.count("$H") == 1
+    assert not any("HZ" in line for line in fake.written)
+    events = list(read_events(journal))
+    starts = [event for event in events if event.type == "home_start"]
+    ends = [event for event in events if event.type == "home_end"]
+    assert len(starts) == 1
+    assert len(ends) == 1
+    assert "home_fail" not in [event.type for event in events]
+    assert ends[0].payload.get("position") == [0.0, 0.0, 0.0]
+    assert ends[0].payload.get("duration_s") is not None
+
+
+class _HomeAlarmFake(FakeGrbl):
+    def _homing(self, line: str) -> None:
+        self._state = "Alarm"
+        self._send("ALARM:1")
+
+
+def test_home_failure_records_the_alarm_without_a_retry(tmp_path: Path) -> None:
+    session, journal, fake = _session(tmp_path, _HomeAlarmFake())
+    with pytest.raises(MotionError, match="ALARM:1"):
+        home(session)
+    projection = session.projection
+    session.release()
+    assert projection.state == "Idle"
+    assert fake.written.count("$H") == 1
+    assert not any("HZ" in line for line in fake.written)
+    events = list(read_events(journal))
+    fails = [event for event in events if event.type == "home_fail"]
+    assert len(fails) == 1
+    assert fails[0].payload.get("code") == "ALARM:1"
+    assert "home_end" not in [event.type for event in events]
+
+
+class _RecordingHomeSession(Session):
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        self.homing_timeouts: list[float | None] = []
+        super().__init__(*args, **kwargs)  # type: ignore[arg-type]
+
+    def command(self, text: str, **kwargs: object) -> tuple[str, ...]:
+        if text == "$H":
+            timeout = kwargs.get("timeout")
+            self.homing_timeouts.append(timeout if isinstance(timeout, float) else None)
+        return super().command(text, **kwargs)  # type: ignore[arg-type]
+
+
+def test_home_uses_the_long_timeout(tmp_path: Path) -> None:
+    fake = FakeGrbl()
+    session = _RecordingHomeSession(
+        tmp_path / "home.jsonl",
+        repo_root=REPO_ROOT,
+        transport_factory=lambda port, baud: fake,
+        clock=lambda: FIXED_TS,
+        timeout=1.0,
+    )
+    session.open("fake")
+    home(session)
+    session.release()
+    assert HOMING_TIMEOUT_SECONDS == 60.0
+    assert session.homing_timeouts == [60.0]
+
+
+def test_other_actions_never_home(tmp_path: Path) -> None:
+    session, _journal, fake = _session(tmp_path)
+    jog(session, "X", 1, 1.0, None, LIMITS)
+    set_work_xy_zero(session)
+    goto_work_xy(session, LIMITS.safe_z)
+    cancel_jog(session)
+    session.release()
+    assert "$H" not in fake.written
+    assert not any("HZ" in line for line in fake.written)

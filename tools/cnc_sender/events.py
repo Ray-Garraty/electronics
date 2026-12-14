@@ -55,6 +55,9 @@ MOTION_EVENT_TYPES: frozenset[str] = frozenset(
         "z_probe_start",
         "z_probe_end",
         "z_probe_fail",
+        "home_start",
+        "home_end",
+        "home_fail",
     }
 )
 EVENT_TYPES: frozenset[str] = (

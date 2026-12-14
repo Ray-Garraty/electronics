@@ -15,10 +15,12 @@ import time
 from weakref import WeakKeyDictionary
 
 from tools.cnc_sender.limits_config import LimitsConfig
+from tools.cnc_sender.protocol import GrblSettings
 from tools.cnc_sender.session import Session, SessionError
 from tools.cnc_sender.state import MachineState
 
 JOG_STEPS: tuple[float, ...] = (0.01, 0.1, 1.0, 10.0)
+HOMING_TIMEOUT_SECONDS = 60.0
 _AXES = ("X", "Y", "Z")
 _DIRECTIONS = frozenset({-1, 1})
 _WAIT_TIMEOUT_SECONDS = 10.0
@@ -266,6 +268,79 @@ def cancel_jog(
     )
 
 
+def _home_failed(
+    session: Session,
+    actor: str,
+    started: float,
+    code: str | None,
+    reason: str,
+) -> None:
+    machine = session.machine
+    session.record(
+        "home_fail",
+        subsystem="motion",
+        actor=actor,
+        payload={
+            "code": code,
+            "reason": reason,
+            "duration_s": time.monotonic() - started,
+            "position": None if machine.position is None else list(machine.position),
+            "wco": None if machine.wco is None else list(machine.wco),
+        },
+    )
+
+
+def home(
+    session: Session,
+    *,
+    actor: str = "motion",
+    timeout: float = HOMING_TIMEOUT_SECONDS,
+) -> None:
+    """Run one explicit full homing cycle; never automatic and never retried (D-5)."""
+    _require_idle(session, "home", actor)
+    settings = GrblSettings.from_lines(session.command("$$", actor=actor, subsystem="motion"))
+    if settings.get_int(22) != 1:
+        raise MotionError("homing requires $22=1")
+    machine = session.machine
+    started = time.monotonic()
+    session.record(
+        "home_start",
+        subsystem="motion",
+        actor=actor,
+        payload={
+            "position": None if machine.position is None else list(machine.position),
+            "wco": None if machine.wco is None else list(machine.wco),
+        },
+    )
+    try:
+        responses = session.command("$H", actor=actor, subsystem="motion", timeout=timeout)
+    except SessionError as exc:
+        _home_failed(session, actor, started, None, str(exc))
+        raise MotionError(f"homing failed: {exc}") from exc
+    alarm = _alarm_code(responses)
+    if alarm is not None:
+        if session.machine.state == "Alarm":
+            with contextlib.suppress(SessionError):
+                session.poll_status(actor=actor)
+        _home_failed(session, actor, started, alarm, "homing alarm")
+        raise MotionError(f"homing returned {alarm}")
+    error = _error_code(responses)
+    if error is not None:
+        _home_failed(session, actor, started, None, error)
+        raise MotionError(f"homing returned {error}")
+    state = wait_idle(session, actor=actor)
+    session.record(
+        "home_end",
+        subsystem="motion",
+        actor=actor,
+        payload={
+            "duration_s": time.monotonic() - started,
+            "position": None if state.position is None else list(state.position),
+            "wco": None if state.wco is None else list(state.wco),
+        },
+    )
+
+
 def set_work_xy_zero(session: Session, *, actor: str = "motion") -> None:
     """Set G54 X0 Y0 at the current point and leave Z untouched (plan 006 D-7)."""
     _require_idle(session, "work-zero", actor)
@@ -344,11 +419,13 @@ def goto_work_xy(
 
 
 __all__ = [
+    "HOMING_TIMEOUT_SECONDS",
     "JOG_STEPS",
     "MotionError",
     "cancel_jog",
     "goto_work_xy",
     "handle_limit",
+    "home",
     "jog",
     "set_work_xy_zero",
     "wait_idle",

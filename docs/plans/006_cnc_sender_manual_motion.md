@@ -233,7 +233,7 @@ homes or reboots on its own. The deliverable is a tested headless core and CLI; 
       VERIFICATION: the pytest command in DONE WHEN.
       VALIDATES: D-8; plan 005 D-2.
 
-- [ ] TASK-7: Add the explicit homing action
+- [x] TASK-7: Add the explicit homing action
       PRECONDITIONS: TASK-2 done; TASK-3 done; `make check-all` PASS.
       ACTIONS: add `home(session)` to `motion.py`: read the live settings, fail closed unless `$22=1`, send `$H`
         with a 60 s timeout, record `home_start` and `home_end` with the duration and the resulting MPos/WCO, and

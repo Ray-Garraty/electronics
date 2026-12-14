@@ -144,6 +144,9 @@ def test_motion_types_are_additive_and_disjoint() -> None:
         "z_probe_start",
         "z_probe_end",
         "z_probe_fail",
+        "home_start",
+        "home_end",
+        "home_fail",
     } <= MOTION_EVENT_TYPES
 
 
