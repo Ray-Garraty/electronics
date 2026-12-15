@@ -22,11 +22,21 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from harness.gates.machine import MachineError, load_limits  # noqa: E402
+
 DEFAULT_VENDOR = REPO_ROOT / "vendor" / "grbl"
 DEFAULT_CONFIG = HERE / "config" / "compile_config.json"
+DEFAULT_PATCHES = HERE / "patches"
+DEFAULT_LIMITS = REPO_ROOT / "lib" / "machine" / "cnc3020" / "limits.yaml"
 STRING_MARKERS = (b"Grbl 1.1f", b"[VER:1.1f.20170801:")
 SOURCE_SUFFIXES = (".c", ".h")
-TOOLS = ("avr-gcc", "avr-objcopy", "make")
+TOOLS = ("avr-gcc", "avr-objcopy", "make", "git")
+# Size flags used only for the patched build; the unmodified tree keeps the pinned
+# TASK-4 flags so its reproducible hash does not change (plan 008 TASK-6).
+PATCH_FLAGS = ("-mrelax", "-Wl,--relax")
 
 
 class BuildError(RuntimeError):
@@ -118,6 +128,48 @@ def check_effective_macros(macros: str, config: CompileConfig) -> list[str]:
     return errors
 
 
+def pulloff_flags(pulloff_mm: float | None, pulloff_feed: float | None) -> tuple[str, str]:
+    """Return the build defines for the limit pull-off; a missing value fails closed."""
+    if pulloff_mm is None or pulloff_feed is None:
+        raise BuildError(
+            "limit_pulloff_mm and limit_pulloff_feed are required in the limits profile"
+        )
+    return (
+        f"-DLIMIT_PULLOFF_MM={format(pulloff_mm, '.6g')}",
+        f"-DLIMIT_PULLOFF_FEED={format(pulloff_feed, '.6g')}",
+    )
+
+
+def pulloff_defines(limits_path: Path) -> tuple[str, str]:
+    """Read the operator-owned pull-off values from the machine limits profile."""
+    try:
+        limits = load_limits(limits_path)
+    except MachineError as exc:
+        raise BuildError(str(exc)) from exc
+    return pulloff_flags(limits.limit_pulloff_mm, limits.limit_pulloff_feed)
+
+
+def patch_series(patches_dir: Path) -> list[Path]:
+    """Return the ordered *.patch series, or an empty list when there is none."""
+    return sorted(path for path in patches_dir.glob("*.patch") if path.is_file())
+
+
+def apply_patch(work: Path, patch: Path, *, git: str) -> None:
+    """Apply one patch to the copied vendor tree; never touch vendor/grbl itself."""
+    _run([git, "apply", "-p1", str(patch.resolve())], cwd=work)
+
+
+def check_image_fits(bin_path: Path, bootloader_start: int) -> int:
+    """Fail closed when the patched image would overwrite the bootloader."""
+    size = bin_path.stat().st_size
+    if size > bootloader_start:
+        raise BuildError(
+            f"patched image is {size} bytes but only {bootloader_start} are available "
+            "before the bootloader"
+        )
+    return size
+
+
 def version_string(grbl_h: Path) -> str:
     """Return ``<version>.<build>`` from the copied grbl.h."""
     text = grbl_h.read_text(encoding="utf-8")
@@ -132,10 +184,14 @@ def version_string(grbl_h: Path) -> str:
 
 
 def _run(
-    argv: list[str], *, log: Path | None = None, input_text: str | None = None
+    argv: list[str],
+    *,
+    log: Path | None = None,
+    input_text: str | None = None,
+    cwd: Path | None = None,
 ) -> subprocess.CompletedProcess[str]:
     result = subprocess.run(  # noqa: S603  # explicit argv list, shell=False
-        argv, capture_output=True, input=input_text, text=True, check=False
+        argv, capture_output=True, input=input_text, text=True, check=False, cwd=cwd
     )
     if log is not None:
         log.write_text(result.stdout + result.stderr, encoding="utf-8")
@@ -163,10 +219,11 @@ def effective_macros(avr_gcc: str, tree: Path, config: CompileConfig) -> str:
     return result.stdout
 
 
-def pin_makefile(makefile: Path, config: CompileConfig) -> None:
+def pin_makefile(makefile: Path, config: CompileConfig, extra_flags: Sequence[str] = ()) -> None:
     """Replace the single COMPILE line with the pinned avr-gcc flags."""
     lines = makefile.read_text(encoding="utf-8").splitlines()
-    pinned = f"COMPILE = avr-gcc {config.compile_flags}"
+    suffix = f" {' '.join(extra_flags)}" if extra_flags else ""
+    pinned = f"COMPILE = avr-gcc {config.compile_flags}{suffix}"
     replaced = 0
     for index, line in enumerate(lines):
         if line.startswith("COMPILE ="):
@@ -184,11 +241,16 @@ def build_tree(
     *,
     jobs: int,
     tools: dict[str, str],
+    patches: Sequence[Path] = (),
+    extra_flags: Sequence[str] = (),
 ) -> tuple[Path, Path]:
-    """Copy vendor/grbl to work, verify the config, build, and return hex/bin."""
+    """Copy vendor/grbl to work, apply patches, verify config, build, return hex/bin."""
     if work.exists():
         shutil.rmtree(work)
     shutil.copytree(vendor, work)
+
+    for patch in patches:
+        apply_patch(work, patch, git=tools["git"])
 
     source_errors = check_source_definitions(work, config)
     if source_errors:
@@ -198,7 +260,7 @@ def build_tree(
     if macro_errors:
         raise BuildError("; ".join(macro_errors))
 
-    pin_makefile(work / "Makefile", config)
+    pin_makefile(work / "Makefile", config, extra_flags)
     _run(
         [
             tools["make"],
@@ -299,6 +361,17 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--flash-image", default=None, help="TASK-3 backup .hex or .bin")
     parser.add_argument("--out-dir", default=None, help="build workspace (default: temp dir)")
     parser.add_argument(
+        "--no-patch",
+        action="store_true",
+        help="build the unmodified pinned tree instead of the limit-event patch series",
+    )
+    parser.add_argument(
+        "--patches", default=str(DEFAULT_PATCHES), help="directory holding the *.patch series"
+    )
+    parser.add_argument(
+        "--limits", default=str(DEFAULT_LIMITS), help="machine limits profile for the pull-off"
+    )
+    parser.add_argument(
         "--strict",
         action="store_true",
         help="exit 3 when the flash comparison is not a match",
@@ -313,8 +386,33 @@ def _build_and_report(args: argparse.Namespace) -> int:
     out = Path(args.out_dir) if args.out_dir else Path(tempfile.mkdtemp(prefix="grbl-build."))
     out.mkdir(parents=True, exist_ok=True)
 
-    hex_a, bin_a = build_tree(DEFAULT_VENDOR, out / "build-a", config, jobs=jobs, tools=tools)
-    hex_b, bin_b = build_tree(DEFAULT_VENDOR, out / "build-b", config, jobs=jobs, tools=tools)
+    patched = not args.no_patch
+    patches: list[Path] = []
+    extra_flags: tuple[str, ...] = ()
+    if patched:
+        patches = patch_series(Path(args.patches))
+        if not patches:
+            raise BuildError(f"no patches found in {args.patches}")
+        extra_flags = (*PATCH_FLAGS, *pulloff_defines(Path(args.limits)))
+
+    hex_a, bin_a = build_tree(
+        DEFAULT_VENDOR,
+        out / "build-a",
+        config,
+        jobs=jobs,
+        tools=tools,
+        patches=patches,
+        extra_flags=extra_flags,
+    )
+    hex_b, bin_b = build_tree(
+        DEFAULT_VENDOR,
+        out / "build-b",
+        config,
+        jobs=jobs,
+        tools=tools,
+        patches=patches,
+        extra_flags=extra_flags,
+    )
     hex_sha = _sha256(hex_a)
     if hex_sha != _sha256(hex_b) or bin_a.read_bytes() != bin_b.read_bytes():
         raise BuildError("two independent builds are not byte-identical")
@@ -324,6 +422,14 @@ def _build_and_report(args: argparse.Namespace) -> int:
     _emit(f"BUILD: hex={hex_a} sha256={hex_sha}")
     _emit(f"BUILD: bin={bin_a} bytes={bin_a.stat().st_size} sha256={_sha256(bin_a)}")
     _emit("BUILD: deterministic (two independent trees are byte-identical)")
+    if patched:
+        size = check_image_fits(bin_a, config.bootloader_start)
+        _emit(
+            f"BUILD: patched ({len(patches)} patches), image={size} "
+            f"limit={config.bootloader_start} margin={config.bootloader_start - size}"
+        )
+    else:
+        _emit("BUILD: unmodified pinned tree (TASK-4)")
 
     if args.flash_image is None:
         _emit("FLASH: comparison skipped (no --flash-image)")

@@ -1,0 +1,74 @@
+diff --git a/grbl/jog.c b/grbl/jog.c
+index 553af77..42d5a66 100644
+--- a/grbl/jog.c
++++ b/grbl/jog.c
+@@ -33,7 +33,7 @@ uint8_t jog_execute(plan_line_data_t *pl_data, parser_block_t *gc_block)
+   #endif
+ 
+   if (bit_istrue(settings.flags,BITFLAG_SOFT_LIMIT_ENABLE)) {
+-    if (system_check_travel_limits(gc_block->values.xyz)) { return(STATUS_TRAVEL_EXCEEDED); }
++    if (limits_soft_check(gc_block->values.xyz)) { return(STATUS_TRAVEL_EXCEEDED); }
+   }
+ 
+   // Valid jog command. Plan, set state, and execute.
+diff --git a/grbl/motion_control.c b/grbl/motion_control.c
+index 6e11e35..89a59fa 100644
+--- a/grbl/motion_control.c
++++ b/grbl/motion_control.c
+@@ -35,9 +35,14 @@ void mc_line(float *target, plan_line_data_t *pl_data)
+   // from everywhere in Grbl.
+   if (bit_istrue(settings.flags,BITFLAG_SOFT_LIMIT_ENABLE)) {
+     // NOTE: Block jog state. Jogging is a special case and soft limits are handled independently.
+-    if (sys.state != STATE_JOG) { limits_soft_check(target); }
++    if (sys.state != STATE_JOG) {
++      if (limits_soft_check(target)) { return; } // Rejected before motion (plan 008 D-F13).
++    }
+   }
+ 
++  // Refuse motion back into a limit whose pin is still engaged (plan 008 D-F4).
++  if (limits_is_blocked(target)) { return; }
++
+   // If in check gcode mode, prevent motion by blocking planner. Soft limits still work.
+   if (sys.state == STATE_CHECK_MODE) { return; }
+ 
+diff --git a/grbl/protocol.c b/grbl/protocol.c
+index 09b2ac8..1344b5b 100644
+--- a/grbl/protocol.c
++++ b/grbl/protocol.c
+@@ -96,8 +96,8 @@ void protocol_main_loop()
+         } else if (line[0] == '$') {
+           // Grbl '$' system command
+           report_status_message(system_execute_line(line));
+-        } else if (sys.state & (STATE_ALARM | STATE_JOG)) {
+-          // Everything else is gcode. Block if in alarm or jog mode.
++        } else if ((sys.state & (STATE_ALARM | STATE_JOG)) || limits_is_locked()) {
++          // Everything else is gcode. Block if in alarm, jog mode or a limit lock.
+           report_status_message(STATUS_SYSTEM_GC_LOCK);
+         } else {
+           // Parse and execute g-code block.
+@@ -204,6 +204,7 @@ void protocol_auto_cycle_start()
+ // limit switches, or the main program.
+ void protocol_execute_realtime()
+ {
++  limits_handle_pending_event(); // Run a recoverable limit event before other realtime work.
+   protocol_exec_rt_system();
+   if (sys.suspend) { protocol_exec_rt_suspend(); }
+ }
+@@ -373,7 +374,7 @@ void protocol_exec_rt_system()
+       // NOTE: Bresenham algorithm variables are still maintained through both the planner and stepper
+       // cycle reinitializations. The stepper path should continue exactly as if nothing has happened.
+       // NOTE: EXEC_CYCLE_STOP is set by the stepper subsystem when a cycle or feed hold completes.
+-      if ((sys.state & (STATE_HOLD|STATE_SAFETY_DOOR|STATE_SLEEP)) && !(sys.soft_limit) && !(sys.suspend & SUSPEND_JOG_CANCEL)) {
++      if ((sys.state & (STATE_HOLD|STATE_SAFETY_DOOR|STATE_SLEEP)) && !(sys.soft_limit) && !(sys.limit_stop) && !(sys.suspend & SUSPEND_JOG_CANCEL)) {
+         // Hold complete. Set to indicate ready to resume.  Remain in HOLD or DOOR states until user
+         // has issued a resume command or reset.
+         plan_cycle_reinitialize();
+@@ -382,7 +383,7 @@ void protocol_exec_rt_system()
+       } else {
+         // Motion complete. Includes CYCLE/JOG/HOMING states and jog cancel/motion cancel/soft limit events.
+         // NOTE: Motion and jog cancel both immediately return to idle after the hold completes.
+-        if (sys.suspend & SUSPEND_JOG_CANCEL) {   // For jog cancel, flush buffers and sync positions.
++        if ((sys.suspend & SUSPEND_JOG_CANCEL) || sys.limit_stop) {   // Jog or limit cancel: flush buffers and sync positions.
+           sys.step_control = STEP_CONTROL_NORMAL_OP;
+           plan_reset();
+           st_reset();

@@ -76,6 +76,8 @@ class Limits:
     stock_xy_mm: tuple[float, float]
     min_annular_ring_mm: float
     min_copper_width_mm: float
+    limit_pulloff_mm: float | None = None
+    limit_pulloff_feed: float | None = None
 
 
 @dataclass(frozen=True)
@@ -292,6 +294,8 @@ def load_limits(path: Path) -> Limits:
         min_copper_width_mm=_as_float(
             document.get("min_copper_width_mm"), "limits.min_copper_width_mm"
         ),
+        limit_pulloff_mm=_optional_float(document, "limit_pulloff_mm", "limits"),
+        limit_pulloff_feed=_optional_float(document, "limit_pulloff_feed", "limits"),
     )
 
 

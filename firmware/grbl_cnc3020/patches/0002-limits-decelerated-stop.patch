@@ -1,0 +1,301 @@
+diff --git a/grbl/limits.c b/grbl/limits.c
+index 3cc2556..43d498a 100644
+--- a/grbl/limits.c
++++ b/grbl/limits.c
+@@ -30,6 +30,28 @@
+   #define HOMING_AXIS_LOCATE_SCALAR  5.0 // Must be > 1 to ensure limit switch is cleared.
+ #endif
+ 
++// Recoverable limit-event pull-off (plan 008 D-F14). The values are generated from
++// lib/machine/<profile>/limits.yaml by build.sh; a missing value fails the build.
++#ifndef LIMIT_PULLOFF_MM
++  #error "LIMIT_PULLOFF_MM must be defined from lib/machine/<profile>/limits.yaml"
++#endif
++#ifndef LIMIT_PULLOFF_FEED
++  #error "LIMIT_PULLOFF_FEED must be defined from lib/machine/<profile>/limits.yaml"
++#endif
++
++// Limit-event state (plan 008): a latch cleared only by '$X', and a per-axis
++// (axis, direction) block that releases when the pin clears. Static so the ISR,
++// the realtime handler and the motion gate share one source of truth.
++static uint8_t limit_locked;
++static int8_t limit_block_dir[N_AXIS];
++static uint8_t limit_event_active;
++
++static void limits_clear_blocks()
++{
++  uint8_t idx;
++  for (idx=0; idx<N_AXIS; idx++) { limit_block_dir[idx] = 0; }
++}
++
+ void limits_init()
+ {
+   LIMIT_DDR &= ~(LIMIT_MASK); // Set as input pins
+@@ -60,6 +82,7 @@ void limits_disable()
+ {
+   LIMIT_PCMSK &= ~LIMIT_MASK;  // Disable specific pins of the Pin Change Interrupt
+   PCICR &= ~(1 << LIMIT_INT);  // Disable Pin Change Interrupt
++  limits_clear_blocks();       // A disabled limit ISR owns no (axis, direction) block.
+ }
+ 
+ 
+@@ -84,6 +107,130 @@ uint8_t limits_get_state()
+ }
+ 
+ 
++// Returns the direction of the active planner block on one axis, or 0 when the
++// block does not move it. Direction is inferred from the block, never the pin,
++// because both ends of an axis may share one pin (plan 008 D-F4).
++static int8_t limits_active_direction(uint8_t axis)
++{
++  plan_block_t *block = plan_get_current_block();
++  if (block == NULL) { return(0); }
++  if (block->steps[axis] == 0) { return(0); }
++  if (block->direction_bits & get_direction_pin_mask(axis)) { return(-1); }
++  return(1);
++}
++
++
++// Stops the active cycle with a decelerated feed hold, then flushes the cancelled
++// blocks so the job is not resumed. sys_position stays step-exact (plan 008 D-F3).
++static void limits_stop_cycle()
++{
++  if (!(sys.state & (STATE_CYCLE | STATE_JOG))) { return; }
++  sys.limit_stop = true;
++  system_set_exec_state_flag(EXEC_FEED_HOLD);
++  do {
++    protocol_execute_realtime();
++    if (sys.abort) { sys.limit_stop = false; return; }
++  } while (sys.state != STATE_IDLE);
++  sys.limit_stop = false;
++}
++
++
++// Moves off the engaged switch with a normal move that does not change the work
++// zero. The move runs to idle before the limit lock is reported (plan 008 D-F3).
++static void limits_pull_off(uint8_t axis, int8_t direction)
++{
++  float target[N_AXIS];
++  plan_line_data_t plan_data;
++  if (direction == 0) { return; }
++  system_convert_array_steps_to_mpos(target, sys_position);
++  target[axis] -= direction * LIMIT_PULLOFF_MM;
++  memset(&plan_data, 0, sizeof(plan_line_data_t));
++  plan_data.feed_rate = LIMIT_PULLOFF_FEED;
++  plan_data.condition = PL_COND_FLAG_NO_FEED_OVERRIDE;
++  if (plan_buffer_line(target, &plan_data) == PLAN_EMPTY_BLOCK) { return; }
++  sys.state = STATE_CYCLE;
++  st_prep_buffer();
++  st_wake_up();
++  do {
++    protocol_execute_realtime();
++    if (sys.abort) { return; }
++  } while (sys.state == STATE_CYCLE);
++  st_reset();
++  plan_reset();
++  plan_sync_position();
++  gc_sync_position();
++}
++
++
++// Runs a pending recoverable limit event. Called from the realtime checkpoint so
++// '$X', '?' and 'Pn' stay responsive; no Alarm and no reset are raised (plan 008).
++void limits_handle_pending_event()
++{
++  uint8_t limit_state, axis;
++  int8_t direction;
++
++  if (limit_event_active) { return; }
++  if (!sys_rt_exec_limit) { return; }
++  limit_event_active = true;
++  system_clear_exec_limit_flag();
++
++  if (sys.state & (STATE_HOMING | STATE_ALARM)) { limit_event_active = false; return; }
++  if (limit_locked) { limit_event_active = false; return; }
++
++  limit_state = limits_get_state();
++  if (!limit_state) { limit_event_active = false; return; } // Release edge, not a new event.
++
++  axis = 0;
++  while (axis < N_AXIS && !(limit_state & (1<<axis))) { axis++; }
++  if (axis >= N_AXIS) { limit_event_active = false; return; }
++
++  direction = 0;
++  if (sys.state & (STATE_CYCLE | STATE_JOG)) { direction = limits_active_direction(axis); }
++
++  if (direction != 0) {
++    limit_block_dir[axis] = direction;
++    limits_stop_cycle();
++    limits_pull_off(axis, direction);
++    limit_locked = true;
++    report_limit_event(axis, direction, LIMIT_EVENT_CANCELLED);
++  } else {
++    // Already engaged at idle: direction is unknown (dir=0); homing is the recovery.
++    limit_locked = true;
++    report_limit_event(axis, 0, LIMIT_EVENT_IDLE);
++  }
++  limit_event_active = false;
++}
++
++
++uint8_t limits_is_locked()
++{
++  return(limit_locked);
++}
++
++
++void limits_clear_lock()
++{
++  limit_locked = false;
++}
++
++
++// Refuses motion back into a limit whose pin is still reported by Pn. A cleared
++// pin releases every block on that axis (plan 008 D-F4).
++uint8_t limits_is_blocked(float *target)
++{
++  uint8_t idx;
++  uint8_t limit_state = limits_get_state();
++  for (idx=0; idx<N_AXIS; idx++) {
++    if (!(limit_state & (1<<idx))) { limit_block_dir[idx] = 0; continue; }
++    if (limit_block_dir[idx] == 0) { continue; }
++    int32_t target_steps = lround(target[idx]*settings.steps_per_mm[idx]);
++    if ((target_steps > sys_position[idx] && limit_block_dir[idx] > 0) ||
++        (target_steps < sys_position[idx] && limit_block_dir[idx] < 0)) { return(true); }
++  }
++  return(false);
++}
++
++
+ // This is the Limit Pin Change Interrupt, which handles the hard limit feature. A bouncing
+ // limit switch can cause a lot of problems, like false readings and multiple interrupt calls.
+ // If a switch is triggered at all, something bad has happened and treat it as such, regardless
+@@ -98,23 +245,12 @@ uint8_t limits_get_state()
+ #ifndef ENABLE_SOFTWARE_DEBOUNCE
+   ISR(LIMIT_INT_vect) // DEFAULT: Limit pin change interrupt process.
+   {
+-    // Ignore limit switches if already in an alarm state or in-process of executing an alarm.
+-    // When in the alarm state, Grbl should have been reset or will force a reset, so any pending
+-    // moves in the planner and serial buffers are all cleared and newly sent blocks will be
+-    // locked out until a homing cycle or a kill lock command. Allows the user to disable the hard
+-    // limit setting if their limits are constantly triggering after a reset and move their axes.
++    // A limit is a recoverable event (plan 008), not an alarm: never reset here.
++    // Ignore while already in alarm or processing one; a release edge is filtered
++    // by the state check so it is not a new event.
+     if (sys.state != STATE_ALARM) {
+       if (!(sys_rt_exec_alarm)) {
+-        #ifdef HARD_LIMIT_FORCE_STATE_CHECK
+-          // Check limit pin state.
+-          if (limits_get_state()) {
+-            mc_reset(); // Initiate system kill.
+-            system_set_exec_alarm(EXEC_ALARM_HARD_LIMIT); // Indicate hard limit critical event
+-          }
+-        #else
+-          mc_reset(); // Initiate system kill.
+-          system_set_exec_alarm(EXEC_ALARM_HARD_LIMIT); // Indicate hard limit critical event
+-        #endif
++        if (limits_get_state()) { system_set_exec_limit_flag(); }
+       }
+     }
+   }
+@@ -126,11 +262,8 @@ uint8_t limits_get_state()
+     WDTCSR &= ~(1<<WDIE); // Disable watchdog timer. 
+     if (sys.state != STATE_ALARM) {  // Ignore if already in alarm state. 
+       if (!(sys_rt_exec_alarm)) {
+-        // Check limit pin state. 
+-        if (limits_get_state()) {
+-          mc_reset(); // Initiate system kill.
+-          system_set_exec_alarm(EXEC_ALARM_HARD_LIMIT); // Indicate hard limit critical event
+-        }
++        // Check limit pin state.
++        if (limits_get_state()) { system_set_exec_limit_flag(); }
+       }  
+     }
+   }
+@@ -335,26 +468,37 @@ void limits_go_home(uint8_t cycle_mask)
+ }
+ 
+ 
+-// Performs a soft limit check. Called from mc_line() only. Assumes the machine has been homed,
+-// the workspace volume is in all negative space, and the system is in normal operation.
+-// NOTE: Used by jogging to limit travel within soft-limit volume.
+-void limits_soft_check(float *target)
++// Performs a soft limit check. Called from mc_line() and jog_execute(). A block
++// outside the travel volume is rejected before motion, with no pull-off and no
++// (axis, direction) block: state=soft_cancelled plus the same '$X' lock (D-F13).
++uint8_t limits_soft_check(float *target)
+ {
+-  if (system_check_travel_limits(target)) {
+-    sys.soft_limit = true;
+-    // Force feed hold if cycle is active. All buffered blocks are guaranteed to be within
+-    // workspace volume so just come to a controlled stop so position is not lost. When complete
+-    // enter alarm mode.
+-    if (sys.state == STATE_CYCLE) {
+-      system_set_exec_state_flag(EXEC_FEED_HOLD);
+-      do {
+-        protocol_execute_realtime();
+-        if (sys.abort) { return; }
+-      } while ( sys.state != STATE_IDLE );
+-    }
+-    mc_reset(); // Issue system reset and ensure spindle and coolant are shutdown.
+-    system_set_exec_alarm(EXEC_ALARM_SOFT_LIMIT); // Indicate soft limit critical event
+-    protocol_execute_realtime(); // Execute to enter critical event loop and system abort
+-    return;
++  uint8_t idx, axis;
++  int8_t direction;
++  int32_t target_steps;
++
++  if (!system_check_travel_limits(target)) { return(false); }
++
++  axis = 0;
++  for (idx=0; idx<N_AXIS; idx++) {
++    #ifdef HOMING_FORCE_SET_ORIGIN
++      if (bit_istrue(settings.homing_dir_mask,bit(idx))) {
++        if (target[idx] < 0 || target[idx] > -settings.max_travel[idx]) { axis = idx; break; }
++      } else {
++        if (target[idx] > 0 || target[idx] < settings.max_travel[idx]) { axis = idx; break; }
++      }
++    #else
++      if (target[idx] > 0 || target[idx] < settings.max_travel[idx]) { axis = idx; break; }
++    #endif
+   }
++
++  direction = 0;
++  target_steps = lround(target[axis]*settings.steps_per_mm[axis]);
++  if (target_steps > sys_position[axis]) { direction = 1; }
++  else if (target_steps < sys_position[axis]) { direction = -1; }
++
++  limits_stop_cycle(); // A running job is cancelled once and not resumed.
++  limit_locked = true;
++  report_limit_event(axis, direction, LIMIT_EVENT_SOFT_CANCELLED);
++  return(true);
+ }
+diff --git a/grbl/limits.h b/grbl/limits.h
+index 33fe095..7eef7bb 100644
+--- a/grbl/limits.h
++++ b/grbl/limits.h
+@@ -35,7 +35,22 @@ uint8_t limits_get_state();
+ // Perform one portion of the homing cycle based on the input settings.
+ void limits_go_home(uint8_t cycle_mask);
+ 
+-// Check for soft limit violations
+-void limits_soft_check(float *target);
++// Limit-event states reported as [MSG:LIMIT_EVENT ...] (plan 008).
++#define LIMIT_EVENT_CANCELLED       1
++#define LIMIT_EVENT_SOFT_CANCELLED  2
++#define LIMIT_EVENT_IDLE            3
++
++// Check for soft limit violations. Returns true when the block was rejected.
++uint8_t limits_soft_check(float *target);
++
++// Run the pending recoverable limit event, if any (plan 008).
++void limits_handle_pending_event();
++
++// Limit lock: g-code returns error:9 until '$X'.
++uint8_t limits_is_locked();
++void limits_clear_lock();
++
++// Refuse motion back into a limit whose pin is still engaged (plan 008).
++uint8_t limits_is_blocked(float *target);
+ 
+ #endif

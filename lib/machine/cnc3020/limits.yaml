@@ -25,3 +25,8 @@ default_z_work: -0.12
 stock_xy_mm: [100, 70]
 min_annular_ring_mm: 0.4
 min_copper_width_mm: 0.2
+# Recoverable limit-event pull-off (firmware plan 008 D-F14). The firmware build
+# compiles these from this file; a missing value fails the build instead of
+# falling back to a default.
+limit_pulloff_mm: 2.0
+limit_pulloff_feed: 50

@@ -217,7 +217,7 @@ a first-class `limit_hit`, clears the limit lock with `$X`, and the GUI shows a 
       VERIFICATION: the pytest command in DONE WHEN.
       VALIDATES: D-F2..D-F7; D-F12..D-F15.
 
-- [ ] TASK-6: Implement the limit event as a patch series
+- [x] TASK-6: Implement the limit event as a patch series
       PRECONDITIONS: TASK-5 done; the scenario model green.
       ACTIONS: add `firmware/grbl_cnc3020/patches/*.patch` applied by `build.sh` to a copy of
         `vendor/grbl/`: replace the hard-limit `mc_reset`+`EXEC_ALARM_HARD_LIMIT`+critical-loop path
@@ -228,7 +228,10 @@ a first-class `limit_hit`, clears the limit lock with `$X`, and the GUI shows a 
         locked; clear the lock on `$X`; keep homing untouched; keep `?`/`Pn` parseable.
       DONE WHEN: `build.sh` applies the patches and builds; the TASK-5 model tests pass against the
         patched protocol; `make check-all` PASS; no `vendor/grbl/` file is edited in place.
-      AFFECTS: firmware/grbl_cnc3020/patches/; firmware/grbl_cnc3020/build.sh
+      AFFECTS: firmware/grbl_cnc3020/patches/; firmware/grbl_cnc3020/build.sh;
+        firmware/grbl_cnc3020/grbl_build.py; lib/machine/cnc3020/limits.yaml;
+        harness/schemas/limits.schema.json; harness/gates/machine.py;
+        tests/firmware/test_grbl_build.py; firmware/grbl_cnc3020/RESULTS.md
       READ SET: the TASK-5 model; `vendor/grbl/grbl/{limits,protocol,motion_control,planner,report}.c`.
       LOCKED DECISIONS: D-F2; D-F3; D-F4; D-F5; D-F6; D-F7; D-F12; D-F13; D-F14; D-F15.
       EVIDENCE: patch files; the build log; the model-test output.
@@ -393,5 +396,5 @@ a first-class `limit_hit`, clears the limit lock with `$X`, and the GUI shows a 
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same
 step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-6
+current_task: TASK-7
 last_updated: 2026-12-15

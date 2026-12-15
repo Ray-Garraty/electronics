@@ -98,3 +98,31 @@ available from the pinned source alone.
   compiler codegen. Configuration is confirmed identical by the define checks,
   effective macros and identical string/data layout.
 - No flash, no EEPROM write, no sudo; `vendor/grbl` was only copied.
+
+## Limit-event patch build (TASK-6)
+
+`build.sh` now applies `patches/*.patch` to the copied vendor tree, compiles the
+operator pull-off values from `lib/machine/cnc3020/limits.yaml`, and builds twice.
+`--no-patch` keeps the unmodified TASK-4 build; the default is the patched build.
+
+```
+Grbl 1.1f.20170801
+BUILD: hex sha256=b73830a5989646cd65b243ff58b4e32d193c10da3c57e8bbac4800aa99f87788
+BUILD: bin bytes=30692 sha256=2116d887ea4e63bc5c7fd610080080964c6dc48b147c9d6ce44422fa0c5e8350
+BUILD: deterministic (two independent trees are byte-identical)
+BUILD: patched (3 patches), image=30692 limit=30720 margin=28
+```
+
+- The patched image (30692 bytes) fits the 30720-byte application region below the
+  2 KiB bootloader; the build fails closed if it does not.
+- `--no-patch` still reproduces TASK-4 exactly: bin 30020 bytes, sha256
+  `0820b5c1956d6f92dde79f802cae1d0d51d214beead3ec5b4adc3d188937947d`, hex
+  `6a88bd60f83eddd31abaed891a1fcd5414585a7ad644dad0c661d0a10e096eb2`.
+- The three patches map to the design: `limits.c` replaces the ISR alarm with a
+  realtime flag, stops with a decelerated feed hold, pulls off, blocks the
+  (axis, direction) and emits `[MSG:LIMIT_EVENT ...]`; `system.c` clears the
+  non-alarm lock on `$X`; `protocol.c` gates G-code with `error:9`, runs the event
+  at the realtime checkpoint and flushes a cancelled job; `mc_line`/`jog_execute`
+  reject blocked directions and soft-limit blocks without reset.
+- `pytest tests/firmware -q` passes 45 tests; `make check-all` PASS.
+- Hardware behaviour is not claimed here: live acceptance stays in TASK-10.

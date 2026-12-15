@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -8,14 +9,22 @@ import pytest
 from firmware.grbl_cnc3020.grbl_build import (
     BuildError,
     CompileConfig,
+    apply_patch,
     check_effective_macros,
+    check_image_fits,
     check_source_definitions,
     compare_images,
     comparison_lines,
     load_config,
+    patch_series,
     pin_makefile,
+    pulloff_defines,
+    pulloff_flags,
     version_string,
 )
+
+REPO_ROOT = Path(__file__).parents[2]
+LIMITS = REPO_ROOT / "lib" / "machine" / "cnc3020" / "limits.yaml"
 
 
 def _config(**overrides: object) -> CompileConfig:
@@ -193,3 +202,61 @@ def test_comparison_lines_reports_delta() -> None:
 
     assert any("DELTA" in line for line in lines)
     assert any("compiler codegen" in line for line in lines)
+
+
+def test_pulloff_flags_are_build_defines() -> None:
+    assert pulloff_flags(2.0, 50.0) == (
+        "-DLIMIT_PULLOFF_MM=2",
+        "-DLIMIT_PULLOFF_FEED=50",
+    )
+
+
+def test_pulloff_flags_fail_closed_on_a_missing_value() -> None:
+    with pytest.raises(BuildError):
+        pulloff_flags(None, 50.0)
+    with pytest.raises(BuildError):
+        pulloff_flags(2.0, None)
+
+
+def test_pulloff_defines_read_the_operator_profile() -> None:
+    assert pulloff_defines(LIMITS) == (
+        "-DLIMIT_PULLOFF_MM=2",
+        "-DLIMIT_PULLOFF_FEED=50",
+    )
+
+
+def test_patch_series_is_ordered(tmp_path: Path) -> None:
+    for name in ("0002-b.patch", "0001-a.patch", "notes.txt"):
+        (tmp_path / name).write_text("x", encoding="utf-8")
+
+    assert [path.name for path in patch_series(tmp_path)] == ["0001-a.patch", "0002-b.patch"]
+
+
+def test_apply_patch_changes_the_copy(tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "f.txt").write_text("hello\n", encoding="utf-8")
+    patch = tmp_path / "0001.patch"
+    patch.write_text(
+        "diff --git a/f.txt b/f.txt\n--- a/f.txt\n+++ b/f.txt\n@@ -1 +1 @@\n-hello\n+world\n",
+        encoding="utf-8",
+    )
+
+    apply_patch(work, patch, git=shutil.which("git") or "git")
+
+    assert (work / "f.txt").read_text(encoding="utf-8") == "world\n"
+
+
+def test_check_image_fits_accepts_the_application_region(tmp_path: Path) -> None:
+    image = tmp_path / "grbl.bin"
+    image.write_bytes(b"x" * 100)
+
+    assert check_image_fits(image, bootloader_start=128) == 100
+
+
+def test_check_image_fits_rejects_a_bootloader_overlap(tmp_path: Path) -> None:
+    image = tmp_path / "grbl.bin"
+    image.write_bytes(b"x" * 200)
+
+    with pytest.raises(BuildError):
+        check_image_fits(image, bootloader_start=128)

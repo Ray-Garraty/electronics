@@ -100,6 +100,14 @@
     "min_copper_width_mm": {
       "type": "number",
       "exclusiveMinimum": 0
+    },
+    "limit_pulloff_mm": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "limit_pulloff_feed": {
+      "type": "number",
+      "exclusiveMinimum": 0
     }
   }
 }

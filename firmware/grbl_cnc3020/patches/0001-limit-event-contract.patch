@@ -1,0 +1,134 @@
+diff --git a/grbl/main.c b/grbl/main.c
+index 96f2aba..9e29f37 100644
+--- a/grbl/main.c
++++ b/grbl/main.c
+@@ -31,6 +31,7 @@ volatile uint8_t sys_rt_exec_state;   // Global realtime executor bitflag variab
+ volatile uint8_t sys_rt_exec_alarm;   // Global realtime executor bitflag variable for setting various alarms.
+ volatile uint8_t sys_rt_exec_motion_override; // Global realtime executor bitflag variable for motion-based overrides.
+ volatile uint8_t sys_rt_exec_accessory_override; // Global realtime executor bitflag variable for spindle/coolant overrides.
++volatile uint8_t sys_rt_exec_limit;   // Realtime flag: a limit trigger is pending (plan 008).
+ #ifdef DEBUG
+   volatile uint8_t sys_rt_exec_debug;
+ #endif
+diff --git a/grbl/report.c b/grbl/report.c
+index c1ba78a..f5a5c6d 100644
+--- a/grbl/report.c
++++ b/grbl/report.c
+@@ -166,6 +166,29 @@ void report_feedback_message(uint8_t message_code)
+ }
+ 
+ 
++// Prints a recoverable limit event as [MSG:LIMIT_EVENT axis=<X|Y|Z> dir=<+1|-1|0>
++// state=<cancelled|soft_cancelled|idle>] (plan 008 D-F12/D-F16). It is a note, not
++// an Alarm; the sender stops the job and clears the lock with '$X'.
++void report_limit_event(uint8_t axis, int8_t direction, uint8_t event_state)
++{
++  printPgmString(PSTR("[MSG:LIMIT_EVENT axis="));
++  if (axis == X_AXIS) { serial_write('X'); }
++  else if (axis == Y_AXIS) { serial_write('Y'); }
++  else { serial_write('Z'); }
++  printPgmString(PSTR(" dir="));
++  if (direction > 0) { printPgmString(PSTR("+1")); }
++  else if (direction < 0) { printPgmString(PSTR("-1")); }
++  else { printPgmString(PSTR("0")); }
++  printPgmString(PSTR(" state="));
++  switch (event_state) {
++    case LIMIT_EVENT_SOFT_CANCELLED: printPgmString(PSTR("soft_cancelled")); break;
++    case LIMIT_EVENT_IDLE: printPgmString(PSTR("idle")); break;
++    default: printPgmString(PSTR("cancelled")); break;
++  }
++  report_util_feedback_line_feed();
++}
++
++
+ // Welcome message
+ void report_init_message()
+ {
+diff --git a/grbl/report.h b/grbl/report.h
+index f148002..fecc7df 100644
+--- a/grbl/report.h
++++ b/grbl/report.h
+@@ -93,6 +93,9 @@ void report_alarm_message(uint8_t alarm_code);
+ // Prints miscellaneous feedback messages.
+ void report_feedback_message(uint8_t message_code);
+ 
++// Prints a recoverable limit event note (plan 008).
++void report_limit_event(uint8_t axis, int8_t direction, uint8_t event_state);
++
+ // Prints welcome message
+ void report_init_message();
+ 
+diff --git a/grbl/system.c b/grbl/system.c
+index d1665ff..6595360 100644
+--- a/grbl/system.c
++++ b/grbl/system.c
+@@ -154,13 +154,18 @@ uint8_t system_execute_line(char *line)
+             report_feedback_message(MESSAGE_ENABLED);
+           }
+           break;
+-        case 'X' : // Disable alarm lock [ALARM]
++        case 'X' : // Disable alarm or limit lock [ALARM/IDLE]
+           if (sys.state == STATE_ALARM) {
+             // Block if safety door is ajar.
+             if (system_check_safety_door_ajar()) { return(STATUS_CHECK_DOOR); }
+             report_feedback_message(MESSAGE_ALARM_UNLOCK);
+             sys.state = STATE_IDLE;
+             // Don't run startup script. Prevents stored moves in startup from causing accidents.
++          } else if (limits_is_locked()) {
++            // A recoverable limit event is not an Alarm: clear its g-code lock (plan 008).
++            limits_clear_lock();
++            gc_sync_position(); // The parser may hold a rejected target; resync to the machine.
++            report_feedback_message(MESSAGE_ALARM_UNLOCK);
+           } // Otherwise, no effect.
+           break;
+       }
+@@ -364,6 +369,20 @@ void system_clear_exec_state_flag(uint8_t mask) {
+   SREG = sreg;
+ }
+ 
++void system_set_exec_limit_flag() {
++  uint8_t sreg = SREG;
++  cli();
++  sys_rt_exec_limit = true;
++  SREG = sreg;
++}
++
++void system_clear_exec_limit_flag() {
++  uint8_t sreg = SREG;
++  cli();
++  sys_rt_exec_limit = false;
++  SREG = sreg;
++}
++
+ void system_set_exec_alarm(uint8_t code) {
+   uint8_t sreg = SREG;
+   cli();
+diff --git a/grbl/system.h b/grbl/system.h
+index 4d4f612..16e46d1 100644
+--- a/grbl/system.h
++++ b/grbl/system.h
+@@ -128,6 +128,7 @@ typedef struct {
+   uint8_t abort;               // System abort flag. Forces exit back to main loop for reset.             
+   uint8_t suspend;             // System suspend bitflag variable that manages holds, cancels, and safety door.
+   uint8_t soft_limit;          // Tracks soft limit errors for the state machine. (boolean)
++  uint8_t limit_stop;          // A limit event is stopping the active cycle (plan 008).
+   uint8_t step_control;        // Governs the step segment generator depending on system state.
+   uint8_t probe_succeeded;     // Tracks if last probing cycle was successful.
+   uint8_t homing_axis_lock;    // Locks axes when limits engage. Used as an axis motion mask in the stepper ISR.
+@@ -153,6 +154,7 @@ extern int32_t sys_probe_position[N_AXIS]; // Last probe position in machine coo
+ extern volatile uint8_t sys_probe_state;   // Probing state value.  Used to coordinate the probing cycle with stepper ISR.
+ extern volatile uint8_t sys_rt_exec_state;   // Global realtime executor bitflag variable for state management. See EXEC bitmasks.
+ extern volatile uint8_t sys_rt_exec_alarm;   // Global realtime executor bitflag variable for setting various alarms.
++extern volatile uint8_t sys_rt_exec_limit;   // Realtime flag: a limit trigger is pending (plan 008).
+ extern volatile uint8_t sys_rt_exec_motion_override; // Global realtime executor bitflag variable for motion-based overrides.
+ extern volatile uint8_t sys_rt_exec_accessory_override; // Global realtime executor bitflag variable for spindle/coolant overrides.
+ 
+@@ -197,6 +199,8 @@ uint8_t system_check_travel_limits(float *target);
+ // Special handlers for setting and clearing Grbl's real-time execution flags.
+ void system_set_exec_state_flag(uint8_t mask);
+ void system_clear_exec_state_flag(uint8_t mask);
++void system_set_exec_limit_flag();
++void system_clear_exec_limit_flag();
+ void system_set_exec_alarm(uint8_t code);
+ void system_clear_exec_alarm();
+ void system_set_exec_motion_override_flag(uint8_t mask);
