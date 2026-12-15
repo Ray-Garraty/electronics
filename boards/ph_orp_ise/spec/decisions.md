@@ -866,3 +866,91 @@ board_sha256: dce3473021c5db3f2be222915df1e57bfc6cc77ac307d1c6be23acb421ff26c4
 svg_sha256: 2fa3508898cd1906834b53d4d8f07b9c9a6cb29f0107b1717f19a5c7c54b5ae2
 constraints_sha256: eee037c02067485d8bc20b3e7865f6bf65d09149202f2cca35bc0e925645a670
 ```
+
+## BNC drill pattern 2026-12-15: swap mounting and electrical rows
+
+Operator review of the J2 footprint against the HYR-0142AR datasheet: the Ø1.8
+mounting posts must sit nearest the board edge and the Ø0.7 electrical pins
+toward the component side. The earlier layout had the electrical row nearest the
+edge, i.e. the drill pattern was read with the rows reversed. J2 stays anchored
+at (3.5, 11); the two pad rows are swapped by mirroring the footprint pads about
+x = 2.54.
+
+A full re-route is not possible under the current 25° V-bit: U3 (ADS1115,
+VSSOP-10) pads sit at 0.5 mm pitch, below the 0.506 mm escape pitch
+(`min_width 0.2 + 2 x min_clearance 0.153207`), so `pcb layout loop` fails
+preflight and `route`/`orient-exhaustive` leave the U3 nets unrouted. The
+operator chose the local BNC re-route: keep the swapped footprint and the
+known-good rest of the board (U3 fanout preserved), and rework only the VG and
+VIN_ELEC copper to the moved pads. Evidence: DRC 0 errors / 0 unconnected,
+G-Parity PASS, G1 invariants PASS. G5 re-approval is a human gate and is pending.
+
+```yaml
+decisions:
+  - id: LR-007
+    date: 2026-12-15
+    actor: operator
+    topic: bnc_drill_rows
+    decision: "Swap the J2 HYR-0142AR electrical and mounting rows: the Ø1.8 mounting posts are the row nearest the board edge, the Ø0.7 electrical pins are the inboard row toward the analog components. J2 position stays (3.5, 11); pads are mirrored about footprint x = 2.54. Restore connectivity with a local VG/VIN_ELEC re-route; keep the existing U3 fanout and the rest of the board."
+    rationale: "The committed drill pattern placed the electrical row at the edge and the mounting posts inboard, reversed relative to the datasheet. The two groups are distinct in the PCB HOLE drawing (2xØ0.7 at 2.54, 2xØ1.8 at 10.16, rows 5.08 apart) and the operator confirmed the mounting row belongs at the edge. The footprint stays congruent to the datasheet pattern (row spacing 5.08, 2.54 pitch on the electrical pair, 10.16 on the mounting pair); only the row order changes. A full re-route is blocked because U3's 0.5 mm pad pitch is below the 0.506 mm escape pitch required by the 25 deg V-bit; the operator chose the local BNC re-route to preserve the grandfathered U3 copper. G5 must be re-approved by the operator."
+```
+
+Local re-route evidence (G5 approval pending; the agent did not self-approve):
+board_sha256 `c3ee1ce856c5bcde8c44640adbd1b4323447bceb627c9500f111b67d0df8dd3e`,
+top-svg_sha256 `592ca614b1b888808ff89a9e81845cba63ee64b616f0de030899e5a282d19a14`,
+constraints_sha256 `eee037c02067485d8bc20b3e7865f6bf65d09149202f2cca35bc0e925645a670`;
+DRC 0 errors / 0 unconnected, G-Parity PASS, G1 invariants PASS. The J2 SHELL (VG)
+F.Cu trace joins the trunk at the moved pad without the old U-turn
+(349.203 -> 341.902 mm, detour ratio 0.970).
+
+## Trace width 2026-12-15: 0.30 mm @ 0.153207 mm clearance
+
+Operator asked to widen traces so a worn isolation bit does not damage thin
+copper and chose 0.30 mm at the 25° V-bit's physical gap (0.153207 mm). This
+supersedes the 0.2 mm minimum. Experiment on the real router (isolated copies)
+gave the feasible envelope `w + gap ≲ 0.45 mm` at U3 (0.5 mm pitch): 0.25@0.20
+and 0.30@0.153 route clean; 0.30@0.20, 0.25@0.25 and all 0.35+ leave nets
+unrouted. 0.5 mm is physically impossible without a coarser U3 package.
+
+Risk on record: 0.153207 mm is exactly the bit's effective diameter, so there is
+no registration/wear margin; a worn or offset bit will thin the 0.30 mm traces.
+This was the operator's explicit choice.
+
+```yaml
+decisions:
+  - id: LR-008
+    date: 2026-12-15
+    actor: operator
+    topic: trace_width
+    decision: "Set the board minimum/design track width to 0.30 mm and the design clearance to 0.153207 mm, then fully re-route. The GND star-tie bridge is 0.30 mm as well."
+    rationale: "Operator wants wider traces so a worn 25 deg V-bit does not damage thin copper. Experiment on the real router gives a clean route only when w+gap <= ~0.45 mm at U3's 0.5 mm pitch; 0.30 mm at the 0.153207 mm physical bit gap routes clean (0 DRC errors, 0 unconnected) while 0.35 mm and above leave U3 nets unrouted. 0.153207 mm is the bit's effective diameter, so there is zero registration/wear margin; accepted by the operator."
+```
+
+Trace-width evidence (G5 approval pending; the agent did not self-approve):
+board_sha256 `f40525abf766fa18a086901670829d7eaccf714b29ad139483dca7f12a549b79`,
+top-svg_sha256 `39cdbf0d29e97c09f4b521f07bec26c60a0374bdfc60fe66fffd4f28cb2c6364`,
+constraints_sha256 `eee037c02067485d8bc20b3e7865f6bf65d09149202f2cca35bc0e925645a670`;
+165 of 165 segments are 0.30 mm, 15 wire-link vias, copper 347.929 mm, DRC
+0 errors / 0 unconnected, G-Parity PASS, G1 invariants PASS. Project rules now
+carry min_track_width/track_width 0.3 and min_clearance/netclass clearance
+0.153207. `design/board.kicad_pro` was edited directly (there is no generator for
+the netclass/clearance); the tie-bridge generator uses the machine minimum (0.2)
+and the 0.30 mm bridge was set by hand, a known limitation.
+
+## G5 approval 2026-12-15: 0.30 mm re-route
+
+Operator explicitly approved the LR-008 0.30 mm routing ("I approve the new
+routing; promote and commit"). Recorded at the operator's instruction; the agent
+did not self-approve.
+
+```yaml
+gate: G5
+approved: true
+date: 2026-12-15
+actor: operator
+rationale: "Operator approved the LR-008 0.30 mm re-route: 165 of 165 segments at 0.30 mm, one GND star tie at 0.30 mm, 15 wire-link vias, 0 DRC errors / 0 unconnected, G-Parity and G1 pass. Operator accepted the zero registration/wear margin at the 0.153207 mm (25 deg V-bit) gap."
+board_sha256: f40525abf766fa18a086901670829d7eaccf714b29ad139483dca7f12a549b79
+svg_sha256: 39cdbf0d29e97c09f4b521f07bec26c60a0374bdfc60fe66fffd4f28cb2c6364
+constraints_sha256: eee037c02067485d8bc20b3e7865f6bf65d09149202f2cca35bc0e925645a670
+```
+
