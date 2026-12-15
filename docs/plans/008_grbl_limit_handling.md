@@ -306,7 +306,7 @@ a first-class `limit_hit`, clears the limit lock with `$X`, and the GUI shows a 
       VERIFICATION: the pytest command in DONE WHEN.
       VALIDATES: D-F1; D-F5; D-F7; D-F12; D-F15.
 
-- [ ] TASK-10: Live bench acceptance of the limit event (the goal)
+- [x] TASK-10: Live bench acceptance of the limit event (the goal)
       PRECONDITIONS: TASK-8 done; TASK-9 done; operator present; spindle off; table clear; a
         scratch journal under `/tmp/opencode/sender_008_live/`.
       ACTIONS: trigger a limit in jog, in raise-Z and mid-job; for each record: raw `Pn`, MPos
@@ -400,5 +400,5 @@ a first-class `limit_hit`, clears the limit lock with `$X`, and the GUI shows a 
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same
 step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-10
+current_task: TASK-11
 last_updated: 2026-12-15

@@ -78,6 +78,9 @@ class Limits:
     min_copper_width_mm: float
     limit_pulloff_mm: float | None = None
     limit_pulloff_feed: float | None = None
+    travel_x_mm: float | None = None
+    travel_y_mm: float | None = None
+    travel_z_mm: float | None = None
 
 
 @dataclass(frozen=True)
@@ -296,6 +299,9 @@ def load_limits(path: Path) -> Limits:
         ),
         limit_pulloff_mm=_optional_float(document, "limit_pulloff_mm", "limits"),
         limit_pulloff_feed=_optional_float(document, "limit_pulloff_feed", "limits"),
+        travel_x_mm=_optional_float(document, "travel_x_mm", "limits"),
+        travel_y_mm=_optional_float(document, "travel_y_mm", "limits"),
+        travel_z_mm=_optional_float(document, "travel_z_mm", "limits"),
     )
 
 

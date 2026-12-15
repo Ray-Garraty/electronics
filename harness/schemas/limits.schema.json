@@ -108,6 +108,18 @@
     "limit_pulloff_feed": {
       "type": "number",
       "exclusiveMinimum": 0
+    },
+    "travel_x_mm": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "travel_y_mm": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "travel_z_mm": {
+      "type": "number",
+      "exclusiveMinimum": 0
     }
   }
 }

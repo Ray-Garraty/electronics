@@ -30,3 +30,9 @@ min_copper_width_mm: 0.2
 # falling back to a default.
 limit_pulloff_mm: 2.0
 limit_pulloff_feed: 50
+# Measured real working travel, switch to switch, at the homing locate rate $24.
+# Bench evidence (2026-12-15): /tmp/opencode/sender_008_live/{XY_TRAVEL,Z_TRAVEL}.md.
+# The Grbl settings $130-$132 still read 200 mm and are not the physical travel.
+travel_x_mm: 284.869
+travel_y_mm: 158.406
+travel_z_mm: 39.491
