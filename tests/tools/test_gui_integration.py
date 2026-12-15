@@ -67,12 +67,12 @@ def _activate(controller: Any, window: MainWindow) -> None:
     QApplication.processEvents()
 
 
-def test_connect_button_passes_the_selected_port_and_baud(gui: Gui) -> None:
+def test_connect_button_passes_the_selected_port(gui: Gui) -> None:
     controller, window = gui
     panel = window.connection_panel
-    panel.set_selection("/dev/ttyUSB0", 250000)
+    panel.set_selection("/dev/ttyUSB0")
     panel._connect.click()
-    assert controller.connect.call_args == call("/dev/ttyUSB0", 250000)
+    assert controller.connect.call_args == call("/dev/ttyUSB0")
 
 
 def test_disconnect_and_preflight_buttons_call_the_controller(gui: Gui) -> None:
@@ -88,7 +88,7 @@ def test_disconnect_and_preflight_buttons_call_the_controller(gui: Gui) -> None:
 def test_refresh_ports_button_keeps_the_current_selection(gui: Gui) -> None:
     _controller, window = gui
     panel = window.connection_panel
-    panel.set_selection("/dev/ttyUSB0", 115200)
+    panel.set_selection("/dev/ttyUSB0")
     panel._refresh.click()
     assert panel.selected_port() == "/dev/ttyUSB0"
 

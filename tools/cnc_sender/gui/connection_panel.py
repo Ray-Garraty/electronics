@@ -1,4 +1,4 @@
-"""Connection controls: port, baud, connect/disconnect and preflight."""
+"""Connection controls: port, connect/disconnect and preflight."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from tools.cnc_sender.serial_io import DEFAULT_BAUD, detect_port
+from tools.cnc_sender.serial_io import detect_port
 
 try:
     from serial.tools import list_ports
@@ -22,7 +22,7 @@ except ImportError:  # pragma: no cover - the sender extra is required at runtim
 
 
 class ConnectionPanel(QGroupBox):
-    connect_requested = Signal(str, int)
+    connect_requested = Signal(str)
     disconnect_requested = Signal()
     preflight_requested = Signal()
 
@@ -32,10 +32,6 @@ class ConnectionPanel(QGroupBox):
         self._busy = False
         self._port = QComboBox()
         self._port.setEditable(True)
-        self._baud = QComboBox()
-        self._baud.setEditable(True)
-        self._baud.addItems(["115200", "250000", "57600", "9600"])
-        self._baud.setCurrentText(str(DEFAULT_BAUD))
         self._refresh = QPushButton("Обновить порты")
         self._connect = QPushButton("Подключить")
         self._disconnect = QPushButton("Отключить")
@@ -48,7 +44,6 @@ class ConnectionPanel(QGroupBox):
         self._preflight.clicked.connect(self.preflight_requested.emit)
         form = QFormLayout()
         form.addRow("Порт", self._port)
-        form.addRow("Скорость", self._baud)
         buttons = QGridLayout()
         buttons.addWidget(self._refresh, 0, 0)
         buttons.addWidget(self._connect, 0, 1)
@@ -74,16 +69,9 @@ class ConnectionPanel(QGroupBox):
     def selected_port(self) -> str:
         return self._port.currentText().strip()
 
-    def selected_baud(self) -> int:
-        try:
-            return int(self._baud.currentText().strip())
-        except ValueError:
-            return DEFAULT_BAUD
-
-    def set_selection(self, port: str, baud: int) -> None:
+    def set_selection(self, port: str) -> None:
         if port:
             self._port.setCurrentText(port)
-        self._baud.setCurrentText(str(baud))
 
     def set_connected(self, connected: bool) -> None:
         self._connected = connected
@@ -99,7 +87,7 @@ class ConnectionPanel(QGroupBox):
         self._preflight.setEnabled(self._connected and not self._busy)
 
     def _emit_connect(self) -> None:
-        self.connect_requested.emit(self.selected_port(), self.selected_baud())
+        self.connect_requested.emit(self.selected_port())
 
 
 __all__ = ["ConnectionPanel"]

@@ -38,7 +38,7 @@ from tools.cnc_sender.probe import (
     run_probe,
 )
 from tools.cnc_sender.probe_config import load_probe_config
-from tools.cnc_sender.serial_io import DEFAULT_BAUD
+from tools.cnc_sender.serial_config import SerialConfig, load_serial_config
 from tools.cnc_sender.session import Session, SessionError
 from tools.cnc_sender.state import MachineState
 
@@ -77,6 +77,7 @@ class SenderController:
         self._machine_profile: MachineProfile | None = None
         self._limits: LimitsConfig | None = None
         self._probe: ProbeConfig | None = None
+        self._serial_config: SerialConfig | None = None
         self._jog_cancel_event = threading.Event()
         self._control_queue: queue.SimpleQueue[str] = queue.SimpleQueue()
         self._closing = False
@@ -119,8 +120,8 @@ class SenderController:
                 self._worker.submit(self._disconnect)
         self._worker.stop(timeout=5.0)
 
-    def connect(self, port: str | None, baud: int = DEFAULT_BAUD) -> None:
-        self._submit("подключение", self._connect, port, baud)
+    def connect(self, port: str | None) -> None:
+        self._submit("подключение", self._connect, port)
 
     def disconnect(self) -> None:
         self._submit("отключение", self._disconnect)
@@ -234,17 +235,23 @@ class SenderController:
             self._probe = load_probe_config(self._profile().probing_path)
         return self._probe
 
+    def _require_serial_config(self) -> SerialConfig:
+        if self._serial_config is None:
+            self._serial_config = load_serial_config(self._profile().serial_path)
+        return self._serial_config
+
     def _profile(self) -> MachineProfile:
         if self._machine_profile is None:
             self._machine_profile = locate(self.repo_root)
         return self._machine_profile
 
-    def _connect(self, port: str | None, baud: int) -> None:
+    def _connect(self, port: str | None) -> None:
         if self._session is not None:
             raise ControllerError("уже подключено")
         self._profile()
         self._require_limits()
         self._require_probe_config()
+        baud = self._require_serial_config().serial_baud
         session = self._session_factory(self.journal_path)
         try:
             projection = session.open(port, baud)

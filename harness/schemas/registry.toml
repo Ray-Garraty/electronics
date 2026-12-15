@@ -66,3 +66,7 @@ schema = "routing_loop_summary.schema.json"
 [[mapping]]
 pattern = "lib/machine/*/probing.yaml"
 schema = "probing.schema.json"
+
+[[mapping]]
+pattern = "lib/machine/*/serial.yaml"
+schema = "serial.schema.json"

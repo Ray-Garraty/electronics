@@ -51,7 +51,7 @@ def test_connect_and_disconnect_publish_the_machine_state(tmp_path: Path) -> Non
     statuses: list[MachineState] = []
     controller.on_status = statuses.append
     try:
-        controller.connect("fake", 115200)
+        controller.connect("fake")
         _wait_until(lambda: bool(statuses) and statuses[-1].state == "Idle")
         assert controller.connected
         assert any(state.state == "Idle" for state in statuses)
@@ -62,13 +62,43 @@ def test_connect_and_disconnect_publish_the_machine_state(tmp_path: Path) -> Non
         controller.shutdown()
 
 
+def test_connect_uses_the_machine_profile_baud(tmp_path: Path) -> None:
+    fake = FakeGrbl()
+    seen: list[int] = []
+
+    def factory(journal: Path) -> Session:
+        def transport_factory(port: str, baud: int) -> FakeGrbl:
+            seen.append(baud)
+            return fake
+
+        return Session(
+            journal,
+            repo_root=REPO_ROOT,
+            transport_factory=transport_factory,
+            clock=lambda: FIXED_TS,
+            timeout=1.0,
+        )
+
+    controller = SenderController(
+        REPO_ROOT,
+        tmp_path / "gui.jsonl",
+        session_factory=factory,
+    )
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected)
+        assert seen == [115200]
+    finally:
+        controller.shutdown()
+
+
 def test_jog_uses_the_core_jog_line_and_reports_status(tmp_path: Path) -> None:
     fake = FakeGrbl()
     controller = _controller(tmp_path, fake)
     statuses: list[MachineState] = []
     controller.on_status = statuses.append
     try:
-        controller.connect("fake", 115200)
+        controller.connect("fake")
         _wait_until(lambda: controller.connected)
         controller.jog("X", 1, 1.0)
         _wait_until(lambda: "$J=G91 X+1.000 F200" in fake.written)
@@ -84,7 +114,7 @@ def test_send_command_reports_core_errors_through_the_error_callback(tmp_path: P
     errors: list[str] = []
     controller.on_error = errors.append
     try:
-        controller.connect("fake", 115200)
+        controller.connect("fake")
         _wait_until(lambda: controller.connected)
         controller.send_command("G4 P0")
         _wait_until(lambda: "G4 P0" in fake.written)
@@ -102,7 +132,7 @@ def test_job_progress_reaches_the_wire_line_count(tmp_path: Path) -> None:
     controller.on_progress = lambda kind, done, total: progress.append((kind, done, total))
     controller.on_job_finished = finished.append
     try:
-        controller.connect("fake", 115200)
+        controller.connect("fake")
         _wait_until(lambda: controller.connected)
         controller.load_job(JOBS / "heightmap_linear.nc")
         _wait_until(lambda: controller.current_plan is not None)
@@ -125,7 +155,7 @@ def test_heightmap_probe_reports_points_and_publishes_the_map(tmp_path: Path) ->
     controller.on_map_ready = maps.append
     map_path = tmp_path / "surface.map"
     try:
-        controller.connect("fake", 115200)
+        controller.connect("fake")
         _wait_until(lambda: controller.connected)
         controller.load_job(JOBS / "heightmap_linear.nc")
         _wait_until(lambda: controller.current_plan is not None)
@@ -178,7 +208,7 @@ def test_preflight_publishes_the_report(tmp_path: Path) -> None:
     reports: list[object] = []
     controller.on_preflight = reports.append
     try:
-        controller.connect("fake", 115200)
+        controller.connect("fake")
         _wait_until(lambda: controller.connected)
         controller.preflight()
         _wait_until(lambda: bool(reports))
@@ -196,7 +226,7 @@ def test_status_refresh_does_not_toggle_the_busy_indicator(tmp_path: Path) -> No
     busy: list[bool] = []
     controller.on_busy = busy.append
     try:
-        controller.connect("fake", 115200)
+        controller.connect("fake")
         _wait_until(lambda: controller.connected)
         controller.worker.wait_idle(3.0)
         busy.clear()

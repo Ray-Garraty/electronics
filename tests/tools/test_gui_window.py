@@ -46,7 +46,7 @@ class FakeController:
     def shutdown(self) -> None:
         self.calls.append("shutdown")
 
-    def connect(self, port: str, baud: int) -> None:
+    def connect(self, port: str) -> None:
         self.calls.append("connect")
 
     def disconnect(self) -> None:
@@ -176,15 +176,14 @@ def test_panels_update_from_the_controller_signals(app: QApplication, tmp_path: 
         window.close()
 
 
-def test_settings_persist_port_baud_and_grid_points(app: QApplication, tmp_path: Path) -> None:
+def test_settings_persist_port_and_grid_points(app: QApplication, tmp_path: Path) -> None:
     first = MainWindow(FakeController(), settings=_settings(tmp_path))
-    first.connection_panel.set_selection("/dev/ttyUSB9", 250000)
+    first.connection_panel.set_selection("/dev/ttyUSB9")
     first.heightmap_panel.set_grid_points(4, 5)
     first.close()
     second = MainWindow(FakeController(), settings=_settings(tmp_path))
     try:
         assert second.connection_panel.selected_port() == "/dev/ttyUSB9"
-        assert second.connection_panel.selected_baud() == 250000
         assert second.heightmap_panel.grid_points() == (4, 5)
     finally:
         second.close()
@@ -308,6 +307,6 @@ def test_connection_panel_keeps_a_valid_manual_selection(
     )
     monkeypatch.setattr(panel_module, "detect_port", lambda: "/dev/ttyUSB0")
     panel = panel_module.ConnectionPanel()
-    panel.set_selection("/dev/ttyS0", 115200)
+    panel.set_selection("/dev/ttyS0")
     panel.refresh_ports()
     assert panel.selected_port() == "/dev/ttyS0"

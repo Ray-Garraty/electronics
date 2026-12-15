@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pcb-harness.invalid/schemas/serial.schema.json",
+  "title": "Serial link configuration",
+  "description": "Controller serial link; owned by lib/machine/<profile>/serial.yaml. The baud rate is the fixed firmware contract (BAUD_RATE), not a process limit. No defaults.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "serial_baud"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "serial_baud": {
+      "type": "integer",
+      "minimum": 1
+    }
+  }
+}

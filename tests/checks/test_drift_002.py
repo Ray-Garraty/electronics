@@ -14,6 +14,7 @@ CONSTANTS = {
     "inventory": manifest.INVENTORY_SCHEMA,
     "limits": manifest.LIMITS_SCHEMA,
     "probing": manifest.PROBING_SCHEMA,
+    "serial": manifest.SERIAL_SCHEMA,
     "parsed": manifest.PARSED_SCHEMA,
     "invariants": manifest.INVARIANTS_SCHEMA,
     "variant": manifest.VARIANT_SCHEMA,

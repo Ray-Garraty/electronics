@@ -25,7 +25,6 @@ from tools.cnc_sender.gui.manual_panel import ManualPanel
 from tools.cnc_sender.gui.status_panel import StatusPanel
 from tools.cnc_sender.job import JobPlan, JobResult
 from tools.cnc_sender.mapfile import CandleMap
-from tools.cnc_sender.serial_io import DEFAULT_BAUD
 from tools.cnc_sender.state import MachineState, MotionLimit
 
 
@@ -145,8 +144,7 @@ class MainWindow(QMainWindow):
         if isinstance(geometry, QByteArray):
             self.restoreGeometry(geometry)
         port = self._settings.value("connection/port")
-        baud = _setting_int(self._settings.value("connection/baud"), DEFAULT_BAUD)
-        self.connection_panel.set_selection(port if isinstance(port, str) else "", baud)
+        self.connection_panel.set_selection(port if isinstance(port, str) else "")
         grid_x = _setting_int(self._settings.value("heightmap/grid_x"), 0)
         grid_y = _setting_int(self._settings.value("heightmap/grid_y"), 0)
         if grid_x >= 2 and grid_y >= 2:
@@ -155,7 +153,6 @@ class MainWindow(QMainWindow):
     def _save_settings(self) -> None:
         self._settings.setValue("window/geometry", self.saveGeometry())
         self._settings.setValue("connection/port", self.connection_panel.selected_port())
-        self._settings.setValue("connection/baud", self.connection_panel.selected_baud())
         grid_x, grid_y = self.heightmap_panel.grid_points()
         self._settings.setValue("heightmap/grid_x", grid_x)
         self._settings.setValue("heightmap/grid_y", grid_y)
@@ -222,8 +219,8 @@ class MainWindow(QMainWindow):
         elif key == "heightmap":
             self.heightmap_requested.emit()
 
-    def _on_connect(self, port: str, baud: int) -> None:
-        self.controller.connect(port or None, baud)
+    def _on_connect(self, port: str) -> None:
+        self.controller.connect(port or None)
 
     def _apply_status(self, state: MachineState) -> None:
         self.connection_panel.set_connected(self.controller.connected)

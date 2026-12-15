@@ -135,3 +135,12 @@ a project needs something else.
   (D-2), and height compensation is a pre-warp of a derived job plan, not a live
   Z mutation (D-3). `require_height_map` stays; the generated runbook names both
   producers and applies the file with `pcb-sender job run --map`.
+
+## Serial link
+
+- 2026-12-15: operator fixed the controller serial link at 115200 baud
+  (`serial.yaml`, `BAUD_RATE=115200` in the firmware build) and removed the
+  baud selection from the desktop sender: a wrong baud only produced a
+  non-responding port. The baud is machine data owned by
+  `lib/machine/cnc3020/serial.yaml`, not a process limit, so `limits.yaml` and
+  its CAM gates are unchanged. The CLI keeps `--baud` for other firmware builds.

@@ -29,6 +29,7 @@ class MachineProfile:
     machine: str
     limits_path: Path
     probing_path: Path
+    serial_path: Path
 
 
 def _mapping(path: Path, label: str) -> Mapping[str, object]:
@@ -66,10 +67,20 @@ def locate(repo_root: Path) -> MachineProfile:
     base = repo_root / "lib" / "machine" / machine
     limits_path = base / "limits.yaml"
     probing_path = base / "probing.yaml"
-    for path, label in ((limits_path, "limits"), (probing_path, "probing")):
+    serial_path = base / "serial.yaml"
+    for path, label in (
+        (limits_path, "limits"),
+        (probing_path, "probing"),
+        (serial_path, "serial"),
+    ):
         if not path.is_file():
             raise ProfileError(f"{label} profile not found: {path}")
-    return MachineProfile(machine=machine, limits_path=limits_path, probing_path=probing_path)
+    return MachineProfile(
+        machine=machine,
+        limits_path=limits_path,
+        probing_path=probing_path,
+        serial_path=serial_path,
+    )
 
 
 __all__ = ["MachineProfile", "ProfileError", "active_machine", "locate"]

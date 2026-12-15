@@ -20,6 +20,7 @@ from harness.schemas.manifest import (
     PROBING_SCHEMA,
     ROUTING_LOOP_SUMMARY_SCHEMA,
     SCHEMATIC_LAYOUT_SCHEMA,
+    SERIAL_SCHEMA,
     VARIANT_SCHEMA,
     WORKSPACE_SCHEMA,
     load_schema,
@@ -47,6 +48,7 @@ def test_registry_maps_workspace_and_board() -> None:
         ("lib/machine/*/inventory.yaml", INVENTORY_SCHEMA),
         ("lib/machine/*/limits.yaml", LIMITS_SCHEMA),
         ("lib/machine/*/probing.yaml", PROBING_SCHEMA),
+        ("lib/machine/*/serial.yaml", SERIAL_SCHEMA),
         ("*/*/fabrication/manufacturing_manifest.json", MANUFACTURING_MANIFEST_SCHEMA),
         ("*/*/cam/overrides.yaml", CAM_OVERRIDES_SCHEMA),
         ("lib/gcode/*.yaml", GCODE_DIALECT_SCHEMA),
@@ -67,6 +69,7 @@ def test_registered_schemas_are_valid() -> None:
         INVENTORY_SCHEMA,
         LIMITS_SCHEMA,
         PROBING_SCHEMA,
+        SERIAL_SCHEMA,
         MANUFACTURING_MANIFEST_SCHEMA,
         CAM_OVERRIDES_SCHEMA,
         GCODE_DIALECT_SCHEMA,
@@ -206,6 +209,8 @@ def test_schema_files_are_json_objects() -> None:
         VARIANT_SCHEMA,
         INVENTORY_SCHEMA,
         LIMITS_SCHEMA,
+        PROBING_SCHEMA,
+        SERIAL_SCHEMA,
     ):
         raw = json.loads((REPO_ROOT / "harness" / "schemas" / name).read_text())
         assert isinstance(raw, dict)
