@@ -19,6 +19,7 @@ from serial.tools import list_ports
 
 FALLBACK_PORT = "/dev/ttyUSB0"
 DEFAULT_BAUD = 115200
+USB_SERIAL_PREFIXES = ("/dev/ttyUSB", "/dev/ttyACM")
 ENV_PORT = "PCB_SENDER_PORT"
 OPERATOR_CH340 = (0x1A86, 0x7523)
 PREFERRED_USB_SERIAL = frozenset(
@@ -79,6 +80,16 @@ def _scan_ports() -> str | None:
         if name.startswith(("ttyUSB", "ttyACM")):
             return os.path.join("/dev", name)
     return None
+
+
+def is_usb_serial(port: object) -> bool:
+    """True for USB-serial adapters, false for phantom onboard ttyS UARTs."""
+    device = getattr(port, "device", "")
+    if not isinstance(device, str):
+        return False
+    if device.startswith(USB_SERIAL_PREFIXES):
+        return True
+    return getattr(port, "vid", None) is not None and getattr(port, "pid", None) is not None
 
 
 def detect_port() -> str | None:

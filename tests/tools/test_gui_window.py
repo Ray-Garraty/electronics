@@ -176,7 +176,17 @@ def test_panels_update_from_the_controller_signals(app: QApplication, tmp_path: 
         window.close()
 
 
-def test_settings_persist_port_and_grid_points(app: QApplication, tmp_path: Path) -> None:
+def test_settings_persist_port_and_grid_points(
+    app: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tools.cnc_sender.gui import connection_panel as panel_module
+
+    class _Port:
+        def __init__(self, device: str) -> None:
+            self.device = device
+
+    monkeypatch.setattr(panel_module.list_ports, "comports", lambda: [_Port("/dev/ttyUSB9")])
+    monkeypatch.setattr(panel_module, "detect_port", lambda: None)
     first = MainWindow(FakeController(), settings=_settings(tmp_path))
     first.connection_panel.set_selection("/dev/ttyUSB9")
     first.heightmap_panel.set_grid_points(4, 5)
@@ -291,7 +301,7 @@ def test_connection_panel_defaults_to_detected_usb_port(
     assert panel.selected_port() == "/dev/ttyUSB0"
 
 
-def test_connection_panel_keeps_a_valid_manual_selection(
+def test_connection_panel_keeps_a_connected_usb_selection(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from tools.cnc_sender.gui import connection_panel as panel_module
@@ -307,6 +317,24 @@ def test_connection_panel_keeps_a_valid_manual_selection(
     )
     monkeypatch.setattr(panel_module, "detect_port", lambda: "/dev/ttyUSB0")
     panel = panel_module.ConnectionPanel()
-    panel.set_selection("/dev/ttyS0")
+    panel.set_selection("/dev/ttyUSB0")
     panel.refresh_ports()
-    assert panel.selected_port() == "/dev/ttyS0"
+    assert panel.selected_port() == "/dev/ttyUSB0"
+    items = {panel._port.itemText(index) for index in range(panel._port.count())}
+    assert items == {"/dev/ttyUSB0"}
+
+
+def test_connection_panel_shows_an_empty_field_when_no_usb_port(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tools.cnc_sender.gui import connection_panel as panel_module
+
+    class _Port:
+        def __init__(self, device: str) -> None:
+            self.device = device
+
+    monkeypatch.setattr(panel_module.list_ports, "comports", lambda: [_Port("/dev/ttyS0")])
+    monkeypatch.setattr(panel_module, "detect_port", lambda: None)
+    panel = panel_module.ConnectionPanel()
+    assert panel.selected_port() == ""
+    assert panel._port.count() == 0

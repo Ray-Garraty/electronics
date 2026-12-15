@@ -145,6 +145,7 @@ class MainWindow(QMainWindow):
             self.restoreGeometry(geometry)
         port = self._settings.value("connection/port")
         self.connection_panel.set_selection(port if isinstance(port, str) else "")
+        self.connection_panel.refresh_ports()
         grid_x = _setting_int(self._settings.value("heightmap/grid_x"), 0)
         grid_y = _setting_int(self._settings.value("heightmap/grid_y"), 0)
         if grid_x >= 2 and grid_y >= 2:

@@ -85,7 +85,17 @@ def test_disconnect_and_preflight_buttons_call_the_controller(gui: Gui) -> None:
     assert controller.disconnect.called
 
 
-def test_refresh_ports_button_keeps_the_current_selection(gui: Gui) -> None:
+def test_refresh_ports_button_keeps_the_current_selection(
+    gui: Gui, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tools.cnc_sender.gui import connection_panel as panel_module
+
+    class _Port:
+        def __init__(self, device: str) -> None:
+            self.device = device
+
+    monkeypatch.setattr(panel_module.list_ports, "comports", lambda: [_Port("/dev/ttyUSB0")])
+    monkeypatch.setattr(panel_module, "detect_port", lambda: "/dev/ttyUSB0")
     _controller, window = gui
     panel = window.connection_panel
     panel.set_selection("/dev/ttyUSB0")

@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from tools.cnc_sender.serial_io import detect_port
+from tools.cnc_sender.serial_io import detect_port, is_usb_serial
 
 try:
     from serial.tools import list_ports
@@ -55,16 +55,21 @@ class ConnectionPanel(QGroupBox):
         self.refresh_ports()
 
     def refresh_ports(self) -> None:
-        current = self._port.currentText()
+        current = self._port.currentText().strip()
         self._port.clear()
-        ports = sorted(port.device for port in list_ports.comports()) if list_ports else []
+        ports = (
+            sorted(port.device for port in list_ports.comports() if is_usb_serial(port))
+            if list_ports
+            else []
+        )
         self._port.addItems(ports)
-        if current:
+        if current and current in ports:
             self._port.setCurrentText(current)
-        else:
+        elif ports:
             detected = detect_port()
-            if detected:
-                self._port.setCurrentText(detected)
+            self._port.setCurrentText(detected if detected in ports else ports[0])
+        else:
+            self._port.setCurrentText("")
 
     def selected_port(self) -> str:
         return self._port.currentText().strip()
