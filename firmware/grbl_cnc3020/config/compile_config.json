@@ -1,0 +1,34 @@
+{
+  "device": "atmega328p",
+  "clock": "16000000",
+  "compile_flags": "-Wall -Os -DF_CPU=$(CLOCK) -mmcu=$(DEVICE) -I. -ffunction-sections -flto",
+  "bootloader_start": 30720,
+  "required_defines": [
+    "#define CPU_MAP_ATMEGA328P",
+    "#define DEFAULTS_GENERIC",
+    "#define BAUD_RATE 115200",
+    "#define VARIABLE_SPINDLE",
+    "#define HOMING_INIT_LOCK",
+    "#define CHECK_LIMITS_AT_INIT",
+    "#define HOMING_CYCLE_0 (1<<Z_AXIS)",
+    "#define HOMING_CYCLE_1 ((1<<X_AXIS)|(1<<Y_AXIS))",
+    "#define N_STARTUP_LINE 2"
+  ],
+  "forbidden_defines": [
+    "LIMITS_TWO_SWITCHES_ON_AXES",
+    "HARD_LIMIT_FORCE_STATE_CHECK",
+    "ENABLE_DUAL_AXIS",
+    "COREXY",
+    "USE_LINE_NUMBERS",
+    "ENABLE_M7",
+    "ENABLE_SAFETY_DOOR_INPUT_PIN"
+  ],
+  "required_macros": [
+    "BLOCK_BUFFER_SIZE 16",
+    "RX_BUFFER_SIZE 128",
+    "BAUD_RATE 115200",
+    "CPU_MAP_ATMEGA328P",
+    "DEFAULTS_GENERIC",
+    "VARIABLE_SPINDLE"
+  ]
+}

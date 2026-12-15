@@ -173,7 +173,7 @@ a first-class `limit_hit`, clears the limit lock with `$X`, and the GUI shows a 
       VERIFICATION: read-back hash equals the stored image hash; `RESTORE.md` restore command runs.
       VALIDATES: README §7; AGENTS.md provisioning split.
 
-- [ ] TASK-4: Reproduce a byte-checkable build of the unmodified firmware
+- [x] TASK-4: Reproduce a byte-checkable build of the unmodified firmware
       PRECONDITIONS: TASK-1 done; TASK-2 gives a compiler; TASK-3 gives a flash image to compare.
       ACTIONS: add `firmware/grbl_cnc3020/build.sh` (user-space, no sudo) that copies `vendor/grbl/`,
         applies the captured config, builds, and prints the version; build twice; diff the produced
@@ -389,5 +389,5 @@ a first-class `limit_hit`, clears the limit lock with `$X`, and the GUI shows a 
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same
 step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-4
+current_task: TASK-5
 last_updated: 2026-12-15

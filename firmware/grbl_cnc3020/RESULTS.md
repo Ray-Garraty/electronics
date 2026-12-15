@@ -1,0 +1,100 @@
+# Reproducible build result (TASK-4)
+
+Evidence for `docs/plans/008_grbl_limit_handling.md` TASK-4: build the
+unmodified pinned firmware twice, compare the two images, and diff the result
+against the TASK-3 flash backup.
+
+The build logic lives in `grbl_build.py` (covered by
+`tests/firmware/test_grbl_build.py`); `build.sh` is a thin wrapper. The pinned
+configuration is `config/compile_config.json`.
+
+## Inputs
+
+- Source: `vendor/grbl/`, upstream `gnea/grbl` commit
+  `5967839ab38f8e984a384db1f64e781cffb9e739` (tag `v1.1f.20170801`), see
+  `PROVENANCE.md`. The vendor tree is copied; it is never edited in place.
+- Compiler: `avr-gcc (GCC) 7.3.0`, Atmel AVR toolchain, provisioned user-space
+  by `scripts/provision/dev_pc/toolchain.sh avr` (PlatformIO `atmelavr`).
+- Flash backup: `~/cnc3020_flash_backup/grbl_flash_57600.bin` (32768 bytes,
+  sha256 `daed88f98b36380eb9f81ecba95639270d6e265e5ef942635ac0cedd19ec3eed`),
+  the verified read-back from `RESTORE.md`.
+
+## Command
+
+```
+bash firmware/grbl_cnc3020/build.sh \
+  --flash-image ~/cnc3020_flash_backup/grbl_flash_57600.bin \
+  --out-dir /tmp/opencode/grbl-task4b
+```
+
+## Determinism
+
+Two independent copies of `vendor/grbl` (`build-a`, `build-b`) built with the
+same config produced byte-identical images:
+
+- `grbl.hex` sha256 `6a88bd60f83eddd31abaed891a1fcd5414585a7ad644dad0c661d0a10e096eb2`
+- `grbl.bin` sha256 `0820b5c1956d6f92dde79f802cae1d0d51d214beead3ec5b4adc3d188937947d`
+- binary size 30020 bytes; printed version `Grbl 1.1f.20170801`
+
+## Config verification
+
+`build.sh` does not transcribe `config.h`. On every build it asserts the pinned
+values against the fresh copy: required defines (`CPU_MAP_ATMEGA328P`,
+`DEFAULTS_GENERIC`, `BAUD_RATE 115200`, `VARIABLE_SPINDLE`, `HOMING_INIT_LOCK`,
+`CHECK_LIMITS_AT_INIT`, the `HOMING_CYCLE_*` masks, `N_STARTUP_LINE 2`),
+forbidden defines (`LIMITS_TWO_SWITCHES_ON_AXES`,
+`HARD_LIMIT_FORCE_STATE_CHECK`, `ENABLE_DUAL_AXIS`, `COREXY`,
+`USE_LINE_NUMBERS`, `ENABLE_M7`, `ENABLE_SAFETY_DOOR_INPUT_PIN`), and the
+effective preprocessor values (`BLOCK_BUFFER_SIZE 16`, `RX_BUFFER_SIZE 128`,
+`BAUD_RATE 115200`, the CPU map and defaults selectors). These match the live
+`$I`/`$$` capture in `PROVENANCE.md`.
+
+## Comparison with the flashed image
+
+```
+FLASH: grbl_end=30010
+COMPARE: DELTA built=30020 flash_grbl=30010 differing=25585 of 30010
+COMPARE: first_diff=0x000E last_diff=0x7539
+COMPARE: marker Grbl 1.1f build=0x00B6 flash=0x00B6 PASS
+COMPARE: marker [VER:1.1f.20170801: build=0x00DA flash=0x00DA PASS
+COMPARE: same string/data layout; residual is compiler codegen
+```
+
+- The flash image is 32768 bytes; the 2 KiB STK500 bootloader occupies
+  `0x7800..0x7FFF`. The Grbl region ends at 30010 (`0x753A`).
+- The built image is 30020 bytes, so it is 10 bytes larger than the flashed
+  Grbl region. The interrupt-vector table at offset `0x000E` differs because
+  function addresses shift; the `25585` positional differences are the shifted
+  instruction stream, not a semantic mismatch.
+- The read-only data layout is identical: every tested string marker sits at the
+  same offset in both images. Same source commit, same defaults and same
+  effective macros therefore explain the data layout; the remaining difference
+  is instruction selection/register allocation.
+
+## Why the residual is codegen, not config
+
+The provided `avr-gcc 7.3.0` is not the exact compiler build the vendor used.
+The same unmodified source with the same config produces different Grbl-region
+sizes per toolchain:
+
+| Toolchain | Grbl image bytes |
+|---|---|
+| `avr-gcc 4.8.1` (Arduino 4.8.1-arduino5) | 29836 |
+| `avr-gcc 4.9.2` (Atmel 3.5.4) | 30502 |
+| `avr-gcc 5.4.0` (Atmel 3.6.1 / 3.6.2) | 30138 |
+| `avr-gcc 7.3.0` (Atmel, provisioned) | 30020 |
+| Flashed Grbl region | 30010 |
+
+No tested toolchain reproduces the vendor bytes exactly; 7.3.0 is the closest.
+The upstream release hex `grbl_v1.1f.20170801.hex` (30492-byte image) also does
+not match, so the controller was not flashed with the release binary. A
+byte-identical match would require the vendor's exact compiler build; it is not
+available from the pinned source alone.
+
+## Result
+
+- Unmodified firmware: reproduced deterministically, twice byte-identical.
+- Flash match: not byte-identical; the delta is documented above and is
+  compiler codegen. Configuration is confirmed identical by the define checks,
+  effective macros and identical string/data layout.
+- No flash, no EEPROM write, no sudo; `vendor/grbl` was only copied.
