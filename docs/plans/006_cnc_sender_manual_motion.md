@@ -124,6 +124,12 @@ homes or reboots on its own. The deliverable is a tested headless core and CLI; 
       ROLLBACK: restore the old G55 offset, release the port, delete the scratch journal.
       VERIFICATION: every field in `RESULTS.md` is binary and quotes the raw reply.
       VALIDATES: ADR 0007 honesty rule; operator decisions D-2..D-6.
+      RESULT (measured 2026-12-15): preflight, `$I`/`$$`/`$#`/`$G`/`?`, jog + `0x85` cancel (no `G91` leak),
+        `G10 L20 P2` G55 persists across reset, `G92 Z0` cleared by reset and `$H` (7.51 s) all PASS;
+        `$HZ` NA (`[OPT:V,15,128]`, no `H`). FAIL: a jog-triggered hard limit wedges the link; `?`, `$X`
+        and the next `$J` time out, and only reopening the port (DTR reset, which resets MPos) recovers it.
+        A quiescent latched `Alarm` does accept `$X`. Raw lines: `/tmp/opencode/sender_006_live/RESULTS.md`.
+        The card stays `[ ]` pending the D-2..D-4 and TASK-8 recovery decision.
 
 - [x] TASK-2: Add session motion primitives for jog cancel, longer timeouts and alarm-aware polling
       PRECONDITIONS: `make check-all` PASS; TASK-1 is not required for this card (see `## Re-baseline`).
