@@ -13,9 +13,11 @@ from tools.cnc_sender.events import EventLog, read_events
 from tools.cnc_sender.protocol import (
     ErrorResponse,
     GrblProtocol,
+    LimitEvent,
     Message,
     ParsedLine,
     StatusReport,
+    load_firmware_events,
 )
 from tools.cnc_sender.serial_io import (
     DEFAULT_BAUD,
@@ -80,12 +82,15 @@ class Session:
         self._timeout = timeout
         self._max_queue = max_queue
         self._responses: GrblResponses = load_grbl_responses(repo_root)
-        self._protocol = GrblProtocol(self._responses)
+        self._firmware_events = load_firmware_events(repo_root)
+        self._protocol = GrblProtocol(self._responses, self._firmware_events)
         self._log: EventLog | None = None
         self._transport: Transport | None = None
         self._lock_fd: int | None = None
         self._corr = 0
         self._auto_unlocking = False
+        self._limit_pending: LimitEvent | None = None
+        self._clearing_limit = False
 
     def open(self, port: str | None = None, baud: int = DEFAULT_BAUD) -> SessionProjection:
         if self._log is not None:
@@ -146,15 +151,25 @@ class Session:
         if not status:
             self._protocol.push_sent(corr_id, text)
         transport.write(wire_bytes)
-        responses = self._read(
-            text,
-            corr_id,
-            resolved_actor,
-            subsystem,
-            status=status,
-            on_poll=on_poll,
-            timeout=timeout,
-        )
+        try:
+            responses = self._read(
+                text,
+                corr_id,
+                resolved_actor,
+                subsystem,
+                status=status,
+                on_poll=on_poll,
+                timeout=timeout,
+            )
+        except SessionError:
+            if self._limit_pending is not None:
+                self._clear_limit_lock(resolved_actor)
+            raise
+        if self._limit_pending is not None:
+            event = self._limit_pending
+            self._clear_limit_lock(resolved_actor)
+            if subsystem == "job":
+                raise SessionError(f"limit event stopped the job: {event.raw}")
         self._auto_unlock_alarm()
         return responses
 
@@ -182,6 +197,8 @@ class Session:
                 responses.append(line)
                 response = self._protocol.consume(line)
                 parsed.append(response)
+                if isinstance(response, LimitEvent):
+                    self._record_limit_event(response, actor)
                 if _is_terminal(line, status):
                     self._emit_terminal(tuple(responses), parsed, text, corr_id, actor, subsystem)
                     self._emit_buffer(parsed, corr_id, actor)
@@ -260,6 +277,60 @@ class Session:
                         "state": item.state,
                     },
                 )
+
+    def _record_limit_event(self, event: LimitEvent, actor: str) -> None:
+        """Record a recoverable limit event as a limit_hit plus a firmware alert."""
+        machine = self.machine
+        self._emit(
+            "limit_hit",
+            subsystem="session",
+            actor=actor,
+            payload={
+                "axis": event.axis,
+                "direction": event.direction,
+                "state": event.state,
+                "code": None,
+                "position": None if machine.position is None else list(machine.position),
+                "pins": sorted(machine.pins),
+                "source": "firmware",
+            },
+        )
+        self._emit(
+            "alert",
+            subsystem="session",
+            actor=actor,
+            payload={"text": event.raw, "source": "firmware"},
+        )
+        self._limit_pending = event
+
+    def _clear_limit_lock(self, actor: str) -> None:
+        """Send exactly one ``$X`` for the pending limit event (plan 008 D-F7/D-F12)."""
+        if self._clearing_limit or self._limit_pending is None:
+            return
+        event = self._limit_pending
+        self._limit_pending = None
+        self._clearing_limit = True
+        try:
+            self.command(
+                "$X",
+                actor=actor,
+                subsystem="session",
+                metadata={
+                    "reason": "limit_event",
+                    "axis": event.axis,
+                    "direction": event.direction,
+                    "state": event.state,
+                },
+            )
+        except SessionError as exc:
+            self._emit(
+                "transport_error",
+                subsystem="transport",
+                actor=actor,
+                payload={"kind": "limit_unlock", "line": "$X", "error": str(exc)},
+            )
+        finally:
+            self._clearing_limit = False
 
     def poll_status(self, *, actor: str | None = None) -> MachineState:
         """Query ``?`` and return the projection, clearing one latched alarm.
@@ -362,6 +433,9 @@ class Session:
 
     def _record_reset_line(self, line: str, actor: str) -> None:
         parsed = self._protocol.consume(line)
+        if isinstance(parsed, LimitEvent):
+            self._record_limit_event(parsed, actor)
+            return
         if isinstance(parsed, Message):
             self._emit(
                 "alert",
@@ -430,7 +504,7 @@ class Session:
         )
 
     def _auto_unlock_alarm(self) -> None:
-        if self._auto_unlocking or self._log is None:
+        if self._auto_unlocking or self._clearing_limit or self._log is None:
             return
         machine = self.machine
         if machine.state != "Alarm":

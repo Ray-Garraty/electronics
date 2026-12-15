@@ -83,6 +83,10 @@ a first-class `limit_hit`, clears the limit lock with `$X`, and the GUI shows a 
   The event keeps the D-F12 shape but widens the field to `dir=<+1|-1|0>`, with `dir=0` and
   `state=idle`; it performs no pull-off and adds no (axis, direction) block. Homing is the
   recovery. Operator decision (question tool, 2026-12-15).
+- D-F17 Post-flash verification: the patched build keeps `[VER:1.1f.20170801:]` because D-F8
+  pins the upstream version, so TASK-8 proves the flash by the written image hash, an empty
+  `$$` diff against the pre-flash capture and a read-only smoke; behavioural limit proof stays
+  TASK-10. Operator decision (question tool, 2026-12-15).
 
 ## Discovery
 - [x] `README.md` §5/§7 (toolchain, gates), `AGENTS.md`, `docs/code_style.md` read; firmware is a
@@ -241,7 +245,7 @@ a first-class `limit_hit`, clears the limit lock with `$X`, and the GUI shows a 
       VERIFICATION: `build.sh` + `pytest tests/firmware -q` exit 0.
       VALIDATES: D-F2..D-F7; D-F12..D-F15.
 
-- [ ] TASK-7: Adversarial/fault tests on scratch (RED-first)
+- [x] TASK-7: Adversarial/fault tests on scratch (RED-first)
       PRECONDITIONS: TASK-6 done.
       ACTIONS: on scratch, prove each fault class: determinism (two builds identical); fail-closed
         (a broken patch fails the build); no lost steps (decelerated stop is step-exact); both limit
@@ -258,7 +262,7 @@ a first-class `limit_hit`, clears the limit lock with `$X`, and the GUI shows a 
       VERIFICATION: the probe log shows each class GREEN.
       VALIDATES: README §7; ADR 0007 honesty rule.
 
-- [ ] TASK-8: Human-gated flash of the patched build (after TASK-3 backup)
+- [x] TASK-8: Human-gated flash of the patched build (after TASK-3 backup)
       PRECONDITIONS: TASK-3 backup verified; TASK-7 green; operator at the machine; `/dev/ttyUSB0`
         free; the patched `.hex` built from TASK-6 and hashed.
       ACTIONS: flash the patched image; verify `[VER:]` changed and `$$` is byte-identical to the
@@ -274,7 +278,7 @@ a first-class `limit_hit`, clears the limit lock with `$X`, and the GUI shows a 
       VERIFICATION: `$$` diff empty; `$I` shows the new build.
       VALIDATES: D-F9.
 
-- [ ] TASK-9: Add the sender limit-event handler and the GUI modal
+- [x] TASK-9: Add the sender limit-event handler and the GUI modal
       PRECONDITIONS: TASK-5 defines the event text; `make check-all` PASS.
       ACTIONS: add `lib/sender/firmware_events.yaml` as the event contract (prefix and fields);
         extend `tools/cnc_sender/protocol.py` to parse `[MSG:LIMIT_EVENT ...]` into a typed
@@ -396,5 +400,5 @@ a first-class `limit_hit`, clears the limit lock with `$X`, and the GUI shows a 
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same
 step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-7
+current_task: TASK-10
 last_updated: 2026-12-15

@@ -1,0 +1,14 @@
+# Firmware event contract for the diagnostics-first sender (plan 008 D-F12/D-F15).
+# A limit is a recoverable event, not an Alarm. The CNC3020 firmware prints one note:
+#   [MSG:LIMIT_EVENT axis=<X|Y|Z> dir=<+1|-1|0> state=<cancelled|soft_cancelled|idle>]
+# The sender parses it into a typed event, records limit_hit, stops the job and
+# sends one $X to clear the limit lock. Presentation only; the NC dialect stays
+# Grbl 1.1, and a client that ignores the note falls back to the error:9 lock.
+source: "docs/plans/008_grbl_limit_handling.md D-F12/D-F16; firmware/grbl_cnc3020/design.md"
+contract: limit_events
+version: 1
+prefix: "LIMIT_EVENT"
+fields: ["axis", "dir", "state"]
+axes: ["X", "Y", "Z"]
+directions: ["+1", "-1", "0"]
+states: ["cancelled", "soft_cancelled", "idle"]

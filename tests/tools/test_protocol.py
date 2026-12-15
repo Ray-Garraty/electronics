@@ -10,12 +10,14 @@ from tools.cnc_sender.protocol import (
     ErrorResponse,
     GrblProtocol,
     GrblSettings,
+    LimitEvent,
     Message,
     ModalState,
     ProtocolError,
     StatusReport,
     VersionInfo,
     is_comment_or_empty,
+    load_firmware_events,
     parse_status,
 )
 
@@ -23,7 +25,7 @@ REPO_ROOT = Path(__file__).parents[2]
 
 
 def _protocol() -> GrblProtocol:
-    return GrblProtocol(load_grbl_responses(REPO_ROOT))
+    return GrblProtocol(load_grbl_responses(REPO_ROOT), load_firmware_events(REPO_ROOT))
 
 
 def test_ok_correlates_to_the_oldest_sent_line() -> None:
@@ -171,3 +173,35 @@ def test_malformed_status_fails_closed() -> None:
 def test_unrecognized_line_returns_none() -> None:
     protocol = _protocol()
     assert protocol.consume("Grbl 1.1f ['$' for help]") is None
+
+
+@pytest.mark.parametrize(
+    ("line", "axis", "direction", "state"),
+    [
+        ("[MSG:LIMIT_EVENT axis=X dir=+1 state=cancelled]", "X", 1, "cancelled"),
+        ("[MSG:LIMIT_EVENT axis=Y dir=-1 state=cancelled]", "Y", -1, "cancelled"),
+        ("[MSG:LIMIT_EVENT axis=Z dir=-1 state=soft_cancelled]", "Z", -1, "soft_cancelled"),
+        ("[MSG:LIMIT_EVENT axis=X dir=0 state=idle]", "X", 0, "idle"),
+    ],
+)
+def test_limit_event_parses_with_the_contract(
+    line: str, axis: str, direction: int, state: str
+) -> None:
+    parsed = _protocol().consume(line)
+    assert parsed == LimitEvent(
+        axis=axis,
+        direction=direction,
+        state=state,
+        raw=line[len("[MSG:") : -1],
+    )
+
+
+def test_non_limit_message_stays_a_message() -> None:
+    assert _protocol().consume("[MSG:Caution: Unlocked]") == Message("Caution: Unlocked")
+
+
+def test_limit_event_fails_closed_on_a_bad_field() -> None:
+    with pytest.raises(ProtocolError, match="axis"):
+        _protocol().consume("[MSG:LIMIT_EVENT axis=Q dir=+1 state=cancelled]")
+    with pytest.raises(ProtocolError, match="direction"):
+        _protocol().consume("[MSG:LIMIT_EVENT axis=X dir=+2 state=cancelled]")

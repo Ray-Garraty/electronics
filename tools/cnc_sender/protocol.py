@@ -8,14 +8,21 @@ Grbl requires, the active ``$`` settings and a FIFO of lines already sent, so an
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections import deque
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from types import MappingProxyType
-from typing import TypeAlias
+from typing import TypeAlias, cast
+
+import yaml
 
 from harness.common.gcode_contract import GrblResponses, ResponseDiagnostic
+
+FIRMWARE_EVENTS_PATH = Path("lib") / "sender" / "firmware_events.yaml"
+_FIRMWARE_CONTRACT = "limit_events"
 
 ERROR_CODE = re.compile(r"^(error|ALARM):([0-9]+)$")
 SETTING_LINE = re.compile(r"^\$([0-9]+)=(.+)$")
@@ -108,9 +115,129 @@ class Message:
     text: str
 
 
+@dataclass(frozen=True)
+class LimitEvent:
+    """A recoverable limit event parsed from ``[MSG:LIMIT_EVENT ...]`` (plan 008)."""
+
+    axis: str
+    direction: int
+    state: str
+    raw: str
+
+
+@dataclass(frozen=True)
+class FirmwareEvents:
+    """The committed limit-event contract (``lib/sender/firmware_events.yaml``)."""
+
+    source: str
+    version: int
+    prefix: str
+    fields: tuple[str, ...]
+    axes: frozenset[str]
+    directions: frozenset[str]
+    states: frozenset[str]
+    path: Path
+    sha256: str
+
+
 ParsedLine: TypeAlias = (
-    StatusReport | Ack | ErrorResponse | SettingLine | VersionInfo | ModalState | Message
+    StatusReport
+    | Ack
+    | ErrorResponse
+    | SettingLine
+    | VersionInfo
+    | ModalState
+    | Message
+    | LimitEvent
 )
+
+
+def _contract_string(value: object, label: str) -> str:
+    if not isinstance(value, str) or not value:
+        raise ProtocolError(f"limit_events: {label} must be a non-empty string")
+    return value
+
+
+def _contract_list(value: object, label: str) -> tuple[str, ...]:
+    if not isinstance(value, list):
+        raise ProtocolError(f"limit_events: {label} must be a list")
+    items = cast(list[object], value)
+    result = tuple(_contract_string(item, label) for item in items)
+    if not result:
+        raise ProtocolError(f"limit_events: {label} must not be empty")
+    return result
+
+
+def load_firmware_events(repo_root: Path) -> FirmwareEvents:
+    """Load and validate the committed limit-event contract; fail closed when missing."""
+    path = repo_root / FIRMWARE_EVENTS_PATH
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ProtocolError(
+            f"limit-event contract is missing from {FIRMWARE_EVENTS_PATH}; "
+            "restore the committed contract"
+        ) from exc
+    try:
+        raw = cast(object, yaml.safe_load(text))
+    except yaml.YAMLError as exc:
+        raise ProtocolError(f"limit-event contract '{path}' is not valid YAML: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise ProtocolError("limit-event contract must be a mapping")
+    document = cast(dict[str, object], raw)
+    contract = _contract_string(document.get("contract"), "contract")
+    if contract != _FIRMWARE_CONTRACT:
+        raise ProtocolError(
+            f"'{path}' declares contract '{contract}', expected '{_FIRMWARE_CONTRACT}'"
+        )
+    version = document.get("version")
+    if not isinstance(version, int) or isinstance(version, bool):
+        raise ProtocolError("limit_events: version must be an integer")
+    return FirmwareEvents(
+        source=_contract_string(document.get("source"), "source"),
+        version=version,
+        prefix=_contract_string(document.get("prefix"), "prefix"),
+        fields=_contract_list(document.get("fields"), "fields"),
+        axes=frozenset(_contract_list(document.get("axes"), "axes")),
+        directions=frozenset(_contract_list(document.get("directions"), "directions")),
+        states=frozenset(_contract_list(document.get("states"), "states")),
+        path=path,
+        sha256=hashlib.sha256(text.encode("utf-8")).hexdigest(),
+    )
+
+
+def parse_limit_event(text: str, contract: FirmwareEvents) -> LimitEvent | None:
+    """Parse one ``LIMIT_EVENT ...`` note, or return None when the prefix does not match."""
+    if text == contract.prefix:
+        body = ""
+    elif text.startswith(contract.prefix + " "):
+        body = text[len(contract.prefix) + 1 :]
+    else:
+        return None
+    values: dict[str, str] = {}
+    for token in body.split():
+        key, separator, value = token.partition("=")
+        if not separator or not key or not value:
+            raise ProtocolError(f"limit event field is malformed: {token!r}")
+        if key in values:
+            raise ProtocolError(f"limit event repeats field '{key}'")
+        values[key] = value
+    if set(values) != set(contract.fields):
+        raise ProtocolError(
+            f"limit event fields {sorted(values)} do not match {sorted(contract.fields)}"
+        )
+    axis = values["axis"]
+    raw_direction = values["dir"]
+    state = values["state"]
+    if axis not in contract.axes:
+        raise ProtocolError(f"limit event axis '{axis}' is not in {sorted(contract.axes)}")
+    if raw_direction not in contract.directions:
+        raise ProtocolError(
+            f"limit event direction '{raw_direction}' is not in {sorted(contract.directions)}"
+        )
+    if state not in contract.states:
+        raise ProtocolError(f"limit event state '{state}' is not in {sorted(contract.states)}")
+    return LimitEvent(axis=axis, direction=int(raw_direction), state=state, raw=text)
 
 
 @dataclass(frozen=True)
@@ -311,8 +438,13 @@ class CommandTracker:
 class GrblProtocol:
     """Parse received lines and correlate terminal responses to sent lines."""
 
-    def __init__(self, responses: GrblResponses | None = None) -> None:
+    def __init__(
+        self,
+        responses: GrblResponses | None = None,
+        firmware_events: FirmwareEvents | None = None,
+    ) -> None:
         self._responses = responses
+        self._firmware_events = firmware_events
         self._settings = GrblSettings.empty()
         self._tracker = CommandTracker()
 
@@ -338,6 +470,13 @@ class GrblProtocol:
             return None
         return self._responses.responses.get(f"{kind}:{number}")
 
+    def _message(self, text: str) -> Message | LimitEvent:
+        if self._firmware_events is not None:
+            limit = parse_limit_event(text, self._firmware_events)
+            if limit is not None:
+                return limit
+        return Message(text)
+
     def consume(self, line: str) -> ParsedLine | None:
         if line == "ok":
             pending = self._tracker.pop()
@@ -362,7 +501,7 @@ class GrblProtocol:
             return parse_status(line)
         message_match = MESSAGE_LINE.fullmatch(line)
         if message_match is not None:
-            return Message(message_match.group(1))
+            return self._message(message_match.group(1))
         modal_match = MODAL_LINE.fullmatch(line)
         if modal_match is not None:
             return ModalState(words=tuple(modal_match.group(1).split()))
@@ -380,13 +519,16 @@ class GrblProtocol:
 
 
 __all__ = [
+    "FIRMWARE_EVENTS_PATH",
     "STATES",
     "Ack",
     "BufferState",
     "CommandTracker",
     "ErrorResponse",
+    "FirmwareEvents",
     "GrblProtocol",
     "GrblSettings",
+    "LimitEvent",
     "Message",
     "ModalState",
     "Overrides",
@@ -397,6 +539,8 @@ __all__ = [
     "StatusReport",
     "VersionInfo",
     "is_comment_or_empty",
+    "load_firmware_events",
+    "parse_limit_event",
     "parse_setting_line",
     "parse_status",
 ]

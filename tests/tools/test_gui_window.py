@@ -19,7 +19,7 @@ from tools.cnc_sender.gui.window import MainWindow
 from tools.cnc_sender.job import JobPlan
 from tools.cnc_sender.mapfile import load_map
 from tools.cnc_sender.session import Session
-from tools.cnc_sender.state import MachineState
+from tools.cnc_sender.state import Alert, MachineState, MotionLimit, MotionState
 
 REPO_ROOT = Path(__file__).parents[2]
 FIXED_TS = "2026-12-14T00:00:00+00:00"
@@ -211,5 +211,60 @@ def test_the_status_refresh_is_gated_by_connection(app: QApplication, tmp_path: 
         controller.connected = True
         window._refresh_status()
         assert controller.refresh_calls == 1
+    finally:
+        window.close()
+
+
+def _limit_state(seq: int = 5) -> MachineState:
+    alert = Alert(
+        text="LIMIT_EVENT axis=X dir=+1 state=cancelled",
+        source="firmware",
+        line_no=None,
+        seq=seq,
+    )
+    limit = MotionLimit(axis="X", direction=1, state="cancelled")
+    return MachineState(
+        state="Idle",
+        alerts=(alert,),
+        motion=MotionState(limit_hits=1, limit=limit),
+    )
+
+
+def test_limit_hit_opens_one_modal_and_shows_the_alert(app: QApplication, tmp_path: Path) -> None:
+    window = MainWindow(FakeController(), settings=_settings(tmp_path))
+    try:
+        window.status_received.emit(MachineState(state="Idle"))
+        app.processEvents()
+        window.status_received.emit(_limit_state())
+        app.processEvents()
+        assert window.limit_modal_count == 1
+        assert window.limit_dialog is not None
+        assert window.limit_dialog.isVisible()
+        assert "LIMIT_EVENT axis=X dir=+1 state=cancelled" in window.log_panel.text()
+        job_alerts = [
+            window.job_panel.alerts.item(index).text()
+            for index in range(window.job_panel.alerts.count())
+        ]
+        assert "LIMIT_EVENT axis=X dir=+1 state=cancelled" in job_alerts
+        first = window.limit_dialog
+        window.status_received.emit(_limit_state(seq=6))
+        app.processEvents()
+        assert window.limit_modal_count == 1
+        assert window.limit_dialog is first
+    finally:
+        if window.limit_dialog is not None:
+            window.limit_dialog.close()
+        window.close()
+
+
+def test_a_non_limit_alert_does_not_open_the_modal(app: QApplication, tmp_path: Path) -> None:
+    window = MainWindow(FakeController(), settings=_settings(tmp_path))
+    try:
+        window.status_received.emit(MachineState(state="Idle"))
+        app.processEvents()
+        window.alert_received.emit("hello")
+        app.processEvents()
+        assert window.limit_modal_count == 0
+        assert "ALERT: hello" in window.log_panel.text()
     finally:
         window.close()

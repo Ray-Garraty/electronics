@@ -109,6 +109,7 @@ class MotionLimit:
     direction: int | None = None
     code: str | None = None
     position: tuple[float, ...] | None = None
+    state: str | None = None
 
 
 @dataclass(frozen=True)
@@ -663,6 +664,7 @@ def _on_limit_hit(
             direction=_as_int(event.payload.get("direction")),
             code=_as_str(event.payload.get("code")),
             position=position,
+            state=_as_str(event.payload.get("state")),
         ),
         limit_hits=acc.motion.limit_hits + 1,
     )

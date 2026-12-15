@@ -26,7 +26,7 @@ from tools.cnc_sender.gui.status_panel import StatusPanel
 from tools.cnc_sender.job import JobPlan, JobResult
 from tools.cnc_sender.mapfile import CandleMap
 from tools.cnc_sender.serial_io import DEFAULT_BAUD
-from tools.cnc_sender.state import MachineState
+from tools.cnc_sender.state import MachineState, MotionLimit
 
 
 class MainWindow(QMainWindow):
@@ -52,6 +52,11 @@ class MainWindow(QMainWindow):
         self.controller = controller
         self._settings = settings if settings is not None else QSettings()
         self.error_dialog: Callable[[str], None] | None = None
+        self.limit_dialog: QMessageBox | None = None
+        self.limit_modal_count = 0
+        self._limit_hits_seen: int | None = None
+        self._firmware_alerts_initialized = False
+        self._last_firmware_alert_seq = 0
         self.setWindowTitle("pcb-sender — CNC control panel")
         self.resize(1000, 720)
         self.connection_panel = ConnectionPanel()
@@ -216,6 +221,50 @@ class MainWindow(QMainWindow):
         self.job_panel.update_job(state.job)
         self.heightmap_panel.set_connected(self.controller.connected)
         self.status_panel.update_state(state)
+        self._apply_firmware_alerts(state)
+        self._maybe_show_limit(state)
+
+    def _apply_firmware_alerts(self, state: MachineState) -> None:
+        firmware = [alert for alert in state.alerts if alert.source == "firmware"]
+        if not self._firmware_alerts_initialized:
+            self._firmware_alerts_initialized = True
+            self._last_firmware_alert_seq = max((alert.seq for alert in firmware), default=0)
+            return
+        for alert in firmware:
+            if alert.seq <= self._last_firmware_alert_seq:
+                continue
+            self._last_firmware_alert_seq = alert.seq
+            self.alert_received.emit(alert.text)
+
+    def _maybe_show_limit(self, state: MachineState) -> None:
+        hits = state.motion.limit_hits
+        if self._limit_hits_seen is None:
+            self._limit_hits_seen = hits
+            return
+        if hits <= self._limit_hits_seen:
+            return
+        self._limit_hits_seen = hits
+        self._show_limit_modal(state.motion.limit)
+
+    def _show_limit_modal(self, limit: MotionLimit | None) -> None:
+        axis = "?" if limit is None or limit.axis is None else limit.axis
+        direction = "0"
+        if limit is not None and limit.direction:
+            direction = f"{limit.direction:+d}"
+        event_state = "?" if limit is None or limit.state is None else limit.state
+        text = (
+            f"Сработал предел: ось {axis}, направление {direction}, "
+            f"событие {event_state}. Движение остановлено, задание отменено. "
+            "Нажмите $X для сброса блокировки."  # noqa: RUF001
+        )
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle("Сработал предел")
+        dialog.setIcon(QMessageBox.Icon.Warning)
+        dialog.setText(text)
+        dialog.setStandardButtons(QMessageBox.StandardButton.Ok)
+        dialog.open()
+        self.limit_dialog = dialog
+        self.limit_modal_count += 1
 
     def _apply_busy(self, busy: bool) -> None:
         self.connection_panel.set_busy(busy)

@@ -126,3 +126,49 @@ BUILD: patched (3 patches), image=30692 limit=30720 margin=28
   reject blocked directions and soft-limit blocks without reset.
 - `pytest tests/firmware -q` passes 45 tests; `make check-all` PASS.
 - Hardware behaviour is not claimed here: live acceptance stays in TASK-10.
+
+## Adversarial/fault probes (TASK-7)
+
+Plan 008 TASK-7: on scratch, prove each fault class RED-first. The probe harness
+lives out of the repository at `/tmp/opencode/sender_008_task7/probe.py`; its full
+output is `/tmp/opencode/sender_008_task7/probe.log`. For every class the probe
+injects the fault it must catch (RED) and confirms the detector flags it, then runs
+the real firmware tree, host model or sender code (GREEN) and confirms it is clean.
+The build outputs, the corrupted-patch tree and the sender journals stay under the
+scratch directory; nothing in the repository is written by the probes.
+
+Run: `.venv/bin/python /tmp/opencode/sender_008_task7/probe.py` (exit 0).
+
+1. determinism - RED: a flipped byte in `build-a/grbl.hex` changes its sha256;
+   GREEN: two patched trees share hex sha `b73830a5...`.
+2. fail-closed - RED: a corrupted patch is ignored and its marker is absent;
+   GREEN: real `build.sh` exits 1 and writes no image.
+3. no lost steps - RED: the vendor ISR stops with `mc_reset` (position lost);
+   GREEN: feed-hold stop + `sys_position` pull-off, model step-exact.
+4. both edges once - RED: the release-edge guard removed -> two events;
+   GREEN: handler filters `!limit_state` and holds the lock.
+5. job cancels once - RED: a double cancel + resend is caught;
+   GREEN: `jobs_cancelled=1`, `resent_blocks=0`, no reconnect.
+6. opposite direction - RED: an over-blocked opposite jog is refused;
+   GREEN: move away and a Y move are accepted.
+7. homing unchanged - RED: `limits_disable()` removed -> the ISR fires;
+   GREEN: `mc_homing_cycle` still disables limits, model ignores it.
+8. status stays Idle - RED: the vendor path sets `EXEC_ALARM_HARD_LIMIT`;
+   GREEN: patched code adds no `EXEC_ALARM`, status is `Idle`.
+9. no command text on the wire - RED: echoing the note reaches the wire;
+   GREEN: the note parses as a `Message`, is never written, alert recorded.
+10. alert reaches sender+GUI - RED: an unwired GUI drops the alert;
+    GREEN: parser `Message`, journal alert `source=firmware`, log + job panel.
+11. `error:9` clears with `$X` - RED: the `$X` clear handler removed -> stuck lock;
+    GREEN: `system.c` clears on `$X`, `error:9` diagnostic, model unlocks.
+
+Probe result: `PROBES: 11/11 GREEN (RED-first)`, exit 0.
+
+- The sender/GUI probes use the real `GrblProtocol` and the existing `[MSG:]` ->
+  `alert` -> log/job-panel path; the typed `limit_hit` handler and the modal are
+  TASK-9. The GUI probe runs offscreen (`QT_QPA_PLATFORM=offscreen`) with the
+  `gui` extra (`uv sync --group dev --extra sender --extra gui`).
+- Structural probes read the patched tree produced by the same build as the
+  determinism probe; the patches are never applied to `vendor/grbl` in place.
+- This is a scratch GREEN, not a hardware PASS: live bench acceptance is TASK-10
+  and stays open. No flash, no EEPROM write, no sudo.

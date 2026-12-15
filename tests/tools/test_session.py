@@ -473,3 +473,90 @@ def test_poll_status_reports_an_ignored_status_during_alarm(tmp_path: Path) -> N
     with pytest.raises(SessionError, match="Alarm"):
         session.poll_status(actor="cli")
     session.release()
+
+
+class _ScriptedTransport:
+    """A transport that returns scripted lines for each written command."""
+
+    def __init__(self, responses: dict[str, list[str]]) -> None:
+        self.written: list[str] = []
+        self._responses = responses
+        self._queue: list[str] = []
+        self.closed = False
+
+    def write(self, data: bytes) -> None:
+        command = data.decode("utf-8").strip("\n")
+        self.written.append(command)
+        self._queue.extend(self._responses.get(command, ["ok"]))
+
+    def read(self, timeout: float | None = None) -> bytes:
+        if not self._queue:
+            return b""
+        return (self._queue.pop(0) + "\r\n").encode("utf-8")
+
+    def script(self, command: str, lines: list[str]) -> None:
+        self._responses[command] = lines
+
+    def close(self) -> None:
+        self.closed = True
+
+
+_BASELINE_SCRIPT = {
+    "$I": ["[VER:1.1f.20170801:]", "[OPT:V,15,128]", "ok"],
+    "$$": ["$0=10", "ok"],
+    "$#": ["[G54:0.000,0.000,0.000]", "ok"],
+    "$G": ["[GC:G0 G54 G17 G21 G90 G94 M5 M9 T0 F0 S0]", "ok"],
+    "?": ["<Idle|MPos:0.000,0.000,0.000|FS:0,0>"],
+}
+_LIMIT_LINE = "[MSG:LIMIT_EVENT axis=X dir=+1 state=cancelled]"
+
+
+def _limit_session(
+    tmp_path: Path, extra: dict[str, list[str]]
+) -> tuple[Session, Path, _ScriptedTransport]:
+    transport = _ScriptedTransport({**_BASELINE_SCRIPT, **extra})
+    journal = tmp_path / "limit.jsonl"
+    session = Session(
+        journal,
+        repo_root=REPO_ROOT,
+        transport_factory=lambda port, baud: transport,
+        clock=lambda: FIXED_TS,
+        timeout=1.0,
+    )
+    session.open("fake")
+    return session, journal, transport
+
+
+def test_limit_event_records_hit_stops_the_job_and_sends_one_dollar_x(
+    tmp_path: Path,
+) -> None:
+    session, journal, transport = _limit_session(tmp_path, {"G1 X1": [_LIMIT_LINE, "ok"]})
+    with pytest.raises(SessionError, match="limit event"):
+        session.command("G1 X1", actor="job", subsystem="job")
+    session.release()
+
+    assert transport.written.count("$X") == 1
+    events = list(read_events(journal))
+    hits = [event for event in events if event.type == "limit_hit"]
+    assert len(hits) == 1
+    assert hits[0].payload.get("axis") == "X"
+    assert hits[0].payload.get("direction") == 1
+    assert hits[0].payload.get("state") == "cancelled"
+    alerts = [event for event in events if event.type == "alert"]
+    assert [event.payload.get("source") for event in alerts] == ["firmware"]
+    assert alerts[0].payload.get("text") == _LIMIT_LINE[len("[MSG:") : -1]
+    assert [event.payload.get("line") for event in events if event.type == "line_sent"].count(
+        "G1 X1"
+    ) == 1
+
+
+def test_limit_event_on_a_status_query_does_not_raise_but_unlocks(tmp_path: Path) -> None:
+    session, journal, transport = _limit_session(tmp_path, {})
+    transport.script("?", [_LIMIT_LINE, "<Idle|MPos:0.000,0.000,0.000|FS:0,0>"])
+    responses = session.command("?", actor="gui", subsystem="session")
+    session.release()
+
+    assert any(line.startswith("<Idle") for line in responses)
+    assert transport.written.count("$X") == 1
+    events = list(read_events(journal))
+    assert len([event for event in events if event.type == "limit_hit"]) == 1

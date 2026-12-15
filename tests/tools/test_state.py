@@ -283,6 +283,28 @@ def _motion_event(seq: int, event_type: str, payload: dict[str, object]) -> Even
     )
 
 
+def test_limit_event_keeps_axis_direction_and_state() -> None:
+    event = _motion_event(
+        1,
+        "limit_hit",
+        {
+            "axis": "X",
+            "direction": -1,
+            "state": "soft_cancelled",
+            "code": None,
+            "position": [1.0, 2.0, 3.0],
+        },
+    )
+    machine = project_events([event], responses=RESPONSES)
+    limit = machine.motion.limit
+    assert machine.motion.limit_hits == 1
+    assert limit is not None
+    assert limit.axis == "X"
+    assert limit.direction == -1
+    assert limit.state == "soft_cancelled"
+    assert limit.position == (1.0, 2.0, 3.0)
+
+
 def test_motion_events_project_into_motion_state() -> None:
     events = [
         _motion_event(1, "jog_start", {"axis": "X", "direction": 1, "step": 1.0, "feed": 200}),
