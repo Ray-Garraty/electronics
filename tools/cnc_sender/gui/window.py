@@ -81,6 +81,7 @@ class MainWindow(QMainWindow):
         self._wire_controller()
         self._wire_panels()
         self._restore_settings()
+        self._configure_jog_feed()
         self._timer = QTimer(self)
         self._timer.setInterval(1000)
         self._timer.timeout.connect(self._refresh_status)
@@ -112,7 +113,7 @@ class MainWindow(QMainWindow):
         self.connection_panel.disconnect_requested.connect(self.controller.disconnect)
         self.connection_panel.preflight_requested.connect(self.controller.preflight)
         self.manual_panel.macro_requested.connect(self._on_macro)
-        self.manual_panel.jog_requested.connect(self.controller.jog)
+        self.manual_panel.jog_requested.connect(self._on_jog)
         self.manual_panel.jog_cancel_requested.connect(self.controller.cancel_jog)
         self.manual_panel.command_requested.connect(self.controller.send_command)
         self.job_panel.load_requested.connect(lambda path: self.controller.load_job(Path(path)))
@@ -193,6 +194,16 @@ class MainWindow(QMainWindow):
 
     def _post_busy(self, busy: bool) -> None:
         self.busy_changed.emit(busy)
+
+    def _configure_jog_feed(self) -> None:
+        max_xy, max_z = self.controller.jog_feed_limits()
+        self.manual_panel.set_jog_speed_max(max(max_xy, max_z))
+
+    def _on_jog(self, axis: str, direction: int, step: float) -> None:
+        max_xy, max_z = self.controller.jog_feed_limits()
+        cap = max_z if axis == "Z" else max_xy
+        feed = min(self.manual_panel.jog_speed(), cap)
+        self.controller.jog(axis, direction, step, feed)
 
     def _on_start_job(self, check_mode: bool, use_map: bool) -> None:
         self.controller.start_job(check_mode=check_mode, use_map=use_map)

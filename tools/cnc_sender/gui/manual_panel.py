@@ -37,7 +37,7 @@ _MACROS = (
 
 class ManualPanel(QGroupBox):
     macro_requested = Signal(str)
-    jog_requested = Signal(str, int)
+    jog_requested = Signal(str, int, float)
     jog_cancel_requested = Signal()
     command_requested = Signal(str)
 
@@ -66,8 +66,9 @@ class ManualPanel(QGroupBox):
 
     def _build_jog(self) -> None:
         group = QGroupBox("Jog")
-        grid = QGridLayout(group)
-        self._outer.addWidget(group)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(6)
+        grid.setVerticalSpacing(6)
         self._jog_button(grid, "↑", "Y", 1, 0, 1)
         self._jog_button(grid, "←", "X", -1, 1, 0)
         stop = QPushButton("■")
@@ -88,9 +89,27 @@ class ManualPanel(QGroupBox):
         self.step_label = QLabel()
         self.step_slider.valueChanged.connect(self._update_step_label)
         self._update_step_label(self.step_slider.value())
-        grid.addWidget(QLabel("Шаг"), 2, 0)
-        grid.addWidget(self.step_slider, 2, 1, 1, 2)
-        grid.addWidget(self.step_label, 3, 1, 1, 2)
+        self.speed_slider = QSlider(Qt.Orientation.Horizontal)
+        self.speed_slider.setRange(1, 1)
+        self.speed_slider.setValue(1)
+        self.speed_slider.setTickPosition(QSlider.TickPosition.TicksBelow)
+        self.speed_slider.setTickInterval(10)
+        self.speed_label = QLabel()
+        self.speed_slider.valueChanged.connect(self._update_speed_label)
+        self._update_speed_label(self.speed_slider.value())
+        controls = QHBoxLayout()
+        controls.addWidget(QLabel("Шаг"))
+        controls.addWidget(self.step_slider, 1)
+        controls.addWidget(self.step_label)
+        controls.addSpacing(16)
+        controls.addWidget(QLabel("Скорость"))
+        controls.addWidget(self.speed_slider, 1)
+        controls.addWidget(self.speed_label)
+        grid.setColumnStretch(4, 1)
+        outer = QVBoxLayout(group)
+        outer.addLayout(grid)
+        outer.addLayout(controls)
+        self._outer.addWidget(group)
 
     def _jog_button(
         self, grid: QGridLayout, text: str, axis: str, direction: int, row: int, column: int
@@ -98,7 +117,7 @@ class ManualPanel(QGroupBox):
         button = QPushButton(text)
         button.setFixedSize(48, 48)
         button.setToolTip(f"{axis}{'+' if direction > 0 else '-'}")
-        button.clicked.connect(lambda: self.jog_requested.emit(axis, direction))
+        button.clicked.connect(lambda: self.jog_requested.emit(axis, direction, self.step_value()))
         self.jog_buttons[(axis, direction)] = button
         grid.addWidget(button, row, column)
 
@@ -123,6 +142,15 @@ class ManualPanel(QGroupBox):
     def step_value(self) -> float:
         return JOG_STEPS[self.step_slider.value()]
 
+    def jog_speed(self) -> float:
+        return float(self.speed_slider.value())
+
+    def set_jog_speed_max(self, max_feed: float) -> None:
+        maximum = max(1, round(max_feed))
+        current = self.speed_slider.value()
+        self.speed_slider.setRange(1, maximum)
+        self.speed_slider.setValue(maximum if current <= 1 else min(current, maximum))
+
     def set_connected(self, connected: bool) -> None:
         self._connected = connected
         self._apply_state()
@@ -143,6 +171,9 @@ class ManualPanel(QGroupBox):
 
     def _update_step_label(self, index: int) -> None:
         self.step_label.setText(f"{JOG_STEPS[index]:g} мм")
+
+    def _update_speed_label(self, speed: int) -> None:
+        self.speed_label.setText(f"{speed} мм/мин")
 
     def _on_macro(self, key: str) -> None:
         question = _CONFIRM.get(key)

@@ -1,0 +1,211 @@
+"""Integration tests: every GUI button drives the controller entry point.
+
+The controller is an autospecced ``SenderController`` so each call is recorded
+and must match the real method signature; the window wiring is exercised end to
+end (button -> panel signal -> MainWindow slot -> controller call). Widgets are
+never inspected visually (plan 007 D-11).
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+from unittest.mock import call, create_autospec
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pytest
+
+pytest.importorskip("PySide6")
+
+from PySide6.QtCore import QSettings
+from PySide6.QtWidgets import QApplication
+
+from tools.cnc_sender.gui.controller import SenderController
+from tools.cnc_sender.gui.window import MainWindow
+from tools.cnc_sender.job import JobPlan
+from tools.cnc_sender.mapfile import load_map
+from tools.cnc_sender.state import JobState, MachineState
+
+REPO_ROOT = Path(__file__).parents[2]
+JOBS = Path(__file__).parent / "fixtures" / "jobs"
+MAPS = Path(__file__).parent / "fixtures" / "maps"
+MAP_FIXTURE = MAPS / "candle_v3_3x2_lf.map"
+
+Gui = tuple[Any, MainWindow]
+
+
+@pytest.fixture(scope="module")
+def app() -> Iterator[QApplication]:
+    existing = QApplication.instance()
+    application = existing if isinstance(existing, QApplication) else QApplication([])
+    yield application
+
+
+def _settings(tmp_path: Path) -> QSettings:
+    return QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+
+
+@pytest.fixture
+def gui(app: QApplication, tmp_path: Path) -> Iterator[Gui]:
+    controller = create_autospec(SenderController, instance=True)
+    controller.connected = False
+    controller.jog_feed_limits.return_value = (200.0, 200.0)
+    window = MainWindow(controller, settings=_settings(tmp_path))
+    try:
+        yield controller, window
+    finally:
+        window.close()
+
+
+def _activate(controller: Any, window: MainWindow) -> None:
+    controller.connected = True
+    window.status_received.emit(MachineState(state="Idle"))
+    window.busy_changed.emit(False)
+    QApplication.processEvents()
+
+
+def test_connect_button_passes_the_selected_port_and_baud(gui: Gui) -> None:
+    controller, window = gui
+    panel = window.connection_panel
+    panel.set_selection("/dev/ttyUSB0", 250000)
+    panel._connect.click()
+    assert controller.connect.call_args == call("/dev/ttyUSB0", 250000)
+
+
+def test_disconnect_and_preflight_buttons_call_the_controller(gui: Gui) -> None:
+    controller, window = gui
+    _activate(controller, window)
+    panel = window.connection_panel
+    panel._preflight.click()
+    panel._disconnect.click()
+    assert controller.preflight.called
+    assert controller.disconnect.called
+
+
+def test_refresh_ports_button_keeps_the_current_selection(gui: Gui) -> None:
+    _controller, window = gui
+    panel = window.connection_panel
+    panel.set_selection("/dev/ttyUSB0", 115200)
+    panel._refresh.click()
+    assert panel.selected_port() == "/dev/ttyUSB0"
+
+
+def test_the_five_plain_macro_buttons_call_their_controller_method(gui: Gui) -> None:
+    controller, window = gui
+    _activate(controller, window)
+    window.manual_panel.confirm = lambda _question: True
+    buttons = window.manual_panel.macro_buttons
+    buttons["home"].click()
+    buttons["goto_work"].click()
+    buttons["probe_z"].click()
+    buttons["set_work_zero"].click()
+    buttons["raise_z"].click()
+    assert controller.home.called
+    assert controller.goto_work.called
+    assert controller.probe_z.called
+    assert controller.set_work_zero.called
+    assert controller.raise_z.called
+
+
+def test_heightmap_macro_requests_a_probe_with_the_panel_grid(gui: Gui, tmp_path: Path) -> None:
+    controller, window = gui
+    _activate(controller, window)
+    plan = JobPlan.from_path(JOBS / "heightmap_linear.nc", repo_root=REPO_ROOT)
+    window.job_loaded.emit(plan)
+    window.manual_panel.confirm = lambda _question: True
+    heightmap = window.heightmap_panel
+    heightmap.confirm = lambda _question: True
+    heightmap.set_grid_points(4, 3)
+    target = tmp_path / "surface.map"
+    heightmap.save_dialog = lambda: str(target)
+    window.manual_panel.macro_buttons["heightmap"].click()
+    assert controller.build_heightmap.call_args == call(4, 3, target)
+
+
+def test_each_jog_arrow_calls_jog_with_axis_direction_and_step(gui: Gui) -> None:
+    controller, window = gui
+    _activate(controller, window)
+    panel = window.manual_panel
+    panel.step_slider.setValue(3)
+    panel.speed_slider.setValue(75)
+    step = panel.step_value()
+    feed = 75.0
+    for button in panel.jog_buttons.values():
+        button.click()
+    expected = {
+        (axis, direction, step, feed)
+        for axis, direction in (("X", -1), ("X", 1), ("Y", -1), ("Y", 1), ("Z", -1), ("Z", 1))
+    }
+    assert {args for args, _kwargs in controller.jog.call_args_list} == expected
+
+
+def test_jog_stop_button_calls_cancel_jog(gui: Gui) -> None:
+    controller, window = gui
+    _activate(controller, window)
+    window.manual_panel.stop_button.click()
+    assert controller.cancel_jog.called
+
+
+def test_command_send_button_calls_send_command(gui: Gui) -> None:
+    controller, window = gui
+    _activate(controller, window)
+    panel = window.manual_panel
+    panel.command_field.setCurrentText("G0 X5")
+    panel.command_button.click()
+    assert controller.send_command.call_args == call("G0 X5")
+
+
+def test_job_load_start_and_run_controls_call_the_controller(gui: Gui, tmp_path: Path) -> None:
+    controller, window = gui
+    _activate(controller, window)
+    panel = window.job_panel
+    nc = JOBS / "runner.nc"
+    panel.open_dialog = lambda: str(nc)
+    panel.load_button.click()
+    assert controller.load_job.call_args == call(nc)
+
+    plan = JobPlan.from_path(nc, repo_root=REPO_ROOT)
+    window.job_loaded.emit(plan)
+    window.map_ready.emit(load_map(MAP_FIXTURE))
+    panel.check_mode.setChecked(True)
+    panel.use_map.setChecked(True)
+    panel.start_button.click()
+    assert controller.start_job.call_args == call(check_mode=True, use_map=True)
+
+    panel.update_job(JobState(status="running", line_count=7, lines_sent=2))
+    panel.pause_button.click()
+    panel.update_job(JobState(status="paused", line_count=7, lines_sent=2))
+    panel.resume_button.click()
+    panel.update_job(JobState(status="running", line_count=7, lines_sent=4))
+    panel.stop_button.click()
+    assert controller.pause_job.called
+    assert controller.resume_job.called
+    assert controller.stop_job.called
+
+
+def test_heightmap_save_probe_and_load_buttons(gui: Gui, tmp_path: Path) -> None:
+    controller, window = gui
+    _activate(controller, window)
+    plan = JobPlan.from_path(JOBS / "heightmap_linear.nc", repo_root=REPO_ROOT)
+    window.job_loaded.emit(plan)
+    panel = window.heightmap_panel
+
+    chosen = tmp_path / "chosen.map"
+    panel.save_dialog = lambda: str(chosen)
+    panel.choose_path.click()
+    assert panel.map_path.text() == str(chosen)
+
+    panel.confirm = lambda _question: True
+    panel.set_grid_points(5, 2)
+    probe_target = tmp_path / "probe.map"
+    panel.map_path.setText("")
+    panel.save_dialog = lambda: str(probe_target)
+    panel.probe_button.click()
+    assert controller.build_heightmap.call_args == call(5, 2, probe_target)
+
+    panel.open_dialog = lambda: str(MAP_FIXTURE)
+    panel.load_button.click()
+    assert controller.load_map_file.call_args == call(MAP_FIXTURE)

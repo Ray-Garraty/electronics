@@ -188,3 +188,21 @@ def test_preflight_publishes_the_report(tmp_path: Path) -> None:
         assert "connection" in names
     finally:
         controller.shutdown()
+
+
+def test_status_refresh_does_not_toggle_the_busy_indicator(tmp_path: Path) -> None:
+    fake = FakeGrbl()
+    controller = _controller(tmp_path, fake)
+    busy: list[bool] = []
+    controller.on_busy = busy.append
+    try:
+        controller.connect("fake", 115200)
+        _wait_until(lambda: controller.connected)
+        controller.worker.wait_idle(3.0)
+        busy.clear()
+        controller.refresh()
+        _wait_until(lambda: not controller.worker.busy)
+        time.sleep(0.05)
+        assert busy == []
+    finally:
+        controller.shutdown()

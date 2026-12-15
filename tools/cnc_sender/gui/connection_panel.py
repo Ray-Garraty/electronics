@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from tools.cnc_sender.serial_io import DEFAULT_BAUD
+from tools.cnc_sender.serial_io import DEFAULT_BAUD, detect_port
 
 try:
     from serial.tools import list_ports
@@ -66,6 +66,10 @@ class ConnectionPanel(QGroupBox):
         self._port.addItems(ports)
         if current:
             self._port.setCurrentText(current)
+        else:
+            detected = detect_port()
+            if detected:
+                self._port.setCurrentText(detected)
 
     def selected_port(self) -> str:
         return self._port.currentText().strip()

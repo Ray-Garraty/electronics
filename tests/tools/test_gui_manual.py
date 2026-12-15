@@ -52,13 +52,27 @@ def test_the_slider_exposes_exactly_the_four_jog_steps(app: QApplication) -> Non
     assert tuple(seen) == JOG_STEPS
 
 
-def test_each_jog_button_emits_its_axis_and_direction(app: QApplication) -> None:
+def test_the_speed_slider_is_in_mm_per_min(app: QApplication) -> None:
     panel = _panel()
-    emitted: list[tuple[str, int]] = []
-    panel.jog_requested.connect(lambda axis, direction: emitted.append((axis, direction)))
+    panel.set_jog_speed_max(200.0)
+    assert panel.speed_slider.maximum() == 200
+    assert panel.jog_speed() == 200.0
+    panel.speed_slider.setValue(75)
+    assert panel.jog_speed() == 75.0
+
+
+def test_each_jog_button_emits_axis_direction_and_the_selected_step(app: QApplication) -> None:
+    panel = _panel()
+    panel.step_slider.setValue(2)
+    step = panel.step_value()
+    emitted: list[tuple[str, int, float]] = []
+    panel.jog_requested.connect(
+        lambda axis, direction, value: emitted.append((axis, direction, value))
+    )
     for button in panel.jog_buttons.values():
         button.click()
-    assert set(emitted) == {("X", -1), ("X", 1), ("Y", -1), ("Y", 1), ("Z", -1), ("Z", 1)}
+    axes = [("X", -1), ("X", 1), ("Y", -1), ("Y", 1), ("Z", -1), ("Z", 1)]
+    assert set(emitted) == {(axis, direction, step) for axis, direction in axes}
 
 
 def test_the_stop_button_emits_the_cancel_request(app: QApplication) -> None:

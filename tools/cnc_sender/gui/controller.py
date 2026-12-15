@@ -128,7 +128,7 @@ class SenderController:
     def refresh(self) -> None:
         if self._session is None or self._worker.busy:
             return
-        self._submit("статус", self._refresh_locked)
+        self._submit("статус", self._refresh_locked, announce_busy=False)
 
     def preflight(self) -> None:
         self._submit("preflight", self._run_preflight)
@@ -154,6 +154,10 @@ class SenderController:
 
     def cancel_jog(self) -> None:
         self._jog_cancel_event.set()
+
+    def jog_feed_limits(self) -> tuple[float, float]:
+        limits = self._require_limits()
+        return (limits.max_feed_xy, limits.max_feed_z)
 
     def send_command(self, text: str) -> None:
         command = text.strip()
@@ -191,17 +195,21 @@ class SenderController:
         label: str,
         func: Callable[..., object],
         *args: object,
+        announce_busy: bool = True,
     ) -> None:
-        self._emit_busy(True)
+        if announce_busy:
+            self._emit_busy(True)
 
         def task() -> object:
             return func(*args)
 
         def done(_result: object) -> None:
-            self._emit_busy(self._worker.busy)
+            if announce_busy:
+                self._emit_busy(self._worker.busy)
 
         def failed(exc: Exception) -> None:
-            self._emit_busy(self._worker.busy)
+            if announce_busy:
+                self._emit_busy(self._worker.busy)
             self._emit_text(self.on_error, f"{label}: {exc}")
 
         self._worker.submit(task, on_done=done, on_error=failed)

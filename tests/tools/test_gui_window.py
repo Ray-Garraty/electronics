@@ -70,8 +70,11 @@ class FakeController:
     def raise_z(self) -> None:
         self.calls.append("raise_z")
 
-    def jog(self, axis: str, direction: int) -> None:
-        self.calls.append(f"jog:{axis}:{direction}")
+    def jog(self, axis: str, direction: int, step: float, feed: float | None = None) -> None:
+        self.calls.append(f"jog:{axis}:{direction}:{step}:{feed}")
+
+    def jog_feed_limits(self) -> tuple[float, float]:
+        return (200.0, 200.0)
 
     def cancel_jog(self) -> None:
         self.calls.append("cancel_jog")
@@ -268,3 +271,43 @@ def test_a_non_limit_alert_does_not_open_the_modal(app: QApplication, tmp_path: 
         assert "ALERT: hello" in window.log_panel.text()
     finally:
         window.close()
+
+
+def test_connection_panel_defaults_to_detected_usb_port(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tools.cnc_sender.gui import connection_panel as panel_module
+
+    class _Port:
+        def __init__(self, device: str) -> None:
+            self.device = device
+
+    monkeypatch.setattr(
+        panel_module.list_ports,
+        "comports",
+        lambda: [_Port("/dev/ttyS0"), _Port("/dev/ttyUSB0")],
+    )
+    monkeypatch.setattr(panel_module, "detect_port", lambda: "/dev/ttyUSB0")
+    panel = panel_module.ConnectionPanel()
+    assert panel.selected_port() == "/dev/ttyUSB0"
+
+
+def test_connection_panel_keeps_a_valid_manual_selection(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tools.cnc_sender.gui import connection_panel as panel_module
+
+    class _Port:
+        def __init__(self, device: str) -> None:
+            self.device = device
+
+    monkeypatch.setattr(
+        panel_module.list_ports,
+        "comports",
+        lambda: [_Port("/dev/ttyS0"), _Port("/dev/ttyUSB0")],
+    )
+    monkeypatch.setattr(panel_module, "detect_port", lambda: "/dev/ttyUSB0")
+    panel = panel_module.ConnectionPanel()
+    panel.set_selection("/dev/ttyS0", 115200)
+    panel.refresh_ports()
+    assert panel.selected_port() == "/dev/ttyS0"
