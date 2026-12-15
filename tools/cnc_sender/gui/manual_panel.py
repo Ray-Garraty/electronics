@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QMessageBox,
     QPushButton,
+    QSizePolicy,
     QSlider,
     QVBoxLayout,
     QWidget,
@@ -35,14 +36,14 @@ _MACROS = (
 )
 
 
-class ManualPanel(QGroupBox):
+class ManualPanel(QWidget):
     macro_requested = Signal(str)
     jog_requested = Signal(str, int, float)
     jog_cancel_requested = Signal()
     command_requested = Signal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__("Ручное управление", parent)
+        super().__init__(parent)
         self.confirm: Callable[[str], bool] | None = None
         self._connected = False
         self._busy = False
@@ -97,14 +98,17 @@ class ManualPanel(QGroupBox):
         self.speed_label = QLabel()
         self.speed_slider.valueChanged.connect(self._update_speed_label)
         self._update_speed_label(self.speed_slider.value())
-        controls = QHBoxLayout()
-        controls.addWidget(QLabel("Шаг"))
-        controls.addWidget(self.step_slider, 1)
-        controls.addWidget(self.step_label)
-        controls.addSpacing(16)
-        controls.addWidget(QLabel("Скорость"))
-        controls.addWidget(self.speed_slider, 1)
-        controls.addWidget(self.speed_label)
+        controls = QVBoxLayout()
+        step_row = QHBoxLayout()
+        step_row.addWidget(QLabel("Шаг"))
+        step_row.addWidget(self.step_slider, 1)
+        step_row.addWidget(self.step_label)
+        speed_row = QHBoxLayout()
+        speed_row.addWidget(QLabel("Скорость"))
+        speed_row.addWidget(self.speed_slider, 1)
+        speed_row.addWidget(self.speed_label)
+        controls.addLayout(step_row)
+        controls.addLayout(speed_row)
         grid.setColumnStretch(4, 1)
         outer = QVBoxLayout(group)
         outer.addLayout(grid)
@@ -123,7 +127,10 @@ class ManualPanel(QGroupBox):
 
     def _build_command(self) -> None:
         group = QGroupBox("Команда G-code")
+        group.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        group.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         layout = QHBoxLayout(group)
+        layout.setContentsMargins(6, 2, 6, 2)
         self.command_field = QComboBox()
         self.command_field.setEditable(True)
         self.command_field.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)

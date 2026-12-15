@@ -5,13 +5,15 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, QSettings, QTimer, Signal
+from PySide6.QtCore import QByteArray, QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QMainWindow,
     QMessageBox,
-    QTabWidget,
+    QSizePolicy,
+    QStackedWidget,
+    QTabBar,
     QVBoxLayout,
     QWidget,
 )
@@ -26,6 +28,28 @@ from tools.cnc_sender.gui.status_panel import StatusPanel
 from tools.cnc_sender.job import JobPlan, JobResult
 from tools.cnc_sender.mapfile import CandleMap
 from tools.cnc_sender.state import MachineState, MotionLimit
+
+
+class _TabView(QWidget):
+    """Tab pages over a full-width tab bar so the three tabs share it evenly."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._bar = QTabBar()
+        self._bar.setExpanding(True)
+        self._bar.setElideMode(Qt.TextElideMode.ElideNone)
+        self._bar.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self._stack = QStackedWidget()
+        self._bar.currentChanged.connect(self._stack.setCurrentIndex)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(self._bar)
+        layout.addWidget(self._stack, 1)
+
+    def add_tab(self, page: QWidget, title: str) -> None:
+        self._stack.addWidget(page)
+        self._bar.addTab(title)
 
 
 class MainWindow(QMainWindow):
@@ -64,18 +88,20 @@ class MainWindow(QMainWindow):
         self.manual_panel = ManualPanel()
         self.job_panel = JobPanel()
         self.heightmap_panel = HeightmapPanel()
-        self.tabs = QTabWidget()
-        self.tabs.addTab(self.manual_panel, "Ручное управление")
-        self.tabs.addTab(self.job_panel, "Задание")
-        self.tabs.addTab(self.heightmap_panel, "Карта высот")
+        self.tabs = _TabView()
+        self.tabs.add_tab(self.manual_panel, "Ручное управление")
+        self.tabs.add_tab(self.job_panel, "Задание")
+        self.tabs.add_tab(self.heightmap_panel, "Карта высот")
         top = QHBoxLayout()
         top.addWidget(self.connection_panel)
         top.addWidget(self.status_panel, 1)
         central = QWidget()
         layout = QVBoxLayout(central)
         layout.addLayout(top)
-        layout.addWidget(self.tabs, 1)
-        layout.addWidget(self.log_panel, 1)
+        body = QHBoxLayout()
+        body.addWidget(self.tabs, 2)
+        body.addWidget(self.log_panel, 1)
+        layout.addLayout(body, 1)
         self.setCentralWidget(central)
         self._wire_controller()
         self._wire_panels()

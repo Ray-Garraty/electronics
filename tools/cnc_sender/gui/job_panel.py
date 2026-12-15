@@ -9,7 +9,6 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QFileDialog,
     QGridLayout,
-    QGroupBox,
     QLabel,
     QListWidget,
     QProgressBar,
@@ -22,7 +21,7 @@ from tools.cnc_sender.job import JobPlan, JobResult
 from tools.cnc_sender.state import JobState
 
 
-class JobPanel(QGroupBox):
+class JobPanel(QWidget):
     load_requested = Signal(str)
     start_requested = Signal(bool, bool)
     pause_requested = Signal()
@@ -30,7 +29,7 @@ class JobPanel(QGroupBox):
     stop_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__("Задание (NC)", parent)
+        super().__init__(parent)
         self.open_dialog: Callable[[], str | None] | None = None
         self._connected = False
         self._busy = False

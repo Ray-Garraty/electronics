@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QFormLayout,
@@ -28,6 +28,7 @@ class ConnectionPanel(QGroupBox):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__("Подключение", parent)
+        self.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         self._connected = False
         self._busy = False
         self._port = QComboBox()

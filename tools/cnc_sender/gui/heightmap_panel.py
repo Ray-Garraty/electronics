@@ -9,7 +9,6 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QFileDialog,
     QGridLayout,
-    QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -28,12 +27,12 @@ from tools.cnc_sender.mapfile import CandleMap
 _CONFIRM = "Запустить построение карты высот по загруженному NC-файлу?"
 
 
-class HeightmapPanel(QGroupBox):
+class HeightmapPanel(QWidget):
     probe_requested = Signal(int, int, str)
     load_map_requested = Signal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__("Карта высот", parent)
+        super().__init__(parent)
         self.confirm: Callable[[str], bool] | None = None
         self.save_dialog: Callable[[], str | None] | None = None
         self.open_dialog: Callable[[], str | None] | None = None

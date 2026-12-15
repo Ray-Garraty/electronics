@@ -19,7 +19,12 @@ from tools.cnc_sender.gui.window import MainWindow
 from tools.cnc_sender.job import JobPlan
 from tools.cnc_sender.mapfile import load_map
 from tools.cnc_sender.session import Session
-from tools.cnc_sender.state import Alert, MachineState, MotionLimit, MotionState
+from tools.cnc_sender.state import (
+    Alert,
+    MachineState,
+    MotionLimit,
+    MotionState,
+)
 
 REPO_ROOT = Path(__file__).parents[2]
 FIXED_TS = "2026-12-14T00:00:00+00:00"
@@ -130,7 +135,7 @@ def test_window_builds_with_connection_and_status_panels(app: QApplication, tmp_
         assert "pcb-sender" in window.windowTitle()
         buttons = {button.text() for button in window.connection_panel.findChildren(QPushButton)}
         assert {"Подключить", "Отключить", "Preflight"} <= buttons
-        assert window.status_panel.state_text == "Unknown"
+        assert window.status_panel.state_text == "—"
     finally:
         window.close()
 
