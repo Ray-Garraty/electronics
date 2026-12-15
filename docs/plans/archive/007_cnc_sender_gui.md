@@ -352,7 +352,7 @@ risk is dependency and offscreen execution, so the first card installs PySide6 a
       ROLLBACK: re-edit the ADR; keep the plan in progress if any gate fails.
       VALIDATES: ADR 0007 honesty rule.
 
-- [ ] TASK-12: Run the live GUI acceptance on the CNC3020
+- [x] TASK-12: Run the live GUI acceptance on the CNC3020
       PRECONDITIONS: TASK-11 done; the CNC3020 is connected and free; the operator is present at the
         e-stop; the spindle is off; the table is clear for homing; probing is confirmed on a scrap zone.
       ACTIONS: launch `pcb-sender-gui`; connect; record the preflight result; run Homing, jog in all four
@@ -384,6 +384,6 @@ risk is dependency and offscreen execution, so the first card installs PySide6 a
 ## Progress
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick
 it in the same step as the work, and an unticked card is not done.
-status: in_progress
-current_task: TASK-12
-last_updated: 2026-12-14
+status: completed
+current_task: none
+last_updated: 2026-12-15
