@@ -17,6 +17,8 @@
 #                 system JRE is older, a user-space Temurin JDK is provisioned
 #                 under $PREFIX (no sudo).
 #    yq           install Mike Farah's yq into $PREFIX/bin if not on PATH.
+#    avr          install an AVR compiler (PlatformIO atmelavr) and avrdude into
+#                 $PREFIX (no sudo); compile a trivial .c to .hex as a smoke test.
 #    mcp          uv-install the KiCad MCP bridge (kicad-mcp-pro by default;
 #                 override with MCP_PKG=dsh-kicad). Uses an isolated Python
 #                 ($MCP_PYTHON, default 3.13) under $PREFIX. Non-critical: a
@@ -25,10 +27,12 @@
 #                 and exits 1 on any critical gap.
 #
 #  Network: github.com / objects.githubusercontent.com are needed for the
-#  pcb2gcode, Freerouting and yq downloads; pypi.org for the MCP bridge.
+#  pcb2gcode, Freerouting and yq downloads; pypi.org for the MCP bridge and
+#  PlatformIO core; api.registry.platformio.org for the AVR compiler/avrdude.
 #  The KiCad 9 PPA (system.sh) needs the Ubuntu archive.
 #
 #  Env overrides: PREFIX, PCB2GCODE_PIN, FREEROUTING_PIN, FREEROUTING_JAVA_MAJOR,
+#                 AVR_PLATFORM, AVR_AVRDUDE_PKG,
 #                 MCP_PKG, MCP_PYTHON, PCB2GCODE_JOBS, PCB2GCODE_CXX_FLAGS_RELEASE
 #
 #  Provisioning order on a fresh dev PC (two layers):
@@ -56,6 +60,9 @@ FREEROUTING_PIN="${FREEROUTING_PIN:-v2.6.0}"
 FREEROUTING_JAVA_MAJOR="${FREEROUTING_JAVA_MAJOR:-25}"
 MCP_PKG="${MCP_PKG:-kicad-mcp-pro}"
 MCP_PYTHON="${MCP_PYTHON:-3.13}"
+AVR_PLATFORM="${AVR_PLATFORM:-atmelavr@5.3.0}"
+AVR_AVRDUDE_PKG="${AVR_AVRDUDE_PKG:-platformio/tool-avrdude@1.80100.0}"
+PIO_HOME="${PLATFORMIO_CORE_DIR:-$HOME/.platformio}"
 
 PCB_SRC="$CACHE/pcb2gcode-src"
 PCB_BUILD="$CACHE/pcb2gcode-build"
@@ -64,6 +71,7 @@ FR_JAR="$FR_DIR/freerouting.jar"
 JDK_DIR="$PREFIX/share/temurin-${FREEROUTING_JAVA_MAJOR}"
 FR_JAVA=""
 UV=""
+PIO=""
 
 die() {
 	echo "ERROR: $*" >&2
@@ -85,7 +93,7 @@ fi
 [ -n "${HOME:-}" ] || die "HOME unset"
 
 # Single source of truth for the mode vocabulary.
-MODES=(dev pcb2gcode freerouting yq mcp verify all)
+MODES=(dev pcb2gcode freerouting yq avr mcp verify all)
 DO_MCP=1
 
 usage() {
@@ -98,15 +106,17 @@ Modes (default: all):
   pcb2gcode    build pcb2gcode ${PCB2GCODE_PIN} into ${PREFIX}
   freerouting  download Freerouting ${FREEROUTING_PIN} jar + wrapper into ${PREFIX}
   yq           install Mike Farah's yq into ${BIN} (skipped if already on PATH)
+  avr          install PlatformIO ${AVR_PLATFORM} AVR compiler + avrdude into ${PREFIX}
   mcp          uv install ${MCP_PKG} on Python ${MCP_PYTHON} (non-critical; warns on failure)
   verify       self-check provisioning, write DEPENDENCY_MATRIX.md
-  all          dev + pcb2gcode + freerouting + yq + mcp + verify
+  all          dev + pcb2gcode + freerouting + yq + avr + mcp + verify
 
 Flags:
   --skip-mcp   do not install the MCP bridge
   -h, --help   this help
 
 Env overrides: PREFIX, PCB2GCODE_PIN, FREEROUTING_PIN, FREEROUTING_JAVA_MAJOR,
+               AVR_PLATFORM, AVR_AVRDUDE_PKG,
                MCP_PKG, MCP_PYTHON, PCB2GCODE_JOBS, PCB2GCODE_CXX_FLAGS_RELEASE
 Exit status: 0 on completion, 1 on a failed phase, 2 on a bad invocation.
 EOF
@@ -267,6 +277,86 @@ cmd_yq() {
 	echo "OK: yq @ $BIN/yq ($("$BIN/yq" --version 2>&1 | head -n1))"
 }
 
+# ── AVR toolchain (PlatformIO atmelavr) ────────────────────────────
+# Firmware builds need avr-gcc and avrdude without root. PlatformIO caches the
+# compiler and avrdude under $PIO_HOME/packages; thin wrappers in $BIN put them
+# on PATH for build scripts and `verify`.
+ensure_pio() {
+	if command -v pio >/dev/null 2>&1; then
+		PIO="$(command -v pio)"
+		return 0
+	fi
+	if [ -x "$BIN/pio" ]; then
+		PIO="$BIN/pio"
+		return 0
+	fi
+	ensure_uv
+	local tool_dir="$PREFIX/share/uv/tools"
+	local -a uvenv=(
+		env
+		UV_PYTHON_INSTALL_DIR="$PREFIX/share/uv/python"
+		UV_TOOL_DIR="$tool_dir"
+		UV_TOOL_BIN_DIR="$BIN"
+		UV_CACHE_DIR="$CACHE/uv"
+	)
+	echo "== uv tool install platformio ..."
+	"${uvenv[@]}" "$UV" tool install --force platformio ||
+		die "PlatformIO install failed (uv tool install platformio)"
+	[ -x "$BIN/pio" ] || die "PlatformIO installed but $BIN/pio is absent"
+	PIO="$BIN/pio"
+}
+
+pio_pkg_bin() {
+	local name="$1" hit
+	hit="$(find "$PIO_HOME/packages" -type f -name "$name" -perm -u+x -print -quit 2>/dev/null || true)"
+	[ -n "$hit" ] || die "PlatformIO binary not found after install: $name (under $PIO_HOME/packages)"
+	printf '%s\n' "$hit"
+}
+
+avr_wrapper() {
+	local name="$1" target="$2"
+	mkdir -p "$BIN"
+	cat >"$BIN/$name" <<EOF
+#!/usr/bin/env bash
+exec "$target" "\$@"
+EOF
+	chmod +x "$BIN/$name"
+}
+
+cmd_avr() {
+	echo "==== AVR toolchain ${AVR_PLATFORM} (user-space) ===="
+	ensure_pio
+	export PLATFORMIO_CORE_DIR="$PIO_HOME"
+
+	echo "== installing AVR compiler (${AVR_PLATFORM}) ..."
+	"$PIO" pkg install -g -p "$AVR_PLATFORM"
+	echo "== installing avrdude (${AVR_AVRDUDE_PKG}) ..."
+	"$PIO" pkg install -g -t "$AVR_AVRDUDE_PKG"
+
+	local tcbin target name
+	tcbin="$(dirname "$(pio_pkg_bin avr-gcc)")"
+	for target in "$tcbin"/avr-*; do
+		[ -x "$target" ] || continue
+		name="$(basename "$target")"
+		avr_wrapper "$name" "$target"
+	done
+	avr_wrapper avrdude "$(pio_pkg_bin avrdude)"
+
+	local smoke_dir="$CACHE/avr-smoke"
+	mkdir -p "$smoke_dir"
+	printf 'int main(void) { for (;;) { } }\n' >"$smoke_dir/smoke.c"
+	"$BIN/avr-gcc" -mmcu=atmega328p -DF_CPU=16000000UL -Os \
+		-o "$smoke_dir/smoke.elf" "$smoke_dir/smoke.c" ||
+		die "AVR smoke compile failed (avr-gcc)"
+	"$BIN/avr-objcopy" -O ihex -R .eeprom "$smoke_dir/smoke.elf" "$smoke_dir/smoke.hex" ||
+		die "AVR smoke convert failed (avr-objcopy)"
+	[ -s "$smoke_dir/smoke.hex" ] || die "AVR smoke .hex is empty: $smoke_dir/smoke.hex"
+
+	echo "OK: $BIN/avr-gcc ($("$BIN/avr-gcc" --version 2>&1 | head -n1))"
+	echo "OK: $BIN/avrdude ($("$BIN/avrdude" --version 2>&1 | head -n1))"
+	echo "OK: AVR smoke hex @ $smoke_dir/smoke.hex"
+}
+
 # ── KiCad MCP bridge (non-critical) ────────────────────────────────
 # kicad-mcp-pro requires Python >= 3.13; the OS ships 3.12. `uv` manages an
 # isolated Python and a tool venv entirely under $PREFIX (no sudo, PEP-668
@@ -406,6 +496,8 @@ cmd_verify() {
 	command_check python3 "Python >= 3.11" 3.11 1
 	command_check java "Java >= 17" 17 1
 	command_check pcb2gcode "pcb2gcode (built/cam)" "" 1
+	command_check avr-gcc "AVR compiler (avr-gcc)" "" 1
+	command_check avrdude "avrdude (AVR flash)" "" 1
 
 	# Freerouting is a Java jar behind a wrapper. `-h` prints usage and exits
 	# without starting the GUI, so it validates the jar/Java pairing too.
@@ -481,6 +573,7 @@ run_mode() {
 	pcb2gcode) cmd_pcb2gcode ;;
 	freerouting) cmd_freerouting ;;
 	yq) cmd_yq ;;
+	avr) cmd_avr ;;
 	mcp)
 		if [ "$DO_MCP" -eq 1 ]; then cmd_mcp; else echo "== mcp skipped (--skip-mcp)"; fi
 		;;
@@ -490,6 +583,7 @@ run_mode() {
 		cmd_pcb2gcode
 		cmd_freerouting
 		cmd_yq
+		cmd_avr
 		if [ "$DO_MCP" -eq 1 ]; then cmd_mcp; else echo "== mcp skipped (--skip-mcp)"; fi
 		cmd_verify
 		;;

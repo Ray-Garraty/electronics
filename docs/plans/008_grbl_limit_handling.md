@@ -131,7 +131,7 @@ a first-class `limit_hit`, clears the limit lock with `$X`, and the GUI shows a 
         `[VER:1.1f.20170801:]`.
       VALIDATES: README §5; AGENTS.md vendor rule.
 
-- [ ] TASK-2: Provision the user-space AVR toolchain (avrdude + compiler)
+- [x] TASK-2: Provision the user-space AVR toolchain (avrdude + compiler)
       PRECONDITIONS: TASK-1 done; network available; no sudo.
       ACTIONS: add an `avr` phase to `scripts/provision/dev_pc/toolchain.sh` (user-space) that
         installs `avrdude` and an AVR compiler (PlatformIO `atmelavr` or `arduino-cli` core) under
@@ -389,5 +389,5 @@ a first-class `limit_hit`, clears the limit lock with `$X`, and the GUI shows a 
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same
 step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-2
+current_task: TASK-3
 last_updated: 2026-12-15
