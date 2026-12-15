@@ -79,6 +79,10 @@ a first-class `limit_hit`, clears the limit lock with `$X`, and the GUI shows a 
   (operator-owned); the operator may override them before TASK-6.
 - D-F15 GUI message: the sender surfaces the limit event as a `limit_hit` and an `alert`; the
   GUI shows it in the log panel, the job panel and a modal dialog.
+- D-F16 Idle-engaged direction: a limit already engaged while idle has no inferred direction.
+  The event keeps the D-F12 shape but widens the field to `dir=<+1|-1|0>`, with `dir=0` and
+  `state=idle`; it performs no pull-off and adds no (axis, direction) block. Homing is the
+  recovery. Operator decision (question tool, 2026-12-15).
 
 ## Discovery
 - [x] `README.md` §5/§7 (toolchain, gates), `AGENTS.md`, `docs/code_style.md` read; firmware is a
@@ -192,7 +196,7 @@ a first-class `limit_hit`, clears the limit lock with `$X`, and the GUI shows a 
       VERIFICATION: `cmp` (or the recorded delta) between the build and the flash image.
       VALIDATES: README §5; reproducibility.
 
-- [ ] TASK-5: Specify the limit-as-event behaviour and a host-side state model with tests
+- [x] TASK-5: Specify the limit-as-event behaviour and a host-side state model with tests
       PRECONDITIONS: TASK-4 done.
       ACTIONS: write `firmware/grbl_cnc3020/design.md` for D-F2..D-F15 (decelerated stop, (axis,
         direction) block, pull-off, job cancel, exact `sys_position`, both-ends inference,
@@ -389,5 +393,5 @@ a first-class `limit_hit`, clears the limit lock with `$X`, and the GUI shows a 
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same
 step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-5
+current_task: TASK-6
 last_updated: 2026-12-15
