@@ -372,6 +372,24 @@ def test_raise_z_stops_on_a_limit_alarm(tmp_path: Path, number: int) -> None:
     assert not any(step in fake.written for step in ("G92 Z0", "G10 L20 P1 Z0"))
 
 
+def test_raise_z_stops_on_a_firmware_limit_event(tmp_path: Path) -> None:
+    session, journal, fake = _session(tmp_path)
+    fake.limit_event_next("Z", 1, "cancelled")
+    raise_z(session, LIMITS)
+    session.release()
+    jogs = [line for line in fake.written if line.startswith("$J=G91 Z")]
+    assert len(jogs) == 1
+    events = list(read_events(journal))
+    hits = [event for event in events if event.type == "limit_hit"]
+    assert len(hits) == 1
+    assert hits[0].payload.get("axis") == "Z"
+    assert hits[0].payload.get("direction") == 1
+    unlocks = [
+        event for event in events if event.type == "line_sent" and event.payload.get("line") == "$X"
+    ]
+    assert len(unlocks) == 1
+
+
 def test_raise_z_stops_when_pn_already_reports_z(tmp_path: Path) -> None:
     session, journal, fake = _session(tmp_path)
     fake.set_pins("Z")

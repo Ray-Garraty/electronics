@@ -1,8 +1,8 @@
 # CNC Sender Plan 006: Manual Motion, Jog, Homing and Work Coordinates
 
 Document type: implementation plan
-Status: pending
-Last updated: 2026-12-14
+Status: completed
+Last updated: 2026-12-15
 Normative sources: `README.md` §5 and §7; `AGENTS.md`; `docs/code_style.md`;
 `docs/adr/0007_diagnostics_first_sender.md`; `lib/machine/cnc3020/decisions.md`.
 On conflict, `README.md` wins and this file is wrong.
@@ -100,7 +100,7 @@ homes or reboots on its own. The deliverable is a tested headless core and CLI; 
 
 ## Tasks
 
-- [ ] TASK-1: Measure the live Grbl 1.1f limit, homing and jog behaviour on the CNC3020
+- [x] TASK-1: Measure the live Grbl 1.1f limit, homing and jog behaviour on the CNC3020
       PRECONDITIONS: 004/005 headless cards done; `/dev/ttyUSB0` free; the operator is present at the e-stop;
         the spindle is off, no tool touches the work, and the table is clear for a full homing cycle; a scratch
         directory under `/tmp/opencode/sender_006_live/`; `make check-all` PASS.
@@ -129,12 +129,17 @@ homes or reboots on its own. The deliverable is a tested headless core and CLI; 
       ROLLBACK: restore the old G55 offset, release the port, delete the scratch journal.
       VERIFICATION: every field in `RESULTS.md` is binary and quotes the raw reply.
       VALIDATES: ADR 0007 honesty rule; operator decisions D-2..D-6.
-      RESULT (measured 2026-12-15): preflight, `$I`/`$$`/`$#`/`$G`/`?`, jog + `0x85` cancel (no `G91` leak),
-        `G10 L20 P2` G55 persists across reset, `G92 Z0` cleared by reset and `$H` (7.51 s) all PASS;
-        `$HZ` NA (`[OPT:V,15,128]`, no `H`). FAIL: a jog-triggered hard limit wedges the link; `?`, `$X`
-        and the next `$J` time out, and only reopening the port (DTR reset, which resets MPos) recovers it.
-        A quiescent latched `Alarm` does accept `$X`. Raw lines: `/tmp/opencode/sender_006_live/RESULTS.md`.
-        The card stays `[ ]` pending the D-2..D-4 and TASK-8 recovery decision.
+      RESULT (pre-008 firmware, 2026-12-15): preflight, `$I`/`$$`/`$#`/`$G`/`?`, jog + `0x85` cancel
+        (no `G91` leak), `G10 L20 P2` G55 persists across reset, `G92 Z0` cleared by reset and `$H`
+        (7.51 s) all PASS; `$HZ` NA (`[OPT:V,15,128]`, no `H`). FAIL: a jog-triggered hard limit wedged
+        the link; `?`, `$X` and the next `$J` timed out and only a port reopen (DTR reset, MPos lost)
+        recovered. That FAIL motivated plan 008, whose patched firmware was then flashed.
+      RESULT (plan 008 patched firmware, re-measured 2026-12-15): `$H` 7.03 s, jog + `0x85` cancel,
+        G55 persistence/restore and `G92` clearing PASS; `$HZ` NA. A jog into the upper Z switch emits
+        `[MSG:LIMIT_EVENT axis=Z dir=+1 state=cancelled]`, stays Idle, pulls off 2.0 mm at F50 and keeps
+        MPos; `?` still answers, G-code returns `error:9` while locked, one `$X` replies
+        `[MSG:Caution: Unlocked]`, and `Pn` clears after the pull-off. G54 is untouched. Raw lines:
+        `/tmp/opencode/sender_006_live/RESULTS.md` (re-measurement appended; `RESULTS_recheck.md`).
 
 - [x] TASK-2: Add session motion primitives for jog cancel, longer timeouts and alarm-aware polling
       PRECONDITIONS: `make check-all` PASS; TASK-1 is not required for this card (see `## Re-baseline`).
@@ -322,8 +327,8 @@ homes or reboots on its own. The deliverable is a tested headless core and CLI; 
         no automatic homing, G54 X/Y and temporary Z0, jog steps) citing this plan.
       DONE WHEN: every probe is GREEN in `RESULTS.md`; `make check-all` exits 0; `.venv/bin/pytest tests/tools
         tests/checks -q` exits 0; `.venv/bin/python -m scripts.checks.plans
-        docs/plans/006_cnc_sender_manual_motion.md` exits 0; the 120-character check prints nothing; the ADR names
-        plan 006; the repository is clean except the intended files.
+        docs/plans/archive/006_cnc_sender_manual_motion.md` exits 0; the 120-character check prints
+        nothing; the ADR names plan 006; the repository is clean except the intended files.
       AFFECTS: docs/adr/0007_diagnostics_first_sender.md
       READ SET: this plan's `## Acceptance`; `scripts/checks/plans.py`; `Makefile`; ADR 0007;
         `docs/plans/archive/004_cnc_sender_cli_core.md` TASK-9.
@@ -334,7 +339,7 @@ homes or reboots on its own. The deliverable is a tested headless core and CLI; 
       VERIFICATION: the commands in DONE WHEN.
       VALIDATES: README §7; AGENTS gates.
 
-- [ ] TASK-11: Run the live manual-motion acceptance on the CNC3020
+- [x] TASK-11: Run the live manual-motion acceptance on the CNC3020
       PRECONDITIONS: TASK-1 through TASK-10 done; `/dev/ttyUSB0` free; the operator is present; spindle off and no
         work for the motion checks; a scratch journal under `/tmp/opencode/sender_006_live/`; `probing.yaml`
         filled for the Z probe.
@@ -355,6 +360,14 @@ homes or reboots on its own. The deliverable is a tested headless core and CLI; 
       ROLLBACK: release the port; delete the scratch journal.
       VERIFICATION: the CLI exit codes, the event sequence and `RESULTS.md`.
       VALIDATES: README §7; ADR 0007 honesty rule.
+      RESULT (live, plan 008 patched firmware, 2026-12-15): home (7.23 s), one jog per axis away,
+        `0x85` cancel, G54 `work-zero` and `goto-work` at `safe_z` 3.0, G54 restore, `raise-z` to
+        the upper switch (`[MSG:LIMIT_EVENT axis=Z dir=0 state=idle]`, Idle, one `limit_hit`, no
+        `ALARM`, no `$H` after the limit), same-direction refusal (`+1` blocked while `Pn:Z`),
+        away allowed and `Pn` cleared: PASS. `raise-z` was fixed to stop on a firmware limit event
+        (headless test `tests/tools/test_motion.py`, `test_raise_z_stops_on_a_firmware_limit_event`).
+        `probe-z`: NA, Z-probe testing cancelled by the operator (no scrap setup). Raw evidence:
+        `/tmp/opencode/sender_006_live/TASK11_RESULTS.md` and `task11.jsonl`.
 
 ## Acceptance
 - `make check-all` exits 0 and `.venv/bin/pytest tests/tools tests/checks -q` exits 0 over the changed tree.
@@ -381,6 +394,6 @@ homes or reboots on its own. The deliverable is a tested headless core and CLI; 
 ## Progress
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick
 it in the same step as the work, and an unticked card is not done.
-status: in_progress
-current_task: TASK-1
-last_updated: 2026-12-14
+status: completed
+current_task: none
+last_updated: 2026-12-15

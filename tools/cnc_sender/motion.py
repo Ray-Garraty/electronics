@@ -128,11 +128,18 @@ def handle_limit(
     *,
     code: str | None = None,
     actor: str = "motion",
+    record: bool = True,
 ) -> None:
-    """Record the switch, keep MPos and block only the hitting direction."""
+    """Record the switch, keep MPos and block only the hitting direction.
+
+    ``record=False`` keeps the direction block but avoids a second ``limit_hit``
+    when the session already recorded the firmware event (plan 008 D-F12).
+    """
     resolved_axis = _axis(axis)
     resolved_direction = _direction(direction)
     _blocked(session)[resolved_axis] = resolved_direction
+    if not record:
+        return
     machine = session.machine
     session.record(
         "limit_hit",
@@ -223,6 +230,7 @@ def jog(
         "feed": resolved_feed,
         "line": line,
     }
+    session.pop_limit_event()
     session.record("jog_start", subsystem="motion", actor=actor, payload=payload)
     try:
         responses = session.command(line, actor=actor, subsystem="motion", metadata=payload)
@@ -241,12 +249,24 @@ def jog(
     if error is not None:
         _record_end(session, actor, payload, "error", reason=error)
         raise MotionError(f"jog line '{line}' returned {error}")
+    event = session.pop_limit_event()
+    if event is not None:
+        if event.direction != 0:
+            handle_limit(session, event.axis, event.direction, actor=actor, record=False)
+        _record_end(session, actor, payload, "limit")
+        return "limit"
     try:
         state = wait_idle(session, timeout=timeout, actor=actor, cancel=cancel)
     except MotionCancelledError:
         cancel_jog(session, actor=actor)
         _record_end(session, actor, payload, "cancelled")
         return "cancelled"
+    event = session.pop_limit_event()
+    if event is not None:
+        if event.direction != 0:
+            handle_limit(session, event.axis, event.direction, actor=actor, record=False)
+        _record_end(session, actor, payload, "limit", state=state)
+        return "limit"
     _record_end(session, actor, payload, "completed", state=state)
     return "completed"
 

@@ -7,7 +7,7 @@ Normative sources: `README.md` §5 and §7; `AGENTS.md`; `docs/code_style.md`;
 `docs/adr/0007_diagnostics_first_sender.md`; `lib/machine/cnc3020/decisions.md`.
 On conflict, `README.md` wins and this file is wrong.
 
-Related: `docs/plans/006_cnc_sender_manual_motion.md`; `docs/plans/007_cnc_sender_gui.md`;
+Related: `docs/plans/archive/006_cnc_sender_manual_motion.md`; `docs/plans/007_cnc_sender_gui.md`;
 the pinned Grbl source at commit `5967839ab38f` (`v1.1f.20170801`). This plan sequences a
 firmware change plus the matching sender/GUI event handling. Firmware, sender and GUI are one
 custom system; the NC G-code dialect stays Grbl 1.1, but the event/response contract is ours.

@@ -90,6 +90,7 @@ class Session:
         self._corr = 0
         self._auto_unlocking = False
         self._limit_pending: LimitEvent | None = None
+        self._last_limit_event: LimitEvent | None = None
         self._clearing_limit = False
 
     def open(self, port: str | None = None, baud: int = DEFAULT_BAUD) -> SessionProjection:
@@ -302,6 +303,13 @@ class Session:
             payload={"text": event.raw, "source": "firmware"},
         )
         self._limit_pending = event
+        self._last_limit_event = event
+
+    def pop_limit_event(self) -> LimitEvent | None:
+        """Return and clear the last firmware limit event observed (plan 008 D-F12)."""
+        event = self._last_limit_event
+        self._last_limit_event = None
+        return event
 
     def _clear_limit_lock(self, actor: str) -> None:
         """Send exactly one ``$X`` for the pending limit event (plan 008 D-F7/D-F12)."""

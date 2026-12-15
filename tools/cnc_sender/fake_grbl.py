@@ -87,6 +87,7 @@ class FakeGrbl:
         self._g92: tuple[float, float, float] = (0.0, 0.0, 0.0)
         self._jog_target: tuple[float, float, float] | None = None
         self._jog_polls = 0
+        self._limit_event_next: tuple[str, int, str] | None = None
         self.single_axis_homing = False
         self._last_prb: tuple[float, float, float, int] = (0.0, 0.0, 0.0, 0)
         self._probe_surface: Callable[[float, float], float] = lambda x, y: 0.0
@@ -115,6 +116,10 @@ class FakeGrbl:
 
     def alarm_next(self, number: int) -> None:
         self._pending_alarm = number
+
+    def limit_event_next(self, axis: str, direction: int, state: str = "cancelled") -> None:
+        """Emit a plan 008 firmware limit event on the next jog toward ``axis``."""
+        self._limit_event_next = (axis.upper(), direction, state)
 
     def set_setting(self, key: int, value: float) -> None:
         self._settings[key] = float(value)
@@ -197,12 +202,23 @@ class FakeGrbl:
         if self._state != "Jog":
             return
         if self._jog_target is not None:
+            old = (self._x, self._y, self._z)
             self._x, self._y, self._z = self._jog_target
             self._jog_target = None
             self._jog_polls = 1
+            pending = self._limit_event_next
+            if pending is not None:
+                axis, direction, state = pending
+                index = _AXES.index(axis)
+                delta = (self._x, self._y, self._z)[index] - old[index]
+                if (delta > 0 and direction > 0) or (delta < 0 and direction < 0):
+                    self._limit_event_next = None
+                    self._pins = axis
+                    self._send(f"[MSG:LIMIT_EVENT axis={axis} dir={direction:+d} state={state}]")
         elif self._jog_polls == 1:
             self._jog_polls = 0
             self._state = "Idle"
+            self._pins = ""
 
     def _status(self) -> None:
         if self._m0_resumed:

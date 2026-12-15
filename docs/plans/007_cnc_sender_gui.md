@@ -8,7 +8,7 @@ Normative sources: `README.md` §5 and §7; `AGENTS.md`; `docs/code_style.md`;
 On conflict, `README.md` wins and this file is wrong.
 
 Related: `docs/plans/archive/004_cnc_sender_cli_core.md`, `docs/plans/005_cnc_sender_heightmap_probe.md`,
-`docs/plans/006_cnc_sender_manual_motion.md`. This plan is a sequencing document, not a second
+`docs/plans/archive/006_cnc_sender_manual_motion.md`. This plan is a sequencing document, not a second
 specification. It adds a desktop adapter over the existing headless sender core; no machine
 semantics move into the GUI and the CLI stays the reference client.
 
@@ -70,7 +70,7 @@ risk is dependency and offscreen execution, so the first card installs PySide6 a
 
 ## Discovery
 - [x] Current tree verified: `git status --short` clean; plans 004/005/006 present; 007 is the next number;
-  `docs/plans/006_cnc_sender_manual_motion.md` keeps its live cards unticked.
+  `docs/plans/archive/006_cnc_sender_manual_motion.md` keeps its live cards unticked.
 - [x] Baseline measured: `.venv/bin/pytest tests/tools tests/checks -q` -> `373 passed in 15.69s`;
   `make check-all` -> `PASS: commit gate` (2026-12-14).
 - [x] Core read: `session.py`, `job.py`, `probe.py`, `probe_config.py`, `motion.py`, `state.py`,
