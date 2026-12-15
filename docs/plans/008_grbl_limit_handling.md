@@ -98,8 +98,8 @@ a first-class `limit_hit`, clears the limit lock with `$X`, and the GUI shows a 
   is possible.
 - [x] Exact compile-time config captured (TASK-1); the exact `DEFAULTS_*` is confirmed by the
   TASK-4 byte-match.
-- [ ] A verified flash backup and restore path (TASK-3); the operator reports none today.
-- [ ] User-space AVR toolchain (`avrdude` + compiler) vs sudo need (TASK-2).
+- [x] A verified flash backup and restore path (TASK-3).
+- [x] User-space AVR toolchain (`avrdude` + compiler) vs sudo need (TASK-2).
 
 ## Re-baseline
 - Execution is naturally two sittings: (1) TASK-1..TASK-4 recon + toolchain + backup + build;
@@ -149,7 +149,7 @@ a first-class `limit_hit`, clears the limit lock with `$X`, and the GUI shows a 
       VERIFICATION: `toolchain.sh verify` exits 0 and names both tools.
       VALIDATES: README §5; AGENTS.md provisioning split.
 
-- [ ] TASK-3: Establish a full flash backup and a verified restore path (GATE)
+- [x] TASK-3: Establish a full flash backup and a verified restore path (GATE)
       PRECONDITIONS: TASK-2 done; operator present; the controller accessible; no backup exists yet.
       ACTIONS: read the ATmega328P flash over USB with the bootloader
         (`avrdude -c arduino -p m328p -P /dev/ttyUSB0 -b <baud> -U flash:r:<image>.hex:i`);
@@ -389,5 +389,5 @@ a first-class `limit_hit`, clears the limit lock with `$X`, and the GUI shows a 
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same
 step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-3
+current_task: TASK-4
 last_updated: 2026-12-15
