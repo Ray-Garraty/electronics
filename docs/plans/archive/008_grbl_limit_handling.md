@@ -1,7 +1,7 @@
 # Grbl limit handling as a recoverable event (CNC3020 firmware)
 
 Document type: implementation plan
-Status: in_progress
+Status: completed
 Last updated: 2026-12-15
 Normative sources: `README.md` §5 and §7; `AGENTS.md`; `docs/code_style.md`;
 `docs/adr/0007_diagnostics_first_sender.md`; `lib/machine/cnc3020/decisions.md`.
@@ -330,7 +330,7 @@ a first-class `limit_hit`, clears the limit lock with `$X`, and the GUI shows a 
       VERIFICATION: the CLI/event sequence and `RESULTS.md`.
       VALIDATES: README §7; ADR 0007 honesty rule.
 
-- [ ] TASK-11: Rollback drill and restore verification
+- [x] TASK-11: Rollback drill and restore verification
       PRECONDITIONS: TASK-8 done; the TASK-3 images available.
       ACTIONS: restore the pre-flash image; verify `[VER:]` returns to `1.1f.20170801`, `$$` matches
         the pre-flash capture, and a smoke read is clean; record the drill.
@@ -344,7 +344,7 @@ a first-class `limit_hit`, clears the limit lock with `$X`, and the GUI shows a 
       VERIFICATION: `$I`/`$$` equal the pre-flash capture.
       VALIDATES: D-F9.
 
-- [ ] TASK-12: Update the ADR and the SSOT
+- [x] TASK-12: Update the ADR and the SSOT
       PRECONDITIONS: TASK-10 and TASK-11 done; `make check-all` PASS.
       ACTIONS: amend `docs/adr/0007_diagnostics_first_sender.md` (firmware is no longer unchanged;
         state the new limit-event contract and cite this plan); update
@@ -353,8 +353,8 @@ a first-class `limit_hit`, clears the limit lock with `$X`, and the GUI shows a 
         Repo shape (`firmware/`, `vendor/grbl/`) and `README.md` §5 toolchain; add a cross-reference
         from plan 006 D-2..D-4/D-13 that the sender `$X` fallback is retired by this firmware.
       DONE WHEN: the docs are updated; `make check-all` exits 0; `.venv/bin/python -m
-        scripts.checks.plans docs/plans/008_grbl_limit_handling.md` exits 0; the 120-character check
-        prints nothing; the repository is clean except the intended files.
+        scripts.checks.plans docs/plans/archive/008_grbl_limit_handling.md` exits 0; the
+        120-character check prints nothing; the repository is clean except the intended files.
       AFFECTS: docs/adr/0007_diagnostics_first_sender.md;
         lib/machine/cnc3020/decisions.md; AGENTS.md; README.md
       READ SET: `docs/adr/0007_diagnostics_first_sender.md`; `README.md` §5; `AGENTS.md`; this
@@ -399,6 +399,6 @@ a first-class `limit_hit`, clears the limit lock with `$X`, and the GUI shows a 
 ## Progress
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same
 step as the work, and an unticked card is not done.
-status: in_progress
-current_task: TASK-11
+status: completed
+current_task: none
 last_updated: 2026-12-15

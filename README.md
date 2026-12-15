@@ -288,7 +288,8 @@ inputs at the ledger commit and refuses a dirty working tree.
 Roles only — versions, install order and pins are owned by the provisioning scripts:
 KiCad suite + CLI, KiCad MCP bridge, vendored schematic/layout engine, SPICE
 simulator, autorouter (Java), CAM generator, diagnostics-first `pcb-sender` (operator-side,
-headless), Candle G-code sender (operator-side backup), Python + package manager, Java.
+headless), Candle G-code sender (operator-side backup), AVR toolchain (`avrdude` +
+`avr-gcc`) for the CNC3020 Grbl firmware, Python + package manager, Java.
 
 Before S0 run check-deps → git-ignored matrix (tool, version, path,
 OK/MISSING/VERSION_MISMATCH). Block on any MISSING critical dependency (EDA, CAM

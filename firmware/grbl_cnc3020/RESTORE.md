@@ -1,7 +1,7 @@
 # Grbl CNC3020 flash backup and restore
 
 Pre-flash backup and verified restore path for
-`docs/plans/008_grbl_limit_handling.md` TASK-3 (D-F9). The image and raw
+`docs/plans/archive/008_grbl_limit_handling.md` TASK-3 (D-F9). The image and raw
 captures live outside the repository under `~/cnc3020_flash_backup/`; this file
 records their paths, hashes and the exact restore procedure.
 

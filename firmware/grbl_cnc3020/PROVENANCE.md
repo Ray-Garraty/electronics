@@ -1,7 +1,7 @@
 # Grbl firmware provenance (CNC3020)
 
 Pinned upstream source and the read-only machine capture used by
-`docs/plans/008_grbl_limit_handling.md` TASK-1.
+`docs/plans/archive/008_grbl_limit_handling.md` TASK-1.
 
 ## Upstream
 

@@ -127,7 +127,8 @@ project-root/
 ├── opencode.json      # agent config
 ├── workspace.yaml     # active board selection only
 ├── harness/           # board-agnostic: cli, stages, gates, schemas, resolve, render, common, templates
-├── vendor/            # pinned third-party engines with provenance
+├── vendor/            # pinned third-party engines with provenance (e.g. grbl/)
+├── firmware/          # CNC3020 Grbl config, patch series and build scripts
 ├── lib/               # shared: components, blocks, machine profiles, dialects, sender contract, vendors
 ├── tools/             # bounded leaf: cnc_sender imports only harness.common and harness.schemas
 ├── boards/<id>/       # spec/ bom/ design/ sim/ fabrication/ cam/ gcode/ reports/

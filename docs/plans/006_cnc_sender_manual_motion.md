@@ -70,6 +70,11 @@ homes or reboots on its own. The deliverable is a tested headless core and CLI; 
   `Pn`, `$H`, `$HZ`, `$J`, `G10`, `G92`). The policy D-2..D-4 is fixed; evidence selects only the recovery primitive
   if `$X` is refused (then an automatic soft reset while idle is allowed) and is recorded in `## Re-baseline`.
 - D-14 Headless tests use `FakeGrbl` only; no test opens a real serial port. The live card is the only hardware path.
+- Cross-reference (2026-12-15, `docs/plans/archive/008_grbl_limit_handling.md`): the sender `$X` fallback that
+  D-2..D-4/D-13 used to clear a latched `Alarm` is retired by the plan 008 firmware. The firmware now
+  raises no `Alarm`, emits `[MSG:LIMIT_EVENT ...]` and keeps a limit lock that one `$X` clears; the
+  sender policy of blocking only the hitting direction, keeping the position and never homing implicitly
+  is unchanged.
 
 ## Discovery
 - [x] Tree state verified with `git status`; `.venv/bin/pytest tests/tools tests/checks -q` reports 302 passed.

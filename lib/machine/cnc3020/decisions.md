@@ -49,16 +49,25 @@ min_copper_width_mm: 0.2
   spoil board, not just in the 1.5 mm board. For this 1.5 mm stock that is
   Z = -6.5 mm. G7 evidence must be regenerated.
 
-## Alarm handling
+## Limit and alarm handling
 
-- 2026-12-14: operator treats a limit-switch trigger as a normal event, not an
-  emergency. Every axis has limit switches at both ends, and the firmware stops
-  motion on the corresponding axis when a switch closes. The sender must clear
-  `Alarm` with `$X` immediately after it is observed (connection, reconnect or a
-  command result) and continue; it must not block work just because `Alarm` is
-  latched. The unlock event records the last `ALARM` code and cause when one is
-  known. This is a state reset only: the sender never homes or moves the machine
-  implicitly.
+- 2026-12-15: superseded by the plan 008 firmware limit-event contract. A limit no
+  longer latches `Alarm` and the firmware no longer enters the hard/soft-limit
+  critical loop. On a trigger the firmware decelerates, pulls off
+  `limit_pulloff_mm` at `limit_pulloff_feed`, keeps `sys_position` and the work
+  zero, cancels the running job and emits one
+  `[MSG:LIMIT_EVENT axis=<X|Y|Z> dir=<+1|-1|0> state=<cancelled|soft_cancelled|idle>]`.
+  The sender records `limit_hit`, stops the job, sends exactly one `$X` to clear
+  the limit lock and neither reconnects nor re-sends; `error:9` is the fallback
+  for a client that ignores the event. Only the hitting (axis, direction) stays
+  blocked while `Pn` reports it; motion away and other axes proceed. Homing stays
+  explicit (`$H`); the sender never homes or moves the machine implicitly.
+- 2026-12-14 (retired 2026-12-15): operator treats a limit-switch trigger as a
+  normal event, not an emergency. Every axis has limit switches at both ends, and
+  the firmware stopped motion on the corresponding axis when a switch closed. The
+  sender cleared `Alarm` with `$X` immediately after observing it and continued;
+  it never blocked work just because `Alarm` was latched, and it never homed or
+  moved the machine implicitly.
 
 ## CAM and process
 

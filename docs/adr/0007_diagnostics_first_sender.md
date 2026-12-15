@@ -1,11 +1,13 @@
 # ADR 0007 — Diagnostics-first CNC sender; Candle stays the backup
 
-- Status: Accepted (operator decision 2026-12-14)
+- Status: Accepted (operator decision 2026-12-14); amended by plan 008 (2026-12-15)
 - Date: 2026-12-14
 - Scope: CNC sender (`tools/cnc_sender/`), append-only event log, deterministic digest, headless CLI and
 the PySide6 desktop adapter
 - Related: `README.md` §5; `docs/plans/archive/003_cnc_sender_diagnostics_core.md`;
-  `docs/plans/archive/004_cnc_sender_cli_core.md`; `AGENTS.md` Repo shape.
+  `docs/plans/archive/004_cnc_sender_cli_core.md`;
+  `docs/plans/archive/008_grbl_limit_handling.md`;
+  `AGENTS.md` Repo shape.
 
 This ADR owns the diagnostics-first decision and the sender/backup split. Board
 artifacts and the generated runbook do not restate the rationale.
@@ -30,14 +32,20 @@ vanilla Grbl, so the sender choice must never change the G-code contract or the 
    correlation windows and a baseline diff. It contains no LLM prose, is stable for two
    runs over the same log after wall-time normalization, and is capped at 128 KiB. Raw
    archives live outside the repository.
-2. **Candle remains the backup sender (D-5).** The NC files stay sender-agnostic and the
-   firmware is unchanged. The new sender is an additional tool, not a replacement: the
-   operator can release the serial port and run Candle whenever needed.
-3. **A latched `Alarm` is cleared at the session boundary (operator decision
-   2026-12-14).** Every CNC3020 axis has limit switches at both ends, and the firmware
-   stops motion on the triggered axis. The session sends `$X` after observing `Alarm`,
-   records the last code and cause on the unlock event, and continues; it never homes or
-   moves the machine implicitly. `Alarm` is not an organizational blocker for commands.
+2. **Candle remains the backup sender (D-5).** The NC files stay sender-agnostic. Since
+   plan 008 the firmware is no longer unchanged: it raises no `Alarm` on a limit and emits
+   the custom `[MSG:LIMIT_EVENT ...]` contract in decision 3. The new sender is an
+   additional tool, not a replacement: the operator can release the serial port and run
+   Candle whenever needed.
+3. **A limit is a recoverable event, not a latched `Alarm` (plan 008 D-F7/D-F12).** Every
+   CNC3020 axis has limit switches at both ends. On a trigger the firmware decelerates,
+   pulls off, keeps `sys_position` and the work zero, cancels the running job, keeps `?`
+   and `$X` alive and emits one
+   `[MSG:LIMIT_EVENT axis=<X|Y|Z> dir=<+1|-1|0> state=<cancelled|soft_cancelled|idle>]`
+   note; it raises no `Alarm` and enters no critical loop. The session records `limit_hit`,
+   sends exactly one `$X` to clear the limit lock and continues; it never homes or moves
+   the machine implicitly. `error:9` is the fallback for a client that ignores the note.
+   The NC dialect stays Grbl 1.1; `docs/plans/archive/008_grbl_limit_handling.md` owns the contract.
 4. **The height map is an interoperable file, not a producer (plan 005 D-1).** A
    `candle map v3` `.map` written by Candle or by `pcb-sender` is interchangeable: either
    producer's map loads in the other. The CNC3020 uses the bit as the probe (D-2), and the
@@ -68,7 +76,8 @@ vanilla Grbl, so the sender choice must never change the G-code contract or the 
 - Diagnostics correctness depends on the event vocabulary being complete: an unlogged
   state change is a defect, not an untracked detail.
 - Because the sender never owns the NC contract, Candle and the new sender can drive the
-  same files, and no firmware or dialect change is required.
+  same files, and no dialect change is required. The plan 008 firmware event is additive;
+  Candle compatibility with the custom note is best-effort, not a gate.
 - The headless CLI plus JSON digest stay the reference client; the 007 desktop adapter is a
   second client of the same core. The MCP adapter arrives in a later numbered plan; live GUI,
   probing and height-map acceptance stay tracked per plan and are never implied by headless tests.

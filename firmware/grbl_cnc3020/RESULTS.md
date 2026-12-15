@@ -1,6 +1,6 @@
 # Reproducible build result (TASK-4)
 
-Evidence for `docs/plans/008_grbl_limit_handling.md` TASK-4: build the
+Evidence for `docs/plans/archive/008_grbl_limit_handling.md` TASK-4: build the
 unmodified pinned firmware twice, compare the two images, and diff the result
 against the TASK-3 flash backup.
 

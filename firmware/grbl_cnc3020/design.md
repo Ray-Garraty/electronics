@@ -1,6 +1,6 @@
 # Limit-as-event design (CNC3020 Grbl)
 
-Design for `docs/plans/008_grbl_limit_handling.md` TASK-5. It specifies the
+Design for `docs/plans/archive/008_grbl_limit_handling.md` TASK-5. It specifies the
 firmware behaviour (D-F2..D-F15, D-F16) before TASK-6 writes the patch, and the
 host-side model exercised by `tests/firmware/test_limit_event.py`.
 

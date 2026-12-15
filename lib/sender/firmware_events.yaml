@@ -4,7 +4,7 @@
 # The sender parses it into a typed event, records limit_hit, stops the job and
 # sends one $X to clear the limit lock. Presentation only; the NC dialect stays
 # Grbl 1.1, and a client that ignores the note falls back to the error:9 lock.
-source: "docs/plans/008_grbl_limit_handling.md D-F12/D-F16; firmware/grbl_cnc3020/design.md"
+source: "docs/plans/archive/008_grbl_limit_handling.md D-F12/D-F16; firmware/grbl_cnc3020/design.md"
 contract: limit_events
 version: 1
 prefix: "LIMIT_EVENT"
