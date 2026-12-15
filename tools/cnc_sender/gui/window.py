@@ -140,7 +140,7 @@ class MainWindow(QMainWindow):
         self.manual_panel.macro_requested.connect(self._on_macro)
         self.manual_panel.jog_requested.connect(self._on_jog)
         self.manual_panel.jog_cancel_requested.connect(self.controller.cancel_jog)
-        self.manual_panel.command_requested.connect(self.controller.send_command)
+        self.log_panel.command_requested.connect(self.controller.send_command)
         self.job_panel.load_requested.connect(lambda path: self.controller.load_job(Path(path)))
         self.job_panel.start_requested.connect(self._on_start_job)
         self.job_panel.pause_requested.connect(self.controller.pause_job)
@@ -253,6 +253,7 @@ class MainWindow(QMainWindow):
         self.connection_panel.set_connected(self.controller.connected)
         self.manual_panel.set_connected(self.controller.connected)
         self.job_panel.set_connected(self.controller.connected)
+        self.log_panel.set_connected(self.controller.connected)
         self.job_panel.update_job(state.job)
         self.heightmap_panel.set_connected(self.controller.connected)
         self.status_panel.update_state(state)
@@ -307,6 +308,7 @@ class MainWindow(QMainWindow):
         self.job_panel.set_busy(busy)
         self.heightmap_panel.set_busy(busy)
         self.status_panel.set_busy(busy)
+        self.log_panel.set_busy(busy)
 
     def _apply_job_loaded(self, plan: JobPlan) -> None:
         self.job_panel.set_loaded(plan)

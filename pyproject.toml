@@ -90,6 +90,7 @@ exclude = [
 	# covered by offscreen tests, while the Qt-free controller/profiles/tasks stay strict.
 	"tools/cnc_sender/gui/*_panel.py",
 	"tools/cnc_sender/gui/window.py",
+	"tools/cnc_sender/gui/appearance.py",
 	"tools/cnc_sender/gui/__main__.py",
 ]
 typeCheckingMode = "strict"

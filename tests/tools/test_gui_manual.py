@@ -11,6 +11,7 @@ pytest.importorskip("PySide6")
 
 from PySide6.QtWidgets import QApplication
 
+from tools.cnc_sender.gui.log_panel import LogPanel
 from tools.cnc_sender.gui.manual_panel import ManualPanel
 from tools.cnc_sender.motion import JOG_STEPS
 
@@ -98,7 +99,8 @@ def test_a_macro_requires_confirmation_where_configured(app: QApplication) -> No
 
 
 def test_the_command_field_emits_and_keeps_history(app: QApplication) -> None:
-    panel = _panel()
+    panel = LogPanel()
+    panel.set_connected(True)
     emitted: list[str] = []
     panel.command_requested.connect(emitted.append)
     panel.command_field.setCurrentText("G4 P0")
@@ -112,7 +114,6 @@ def test_busy_disables_controls_but_keeps_stop_available(app: QApplication) -> N
     panel.set_busy(True)
     assert not panel.macro_buttons["home"].isEnabled()
     assert not panel.jog_buttons[("X", 1)].isEnabled()
-    assert not panel.command_button.isEnabled()
     assert panel.stop_button.isEnabled()
 
 

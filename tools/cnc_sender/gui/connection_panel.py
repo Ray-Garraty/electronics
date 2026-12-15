@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QGroupBox,
     QPushButton,
+    QStyle,
     QVBoxLayout,
     QWidget,
 )
@@ -33,27 +34,30 @@ class ConnectionPanel(QGroupBox):
         self._busy = False
         self._port = QComboBox()
         self._port.setEditable(True)
-        self._refresh = QPushButton("Обновить порты")
-        self._connect = QPushButton("Подключить")
-        self._disconnect = QPushButton("Отключить")
+        self._refresh = QPushButton()
+        self._refresh.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_BrowserReload))
+        self._refresh.setToolTip("Обновить порты")
+        self._toggle = QPushButton("Подключить")
         self._preflight = QPushButton("Preflight")
-        self._disconnect.setEnabled(False)
+        button_height = max(self._refresh.sizeHint().height(), self._toggle.sizeHint().height())
+        self._refresh.setFixedHeight(button_height)
+        self._toggle.setFixedHeight(button_height)
         self._preflight.setEnabled(False)
         self._refresh.clicked.connect(self.refresh_ports)
-        self._connect.clicked.connect(self._emit_connect)
-        self._disconnect.clicked.connect(self.disconnect_requested.emit)
+        self._toggle.clicked.connect(self._on_toggle)
         self._preflight.clicked.connect(self.preflight_requested.emit)
+        self._port.currentTextChanged.connect(lambda _text: self._apply_state())
         form = QFormLayout()
         form.addRow("Порт", self._port)
         buttons = QGridLayout()
         buttons.addWidget(self._refresh, 0, 0)
-        buttons.addWidget(self._connect, 0, 1)
-        buttons.addWidget(self._disconnect, 1, 0)
-        buttons.addWidget(self._preflight, 1, 1)
+        buttons.addWidget(self._toggle, 0, 1)
+        buttons.addWidget(self._preflight, 1, 0, 1, 2)
         layout = QVBoxLayout(self)
         layout.addLayout(form)
         layout.addLayout(buttons)
         self.refresh_ports()
+        self._apply_state()
 
     def refresh_ports(self) -> None:
         current = self._port.currentText().strip()
@@ -88,12 +92,16 @@ class ConnectionPanel(QGroupBox):
         self._apply_state()
 
     def _apply_state(self) -> None:
-        self._connect.setEnabled(not self._connected and not self._busy)
-        self._disconnect.setEnabled(self._connected and not self._busy)
+        self._toggle.setText("Отключить" if self._connected else "Подключить")
+        can_toggle = self._connected or bool(self.selected_port())
+        self._toggle.setEnabled(can_toggle and not self._busy)
         self._preflight.setEnabled(self._connected and not self._busy)
 
-    def _emit_connect(self) -> None:
-        self.connect_requested.emit(self.selected_port())
+    def _on_toggle(self) -> None:
+        if self._connected:
+            self.disconnect_requested.emit()
+        else:
+            self.connect_requested.emit(self.selected_port())
 
 
 __all__ = ["ConnectionPanel"]

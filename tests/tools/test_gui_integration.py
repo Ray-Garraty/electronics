@@ -71,7 +71,7 @@ def test_connect_button_passes_the_selected_port(gui: Gui) -> None:
     controller, window = gui
     panel = window.connection_panel
     panel.set_selection("/dev/ttyUSB0")
-    panel._connect.click()
+    panel._toggle.click()
     assert controller.connect.call_args == call("/dev/ttyUSB0")
 
 
@@ -80,7 +80,7 @@ def test_disconnect_and_preflight_buttons_call_the_controller(gui: Gui) -> None:
     _activate(controller, window)
     panel = window.connection_panel
     panel._preflight.click()
-    panel._disconnect.click()
+    panel._toggle.click()
     assert controller.preflight.called
     assert controller.disconnect.called
 
@@ -162,7 +162,7 @@ def test_jog_stop_button_calls_cancel_jog(gui: Gui) -> None:
 def test_command_send_button_calls_send_command(gui: Gui) -> None:
     controller, window = gui
     _activate(controller, window)
-    panel = window.manual_panel
+    panel = window.log_panel
     panel.command_field.setCurrentText("G0 X5")
     panel.command_button.click()
     assert controller.send_command.call_args == call("G0 X5")

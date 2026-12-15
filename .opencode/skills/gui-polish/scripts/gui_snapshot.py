@@ -82,8 +82,10 @@ def _collect(window: Any, qt: Any, group_box: Any) -> dict[str, Any]:
             }
         )
     groups.sort(key=lambda item: (item["rect"][1], item["rect"][0], item["title"]))
+    font = window.font()
     return {
         "window": {"w": window.width(), "h": window.height()},
+        "font": {"point_size": font.pointSizeF(), "pixel_size": font.pixelSize()},
         "tabs": tabs,
         "groups": groups,
     }
@@ -96,6 +98,7 @@ def _summary(data: dict[str, Any]) -> str:
     )
     return (
         f"window {data['window']['w']}x{data['window']['h']}; "
+        f"font {data['font']['point_size']:g}pt; "
         f"tabs {tabs['bar_width']}px [{cells}] even={tabs['even']} fills={tabs['fills']}"
     )
 
@@ -105,10 +108,12 @@ def capture(png: Path, json_path: Path, size: tuple[int, int], live: bool) -> in
     from PySide6.QtCore import QSettings, Qt
     from PySide6.QtWidgets import QApplication, QGroupBox
 
+    from tools.cnc_sender.gui.appearance import scale_application_font
     from tools.cnc_sender.gui.window import MainWindow
 
     app = QApplication.instance()
     application = app if isinstance(app, QApplication) else QApplication([])
+    scale_application_font(application)
     with tempfile.TemporaryDirectory(prefix="gui-snapshot-") as temp_dir:
         settings = QSettings(
             str(Path(temp_dir) / "settings.ini"),

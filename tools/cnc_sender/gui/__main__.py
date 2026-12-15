@@ -10,6 +10,7 @@ from pathlib import Path
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
 
+from tools.cnc_sender.gui.appearance import scale_application_font
 from tools.cnc_sender.gui.controller import SenderController
 from tools.cnc_sender.gui.window import MainWindow
 from tools.cnc_sender.runtime import default_journal_path, find_repo_root
@@ -23,6 +24,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     app = existing if isinstance(existing, QApplication) else QApplication([sys.argv[0], *args])
     app.setOrganizationName("pcb-sender")
     app.setApplicationName("pcb-sender")
+    scale_application_font(app)
     temp_dir: tempfile.TemporaryDirectory[str] | None = None
     settings: QSettings | None = None
     if self_check:

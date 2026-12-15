@@ -1,4 +1,4 @@
-"""Manual controls: six macros, the Candle-style jog cross and a command field."""
+"""Manual controls: six macros and the Candle-style jog cross."""
 
 from __future__ import annotations
 
@@ -6,14 +6,12 @@ from collections.abc import Callable
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QComboBox,
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
     QMessageBox,
     QPushButton,
-    QSizePolicy,
     QSlider,
     QVBoxLayout,
     QWidget,
@@ -35,12 +33,29 @@ _MACROS = (
     ("heightmap", "Карта высот"),
 )
 
+_SLIDER_STYLE = """
+QSlider::groove:horizontal {
+    height: 8px;
+    background: #d6d6d6;
+    border-radius: 4px;
+}
+QSlider::sub-page:horizontal {
+    background: #3d8ec9;
+    border-radius: 4px;
+}
+QSlider::handle:horizontal {
+    width: 24px;
+    margin: -8px 0;
+    border-radius: 12px;
+    background: #3d8ec9;
+}
+"""
+
 
 class ManualPanel(QWidget):
     macro_requested = Signal(str)
     jog_requested = Signal(str, int, float)
     jog_cancel_requested = Signal()
-    command_requested = Signal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -52,7 +67,6 @@ class ManualPanel(QWidget):
         self._outer = QVBoxLayout(self)
         self._build_macros()
         self._build_jog()
-        self._build_command()
         self._apply_state()
 
     def _build_macros(self) -> None:
@@ -81,12 +95,16 @@ class ManualPanel(QWidget):
         self._jog_button(grid, "→", "X", 1, 1, 2)
         self._jog_button(grid, "↓", "Y", -1, 2, 1)
         self._jog_button(grid, "Z+", "Z", 1, 0, 3)
-        self._jog_button(grid, "Z-", "Z", -1, 1, 3)
+        self._jog_button(grid, "Z-", "Z", -1, 2, 3)
         self.step_slider = QSlider(Qt.Orientation.Horizontal)
         self.step_slider.setRange(0, len(JOG_STEPS) - 1)
         self.step_slider.setValue(2)
         self.step_slider.setTickPosition(QSlider.TickPosition.TicksBelow)
         self.step_slider.setTickInterval(1)
+        self.step_slider.setSingleStep(1)
+        self.step_slider.setPageStep(1)
+        self.step_slider.setStyleSheet(_SLIDER_STYLE)
+        self.step_slider.setMinimumHeight(28)
         self.step_label = QLabel()
         self.step_slider.valueChanged.connect(self._update_step_label)
         self._update_step_label(self.step_slider.value())
@@ -95,24 +113,36 @@ class ManualPanel(QWidget):
         self.speed_slider.setValue(1)
         self.speed_slider.setTickPosition(QSlider.TickPosition.TicksBelow)
         self.speed_slider.setTickInterval(10)
+        self.speed_slider.setStyleSheet(_SLIDER_STYLE)
+        self.speed_slider.setMinimumHeight(28)
         self.speed_label = QLabel()
         self.speed_slider.valueChanged.connect(self._update_speed_label)
         self._update_speed_label(self.speed_slider.value())
         controls = QVBoxLayout()
+        step_col = QVBoxLayout()
+        step_title = QLabel("Шаг, мм")
+        step_title.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         step_row = QHBoxLayout()
-        step_row.addWidget(QLabel("Шаг"))
         step_row.addWidget(self.step_slider, 1)
         step_row.addWidget(self.step_label)
+        step_col.addWidget(step_title)
+        step_col.addLayout(step_row)
+        speed_col = QVBoxLayout()
+        speed_title = QLabel("Скорость, мм/мин")
+        speed_title.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         speed_row = QHBoxLayout()
-        speed_row.addWidget(QLabel("Скорость"))
         speed_row.addWidget(self.speed_slider, 1)
         speed_row.addWidget(self.speed_label)
-        controls.addLayout(step_row)
-        controls.addLayout(speed_row)
-        grid.setColumnStretch(4, 1)
+        speed_col.addWidget(speed_title)
+        speed_col.addLayout(speed_row)
+        controls.addLayout(step_col)
+        controls.addLayout(speed_col)
+        body = QHBoxLayout()
+        body.addLayout(grid)
+        body.addSpacing(16)
+        body.addLayout(controls, 1)
         outer = QVBoxLayout(group)
-        outer.addLayout(grid)
-        outer.addLayout(controls)
+        outer.addLayout(body)
         self._outer.addWidget(group)
 
     def _jog_button(
@@ -124,23 +154,6 @@ class ManualPanel(QWidget):
         button.clicked.connect(lambda: self.jog_requested.emit(axis, direction, self.step_value()))
         self.jog_buttons[(axis, direction)] = button
         grid.addWidget(button, row, column)
-
-    def _build_command(self) -> None:
-        group = QGroupBox("Команда G-code")
-        group.setAlignment(Qt.AlignmentFlag.AlignHCenter)
-        group.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
-        layout = QHBoxLayout(group)
-        layout.setContentsMargins(6, 2, 6, 2)
-        self.command_field = QComboBox()
-        self.command_field.setEditable(True)
-        self.command_field.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
-        self.command_field.lineEdit().returnPressed.connect(self._send_command)
-        send = QPushButton("Отправить")
-        send.clicked.connect(self._send_command)
-        self.command_button = send
-        layout.addWidget(self.command_field, 1)
-        layout.addWidget(send)
-        self._outer.addWidget(group)
 
     @property
     def macro_buttons(self) -> dict[str, QPushButton]:
@@ -172,15 +185,13 @@ class ManualPanel(QWidget):
             button.setEnabled(enabled)
         for button in self.jog_buttons.values():
             button.setEnabled(enabled)
-        self.command_button.setEnabled(enabled)
-        self.command_field.setEnabled(enabled)
         self.stop_button.setEnabled(self._connected)
 
     def _update_step_label(self, index: int) -> None:
-        self.step_label.setText(f"{JOG_STEPS[index]:g} мм")
+        self.step_label.setText(f"{JOG_STEPS[index]:g}")
 
     def _update_speed_label(self, speed: int) -> None:
-        self.speed_label.setText(f"{speed} мм/мин")
+        self.speed_label.setText(f"{speed}")
 
     def _on_macro(self, key: str) -> None:
         question = _CONFIRM.get(key)
@@ -193,15 +204,6 @@ class ManualPanel(QWidget):
             return self.confirm(question)
         answer = QMessageBox.question(self, "Подтверждение", question)
         return answer == QMessageBox.StandardButton.Yes
-
-    def _send_command(self) -> None:
-        text = self.command_field.currentText().strip()
-        if not text:
-            return
-        if self.command_field.findText(text) == -1:
-            self.command_field.insertItem(0, text)
-        self.command_field.setCurrentText(text)
-        self.command_requested.emit(text)
 
 
 __all__ = ["ManualPanel"]
