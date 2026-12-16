@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import difflib
 import math
 import random
 from collections.abc import Mapping
@@ -14,6 +15,7 @@ from harness.gates.constraints import ConstraintsError, load_constraints
 from harness.gates.invariants import InvariantsError, load_invariants
 from harness.layout.orientation import Part, is_flippable
 from harness.layout.tools import load_board, pcbnew, save_board
+from harness.schemas.manifest import PLACEMENT_SCHEMA, ManifestError, validate_document
 
 Image = tuple[float, float, float, float]
 Move = tuple[float, float, float]
@@ -425,6 +427,62 @@ def _hard_rules_spec(board_root: Path, document: dict[str, object]) -> tuple[Har
             HardRule(id=invariant_id, source=invariant.ts_clause, statement=invariant.statement)
         )
     return tuple(rules)
+
+
+def _orientations_block(rotations: Mapping[str, float]) -> list[str]:
+    lines = ["orientations:\n"]
+    lines.extend(f"  {ref}: {rotations[ref] % 360.0:g}\n" for ref in sorted(rotations))
+    return lines
+
+
+def _replace_orientations(text: str, rotations: Mapping[str, float]) -> str:
+    lines = text.splitlines(keepends=True)
+    block = _orientations_block(rotations)
+    start = next(
+        (index for index, line in enumerate(lines) if line.split(":", 1)[0] == "orientations"),
+        None,
+    )
+    if start is None:
+        prefix = text if not text or text.endswith("\n") else text + "\n"
+        separator = "\n" if prefix and not prefix.endswith("\n\n") else ""
+        return prefix + separator + "".join(block)
+    end = start + 1
+    while end < len(lines) and lines[end][:1] in {" ", "\t"}:
+        end += 1
+    return "".join(lines[:start] + block + lines[end:])
+
+
+def apply_orientations(board_root: Path, rotations: Mapping[str, float]) -> str:
+    """Replace only the top-level ``orientations:`` block and return a unified diff."""
+    path = board_root / "design" / "placement.yaml"
+    try:
+        original = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise PlacementError(f"design/placement.yaml cannot be read: {exc}") from exc
+    updated = _replace_orientations(original, rotations)
+    try:
+        document = cast(object, yaml.safe_load(updated))
+    except yaml.YAMLError as exc:
+        raise PlacementError(f"design/placement.yaml is invalid YAML after apply: {exc}") from exc
+    try:
+        validate_document(document, PLACEMENT_SCHEMA, "design/placement.yaml")
+    except ManifestError as exc:
+        raise PlacementError(str(exc)) from exc
+    if updated != original:
+        temporary = path.with_name(path.name + ".tmp")
+        try:
+            temporary.write_text(updated, encoding="utf-8")
+            temporary.replace(path)
+        except OSError as exc:
+            raise PlacementError(f"design/placement.yaml cannot be written: {exc}") from exc
+    return "".join(
+        difflib.unified_diff(
+            original.splitlines(keepends=True),
+            updated.splitlines(keepends=True),
+            fromfile="a/design/placement.yaml",
+            tofile="b/design/placement.yaml",
+        )
+    )
 
 
 def load_spec(board_root: Path) -> PlacementSpec:
@@ -1800,6 +1858,7 @@ __all__ = [
     "PlacementSurrogate",
     "RoutingConfig",
     "Score",
+    "apply_orientations",
     "current_placement_candidate",
     "distribution_nets",
     "diversity_for",

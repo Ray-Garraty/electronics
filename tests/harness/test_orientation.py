@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import shutil
 from collections.abc import Callable
+from pathlib import Path
 
 import pytest
 
@@ -278,3 +280,42 @@ def test_exhaustive_respects_route_budget() -> None:
     assert result.routes_used == 3
     assert result.stopping_reason == "routes"
     assert len(calls) == len(result.candidates) == 3
+
+
+REPO_ROOT = Path(__file__).parents[2]
+
+
+def _placement_copy(tmp_path: Path) -> Path:
+    source = REPO_ROOT / "boards" / "ph_orp_ise" / "design" / "placement.yaml"
+    target = tmp_path / "design" / "placement.yaml"
+    target.parent.mkdir(parents=True)
+    shutil.copy2(source, target)
+    return target
+
+
+def test_apply_orientations_touches_only_the_block(tmp_path: Path) -> None:
+    from harness.layout.placement import apply_orientations
+
+    path = _placement_copy(tmp_path)
+    before = path.read_text(encoding="utf-8")
+    diff = apply_orientations(tmp_path, {"R1": 0, "C1": 90})
+    after = path.read_text(encoding="utf-8")
+    assert "orientations:\n  C1: 90\n  R1: 0\n" in after
+    assert after.startswith(before[: before.index("orientations:")])
+    tail = "\n# Exhaustive footprint-orientation search"
+    assert after[after.index(tail) :] == before[before.index(tail) :]
+    assert diff.startswith("--- a/design/placement.yaml")
+    second = apply_orientations(tmp_path, {"R1": 0, "C1": 90})
+    assert second == ""
+    assert path.read_text(encoding="utf-8") == after
+
+
+def test_apply_orientations_rejects_invalid_document(tmp_path: Path) -> None:
+    from harness.layout.placement import PlacementError, apply_orientations
+
+    path = tmp_path / "design" / "placement.yaml"
+    path.parent.mkdir(parents=True)
+    path.write_text("schema_version: 1\nboard_size_mm: [20]\n", encoding="utf-8")
+    with pytest.raises(PlacementError, match=r"placement\.schema\.json"):
+        apply_orientations(tmp_path, {"C1": 90})
+    assert path.read_text(encoding="utf-8") == "schema_version: 1\nboard_size_mm: [20]\n"

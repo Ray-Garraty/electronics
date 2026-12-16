@@ -463,7 +463,7 @@ documented in Discovery, not fixed here.
         `make check`.
       VALIDATES: README §7; AGENTS.md DRY.
 
-- [ ] TASK-10: Add orient --apply and best-candidate orientation promotion
+- [x] TASK-10: Add orient --apply and best-candidate orientation promotion
       PRECONDITIONS: TASK-9 done; orientation CLI/report paths read.
       ACTIONS: add `--apply` to `pcb layout orient` and `orient-exhaustive`; write a helper in
         `harness/layout/placement.py` that replaces only the top-level `orientations:` block in
@@ -580,5 +580,5 @@ documented in Discovery, not fixed here.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the
 same step as the work, and an unticked card is not done.
 status: pending
-current_task: TASK-10
+current_task: TASK-11
 last_updated: 2026-12-16

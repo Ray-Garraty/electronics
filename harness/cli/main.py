@@ -6,7 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from pathlib import Path
@@ -60,6 +60,7 @@ from harness.layout.orientation import (
 from harness.layout.placement import (
     PlacementError,
     PlacementSpec,
+    apply_orientations,
     distribution_nets,
     load_feet,
     load_spec,
@@ -602,6 +603,11 @@ def _build_parser() -> argparse.ArgumentParser:
     layout_orient.add_argument(
         "--threads", type=int, help="Freerouting threads (default from placement.yaml)"
     )
+    layout_orient.add_argument(
+        "--apply",
+        action="store_true",
+        help="write the accepted orientations into design/placement.yaml (default: report only)",
+    )
 
     layout_orient_exhaustive = layout_commands.add_parser(
         "orient-exhaustive",
@@ -667,6 +673,11 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     layout_orient_exhaustive.add_argument(
         "--threads", type=int, help="Freerouting threads (default from placement.yaml)"
+    )
+    layout_orient_exhaustive.add_argument(
+        "--apply",
+        action="store_true",
+        help="apply the best clean candidate to design/placement.yaml (default: report only)",
     )
 
     gerbers = commands.add_parser("gerbers", help="export fabrication layers and run G6")
@@ -1887,6 +1898,17 @@ def _layout_render(args: argparse.Namespace) -> int:
     return 0
 
 
+def _apply_orientations(root: Path, rotations: Mapping[str, float]) -> int:
+    try:
+        diff = apply_orientations(root, rotations)
+    except PlacementError as exc:
+        return _fail(str(exc))
+    if diff:
+        print(diff, end="")
+    print("APPLIED: design/placement.yaml")
+    return 0
+
+
 def _layout_orient(args: argparse.Namespace) -> int:
     try:
         root = _root()
@@ -1968,6 +1990,8 @@ def _layout_orient(args: argparse.Namespace) -> int:
         print(f"candidate board: {output}")
         _print_advisory_metrics(_board_routing_metrics(result.best_board))
     print(f"report: {work / 'orientation_report.json'}")
+    if args.apply:
+        return _apply_orientations(context.root, result.rotations)
     return 0
 
 
@@ -2088,6 +2112,8 @@ def _layout_orient_exhaustive(args: argparse.Namespace) -> int:
         if best.score.board is not None:
             _print_advisory_metrics(_board_routing_metrics(best.score.board))
     print(f"report: {report_path}")
+    if args.apply and result.best is not None:
+        return _apply_orientations(context.root, result.best.rotations)
     return 0
 
 

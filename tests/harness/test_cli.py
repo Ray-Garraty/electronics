@@ -506,3 +506,105 @@ def test_gate_wrappers_record_pass_and_fail(
     entries = load_entries(root / "boards" / "synth_board")
     assert entries[-1].gate == gate
     assert entries[-1].verdict == "FAIL"
+
+
+_PLACEMENT = """schema_version: 1
+board_size_mm: [20, 20]
+edge_clearance_mm: 0.5
+courtyard_clearance_mm: 0.2
+grid_mm: 1.0
+hard_rules: []
+anchors: {}
+mounting_holes: {radius_mm: 1.0, positions: []}
+zones: {all: [0, 0, 20, 20]}
+groups: {}
+orientations:
+  C1: 0
+loop:
+  max_variants: 1
+  attempts_per_variant: 1
+  passes: [5]
+  selections: [sequential]
+  max_runtime_s: 60
+  threads: 1
+"""
+
+
+def _layout_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    root = _workspace(tmp_path, monkeypatch)
+    path = root / "boards" / "synth_board" / "design" / "placement.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(_PLACEMENT, encoding="utf-8")
+    return root
+
+
+def test_layout_orient_apply_writes_orientations(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import types
+
+    import harness.cli.main as cli
+
+    root = _layout_workspace(tmp_path, monkeypatch)
+    result = types.SimpleNamespace(
+        baseline_vias=3,
+        best_vias=1,
+        routes_used=2,
+        stopping_reason="exhausted",
+        rotations={"C1": 180.0},
+        decisions=[],
+        best_board=None,
+    )
+    monkeypatch.setattr(cli, "optimize_board", lambda *args, **kwargs: result)
+    assert main(["layout", "orient", "--apply"]) == 0
+    out = capsys.readouterr().out
+    assert "APPLIED: design/placement.yaml" in out
+    assert "--- a/design/placement.yaml" in out
+    path = root / "boards" / "synth_board" / "design" / "placement.yaml"
+    assert "orientations:\n  C1: 180\n" in path.read_text(encoding="utf-8")
+
+
+def test_layout_orient_exhaustive_apply_needs_a_clean_candidate(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import types
+
+    import harness.cli.main as cli
+
+    root = _layout_workspace(tmp_path, monkeypatch)
+    path = root / "boards" / "synth_board" / "design" / "placement.yaml"
+    before = path.read_text(encoding="utf-8")
+    result = types.SimpleNamespace(
+        routes_used=0, stopping_reason="no_clean", best=None, candidates=[]
+    )
+    monkeypatch.setattr(cli, "exhaustive_board", lambda *args, **kwargs: result)
+    assert main(["layout", "orient-exhaustive", "--refs", "C1", "--apply"]) == 0
+    assert "no clean candidate" in capsys.readouterr().out
+    assert path.read_text(encoding="utf-8") == before
+
+
+def test_layout_orient_exhaustive_apply_uses_best_clean(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import types
+
+    import harness.cli.main as cli
+
+    root = _layout_workspace(tmp_path, monkeypatch)
+    score = types.SimpleNamespace(vias=0, tracks_on_bcu=0, length_mm=1.0, clean=True, board=None)
+    best = types.SimpleNamespace(label="C1_180", rotations={"C1": 180.0}, score=score)
+    result = types.SimpleNamespace(
+        routes_used=1, stopping_reason="exhausted", best=best, candidates=[best]
+    )
+    monkeypatch.setattr(cli, "exhaustive_board", lambda *args, **kwargs: result)
+    assert main(["layout", "orient-exhaustive", "--refs", "C1", "--apply"]) == 0
+    out = capsys.readouterr().out
+    assert "APPLIED: design/placement.yaml" in out
+    path = root / "boards" / "synth_board" / "design" / "placement.yaml"
+    assert "orientations:\n  C1: 180\n" in path.read_text(encoding="utf-8")
