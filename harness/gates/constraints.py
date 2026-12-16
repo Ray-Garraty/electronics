@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import cast
 
 from harness.common.hashing import canonical_sha
+from harness.common.typing_extract import number
 from harness.gates.material import Material, MaterialError, material_from_mapping
 
 CONSTRAINTS_PATH = Path("design") / "machine_constraints.json"
@@ -34,28 +35,31 @@ class LoadedConstraints:
     material: Material
 
 
-def _number(record: dict[str, object], key: str) -> float:
-    value = record.get(key)
-    if not isinstance(value, int | float) or isinstance(value, bool):
-        raise ConstraintsError(f"design/machine_constraints.json has a non-numeric '{key}'")
-    return float(value)
+def _derived_number(record: dict[str, object], key: str) -> float:
+    return number(
+        record.get(key),
+        f"design/machine_constraints.json has a non-numeric '{key}'",
+        ConstraintsError,
+    )
 
 
-def _numbers(record: dict[str, object], key: str) -> tuple[float, ...]:
+def _floats(record: dict[str, object], key: str) -> tuple[float, ...]:
     value = record.get(key)
     if not isinstance(value, list):
         raise ConstraintsError(f"design/machine_constraints.json has an invalid '{key}'")
     items = cast(list[object], value)
-    values: list[float] = []
-    for item in items:
-        if not isinstance(item, int | float) or isinstance(item, bool):
-            raise ConstraintsError(f"design/machine_constraints.json has a non-numeric '{key}'")
-        values.append(float(item))
-    return tuple(values)
+    return tuple(
+        number(
+            item,
+            f"design/machine_constraints.json has a non-numeric '{key}'",
+            ConstraintsError,
+        )
+        for item in items
+    )
 
 
 def _pair(record: dict[str, object], key: str) -> tuple[float, float]:
-    values = _numbers(record, key)
+    values = _floats(record, key)
     if len(values) != 2:
         raise ConstraintsError(f"design/machine_constraints.json '{key}' must have two values")
     return (values[0], values[1])
@@ -125,16 +129,16 @@ def load_constraints(board_root: Path, board_id: str) -> LoadedConstraints:
         machine=machine,
         constraints_sha256=_digest(document),
         stock_xy_mm=_pair(record, "stock_xy_mm"),
-        z_work_mm=_number(record, "z_work_mm"),
-        isolation_effective_diameter_mm=_number(isolation, "effective_diameter_mm"),
-        isolation_angle_deg=_number(isolation, "angle_deg"),
-        isolation_tip_mm=_number(isolation, "tip_mm"),
-        outline_effective_diameter_mm=_number(outline, "effective_diameter_mm"),
-        min_clearance_mm=_number(record, "min_clearance_mm"),
-        min_width_mm=_number(record, "min_width_mm"),
-        outline_corner_radius_mm=_number(record, "outline_corner_radius_mm"),
-        min_annular_ring_mm=_number(record, "min_annular_ring_mm"),
-        drill_diameters_mm=_numbers(record, "drill_diameters_mm"),
+        z_work_mm=_derived_number(record, "z_work_mm"),
+        isolation_effective_diameter_mm=_derived_number(isolation, "effective_diameter_mm"),
+        isolation_angle_deg=_derived_number(isolation, "angle_deg"),
+        isolation_tip_mm=_derived_number(isolation, "tip_mm"),
+        outline_effective_diameter_mm=_derived_number(outline, "effective_diameter_mm"),
+        min_clearance_mm=_derived_number(record, "min_clearance_mm"),
+        min_width_mm=_derived_number(record, "min_width_mm"),
+        outline_corner_radius_mm=_derived_number(record, "outline_corner_radius_mm"),
+        min_annular_ring_mm=_derived_number(record, "min_annular_ring_mm"),
+        drill_diameters_mm=_floats(record, "drill_diameters_mm"),
         material=_material(record),
     )
 

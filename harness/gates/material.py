@@ -8,6 +8,7 @@ from typing import Any, cast
 import jsonschema
 import yaml
 
+from harness.common.typing_extract import integer, number
 from harness.schemas.manifest import BOARD_SCHEMA, ManifestError, load_schema, validate_document
 
 GATE = "G0"
@@ -50,20 +51,6 @@ def _string(record: Mapping[str, object], key: str, label: str) -> str:
     return value
 
 
-def _number(record: Mapping[str, object], key: str, label: str) -> float:
-    value = record.get(key)
-    if not isinstance(value, int | float) or isinstance(value, bool):
-        raise MaterialError(f"{GATE}: {label}.{key} must be a number")
-    return float(value)
-
-
-def _integer(record: Mapping[str, object], key: str, label: str) -> int:
-    value = record.get(key)
-    if not isinstance(value, int) or isinstance(value, bool):
-        raise MaterialError(f"{GATE}: {label}.{key} must be an integer")
-    return value
-
-
 def _material_schema() -> dict[str, Any]:
     properties = cast(dict[str, object], load_schema(BOARD_SCHEMA).get("properties", {}))
     material = properties.get("material")
@@ -82,9 +69,21 @@ def material_from_mapping(value: object, label: str) -> Material:
     record = _mapping(value, label)
     material = Material(
         substrate=_string(record, "substrate", label),
-        thickness_mm=_number(record, "thickness_mm", label),
-        copper_um_per_side=_integer(record, "copper_um_per_side", label),
-        sides=_integer(record, "sides", label),
+        thickness_mm=number(
+            record.get("thickness_mm"),
+            f"{GATE}: {label}.thickness_mm must be a number",
+            MaterialError,
+        ),
+        copper_um_per_side=integer(
+            record.get("copper_um_per_side"),
+            f"{GATE}: {label}.copper_um_per_side must be an integer",
+            MaterialError,
+        ),
+        sides=integer(
+            record.get("sides"),
+            f"{GATE}: {label}.sides must be an integer",
+            MaterialError,
+        ),
         back_copper=_string(record, "back_copper", label),
         surface_finish=_string(record, "surface_finish", label),
     )

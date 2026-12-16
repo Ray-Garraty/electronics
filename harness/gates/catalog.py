@@ -8,6 +8,7 @@ from typing import cast
 import yaml
 
 from harness.common.identifiers import VARIANT_PATTERN
+from harness.common.typing_extract import number
 from harness.schemas.manifest import VARIANT_SCHEMA, ManifestError, validate_document
 
 CATALOG_DIR = Path("lib") / "components"
@@ -60,17 +61,11 @@ def _as_string(value: object, label: str) -> str:
     return value
 
 
-def _as_float(value: object, label: str) -> float:
-    if not isinstance(value, int | float) or isinstance(value, bool):
-        raise CatalogError(f"{label} must be a number")
-    return float(value)
-
-
 def _optional_float(record: Mapping[str, object], key: str, label: str) -> float | None:
     value = record.get(key)
     if value is None:
         return None
-    return _as_float(value, f"{label}.{key}")
+    return number(value, f"{label}.{key} must be a number", CatalogError)
 
 
 def _xy(record: Mapping[str, object], key: str, label: str) -> tuple[float, float]:
@@ -79,8 +74,8 @@ def _xy(record: Mapping[str, object], key: str, label: str) -> tuple[float, floa
         raise CatalogError(f"{label}.{key} must contain exactly two numbers")
     items = cast(list[object], raw)
     return (
-        _as_float(items[0], f"{label}.{key}[0]"),
-        _as_float(items[1], f"{label}.{key}[1]"),
+        number(items[0], f"{label}.{key}[0] must be a number", CatalogError),
+        number(items[1], f"{label}.{key}[1] must be a number", CatalogError),
     )
 
 
@@ -134,8 +129,12 @@ def _geometry(record: Mapping[str, object]) -> PackageGeometry:
         raise CatalogError("package_geometry must be a mapping")
     geometry = cast(dict[str, object], raw)
     mount = _as_string(geometry.get("mount"), "package_geometry.mount")
-    pin_pitch = _as_float(geometry.get("pin_pitch_mm"), "package_geometry.pin_pitch_mm")
-    pad_width = _as_float(geometry.get("pad_width_mm"), "package_geometry.pad_width_mm")
+    pin_pitch = number(
+        geometry.get("pin_pitch_mm"), "package_geometry.pin_pitch_mm must be a number", CatalogError
+    )
+    pad_width = number(
+        geometry.get("pad_width_mm"), "package_geometry.pad_width_mm must be a number", CatalogError
+    )
     pad_diameter = _optional_float(geometry, "pad_diameter_mm", "package_geometry")
     drill = _optional_float(geometry, "drill_diameter_mm", "package_geometry")
     envelope = _xy(geometry, "envelope_mm", "package_geometry")

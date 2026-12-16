@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import cast
 
 from harness.common.paths import NETLIST_PATH
+from harness.common.typing_extract import number
 from harness.gates.invariants import Invariant, Invariants
 from harness.gates.sexpr import (
     Node,
@@ -131,13 +132,6 @@ def _boolean(mapping: Mapping[str, object], key: str, invariant: str) -> bool:
     return value
 
 
-def _number(mapping: Mapping[str, object], key: str, invariant: str) -> float:
-    value = mapping.get(key)
-    if not isinstance(value, int | float) or isinstance(value, bool):
-        raise NetlistError(f"{GATE}: invariant {invariant} has no number '{key}'")
-    return float(value)
-
-
 def _string_list(value: object, label: str, invariant: str) -> list[str]:
     if not isinstance(value, list):
         raise NetlistError(f"{GATE}: invariant {invariant} {label} must be a list")
@@ -260,7 +254,11 @@ def _check_component_on_net(invariant: Invariant, netlist: Netlist) -> None:
 def _check_net_isolation(invariant: Invariant, netlist: Netlist) -> None:
     raw_nets = invariant.target.get("nets")
     nets = _string_list(raw_nets, "nets", invariant.id)
-    min_gap = _number(invariant.params, "min_gap_mm", invariant.id)
+    min_gap = number(
+        invariant.params.get("min_gap_mm"),
+        f"{GATE}: invariant {invariant.id} has no number 'min_gap_mm'",
+        NetlistError,
+    )
     if min_gap != 0:
         raise NetlistError(
             f"{GATE}: invariant {invariant.id} uses net_isolation with min_gap_mm > 0; "

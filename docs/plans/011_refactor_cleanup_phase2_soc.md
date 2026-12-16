@@ -154,7 +154,7 @@ restructure is explicitly not part of this plan (see `docs/plans/archive/010_ref
       ROLLBACK: remove the validation call and the new test.
       VERIFICATION: `.venv/bin/pytest tests/harness/test_placement.py tests/harness/test_schemas.py -q`
 
-- [ ] TASK-6: Collapse the numeric guards (batch A: netlist, material, catalog, constraints)
+- [x] TASK-6: Collapse the numeric guards (batch A: netlist, material, catalog, constraints)
       PRECONDITIONS: TASK-1 done.
       ACTIONS:
         1. Add `harness/common/typing_extract.py` with `number(value, message, error_cls)` and
@@ -237,5 +237,5 @@ restructure is explicitly not part of this plan (see `docs/plans/archive/010_ref
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same step
 as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-6
+current_task: TASK-7
 last_updated: 2026-12-16
