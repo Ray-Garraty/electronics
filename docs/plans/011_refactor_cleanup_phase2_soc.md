@@ -175,7 +175,7 @@ restructure is explicitly not part of this plan (see `docs/plans/archive/010_ref
       ROLLBACK: restore the local guards by re-edit.
       VERIFICATION: `.venv/bin/pytest tests/harness/test_netlist.py tests/harness/test_bom.py -q`
 
-- [ ] TASK-7: Collapse the numeric guards (batch B1: pcb, connectivity, simulation)
+- [x] TASK-7: Collapse the numeric guards (batch B1: pcb, connectivity, simulation)
       PRECONDITIONS: TASK-6 done.
       ACTIONS:
         Replace the local `_number`/`_integer`/`_as_float` guards in `harness/gates/pcb.py`,
@@ -237,5 +237,5 @@ restructure is explicitly not part of this plan (see `docs/plans/archive/010_ref
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same step
 as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-7
+current_task: TASK-8
 last_updated: 2026-12-16

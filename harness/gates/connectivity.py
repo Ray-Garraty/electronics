@@ -5,6 +5,7 @@ import math
 from collections import defaultdict
 from dataclasses import dataclass
 
+from harness.common.typing_extract import parsed_number
 from harness.gates.sexpr import (
     Node,
     SexprError,
@@ -158,21 +159,12 @@ def _reference(node: Node) -> str:
     return ""
 
 
-def _number(value: str | None) -> float | None:
-    if value is None:
-        return None
-    try:
-        return float(value)
-    except ValueError:
-        return None
-
-
 def _at(node: Node) -> Point | None:
     at = first_child(node, "at")
     if at is None:
         return None
-    x = _number(scalar(at, 1))
-    y = _number(scalar(at, 2))
+    x = parsed_number(scalar(at, 1))
+    y = parsed_number(scalar(at, 2))
     if x is None or y is None:
         return None
     return (x, y)
@@ -199,8 +191,8 @@ def _no_connect_positions(root: Node) -> list[Point]:
 
 
 def _xy(node: Node) -> Point | None:
-    x = _number(scalar(node, 1))
-    y = _number(scalar(node, 2))
+    x = parsed_number(scalar(node, 1))
+    y = parsed_number(scalar(node, 2))
     if x is None or y is None:
         return None
     return (x, y)
@@ -233,8 +225,8 @@ def _lib_pins(lib_symbols: Node) -> dict[str, list[tuple[str, float, float, int 
                 at = first_child(pin, "at")
                 if not number or at is None:
                     continue
-                x = _number(scalar(at, 1))
-                y = _number(scalar(at, 2))
+                x = parsed_number(scalar(at, 1))
+                y = parsed_number(scalar(at, 2))
                 if x is None or y is None:
                     continue
                 pins.append((number, x, y, unit))
@@ -288,9 +280,9 @@ def _placed_pins(
         at = first_child(symbol, "at")
         if not lib_id or at is None:
             continue
-        px = _number(scalar(at, 1))
-        py = _number(scalar(at, 2))
-        angle = _number(scalar(at, 3) or "0")
+        px = parsed_number(scalar(at, 1))
+        py = parsed_number(scalar(at, 2))
+        angle = parsed_number(scalar(at, 3) or "0")
         if px is None or py is None or angle is None:
             continue
         reference = _reference(symbol)

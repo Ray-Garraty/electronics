@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from harness.common.paths import BOARD_PATH
+from harness.common.typing_extract import parsed_number
 from harness.gates.netlist import normalize_net_name
 from harness.gates.sexpr import (
     Node,
@@ -95,17 +96,20 @@ class Pcb:
         return nets
 
 
-def _number(value: str | None, label: str) -> float:
+def _required_number(value: str | None, label: str) -> float:
     if value is None:
         raise PcbError(f"design/board.kicad_pcb is missing {label}")
-    try:
-        return float(value)
-    except ValueError as exc:
-        raise PcbError(f"design/board.kicad_pcb has a non-numeric {label}") from exc
+    parsed = parsed_number(value)
+    if parsed is None:
+        raise PcbError(f"design/board.kicad_pcb has a non-numeric {label}")
+    return parsed
 
 
 def _xy(node: Node, label: str) -> Point:
-    return Point(_number(scalar(node, 1), f"{label} x"), _number(scalar(node, 2), f"{label} y"))
+    return Point(
+        _required_number(scalar(node, 1), f"{label} x"),
+        _required_number(scalar(node, 2), f"{label} y"),
+    )
 
 
 def _child_xy(node: Node, name: str, label: str) -> Point:
@@ -156,7 +160,7 @@ def _at(node: Node, label: str) -> tuple[Point, float]:
         raise PcbError(f"design/board.kicad_pcb is missing {label}.at")
     point = _xy(at, f"{label}.at")
     raw_angle = scalar(at, 3)
-    angle = _number(raw_angle, f"{label}.at angle") if raw_angle is not None else 0.0
+    angle = _required_number(raw_angle, f"{label}.at angle") if raw_angle is not None else 0.0
     return point, angle
 
 
@@ -165,8 +169,8 @@ def _size(node: Node, label: str) -> tuple[float, float]:
     if size is None:
         raise PcbError(f"design/board.kicad_pcb is missing {label}.size")
     return (
-        _number(scalar(size, 1), f"{label}.size width"),
-        _number(scalar(size, 2), f"{label}.size height"),
+        _required_number(scalar(size, 1), f"{label}.size width"),
+        _required_number(scalar(size, 2), f"{label}.size height"),
     )
 
 
@@ -270,7 +274,9 @@ def _segments(root: Node, names: Mapping[str, str]) -> tuple[Segment, ...]:
             Segment(
                 start=_child_xy(node, "start", "segment"),
                 end=_child_xy(node, "end", "segment"),
-                width=_number(scalar(width, 1) if width is not None else None, "segment.width"),
+                width=_required_number(
+                    scalar(width, 1) if width is not None else None, "segment.width"
+                ),
                 layer=layer,
                 net=net,
             )
@@ -285,7 +291,9 @@ def _vias(root: Node, names: Mapping[str, str]) -> tuple[Via, ...]:
         vias.append(
             Via(
                 position=_child_xy(node, "at", "via"),
-                diameter=_number(scalar(size, 1) if size is not None else None, "via.size"),
+                diameter=_required_number(
+                    scalar(size, 1) if size is not None else None, "via.size"
+                ),
                 net=_net(node, names, "via"),
             )
         )

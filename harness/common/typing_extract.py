@@ -15,4 +15,14 @@ def integer(value: object, message: str, error_cls: type[Exception]) -> int:
     return value
 
 
-__all__ = ["integer", "number"]
+def parsed_number(value: object) -> float | None:
+    """Return a float parsed from a numeric string, or ``None`` when it is not one."""
+    if not isinstance(value, str):
+        return None
+    try:
+        return float(value)
+    except ValueError:
+        return None
+
+
+__all__ = ["integer", "number", "parsed_number"]

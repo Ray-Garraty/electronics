@@ -13,6 +13,7 @@ from typing import cast
 import yaml
 
 from harness.common.hashing import sha256_bytes, sha256_file
+from harness.common.typing_extract import number
 from harness.gates.decisions import Decision, DecisionError, require_approval
 from harness.gates.netlist import NetlistError, load_netlist
 from harness.gates.schematic import SCHEMATIC_PATH
@@ -189,12 +190,10 @@ def _load_parsed(board_root: Path) -> dict[str, object]:
     return document
 
 
-def _number(value: object, label: str) -> float | None:
+def _optional_number(value: object, label: str) -> float | None:
     if value is None:
         return None
-    if not isinstance(value, int | float) or isinstance(value, bool):
-        raise SimulationError(f"{GATE}: {label} must be a number or null")
-    return float(value)
+    return number(value, f"{GATE}: {label} must be a number or null", SimulationError)
 
 
 def _text(record: Mapping[str, object], key: str, label: str) -> str:
@@ -209,8 +208,8 @@ def _metric(record: Mapping[str, object], index: int) -> Metric:
     analysis = _text(record, "analysis", label)
     if analysis not in ANALYSES:
         raise SimulationError(f"{GATE}: {label}.analysis '{analysis}' must be one of dc, ac, tran")
-    minimum = _number(record.get("min"), f"{label}.min")
-    maximum = _number(record.get("max"), f"{label}.max")
+    minimum = _optional_number(record.get("min"), f"{label}.min")
+    maximum = _optional_number(record.get("max"), f"{label}.max")
     if minimum is None and maximum is None:
         raise SimulationError(f"{GATE}: {label} needs a min or max bound")
     if minimum is not None and maximum is not None and minimum > maximum:
