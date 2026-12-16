@@ -97,7 +97,7 @@ restructure is explicitly not part of this plan (see `docs/plans/archive/010_ref
       ROLLBACK: restore the original `_layout_route` body by re-edit.
       VERIFICATION: `.venv/bin/pytest tests/harness/test_cli.py -q`
 
-- [ ] TASK-3: Extract the `regenerate` pipeline into `harness/stages/pipeline.py`
+- [x] TASK-3: Extract the `regenerate` pipeline into `harness/stages/pipeline.py`
       PRECONDITIONS: TASK-1 done.
       ACTIONS:
         1. Add `regenerate_all(repo_root, context)` that runs the same ordered steps and catches the
@@ -237,5 +237,5 @@ restructure is explicitly not part of this plan (see `docs/plans/archive/010_ref
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same step
 as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-3
+current_task: TASK-4
 last_updated: 2026-12-16
