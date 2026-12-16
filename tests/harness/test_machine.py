@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from harness.gates import material as material_module
 from harness.gates.machine import (
     MachineError,
     annular_ring_mm,
@@ -19,7 +20,9 @@ from harness.gates.machine import (
     load_limits,
     vbit_effective_diameter_mm,
 )
+from harness.gates.material import MaterialError, material_from_mapping
 from harness.resolve.context import resolve_context
+from harness.schemas.manifest import BOARD_SCHEMA, load_schema
 from harness.stages.machine import derive_board
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "workspace"
@@ -254,6 +257,24 @@ def test_material_is_bound_into_constraints_hash(tmp_path: Path) -> None:
     assert second.material is not None
     assert second.material.copper_um_per_side == 35
     assert second.constraints_sha256 != first.constraints_sha256
+
+
+def test_material_enums_are_owned_by_board_schema(monkeypatch: pytest.MonkeyPatch) -> None:
+    schema = load_schema(BOARD_SCHEMA)
+    material_schema = schema["properties"]["material"]
+    material_schema["properties"]["copper_um_per_side"]["enum"] = [18, 35, 70]
+    monkeypatch.setattr(material_module, "load_schema", lambda _name: schema)
+    document = {
+        "substrate": "FR-4",
+        "thickness_mm": 1.5,
+        "copper_um_per_side": 70,
+        "sides": 1,
+        "back_copper": "absent",
+        "surface_finish": "bare_copper",
+    }
+    assert material_from_mapping(document, "material").copper_um_per_side == 70
+    with pytest.raises(MaterialError):
+        material_from_mapping({**document, "copper_um_per_side": 50}, "material")
 
 
 def test_transcribed_effective_diameter_is_rejected(tmp_path: Path) -> None:

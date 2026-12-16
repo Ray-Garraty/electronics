@@ -63,7 +63,7 @@ documented in Discovery, not fixed here.
 - D-11 `pcb circuit sync --apply-sweep` is an explicit opt-in; default remains report-only. It
   applies mechanical fixes (removed refs, new sheet/group/BOM/local_parts placeholders) and prints
   only human decisions (invariants with removed refs/nets). README changes the C0-005 contract.
-- D-12 `harness/gates/checks/registry.toml` and the manual `EXPECTED` list are deleted;
+- D-12 The checker registry TOML and the manual `EXPECTED` list are deleted;
   `load_checkers()` scans paired schema files in `schemas/`. `CUSTOM_RULES` is derived from
   `IMPLEMENTED`. `harness/schemas/manifest.py` derives schema names from schema files.
 - D-13 Shared helpers have one owner: `visual_rules.yaml` loader in `harness/render/values.py`,
@@ -84,7 +84,7 @@ documented in Discovery, not fixed here.
       `harness/gates/layout.py`, `harness/layout/tie.py`, `harness/gates/bom.py`,
       `harness/gates/simulation.py`, `harness/gates/drc.py`, `harness/gates/layout_gate.py`,
       `harness/gates/schematic.py`, `harness/gates/material.py`,
-      `harness/gates/checks/registry.toml`, `harness/schemas/manifest.py`,
+      the checker registry and `harness/schemas/manifest.py`,
       `harness/cli/main.py`, `harness/stages/circuit_edit.py`, `scripts/checks/rules.py`,
       `tools/cnc_sender/serial_config.py`, `firmware/grbl_cnc3020/config/compile_config.json`.
 - [x] Tests identified: `tests/harness/test_machine.py`, `test_bom.py`, `test_simulation.py`,
@@ -329,22 +329,22 @@ documented in Discovery, not fixed here.
         tests/harness/test_schematic_drawing_gate.py -q`; `make check`.
       VALIDATES: README §7 G3/G5; AGENTS.md evidence in SSOT.
 
-- [ ] TASK-7: Derive registries/enums and check firmware baud drift
+- [x] TASK-7: Derive registries/enums and check firmware baud drift
       PRECONDITIONS: TASK-6 done; `git status --short` clean.
       ACTIONS: compute `CUSTOM_RULES` from `IMPLEMENTED` in `scripts/checks/rules.py`; change
       `harness/gates/checks/registry.py:load_checkers()` to scan paired `*.target.schema.json`/
-      `*.params.schema.json` files, delete `harness/gates/checks/registry.toml`, rewrite
+      `*.params.schema.json` files, delete the checker registry TOML, rewrite
       `tests/checks/test_drift_003.py` to assert directory/schema pairing without `EXPECTED`;
       make `harness/gates/material.py` read `_BACK_COPPER`, `_FINISHES`, `_COPPER_UM` and
       cross-field constraints from `BOARD_SCHEMA` instead of duplicated literals; make
       `harness/schemas/manifest.py` derive schema names from `*.schema.json` files (module
       `__getattr__` for existing `<NAME>_SCHEMA` callers), delete
-      `harness/schemas/registry.toml`, rewrite `tests/checks/test_drift_002.py` accordingly; add a
+      the schema registry TOML, rewrite `tests/checks/test_drift_002.py` accordingly; add a
       `verify` check in `firmware/grbl_cnc3020/grbl_build.py` that reads `serial.yaml` and
       compares `serial_baud` to the `BAUD_RATE` define/macro in `compile_config.json`, failing on
       any mismatch; add `tests/tools/test_firmware_config.py`.
-      DONE WHEN: `harness/gates/checks/registry.toml` and `harness/schemas/registry.toml` are
-        removed (positive control: `rg -n 'registry.toml' harness tests scripts` exits 1) and
+      DONE WHEN: the checker and schema registry TOMLs are removed
+        (positive control: `rg -n 'registry.toml' harness tests scripts` exits 1) and
         `harness/gates/checks/schemas` still yields every checker; adding a temporary schema pair
         in a scratch copy changes `load_checkers()` without source edits; a scratch material schema
         enum addition is accepted by `material.py`; a scratch `BAUD_RATE 57600` mismatch fails the
@@ -364,7 +364,7 @@ documented in Discovery, not fixed here.
         tests/tools/test_firmware_config.py
       READ SET:
         - `scripts/checks/rules.py`; `harness/gates/checks/registry.py`;
-          `harness/gates/checks/registry.toml`; `harness/schemas/board.schema.json`
+          `harness/schemas/board.schema.json`
         - `harness/schemas/manifest.py`; `tests/checks/test_drift_002.py`;
           `tests/checks/test_drift_003.py`
         - `harness/gates/material.py`; `lib/machine/cnc3020/serial.yaml`;
@@ -580,5 +580,5 @@ documented in Discovery, not fixed here.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the
 same step as the work, and an unticked card is not done.
 status: pending
-current_task: TASK-7
+current_task: TASK-8
 last_updated: 2026-12-16

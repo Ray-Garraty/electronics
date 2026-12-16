@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import json
-import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -11,6 +10,7 @@ from typing import Any, cast
 import jsonschema
 import yaml
 
+from harness.schemas.manifest import SCHEMA_DIR, load_schema
 from scripts.checks.findings import Finding, report
 
 RULE_SYNTAX = "CFG-001"
@@ -22,6 +22,37 @@ class SchemaMapping:
     pattern: str
     schema_path: str
     excludes: tuple[str, ...] = ()
+
+
+# Config path -> JSON Schema mapping (CFG-002). Each schema file has exactly one
+# mapping; a board/config change adds a schema, never a separate registry file.
+SCHEMA_MAPPINGS: tuple[SchemaMapping, ...] = (
+    SchemaMapping("workspace.yaml", "workspace.schema.json"),
+    SchemaMapping("*/*/board.yaml", "board.schema.json"),
+    SchemaMapping("*/*/spec/parsed.json", "parsed.schema.json"),
+    SchemaMapping("*/*/spec/invariants.yaml", "invariants.schema.json"),
+    SchemaMapping(
+        "lib/components/*/*.yaml",
+        "variant.schema.json",
+        (
+            "lib/components/*/params.yaml",
+            "lib/components/*/datasheets/*.yaml",
+        ),
+    ),
+    SchemaMapping("lib/machine/*/inventory.yaml", "inventory.schema.json"),
+    SchemaMapping("lib/machine/*/limits.yaml", "limits.schema.json"),
+    SchemaMapping("lib/gcode/*.yaml", "gcode_dialect.schema.json"),
+    SchemaMapping(
+        "*/*/fabrication/manufacturing_manifest.json", "manufacturing_manifest.schema.json"
+    ),
+    SchemaMapping("*/*/cam/overrides.yaml", "cam_overrides.schema.json"),
+    SchemaMapping("*/*/design/circuit.yaml", "circuit.schema.json"),
+    SchemaMapping("*/*/design/schematic_layout.yaml", "schematic_layout.schema.json"),
+    SchemaMapping("*/*/design/placement.yaml", "placement.schema.json"),
+    SchemaMapping("*/*/output/routing-loop/*/summary.json", "routing_loop_summary.schema.json"),
+    SchemaMapping("lib/machine/*/probing.yaml", "probing.schema.json"),
+    SchemaMapping("lib/machine/*/serial.yaml", "serial.schema.json"),
+)
 
 
 def parse_document(path: str, text: str) -> object:
@@ -45,36 +76,21 @@ def check_schema(path: str, data: Any, schema: dict[str, Any]) -> list[Finding]:
     return [Finding(RULE_SCHEMA, path, 1, f"schema: {error.message}") for error in errors]
 
 
-def load_registry(path: Path) -> list[SchemaMapping]:
-    if not path.is_file():
-        return []
-    raw = tomllib.loads(path.read_text(encoding="utf-8"))
-    entries = raw.get("mapping", [])
-    if not isinstance(entries, list):
-        return []
-    mappings: list[SchemaMapping] = []
-    for entry in cast(list[object], entries):
-        if not isinstance(entry, dict):
-            continue
-        record = cast(dict[str, object], entry)
-        pattern = record.get("pattern")
-        schema_path = record.get("schema")
-        if not isinstance(pattern, str) or not isinstance(schema_path, str):
-            continue
-        raw_exclude = record.get("exclude", [])
-        excludes: tuple[str, ...] = ()
-        if isinstance(raw_exclude, str):
-            excludes = (raw_exclude,)
-        elif isinstance(raw_exclude, list):
-            excludes = tuple(
-                item for item in cast(list[object], raw_exclude) if isinstance(item, str) and item
-            )
-        mappings.append(SchemaMapping(pattern, schema_path, excludes))
-    return mappings
+def _load_schema(schema_dir: Path, name: str) -> dict[str, Any]:
+    if schema_dir == SCHEMA_DIR:
+        return load_schema(name)
+    path = schema_dir / name
+    loaded = cast(object, json.loads(path.read_text(encoding="utf-8")))
+    if not isinstance(loaded, dict):
+        raise ValueError(f"schema '{path}' must be a JSON object")
+    return cast(dict[str, Any], loaded)
 
 
-def check_files(files: list[str], registry_path: Path) -> list[Finding]:
-    mappings = load_registry(registry_path)
+def check_files(
+    files: list[str],
+    mappings: tuple[SchemaMapping, ...] = SCHEMA_MAPPINGS,
+    schema_dir: Path = SCHEMA_DIR,
+) -> list[Finding]:
     schemas: dict[str, dict[str, Any]] = {}
     findings: list[Finding] = []
     for name in files:
@@ -90,27 +106,21 @@ def check_files(files: list[str], registry_path: Path) -> list[Finding]:
                 continue
             if any(fnmatch.fnmatch(name, excluded) for excluded in mapping.excludes):
                 continue
-            schema_file = registry_path.parent / mapping.schema_path
             if mapping.schema_path not in schemas:
-                loaded = cast(object, json.loads(schema_file.read_text(encoding="utf-8")))
-                if not isinstance(loaded, dict):
-                    continue
-                schemas[mapping.schema_path] = cast(dict[str, Any], loaded)
+                schemas[mapping.schema_path] = _load_schema(schema_dir, mapping.schema_path)
             findings.extend(check_schema(name, data, schemas[mapping.schema_path]))
     return findings
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="CFG-001/CFG-002 config check")
-    parser.add_argument("--registry", default="harness/schemas/registry.toml")
     parser.add_argument("files", nargs="*")
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
-    registry_path = Path(cast(str, args.registry))
-    return report(check_files(cast(list[str], args.files), registry_path))
+    return report(check_files(cast(list[str], args.files)))
 
 
 if __name__ == "__main__":

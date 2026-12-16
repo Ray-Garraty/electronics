@@ -286,8 +286,6 @@ def _run_architecture_checks(layout: Layout, files: list[str], root: Path) -> No
                 python,
                 "-m",
                 "scripts.checks.configs",
-                "--registry",
-                "harness/schemas/registry.toml",
                 *layout.data,
             ],
             root,

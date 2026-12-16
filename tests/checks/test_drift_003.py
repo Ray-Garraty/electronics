@@ -1,52 +1,50 @@
 from __future__ import annotations
 
-import tomllib
+import shutil
+from pathlib import Path
+
+import pytest
 
 from harness.gates.checks.registry import (
-    CHECKER_DIR,
-    REGISTRY_FILENAME,
+    PARAMS_SUFFIX,
     SCHEMA_DIR,
+    TARGET_SUFFIX,
+    CheckerRegistryError,
     load_checkers,
 )
 
-EXPECTED = {
-    "net_membership",
-    "component_on_net",
-    "single_tie_point",
-    "single_ground_tie",
-    "geometry_ring",
-    "net_isolation",
-    "mounting_hole_clearance",
-}
+
+def _names(suffix: str) -> set[str]:
+    return {path.name.removesuffix(suffix) for path in SCHEMA_DIR.glob(f"*{suffix}")}
 
 
-def _registry_entries() -> list[dict[str, object]]:
-    raw = tomllib.loads((CHECKER_DIR / REGISTRY_FILENAME).read_text(encoding="utf-8"))
-    return [entry for entry in raw.get("check", []) if isinstance(entry, dict)]
+def test_target_and_params_schemas_are_paired() -> None:
+    targets = _names(TARGET_SUFFIX)
+    params = _names(PARAMS_SUFFIX)
+    assert targets, "no checker target schemas found"
+    assert targets == params
 
 
-def test_registry_matches_checker_schema_files() -> None:
-    entries = _registry_entries()
-    names = {entry["name"] for entry in entries}
-    targets = {
-        path.name.removesuffix(".target.schema.json")
-        for path in SCHEMA_DIR.glob("*.target.schema.json")
-    }
-    params = {
-        path.name.removesuffix(".params.schema.json")
-        for path in SCHEMA_DIR.glob("*.params.schema.json")
-    }
-    assert names == EXPECTED
-    assert targets == EXPECTED
-    assert params == EXPECTED
+def test_loader_returns_every_paired_checker() -> None:
+    checkers = load_checkers()
+    assert {checker.name for checker in checkers} == _names(TARGET_SUFFIX)
+    for checker in checkers:
+        assert checker.target_schema["type"] == "object"
+        assert checker.params_schema["type"] == "object"
 
 
-def test_registry_entries_point_at_their_own_schemas() -> None:
-    for entry in _registry_entries():
-        name = entry["name"]
-        assert entry["target_schema"] == f"schemas/{name}.target.schema.json"
-        assert entry["params_schema"] == f"schemas/{name}.params.schema.json"
+def test_loader_discovers_a_new_schema_pair(tmp_path: Path) -> None:
+    schemas = tmp_path / "schemas"
+    shutil.copytree(SCHEMA_DIR, schemas)
+    for suffix in (TARGET_SUFFIX, PARAMS_SUFFIX):
+        (schemas / f"scratch_check{suffix}").write_text('{"type": "object"}', encoding="utf-8")
+    names = {checker.name for checker in load_checkers(schemas)}
+    assert "scratch_check" in names
 
 
-def test_loader_returns_every_registered_checker() -> None:
-    assert {checker.name for checker in load_checkers()} == EXPECTED
+def test_loader_rejects_an_unpaired_schema(tmp_path: Path) -> None:
+    schemas = tmp_path / "schemas"
+    shutil.copytree(SCHEMA_DIR, schemas)
+    (schemas / f"orphan_check{TARGET_SUFFIX}").write_text('{"type": "object"}', encoding="utf-8")
+    with pytest.raises(CheckerRegistryError, match="missing params schema for orphan_check"):
+        load_checkers(schemas)

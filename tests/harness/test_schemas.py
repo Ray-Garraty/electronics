@@ -26,20 +26,18 @@ from harness.schemas.manifest import (
     load_schema,
     validation_errors,
 )
-from scripts.checks.configs import load_registry
+from scripts.checks.configs import SCHEMA_MAPPINGS
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "workspace"
 REPO_ROOT = Path(__file__).parents[2]
-REGISTRY = REPO_ROOT / "harness" / "schemas" / "registry.toml"
 
 
 def _fixture(name: str) -> object:
     return yaml.safe_load((FIXTURE / name).read_text(encoding="utf-8"))
 
 
-def test_registry_maps_workspace_and_board() -> None:
-    mappings = load_registry(REGISTRY)
-    assert {(item.pattern, item.schema_path) for item in mappings} == {
+def test_schema_mappings_cover_every_configuration() -> None:
+    assert {(item.pattern, item.schema_path) for item in SCHEMA_MAPPINGS} == {
         ("workspace.yaml", WORKSPACE_SCHEMA),
         ("*/*/board.yaml", BOARD_SCHEMA),
         ("*/*/spec/parsed.json", PARSED_SCHEMA),

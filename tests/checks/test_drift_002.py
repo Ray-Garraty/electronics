@@ -1,57 +1,41 @@
 from __future__ import annotations
 
 import json
-import tomllib
 from pathlib import Path
 
+import pytest
+
 from harness.schemas import manifest
+from scripts.checks.configs import SCHEMA_MAPPINGS
 
 SCHEMA_DIR = Path(__file__).resolve().parents[2] / "harness" / "schemas"
-REGISTRY = SCHEMA_DIR / "registry.toml"
-CONSTANTS = {
-    "board": manifest.BOARD_SCHEMA,
-    "workspace": manifest.WORKSPACE_SCHEMA,
-    "inventory": manifest.INVENTORY_SCHEMA,
-    "limits": manifest.LIMITS_SCHEMA,
-    "probing": manifest.PROBING_SCHEMA,
-    "serial": manifest.SERIAL_SCHEMA,
-    "parsed": manifest.PARSED_SCHEMA,
-    "invariants": manifest.INVARIANTS_SCHEMA,
-    "variant": manifest.VARIANT_SCHEMA,
-    "manufacturing_manifest": manifest.MANUFACTURING_MANIFEST_SCHEMA,
-    "cam_overrides": manifest.CAM_OVERRIDES_SCHEMA,
-    "gcode_dialect": manifest.GCODE_DIALECT_SCHEMA,
-    "schematic_layout": manifest.SCHEMATIC_LAYOUT_SCHEMA,
-    "circuit": manifest.CIRCUIT_SCHEMA,
-    "placement": manifest.PLACEMENT_SCHEMA,
-    "routing_loop_summary": manifest.ROUTING_LOOP_SUMMARY_SCHEMA,
-}
-
-
-def _registered() -> set[str]:
-    raw = tomllib.loads(REGISTRY.read_text(encoding="utf-8"))
-    return {
-        entry["schema"]
-        for entry in raw.get("mapping", [])
-        if isinstance(entry, dict) and isinstance(entry.get("schema"), str)
-    }
 
 
 def _schema_files() -> set[str]:
     return {path.name for path in SCHEMA_DIR.glob("*.schema.json")}
 
 
-def test_registry_and_constants_reference_existing_schemas() -> None:
-    files = _schema_files()
-    for name in _registered() | set(CONSTANTS.values()):
-        assert name in files
-        assert (SCHEMA_DIR / name).is_file()
+def test_every_schema_file_has_a_derived_constant() -> None:
+    for name in _schema_files():
+        attribute = manifest.constant_name(name)
+        assert getattr(manifest, attribute) == name
 
 
-def test_every_schema_is_registered_and_owned_by_a_constant() -> None:
-    files = _schema_files()
-    assert files == _registered()
-    assert set(CONSTANTS.values()) == files
+def test_unknown_schema_constant_fails() -> None:
+    name = "NOT_A_REAL_SCHEMA"
+    with pytest.raises(AttributeError):
+        getattr(manifest, name)
+
+
+def test_every_schema_is_mapped_once() -> None:
+    mapped = [mapping.schema_path for mapping in SCHEMA_MAPPINGS]
+    assert len(mapped) == len(set(mapped))
+    assert set(mapped) == _schema_files()
+
+
+def test_mapping_schemas_exist() -> None:
+    for mapping in SCHEMA_MAPPINGS:
+        assert (SCHEMA_DIR / mapping.schema_path).is_file()
 
 
 def test_every_schema_declares_its_identity() -> None:

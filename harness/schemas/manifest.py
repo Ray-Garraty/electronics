@@ -7,23 +7,23 @@ from typing import Any, cast
 import jsonschema
 
 SCHEMA_DIR = Path(__file__).resolve().parent
+SCHEMA_SUFFIX = ".schema.json"
 
-BOARD_SCHEMA = "board.schema.json"
-WORKSPACE_SCHEMA = "workspace.schema.json"
-INVENTORY_SCHEMA = "inventory.schema.json"
-LIMITS_SCHEMA = "limits.schema.json"
-PROBING_SCHEMA = "probing.schema.json"
-SERIAL_SCHEMA = "serial.schema.json"
-PARSED_SCHEMA = "parsed.schema.json"
-INVARIANTS_SCHEMA = "invariants.schema.json"
-VARIANT_SCHEMA = "variant.schema.json"
-MANUFACTURING_MANIFEST_SCHEMA = "manufacturing_manifest.schema.json"
-CAM_OVERRIDES_SCHEMA = "cam_overrides.schema.json"
-GCODE_DIALECT_SCHEMA = "gcode_dialect.schema.json"
-SCHEMATIC_LAYOUT_SCHEMA = "schematic_layout.schema.json"
-CIRCUIT_SCHEMA = "circuit.schema.json"
-PLACEMENT_SCHEMA = "placement.schema.json"
-ROUTING_LOOP_SUMMARY_SCHEMA = "routing_loop_summary.schema.json"
+
+def schema_files() -> tuple[str, ...]:
+    return tuple(sorted(path.name for path in SCHEMA_DIR.glob(f"*{SCHEMA_SUFFIX}")))
+
+
+def constant_name(schema_file: str) -> str:
+    return schema_file.removesuffix(SCHEMA_SUFFIX).upper() + "_SCHEMA"
+
+
+def __getattr__(name: str) -> str:
+    if name.endswith("_SCHEMA"):
+        candidate = name.removesuffix("_SCHEMA").lower() + SCHEMA_SUFFIX
+        if (SCHEMA_DIR / candidate).is_file():
+            return candidate
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 class ManifestError(Exception):

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from scripts.checks.configs import check_files, check_schema, check_syntax
+from scripts.checks.configs import SchemaMapping, check_files, check_schema, check_syntax
 
 FIXTURES = Path(__file__).parent / "fixtures" / "configs"
 
@@ -51,33 +51,24 @@ def test_accepts_schema_valid_data() -> None:
     assert check_schema("config.json", {"a": 1}, schema) == []
 
 
-def test_registry_applies_schema(tmp_path: Path) -> None:
+def test_mapping_applies_schema(tmp_path: Path) -> None:
     (tmp_path / "schema.json").write_text('{"type": "object", "required": ["a"]}', encoding="utf-8")
-    (tmp_path / "registry.toml").write_text(
-        '[[mapping]]\npattern = "*.json"\nschema = "schema.json"\n',
-        encoding="utf-8",
-    )
+    mappings = (SchemaMapping("*.json", "schema.json"),)
     target = tmp_path / "config.json"
     target.write_text('{"b": 1}', encoding="utf-8")
-    findings = check_files([str(target)], tmp_path / "registry.toml")
+    findings = check_files([str(target)], mappings, tmp_path)
     assert findings
     assert findings[0].rule == "CFG-002"
 
 
-def test_registry_exclude_skips_matching_file(tmp_path: Path) -> None:
+def test_mapping_exclude_skips_matching_file(tmp_path: Path) -> None:
     (tmp_path / "schema.json").write_text('{"type": "object", "required": ["a"]}', encoding="utf-8")
-    (tmp_path / "registry.toml").write_text(
-        '[[mapping]]\npattern = "*.yaml"\nexclude = ["*/params.yaml"]\nschema = "schema.json"\n',
-        encoding="utf-8",
-    )
+    mappings = (SchemaMapping("*.yaml", "schema.json", ("*/params.yaml",)),)
     excluded = tmp_path / "params.yaml"
     excluded.write_text("b: 1\n", encoding="utf-8")
     checked = tmp_path / "config.yaml"
     checked.write_text("b: 1\n", encoding="utf-8")
-    findings = check_files(
-        [str(excluded), str(checked)],
-        tmp_path / "registry.toml",
-    )
+    findings = check_files([str(excluded), str(checked)], mappings, tmp_path)
     assert len(findings) == 1
     assert findings[0].path == str(checked)
     assert findings[0].rule == "CFG-002"

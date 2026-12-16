@@ -26,11 +26,16 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from harness.gates.machine import MachineError, load_limits  # noqa: E402
+from tools.cnc_sender.serial_config import (  # noqa: E402
+    SerialConfigError,
+    load_serial_config,
+)
 
 DEFAULT_VENDOR = REPO_ROOT / "vendor" / "grbl"
 DEFAULT_CONFIG = HERE / "config" / "compile_config.json"
 DEFAULT_PATCHES = HERE / "patches"
 DEFAULT_LIMITS = REPO_ROOT / "lib" / "machine" / "cnc3020" / "limits.yaml"
+DEFAULT_SERIAL = REPO_ROOT / "lib" / "machine" / "cnc3020" / "serial.yaml"
 STRING_MARKERS = (b"Grbl 1.1f", b"[VER:1.1f.20170801:")
 SOURCE_SUFFIXES = (".c", ".h")
 TOOLS = ("avr-gcc", "avr-objcopy", "make", "git")
@@ -93,6 +98,27 @@ def load_config(path: Path) -> CompileConfig:
         )
     except (KeyError, TypeError, ValueError) as exc:
         raise ValueError(f"invalid compile config {path}: {exc}") from exc
+
+
+def check_baud_rate(config: CompileConfig, serial_path: Path) -> None:
+    """Fail when the compiled BAUD_RATE drifts from the committed serial profile."""
+    values: set[int] = set()
+    for line in (*config.required_defines, *config.required_macros):
+        match = re.search(r"BAUD_RATE\s+(\d+)\b", line)
+        if match is not None:
+            values.add(int(match.group(1)))
+    if not values:
+        raise BuildError("compile config declares no BAUD_RATE define or macro")
+    try:
+        serial = load_serial_config(serial_path)
+    except SerialConfigError as exc:
+        raise BuildError(str(exc)) from exc
+    if values != {serial.serial_baud}:
+        declared = ", ".join(str(value) for value in sorted(values))
+        raise BuildError(
+            f"BAUD_RATE {declared} in the compile config does not match "
+            f"serial_baud {serial.serial_baud} in {serial_path}"
+        )
 
 
 def _source_texts(tree: Path) -> list[str]:
@@ -372,6 +398,9 @@ def _parser() -> argparse.ArgumentParser:
         "--limits", default=str(DEFAULT_LIMITS), help="machine limits profile for the pull-off"
     )
     parser.add_argument(
+        "--serial", default=str(DEFAULT_SERIAL), help="machine serial profile for the baud check"
+    )
+    parser.add_argument(
         "--strict",
         action="store_true",
         help="exit 3 when the flash comparison is not a match",
@@ -381,6 +410,7 @@ def _parser() -> argparse.ArgumentParser:
 
 def _build_and_report(args: argparse.Namespace) -> int:
     config = load_config(DEFAULT_CONFIG)
+    check_baud_rate(config, Path(args.serial))
     tools = {name: _which(name) for name in TOOLS}
     jobs = os.cpu_count() or 2
     out = Path(args.out_dir) if args.out_dir else Path(tempfile.mkdtemp(prefix="grbl-build."))

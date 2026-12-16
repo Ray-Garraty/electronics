@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import re
-import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -10,14 +9,15 @@ from typing import Any, cast
 import jsonschema
 
 CHECKER_DIR = Path(__file__).resolve().parent
-REGISTRY_FILENAME = "registry.toml"
 SCHEMA_DIR = CHECKER_DIR / "schemas"
+TARGET_SUFFIX = ".target.schema.json"
+PARAMS_SUFFIX = ".params.schema.json"
 
 _NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]*$")
 
 
 class CheckerRegistryError(Exception):
-    """The generic checker registry or one of its schemas is missing or invalid."""
+    """The generic checker schema directory or one of its pairs is missing or invalid."""
 
 
 @dataclass(frozen=True)
@@ -46,45 +46,36 @@ def _load_schema(path: Path) -> dict[str, Any]:
     return schema
 
 
-def load_checkers(registry_path: Path | None = None) -> tuple[CheckerSpec, ...]:
-    source = CHECKER_DIR / REGISTRY_FILENAME if registry_path is None else registry_path
-    if not source.is_file():
-        raise CheckerRegistryError(
-            f"checker registry '{source}' is missing; restore the committed registry"
-        )
-    try:
-        raw = cast(object, tomllib.loads(source.read_text(encoding="utf-8")))
-    except (OSError, tomllib.TOMLDecodeError) as exc:
-        raise CheckerRegistryError(f"checker registry '{source}' cannot be read: {exc}") from exc
-    if not isinstance(raw, dict):
-        raise CheckerRegistryError(f"checker registry '{source}' must be a table")
-    entries = cast(dict[str, object], raw).get("check")
-    if not isinstance(entries, list):
-        raise CheckerRegistryError(f"checker registry '{source}' must define [[check]] entries")
-    base = source.parent
+def _pairs(base: Path, suffix: str) -> dict[str, Path]:
+    return {path.name.removesuffix(suffix): path for path in base.glob(f"*{suffix}")}
+
+
+def load_checkers(schema_dir: Path | None = None) -> tuple[CheckerSpec, ...]:
+    base = SCHEMA_DIR if schema_dir is None else schema_dir
+    if not base.is_dir():
+        raise CheckerRegistryError(f"checker schema directory '{base}' is missing")
+    targets = _pairs(base, TARGET_SUFFIX)
+    params = _pairs(base, PARAMS_SUFFIX)
+    if targets.keys() != params.keys():
+        missing_params = sorted(targets.keys() - params.keys())
+        missing_targets = sorted(params.keys() - targets.keys())
+        details: list[str] = []
+        if missing_params:
+            details.append("missing params schema for " + ", ".join(missing_params))
+        if missing_targets:
+            details.append("missing target schema for " + ", ".join(missing_targets))
+        raise CheckerRegistryError("checker schema pairs are incomplete: " + "; ".join(details))
     checkers: list[CheckerSpec] = []
-    seen: set[str] = set()
-    for index, entry in enumerate(cast(list[object], entries)):
-        if not isinstance(entry, dict):
-            raise CheckerRegistryError(f"checker registry entry [{index}] must be a table")
-        record = cast(dict[str, object], entry)
-        name = record.get("name")
-        target = record.get("target_schema")
-        params = record.get("params_schema")
-        if not isinstance(name, str) or not _NAME_PATTERN.fullmatch(name):
+    for name in sorted(targets):
+        if not _NAME_PATTERN.fullmatch(name):
             raise CheckerRegistryError(
-                f"checker registry entry [{index}] has an invalid name; use lowercase snake_case"
+                f"checker schema pair '{name}' has an invalid name; use lowercase snake_case"
             )
-        if name in seen:
-            raise CheckerRegistryError(f"checker registry repeats checker '{name}'")
-        seen.add(name)
-        if not isinstance(target, str) or not isinstance(params, str):
-            raise CheckerRegistryError(f"checker '{name}' must name its target and params schemas")
         checkers.append(
             CheckerSpec(
                 name=name,
-                target_schema=_load_schema(base / target),
-                params_schema=_load_schema(base / params),
+                target_schema=_load_schema(targets[name]),
+                params_schema=_load_schema(params[name]),
             )
         )
     return tuple(checkers)

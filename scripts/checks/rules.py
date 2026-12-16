@@ -38,25 +38,5 @@ IMPLEMENTED: dict[str, str] = {
 }
 
 CUSTOM_RULES: frozenset[str] = frozenset(
-    {
-        "STY-006",
-        "CMT-001",
-        "CMT-002",
-        "ARCH-001",
-        "ARCH-002",
-        "ARCH-004",
-        "ARCH-006",
-        "DSG-001",
-        "CFG-001",
-        "CFG-002",
-        "PROC-001",
-        "PLN-001",
-        "PLN-002",
-        "PLN-003",
-        "PLN-004",
-        "PLN-005",
-        "PLN-006",
-        "PLN-008",
-        "PLN-009",
-    }
+    rule for rule, implementation in IMPLEMENTED.items() if implementation.startswith("scripts.")
 )

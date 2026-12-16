@@ -253,7 +253,7 @@ review.
 | ID | Rule | Level | Enforced by |
 |---|---|---|---|
 | `CFG-001` | Staged JSON/YAML parses | ERROR | parser |
-| `CFG-002` | A config with a registered schema validates against it | ERROR | `jsonschema`, mapping owned by the schema registry |
+| `CFG-002` | A config with a registered schema validates against it | ERROR | `jsonschema`, mapping owned by `scripts/checks/configs.py` |
 | `CFG-003` | A staged `opencode.json` loads like startup | ERROR | `opencode debug config` |
 | `CFG-004` | `uv.lock` is consistent with `pyproject.toml` | ERROR | `uv lock --check` (or equivalent locked check) |
 | `CFG-005` | No generated artifact is committed through a rename or add | ERROR | `ARCH-002` |

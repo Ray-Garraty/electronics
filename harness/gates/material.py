@@ -3,16 +3,14 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
+import jsonschema
 import yaml
 
-from harness.schemas.manifest import BOARD_SCHEMA, ManifestError, validate_document
+from harness.schemas.manifest import BOARD_SCHEMA, ManifestError, load_schema, validate_document
 
 GATE = "G0"
-_BACK_COPPER = frozenset({"floating", "removed", "absent", "ground_plane", "signal"})
-_FINISHES = frozenset({"chemical_tin", "bare_copper"})
-_COPPER_UM = frozenset({18, 35})
 
 
 class MaterialError(Exception):
@@ -66,6 +64,20 @@ def _integer(record: Mapping[str, object], key: str, label: str) -> int:
     return value
 
 
+def _material_schema() -> dict[str, Any]:
+    properties = cast(dict[str, object], load_schema(BOARD_SCHEMA).get("properties", {}))
+    material = properties.get("material")
+    if not isinstance(material, dict):
+        raise MaterialError(f"{GATE}: {BOARD_SCHEMA} has no material schema")
+    return cast(dict[str, Any], material)
+
+
+def _schema_error(material: Material) -> str | None:
+    validator: Any = jsonschema.Draft202012Validator(_material_schema())
+    errors = sorted(validator.iter_errors(material.document()), key=lambda item: list(item.path))
+    return errors[0].message if errors else None
+
+
 def material_from_mapping(value: object, label: str) -> Material:
     record = _mapping(value, label)
     material = Material(
@@ -76,29 +88,9 @@ def material_from_mapping(value: object, label: str) -> Material:
         back_copper=_string(record, "back_copper", label),
         surface_finish=_string(record, "surface_finish", label),
     )
-    if material.substrate != "FR-4":
-        raise MaterialError(f"{GATE}: {label}.substrate must be FR-4")
-    if material.thickness_mm <= 0:
-        raise MaterialError(f"{GATE}: {label}.thickness_mm must be positive")
-    if material.copper_um_per_side not in _COPPER_UM:
-        allowed = ", ".join(str(item) for item in sorted(_COPPER_UM))
-        raise MaterialError(f"{GATE}: {label}.copper_um_per_side must be one of {allowed}")
-    if material.sides not in {1, 2}:
-        raise MaterialError(f"{GATE}: {label}.sides must be 1 or 2")
-    if material.back_copper not in _BACK_COPPER:
-        raise MaterialError(f"{GATE}: {label}.back_copper is not a known handling mode")
-    if material.surface_finish not in _FINISHES:
-        raise MaterialError(f"{GATE}: {label}.surface_finish is not a known finish")
-    if material.sides == 1 and material.back_copper != "absent":
-        raise MaterialError(
-            f"{GATE}: {label} has one copper side but back_copper={material.back_copper}; "
-            "use back_copper: absent"
-        )
-    if material.sides == 2 and material.back_copper == "absent":
-        raise MaterialError(
-            f"{GATE}: {label} has two copper sides but back_copper=absent; declare floating, "
-            "removed, ground_plane or signal"
-        )
+    error = _schema_error(material)
+    if error is not None:
+        raise MaterialError(f"{GATE}: {label} violates {BOARD_SCHEMA}: {error}")
     return material
 
 
