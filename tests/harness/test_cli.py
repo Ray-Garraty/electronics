@@ -458,3 +458,51 @@ def test_schematic_rejects_removed_schematizer_options(
         with pytest.raises(SystemExit) as error:
             main(arguments)
         assert error.value.code == 2
+
+
+@pytest.mark.parametrize(
+    ("argv", "gate", "check_attr", "error_attr", "lines_attr"),
+    [
+        (["bom", "check"], "G2", "check_bom_board", "BomError", "_bom_lines"),
+        (["erc"], "G3", "check_schematic_board", "SchematicError", "_erc_lines"),
+        (["sim"], "G4", "check_simulation_board", "SimulationError", "_sim_lines"),
+        (["parity"], "G-Parity", "check_parity_board", "ParityError", "_parity_lines"),
+        (["drc"], "G5", "check_layout_board", "G5Error", "_drc_lines"),
+        (["gerbers"], "G6", "check_fabrication_board", "FabricationError", "_gerbers_lines"),
+        (["gcode"], "G7", "check_cam_board", "CamError", "_gcode_lines"),
+    ],
+)
+def test_gate_wrappers_record_pass_and_fail(
+    argv: list[str],
+    gate: str,
+    check_attr: str,
+    error_attr: str,
+    lines_attr: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import harness.cli.main as cli
+    from harness.gates.ledger import load_entries
+
+    root = _workspace(tmp_path, monkeypatch)
+    monkeypatch.setattr(cli, check_attr, lambda _root, _context: object())
+    monkeypatch.setattr(cli, lines_attr, lambda _root, _result: (f"PASS: {gate} fake",))
+    assert main(argv) == 0
+    out = capsys.readouterr().out
+    assert f"PASS: {gate} fake" in out
+    entries = load_entries(root / "boards" / "synth_board")
+    assert entries[-1].gate == gate
+    assert entries[-1].verdict == "PASS"
+
+    error_type = getattr(cli, error_attr)
+
+    def _boom(_root: Path, _context: object) -> object:
+        raise error_type("boom")
+
+    monkeypatch.setattr(cli, check_attr, _boom)
+    assert main(argv) == 1
+    assert "FAIL: boom" in capsys.readouterr().err
+    entries = load_entries(root / "boards" / "synth_board")
+    assert entries[-1].gate == gate
+    assert entries[-1].verdict == "FAIL"

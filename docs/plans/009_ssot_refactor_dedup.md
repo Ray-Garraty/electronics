@@ -432,7 +432,7 @@ documented in Discovery, not fixed here.
         tests/harness/test_datasheet.py -q`; `make check`.
       VALIDATES: AGENTS.md DRY; README §6.6.
 
-- [ ] TASK-9: Replace repeated CLI gate wrappers with one run_gate helper
+- [x] TASK-9: Replace repeated CLI gate wrappers with one run_gate helper
       PRECONDITIONS: TASK-8 done; `harness/cli/main.py` handler sections read.
       ACTIONS: add a declarative `run_gate` / descriptor covering resolve_context, gate handler,
         `_record_gate(FAIL/PASS)`, and result printing; migrate `_bom_check`, `_erc`, `_sim`,
@@ -580,5 +580,5 @@ documented in Discovery, not fixed here.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the
 same step as the work, and an unticked card is not done.
 status: pending
-current_task: TASK-9
+current_task: TASK-10
 last_updated: 2026-12-16

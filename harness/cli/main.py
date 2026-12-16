@@ -7,10 +7,10 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
-from dataclasses import asdict, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 from harness.gates.bom import BomError
 from harness.gates.cam import CamError
@@ -718,6 +718,38 @@ def _root() -> Path:
     return find_repo_root(Path.cwd())
 
 
+@dataclass(frozen=True)
+class _GateSpec:
+    gate: str
+    check: Callable[[Path, Context], object]
+    errors: tuple[type[Exception], ...]
+    success_reason: str
+    lines: Callable[[Path, Any], tuple[str, ...]]
+
+
+def _run_gate(args: argparse.Namespace, spec: _GateSpec) -> int:
+    try:
+        root = _root()
+    except RepoError as exc:
+        return _fail(str(exc))
+    try:
+        context = resolve_context(root, board=cast(str | None, args.board))
+    except ResolveError as exc:
+        return _fail(str(exc))
+    try:
+        result = spec.check(root, context)
+    except spec.errors as exc:
+        _record_gate(root, context, spec.gate, None, "FAIL", args, str(exc))
+        return _fail(str(exc))
+    status = _record_gate(root, context, spec.gate, result, "PASS", args, spec.success_reason)
+    if status != 0:
+        return status
+    print(format_context(context, root))
+    for line in spec.lines(root, result):
+        print(line)
+    return 0
+
+
 def _status(args: argparse.Namespace) -> int:
     try:
         root = _root()
@@ -1012,58 +1044,32 @@ def _spec(args: argparse.Namespace) -> int:
     return _fail(f"unknown spec command '{args.spec_command}'")
 
 
-def _bom_check(args: argparse.Namespace) -> int:
-    try:
-        root = _root()
-    except RepoError as exc:
-        return _fail(str(exc))
-    try:
-        context = resolve_context(root, board=cast(str | None, args.board))
-    except ResolveError as exc:
-        return _fail(str(exc))
-    try:
-        result = check_bom_board(root, context)
-    except BomError as exc:
-        _record_gate(root, context, "G2", None, "FAIL", args, str(exc))
-        return _fail(str(exc))
-    status = _record_gate(root, context, "G2", result, "PASS", args, "G2 BOM gate passed")
-    if status != 0:
-        return status
-    print(format_context(context, root))
-    print(
+def _bom_lines(root: Path, result: Any) -> tuple[str, ...]:
+    return (
         f"PASS: G2 selected={len(result.selected)} candidates={len(result.candidates)} "
         f"variants={len(result.variants)} selected_sha256={result.selected_sha256} "
         f"candidates_sha256={result.candidates_sha256} "
-        f"approved_by={result.approval.actor} approved_on={result.approval.date}"
+        f"approved_by={result.approval.actor} approved_on={result.approval.date}",
     )
-    return 0
 
 
-def _erc(args: argparse.Namespace) -> int:
-    try:
-        root = _root()
-    except RepoError as exc:
-        return _fail(str(exc))
-    try:
-        context = resolve_context(root, board=cast(str | None, args.board))
-    except ResolveError as exc:
-        return _fail(str(exc))
-    try:
-        result = check_schematic_board(root, context)
-    except SchematicError as exc:
-        _record_gate(root, context, "G3", None, "FAIL", args, str(exc))
-        return _fail(str(exc))
-    status = _record_gate(
-        root, context, "G3", result, "PASS", args, "G3 ERC and schematic gate passed"
+def _bom_check(args: argparse.Namespace) -> int:
+    return _run_gate(
+        args,
+        _GateSpec(
+            gate="G2",
+            check=check_bom_board,
+            errors=(BomError,),
+            success_reason="G2 BOM gate passed",
+            lines=_bom_lines,
+        ),
     )
-    if status != 0:
-        return status
-    print(format_context(context, root))
-    print(
+
+
+def _erc_lines(root: Path, result: Any) -> tuple[str, ...]:
+    return (
         f"PASS: G-Lib placed={result.glib.placed} selected={result.glib.selected} "
-        f"local={result.glib.local} variants={len(result.glib.variants)}"
-    )
-    print(
+        f"local={result.glib.local} variants={len(result.glib.variants)}",
         f"PASS: G3 wired_pins={result.connectivity.pins} "
         f"erc_errors={len(result.erc.errors)} "
         f"erc_warnings={len(result.erc.warnings)} "
@@ -1072,9 +1078,21 @@ def _erc(args: argparse.Namespace) -> int:
         f"netlist_sha256={result.netlist_sha256} "
         f"svg_sha256={result.svg_sha256} "
         f"schematic_json_sha256={result.schematic_json_sha256} "
-        f"approved_by={result.approval.actor} approved_on={result.approval.date}"
+        f"approved_by={result.approval.actor} approved_on={result.approval.date}",
     )
-    return 0
+
+
+def _erc(args: argparse.Namespace) -> int:
+    return _run_gate(
+        args,
+        _GateSpec(
+            gate="G3",
+            check=check_schematic_board,
+            errors=(SchematicError,),
+            success_reason="G3 ERC and schematic gate passed",
+            lines=_erc_lines,
+        ),
+    )
 
 
 def _schematic_svg(args: argparse.Namespace) -> int:
@@ -1285,88 +1303,71 @@ def _circuit(args: argparse.Namespace) -> int:
     return 0
 
 
-def _sim(args: argparse.Namespace) -> int:
-    try:
-        root = _root()
-    except RepoError as exc:
-        return _fail(str(exc))
-    try:
-        context = resolve_context(root, board=cast(str | None, args.board))
-    except ResolveError as exc:
-        return _fail(str(exc))
-    try:
-        result = check_simulation_board(root, context)
-    except SimulationError as exc:
-        _record_gate(root, context, "G4", None, "FAIL", args, str(exc))
-        return _fail(str(exc))
-    status = _record_gate(root, context, "G4", result, "PASS", args, "G4 simulation gate passed")
-    if status != 0:
-        return status
-    print(format_context(context, root))
-    print(
+def _sim_lines(root: Path, result: Any) -> tuple[str, ...]:
+    return (
         f"PASS: G4 metrics={len(result.results)} "
         f"verdict={result.verdict_path.relative_to(root).as_posix()} "
         f"testbench_sha256={result.testbench_sha256} "
         f"netlist_sha256={result.netlist_sha256} "
-        f"approved_by={result.approval.actor} approved_on={result.approval.date}"
+        f"approved_by={result.approval.actor} approved_on={result.approval.date}",
     )
-    return 0
+
+
+def _sim(args: argparse.Namespace) -> int:
+    return _run_gate(
+        args,
+        _GateSpec(
+            gate="G4",
+            check=check_simulation_board,
+            errors=(SimulationError,),
+            success_reason="G4 simulation gate passed",
+            lines=_sim_lines,
+        ),
+    )
+
+
+def _parity_lines(root: Path, result: Any) -> tuple[str, ...]:
+    return (
+        f"PASS: G-Parity refs={result.refs} nets={result.nets} "
+        f"board_sha256={result.board_sha256} netlist_sha256={result.netlist_sha256}",
+    )
 
 
 def _parity(args: argparse.Namespace) -> int:
-    try:
-        root = _root()
-    except RepoError as exc:
-        return _fail(str(exc))
-    try:
-        context = resolve_context(root, board=cast(str | None, args.board))
-    except ResolveError as exc:
-        return _fail(str(exc))
-    try:
-        result = check_parity_board(root, context)
-    except ParityError as exc:
-        _record_gate(root, context, "G-Parity", None, "FAIL", args, str(exc))
-        return _fail(str(exc))
-    status = _record_gate(root, context, "G-Parity", result, "PASS", args, "G-Parity gate passed")
-    if status != 0:
-        return status
-    print(format_context(context, root))
-    print(
-        f"PASS: G-Parity refs={result.refs} nets={result.nets} "
-        f"board_sha256={result.board_sha256} netlist_sha256={result.netlist_sha256}"
+    return _run_gate(
+        args,
+        _GateSpec(
+            gate="G-Parity",
+            check=check_parity_board,
+            errors=(ParityError,),
+            success_reason="G-Parity gate passed",
+            lines=_parity_lines,
+        ),
     )
-    return 0
 
 
-def _drc(args: argparse.Namespace) -> int:
-    try:
-        root = _root()
-    except RepoError as exc:
-        return _fail(str(exc))
-    try:
-        context = resolve_context(root, board=cast(str | None, args.board))
-    except ResolveError as exc:
-        return _fail(str(exc))
-    try:
-        result = check_layout_board(root, context)
-    except (G5Error, MachineError) as exc:
-        _record_gate(root, context, "G5", None, "FAIL", args, str(exc))
-        return _fail(str(exc))
-    status = _record_gate(
-        root, context, "G5", result, "PASS", args, "G5 DRC and layout gate passed"
-    )
-    if status != 0:
-        return status
-    print(format_context(context, root))
-    print(
+def _drc_lines(root: Path, result: Any) -> tuple[str, ...]:
+    return (
         f"PASS: G5 layout_invariants={result.layout_invariants_evaluated} "
         f"drc_warnings={len(result.drc.warnings)} "
         f"board_sha256={result.board_sha256} "
         f"svg_sha256={result.svg_sha256} "
         f"constraints_sha256={result.constraints_sha256} "
-        f"approved_by={result.approval.actor} approved_on={result.approval.date}"
+        f"approved_by={result.approval.actor} approved_on={result.approval.date}",
     )
-    return 0
+
+
+def _drc(args: argparse.Namespace) -> int:
+    return _run_gate(
+        args,
+        _GateSpec(
+            gate="G5",
+            check=check_layout_board,
+            errors=(G5Error, MachineError),
+            success_reason="G5 DRC and layout gate passed",
+            lines=_drc_lines,
+        ),
+    )
 
 
 def _layout_board(root: Path, context: Context) -> Path:
@@ -2107,25 +2108,8 @@ def _layout(args: argparse.Namespace) -> int:
     return handlers[cast(str, args.layout_command)](args)
 
 
-def _gerbers(args: argparse.Namespace) -> int:
-    try:
-        root = _root()
-    except RepoError as exc:
-        return _fail(str(exc))
-    try:
-        context = resolve_context(root, board=cast(str | None, args.board))
-    except ResolveError as exc:
-        return _fail(str(exc))
-    try:
-        result = check_fabrication_board(root, context)
-    except FabricationError as exc:
-        _record_gate(root, context, "G6", None, "FAIL", args, str(exc))
-        return _fail(str(exc))
-    status = _record_gate(root, context, "G6", result, "PASS", args, "G6 manufacturing gate passed")
-    if status != 0:
-        return status
-    print(format_context(context, root))
-    print(
+def _gerbers_lines(root: Path, result: Any) -> tuple[str, ...]:
+    return (
         f"PASS: G6 process={result.process.id} layers={len(result.layers)} "
         f"drill_tools={len(result.drill.tools)} "
         f"outline_closed=true "
@@ -2133,30 +2117,25 @@ def _gerbers(args: argparse.Namespace) -> int:
         f"stock_xy_mm={result.stock_xy_mm[0]:g}x{result.stock_xy_mm[1]:g} "
         f"board_sha256={result.board_sha256} "
         f"constraints_sha256={result.constraints_sha256} "
-        f"approved_by={result.approval.actor} approved_on={result.approval.date}"
+        f"approved_by={result.approval.actor} approved_on={result.approval.date}",
     )
-    return 0
 
 
-def _gcode(args: argparse.Namespace) -> int:
-    try:
-        root = _root()
-    except RepoError as exc:
-        return _fail(str(exc))
-    try:
-        context = resolve_context(root, board=cast(str | None, args.board))
-    except ResolveError as exc:
-        return _fail(str(exc))
-    try:
-        result = check_cam_board(root, context)
-    except CamError as exc:
-        _record_gate(root, context, "G7", None, "FAIL", args, str(exc))
-        return _fail(str(exc))
-    status = _record_gate(root, context, "G7", result, "PASS", args, "G7 CAM gate passed")
-    if status != 0:
-        return status
-    print(format_context(context, root))
-    print(
+def _gerbers(args: argparse.Namespace) -> int:
+    return _run_gate(
+        args,
+        _GateSpec(
+            gate="G6",
+            check=check_fabrication_board,
+            errors=(FabricationError,),
+            success_reason="G6 manufacturing gate passed",
+            lines=_gerbers_lines,
+        ),
+    )
+
+
+def _gcode_lines(root: Path, result: Any) -> tuple[str, ...]:
+    return (
         f"PASS: G7 parser_errors=0 "
         f"dialect={result.dialect_id} "
         f"millproject_sha256={result.millproject_sha256} "
@@ -2167,9 +2146,21 @@ def _gcode(args: argparse.Namespace) -> int:
         f"drill_min_z={min(artifact.lint.min_z_mm for artifact in result.drills):g} "
         f"board_sha256={result.board_sha256} "
         f"constraints_sha256={result.constraints_sha256} "
-        f"approved_by={result.approval.actor} approved_on={result.approval.date}"
+        f"approved_by={result.approval.actor} approved_on={result.approval.date}",
     )
-    return 0
+
+
+def _gcode(args: argparse.Namespace) -> int:
+    return _run_gate(
+        args,
+        _GateSpec(
+            gate="G7",
+            check=check_cam_board,
+            errors=(CamError,),
+            success_reason="G7 CAM gate passed",
+            lines=_gcode_lines,
+        ),
+    )
 
 
 def _handoff(args: argparse.Namespace) -> int:
