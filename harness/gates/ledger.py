@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
 
-from harness.common.hashing import sha256_file
+from harness.common.hashing import sha256_file_or_none
 
 LEDGER_PATH = Path("reports") / "gates.jsonl"
 MAX_REASONING_WORDS = 200
@@ -97,13 +97,6 @@ def result_hashes(result: object | None) -> dict[str, str]:
     return hashes
 
 
-def _hash_file(path: Path) -> str | None:
-    try:
-        return sha256_file(path)
-    except OSError:
-        return None
-
-
 def record(
     repo_root: Path,
     board_root: Path,
@@ -130,7 +123,7 @@ def record(
     if relative is not None:
         path = board_root / relative
         evidence = relative.as_posix()
-        evidence_sha = _hash_file(path) if path.is_file() else None
+        evidence_sha = sha256_file_or_none(path) if path.is_file() else None
     entry = GateEntry(
         gate=gate,
         verdict=verdict,

@@ -5,7 +5,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from harness.common.hashing import sha256_file
+from harness.common.hashing import require_sha256_file
 from harness.gates.decisions import Decision, DecisionError, require_approval
 from harness.gates.drc import DrcError, DrcReport, check_drc, run_drc
 from harness.gates.invariants import InvariantsError, require_g1_approval
@@ -63,13 +63,6 @@ def _tool() -> str:
             f"{GATE}: kicad-cli is missing; install KiCad with scripts/provision/dev_pc/system.sh"
         )
     return binary
-
-
-def _hash_file(path: Path) -> str:
-    try:
-        return sha256_file(path)
-    except OSError as exc:
-        raise G5Error(f"{GATE}: cannot hash '{path}': {exc}") from exc
 
 
 def _process_svgs(process: str) -> tuple[tuple[str, str], ...]:
@@ -267,7 +260,7 @@ def check_g5(
     svg_sha = _svg_sha(top)
     bottom = dict(svg_paths).get(SVG_BOTTOM)
     bottom_sha = _svg_sha(bottom) if bottom is not None else None
-    board_sha = _hash_file(board_root / BOARD_PATH)
+    board_sha = require_sha256_file(board_root / BOARD_PATH, G5Error, GATE)
     warning_types = {item.type for item in drc.warnings}
     try:
         reasons = {

@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from harness.common.hashing import sha256_file
+from harness.common.hashing import require_sha256_file
 from harness.gates.cam import CamError, G7Result, check_g7
 from harness.gates.constraints import ConstraintsError, LoadedConstraints, load_constraints
 from harness.gates.fabrication import BOM_PATH
@@ -39,13 +39,6 @@ class HandoffResult:
     drill_sha256: dict[str, str]
     outline_sha256: str
     isolation_back_sha256: str | None = None
-
-
-def _hash_file(path: Path) -> str:
-    try:
-        return sha256_file(path)
-    except OSError as exc:
-        raise HandoffError(f"handoff: cannot hash '{path}': {exc}") from exc
 
 
 def _relative(board_root: Path, path: Path) -> str:
@@ -147,7 +140,7 @@ def _runbook_data(
             depth_mm=constraints.z_work_mm,
             feed_mm_min=g7.settings.mill_feed_mm_min,
             spindle_rpm=g7.settings.spindle_rpm,
-            sha256=_hash_file(g7.isolation_path),
+            sha256=require_sha256_file(g7.isolation_path, HandoffError, "handoff"),
             angle_deg=constraints.isolation_angle_deg,
             tip_mm=constraints.isolation_tip_mm,
         )
@@ -163,7 +156,7 @@ def _runbook_data(
                 depth_mm=artifact.depth_mm,
                 feed_mm_min=g7.settings.drill_feed_mm_min,
                 spindle_rpm=g7.settings.spindle_rpm,
-                sha256=_hash_file(board_root / artifact.path),
+                sha256=require_sha256_file(board_root / artifact.path, HandoffError, "handoff"),
             )
         )
     if g7.isolation_back_path is not None:
@@ -177,7 +170,7 @@ def _runbook_data(
                 depth_mm=constraints.z_work_mm,
                 feed_mm_min=g7.settings.mill_feed_mm_min,
                 spindle_rpm=g7.settings.spindle_rpm,
-                sha256=_hash_file(g7.isolation_back_path),
+                sha256=require_sha256_file(g7.isolation_back_path, HandoffError, "handoff"),
                 angle_deg=constraints.isolation_angle_deg,
                 tip_mm=constraints.isolation_tip_mm,
             )
@@ -192,7 +185,7 @@ def _runbook_data(
             depth_mm=limits.max_z_cut,
             feed_mm_min=g7.settings.cut_feed_mm_min,
             spindle_rpm=g7.settings.spindle_rpm,
-            sha256=_hash_file(g7.outline_path),
+            sha256=require_sha256_file(g7.outline_path, HandoffError, "handoff"),
         )
     )
     x_bounds, y_bounds = _toolpath_bounds(g7)
@@ -274,20 +267,22 @@ def generate_handoff(
         generated_at,
     )
     runbook = _write_runbook(board_root, render_runbook(data))
-    isolation_sha = _hash_file(g7.isolation_path)
-    outline_sha = _hash_file(g7.outline_path)
+    isolation_sha = require_sha256_file(g7.isolation_path, HandoffError, "handoff")
+    outline_sha = require_sha256_file(g7.outline_path, HandoffError, "handoff")
     try:
         runbook_text = runbook.read_text(encoding="utf-8")
     except OSError as exc:
         raise HandoffError(f"handoff: cannot read gcode/runbook.md: {exc}") from exc
     runbook_sha = runbook_sha256(runbook_text)
     drill_sha = {
-        f"{artifact.path.stem}_sha256": _hash_file(board_root / artifact.path)
+        f"{artifact.path.stem}_sha256": require_sha256_file(
+            board_root / artifact.path, HandoffError, "handoff"
+        )
         for artifact in g7.drills
     }
     isolation_back_sha: str | None = None
     if g7.isolation_back_path is not None:
-        isolation_back_sha = _hash_file(g7.isolation_back_path)
+        isolation_back_sha = require_sha256_file(g7.isolation_back_path, HandoffError, "handoff")
     return HandoffResult(
         board_sha256=g7.board_sha256,
         constraints_sha256=constraints.constraints_sha256,

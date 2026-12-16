@@ -10,7 +10,7 @@ from typing import cast
 
 import yaml
 
-from harness.common.hashing import sha256_file
+from harness.common.hashing import require_sha256_file
 from harness.gates.constraints import ConstraintsError, LoadedConstraints, load_constraints
 from harness.gates.decisions import Decision, DecisionError, require_approval
 from harness.gates.fabrication import MANIFEST_PATH
@@ -110,13 +110,6 @@ class G7Result:
     isolation_back_path: Path | None = None
     isolation_back: GcodeLint | None = None
     mirror_axis_mm: float = 0.0
-
-
-def _hash_file(path: Path) -> str:
-    try:
-        return sha256_file(path)
-    except OSError as exc:
-        raise CamError(f"{GATE}: cannot hash '{path}': {exc}") from exc
 
 
 def _tool() -> str:
@@ -272,7 +265,7 @@ def _layers(board_root: Path, document: dict[str, object]) -> dict[str, Path]:
         if not isinstance(function, str) or not isinstance(file, str):
             raise CamError(f"{GATE}: manufacturing manifest layer lacks function or file")
         path = Path(file)
-        if _hash_file(board_root / path) != digest:
+        if require_sha256_file(board_root / path, CamError, GATE) != digest:
             raise CamError(f"{GATE}: '{file}' was modified after G6; re-run pcb gerbers")
         layers[function] = path
     if not ({"copper", "copper_front"} & set(layers)) or "outline" not in layers:
@@ -290,7 +283,7 @@ def _file_entry(board_root: Path, document: dict[str, object], key: str) -> Path
     if not isinstance(file, str):
         raise CamError(f"{GATE}: manufacturing manifest '{key}' has no file")
     path = Path(file)
-    if _hash_file(board_root / path) != digest:
+    if require_sha256_file(board_root / path, CamError, GATE) != digest:
         raise CamError(f"{GATE}: '{file}' was modified after G6; re-run pcb gerbers")
     return path
 
@@ -730,7 +723,7 @@ def _write_report(
         f"{constraints.material.copper_um_per_side} um/side, "
         f"{constraints.material.sides} sides, back={constraints.material.back_copper}, "
         f"finish={constraints.material.surface_finish}",
-        f"- millproject_sha256: {_hash_file(millproject)}",
+        f"- millproject_sha256: {require_sha256_file(millproject, CamError, GATE)}",
         f"- gcode_dialect: {dialect.dialect}",
         f"- gcode_dialect_sha256: {dialect.sha256}",
         f"- pcb2gcode_version: {_pcb2gcode_version()}",
@@ -747,7 +740,7 @@ def _write_report(
     rows.extend((artifact.path.as_posix(), artifact.lint) for artifact in drills)
     rows.append((outline_path.as_posix(), outline))
     for name, lint in rows:
-        digest = _hash_file(board_root / name)
+        digest = require_sha256_file(board_root / name, CamError, GATE)
         lines.append(
             f"| {name} | {digest} | {lint.min_z_mm:g} | {lint.max_feed_mm_min:g} | {lint.moves} |"
         )
@@ -766,7 +759,7 @@ def check_g7(repo_root: Path, board_root: Path, board_id: str, machine: str) -> 
         constraints = load_constraints(board_root, board_id)
     except ConstraintsError as exc:
         raise CamError(f"{GATE}: {exc}") from exc
-    board_sha = _hash_file(_board_path(board_root))
+    board_sha = require_sha256_file(_board_path(board_root), CamError, GATE)
     approval = _require_g5(board_root, board_sha, constraints.constraints_sha256)
     try:
         _, limits_path = profile_paths(repo_root, machine)
@@ -874,7 +867,7 @@ def check_g7(repo_root: Path, board_root: Path, board_id: str, machine: str) -> 
         board_sha256=board_sha,
         constraints_sha256=constraints.constraints_sha256,
         millproject_path=millproject,
-        millproject_sha256=_hash_file(millproject),
+        millproject_sha256=require_sha256_file(millproject, CamError, GATE),
         isolation_path=board_root / isolation_path,
         isolation_back_path=(
             board_root / isolation_back_path if isolation_back_path is not None else None

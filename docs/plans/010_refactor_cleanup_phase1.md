@@ -166,7 +166,7 @@ The red baseline found at authoring time (2026-12-16):
       ROLLBACK: restore the deleted symbols and `__all__` entries by re-edit.
       VERIFICATION: `.venv/bin/pytest tests/tools -q`
 
-- [ ] TASK-6: Collapse the seven `_hash_file` wrappers
+- [x] TASK-6: Collapse the seven `_hash_file` wrappers
       PRECONDITIONS: TASK-2 done; `harness/common/hashing.py` already owns `sha256_file`.
       ACTIONS:
         1. Add `sha256_file_or_none(path)` and `require_sha256_file(path, error_cls, prefix)` to
@@ -339,5 +339,5 @@ The red baseline found at authoring time (2026-12-16):
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same step
 as the work, and an unticked card is not done.
 status: pending
-current_task: TASK-6
+current_task: TASK-7
 last_updated: 2026-12-16

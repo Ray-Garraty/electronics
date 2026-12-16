@@ -6,7 +6,13 @@ from pathlib import Path
 
 import pytest
 
-from harness.common.hashing import canonical_sha, sha256_bytes, sha256_file
+from harness.common.hashing import (
+    canonical_sha,
+    require_sha256_file,
+    sha256_bytes,
+    sha256_file,
+    sha256_file_or_none,
+)
 
 
 def test_sha256_bytes_matches_hashlib() -> None:
@@ -23,6 +29,20 @@ def test_sha256_file_matches_bytes(tmp_path: Path) -> None:
 def test_sha256_file_raises_oserror_for_missing(tmp_path: Path) -> None:
     with pytest.raises(OSError):
         sha256_file(tmp_path / "missing.bin")
+
+
+def test_sha256_file_or_none_returns_none_for_missing(tmp_path: Path) -> None:
+    assert sha256_file_or_none(tmp_path / "missing.bin") is None
+
+
+def test_require_sha256_file_wraps_oserror_with_prefix(tmp_path: Path) -> None:
+    class GateError(Exception):
+        pass
+
+    path = tmp_path / "missing.bin"
+    with pytest.raises(GateError) as excinfo:
+        require_sha256_file(path, GateError, "G-Test")
+    assert str(excinfo.value).startswith(f"G-Test: cannot hash '{path}': ")
 
 
 def test_canonical_sha_is_key_order_independent() -> None:

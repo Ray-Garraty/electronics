@@ -9,7 +9,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from harness.common.hashing import sha256_file
+from harness.common.hashing import require_sha256_file
 from harness.gates.circuit import CircuitError, circuit_values
 from harness.gates.constraints import ConstraintsError, LoadedConstraints, load_constraints
 from harness.gates.decisions import Decision, DecisionError, require_approval
@@ -101,13 +101,6 @@ def _tool() -> str:
             f"{GATE}: kicad-cli is missing; install KiCad with scripts/provision/dev_pc/system.sh"
         )
     return binary
-
-
-def _hash_file(path: Path) -> str:
-    try:
-        return sha256_file(path)
-    except OSError as exc:
-        raise FabricationError(f"{GATE}: cannot hash '{path}': {exc}") from exc
 
 
 def _clean_dir(path: Path) -> None:
@@ -468,18 +461,18 @@ def _manifest(
                 "function": item.layer.function,
                 "kicad_layer": item.layer.kicad_layer,
                 "file": _relative(item.path),
-                "sha256": _hash_file(item.path),
+                "sha256": require_sha256_file(item.path, FabricationError, GATE),
             }
             for item in layers
         ],
         "drill": {
             "file": _relative(drill_path),
-            "sha256": _hash_file(drill_path),
+            "sha256": require_sha256_file(drill_path, FabricationError, GATE),
             "tools": [{"diameter_mm": tool.diameter_mm, "hits": tool.hits} for tool in drill.tools],
         },
         "assembly_bom": {
             "file": _relative(bom_path),
-            "sha256": _hash_file(bom_path),
+            "sha256": require_sha256_file(bom_path, FabricationError, GATE),
             "items": bom_items,
         },
         "outline": {
@@ -510,7 +503,7 @@ def check_g6(repo_root: Path, board_root: Path, board_id: str, process_id: str) 
         part_values = circuit_values(repo_root, board_root)
     except CircuitError:
         part_values = {}
-    board_sha = _hash_file(_board_path(board_root))
+    board_sha = require_sha256_file(_board_path(board_root), FabricationError, GATE)
     constraints = _load_constraints(board_root, board_id)
     constraints_sha = constraints.constraints_sha256
     stock = constraints.stock_xy_mm
