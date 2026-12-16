@@ -254,7 +254,7 @@ documented in Discovery, not fixed here.
         tests/harness/test_simulation.py tests/harness/test_spec_parse.py -q`; `make check`.
       VALIDATES: README §6.10; TS §5 simulation clauses.
 
-- [ ] TASK-5: Reference invariants by ID in placement hard_rules
+- [x] TASK-5: Reference invariants by ID in placement hard_rules
       PRECONDITIONS: TASK-4 done; `design/placement.yaml` and invariants read.
       ACTIONS: change `boards/ph_orp_ise/design/placement.yaml` hard_rules to the ID list
       `[INV-017, INV-021]`; update `harness/schemas/placement.schema.json` to accept/reject IDs by
@@ -580,5 +580,5 @@ documented in Discovery, not fixed here.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the
 same step as the work, and an unticked card is not done.
 status: pending
-current_task: TASK-5
+current_task: TASK-6
 last_updated: 2026-12-16

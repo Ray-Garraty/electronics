@@ -95,8 +95,20 @@ def test_placement_hard_rule_ids_resolve() -> None:
         document = yaml.safe_load(spec.read_text(encoding="utf-8"))
         invariants = yaml.safe_load((root / "spec" / "invariants.yaml").read_text(encoding="utf-8"))
         known = {item["id"] for item in invariants["invariants"]}
-        cited = {rule["id"] for rule in document["hard_rules"]}
+        cited = set(document["hard_rules"])
         assert cited <= known, f"{spec}: unknown invariant ids {sorted(cited - known)}"
+
+
+def test_placement_hard_rules_are_id_references() -> None:
+    path = REPO_ROOT / "boards" / "ph_orp_ise" / "design" / "placement.yaml"
+    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert isinstance(document, dict)
+    document["hard_rules"] = ["INV-017", "INV-021"]
+    assert validation_errors(document, PLACEMENT_SCHEMA) == []
+    document["hard_rules"] = ["INV-017", "17"]
+    assert validation_errors(document, PLACEMENT_SCHEMA) != []
+    document["hard_rules"] = [{"id": "INV-017", "source": "TS §3.3", "statement": "text"}]
+    assert validation_errors(document, PLACEMENT_SCHEMA) != []
 
 
 def test_fixture_manifests_validate() -> None:

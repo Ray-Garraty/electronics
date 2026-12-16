@@ -11,6 +11,7 @@ import yaml
 
 from harness.gates.circuit import CircuitError, load_circuit
 from harness.gates.constraints import ConstraintsError, load_constraints
+from harness.gates.invariants import InvariantsError, load_invariants
 from harness.layout.orientation import Part, is_flippable
 from harness.layout.tools import load_board, pcbnew, save_board
 
@@ -72,6 +73,13 @@ class Ring:
 class Tie:
     component: str
     nets: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class HardRule:
+    id: str
+    source: str
+    statement: str
 
 
 @dataclass(frozen=True)
@@ -164,6 +172,7 @@ class PlacementSpec:
     orientation_search: OrientationSearch | None = None
     routing: RoutingConfig = RoutingConfig()
     outline_margin: float = 0.0
+    hard_rules: tuple[HardRule, ...] = ()
 
     def group_of(self) -> dict[str, Group]:
         return {ref: group for group in self.groups for ref in group.refs}
@@ -397,6 +406,27 @@ def _routing_spec(document: dict[str, object]) -> RoutingConfig:
     return RoutingConfig(channel_tracks=channel_tracks, exclude_rails=exclude_rails)
 
 
+def _hard_rules_spec(board_root: Path, document: dict[str, object]) -> tuple[HardRule, ...]:
+    values = _strings(document.get("hard_rules", []), "hard_rules")
+    if not values:
+        return ()
+    try:
+        invariants = {item.id: item for item in load_invariants(board_root).items}
+    except InvariantsError as exc:
+        raise PlacementError(f"design/placement.yaml: cannot resolve hard_rules: {exc}") from exc
+    rules: list[HardRule] = []
+    for invariant_id in values:
+        invariant = invariants.get(invariant_id)
+        if invariant is None:
+            raise PlacementError(
+                f"design/placement.yaml: hard_rules references unknown invariant '{invariant_id}'"
+            )
+        rules.append(
+            HardRule(id=invariant_id, source=invariant.ts_clause, statement=invariant.statement)
+        )
+    return tuple(rules)
+
+
 def load_spec(board_root: Path) -> PlacementSpec:
     path = board_root / "design" / "placement.yaml"
     try:
@@ -509,6 +539,7 @@ def load_spec(board_root: Path) -> PlacementSpec:
         )
     orientation_search = _orientation_search_spec(document)
     routing = _routing_spec(document)
+    hard_rules = _hard_rules_spec(board_root, document)
     return PlacementSpec(
         board_size=(size[0], size[1]),
         outline_margin=outline_margin,
@@ -529,6 +560,7 @@ def load_spec(board_root: Path) -> PlacementSpec:
         orientations=orientations,
         orientation_search=orientation_search,
         routing=routing,
+        hard_rules=hard_rules,
     )
 
 

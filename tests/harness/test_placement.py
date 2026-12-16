@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import shutil
 from dataclasses import replace
 from pathlib import Path
 
@@ -31,6 +32,8 @@ from harness.layout.placement import (
 )
 
 REPO_ROOT = Path(__file__).parents[2]
+FIXTURE = Path(__file__).parents[1] / "fixtures" / "workspace"
+BOARD = Path("boards") / "synth_board"
 
 
 def _loop() -> LoopConfig:
@@ -452,15 +455,20 @@ def test_infeasible_spec_fails_closed() -> None:
         generate_variants(root, board, 1, 0, spec=infeasible)
 
 
-def _write_placement(path: Path, orientation_search: str = "", routing: str = "") -> None:
-    (path / "design").mkdir(parents=True)
+def _write_placement(
+    path: Path,
+    orientation_search: str = "",
+    routing: str = "",
+    hard_rules: str = "[]",
+) -> None:
+    (path / "design").mkdir(parents=True, exist_ok=True)
     (path / "design" / "placement.yaml").write_text(
         "schema_version: 1\n"
         "board_size_mm: [20, 20]\n"
         "edge_clearance_mm: 0.5\n"
         "courtyard_clearance_mm: 0.2\n"
         "grid_mm: 1.0\n"
-        "hard_rules: []\n"
+        f"hard_rules: {hard_rules}\n"
         "anchors: {}\n"
         "mounting_holes: {radius_mm: 1.0, positions: []}\n"
         "zones: {all: [0, 0, 20, 20]}\n"
@@ -476,6 +484,39 @@ def _write_placement(path: Path, orientation_search: str = "", routing: str = ""
         "  threads: 1\n",
         encoding="utf-8",
     )
+
+
+def _hard_rule_board(tmp_path: Path, hard_rules: str = "[INV-001]") -> Path:
+    root = tmp_path / "repo"
+    shutil.copytree(FIXTURE, root)
+    board = root / BOARD
+    _write_placement(board, hard_rules=hard_rules)
+    return board
+
+
+def test_load_spec_resolves_hard_rules_from_invariants(tmp_path: Path) -> None:
+    board = _hard_rule_board(tmp_path)
+    spec = load_spec(board)
+    assert [(rule.id, rule.source, rule.statement) for rule in spec.hard_rules] == [
+        ("INV-001", "TS §1.1", "AIN0 carries the ADC non-inverting input")
+    ]
+
+
+def test_hard_rule_text_drift_resolves_from_invariants(tmp_path: Path) -> None:
+    board = _hard_rule_board(tmp_path)
+    path = board / "spec" / "invariants.yaml"
+    text = path.read_text(encoding="utf-8").replace(
+        "AIN0 carries the ADC non-inverting input", "Drifted invariant wording"
+    )
+    path.write_text(text, encoding="utf-8")
+    spec = load_spec(board)
+    assert spec.hard_rules[0].statement == "Drifted invariant wording"
+
+
+def test_load_spec_rejects_unknown_hard_rule_id(tmp_path: Path) -> None:
+    board = _hard_rule_board(tmp_path, hard_rules="[INV-999]")
+    with pytest.raises(PlacementError, match="INV-999"):
+        load_spec(board)
 
 
 def test_load_spec_reads_routing(tmp_path: Path) -> None:

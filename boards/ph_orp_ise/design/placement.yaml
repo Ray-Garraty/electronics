@@ -2,7 +2,8 @@ schema_version: 1
 
 # Stage 5 placement intent. Hard anchors are mechanical/interface parts only;
 # every other component is variable inside its group zone. Hard constraints cite
-# the TS clause or invariant they enforce; soft scoring never overrides them.
+# invariant IDs; source and statement resolve from spec/invariants.yaml.
+# Soft scoring never overrides them.
 board_size_mm: [42, 22.0]
 # The outline endmill cuts on the Edge.Cuts centreline; expand the board edge
 # outward so the Ø2 outline cut no longer clips the Ø3 registration holes.
@@ -19,12 +20,8 @@ routing:
   exclude_rails: true
 
 hard_rules:
-  - id: INV-017
-    source: TS §3.3
-    statement: Header ground is digital, separate from analog except at the star tie.
-  - id: INV-021
-    source: TS §4.3
-    statement: The analog and digital ground share one net joined by exactly one copper trace at the star point.
+  - INV-017
+  - INV-021
 
 # Edge anchors are empty: the mechanical parts are pinned by explicit coordinates
 # below so the operator-controlled mechanical layout is preserved.
