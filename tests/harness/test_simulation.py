@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 
 from harness.cli.main import main
 from harness.gates.netlist import load_netlist
@@ -18,6 +20,7 @@ from harness.gates.simulation import (
     parse_testbench,
 )
 from harness.resolve.context import Context, resolve_context
+from harness.stages.spec_parse import parse_board
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "workspace"
 BOARD = Path("boards") / "synth_board"
@@ -71,16 +74,40 @@ def _check(root: Path):
     return check_g4(root, _context(root))
 
 
-def _edit_metric(root: Path, metric_id: str, **changes: object) -> None:
-    path = root / PARSED
-    document = json.loads(path.read_text(encoding="utf-8"))
+def _write_ts_document(root: Path, document: dict[str, object]) -> None:
+    path = root / BOARD / "spec" / "ts.md"
+    block = (
+        "```yaml parsed-spec\n"
+        + yaml.safe_dump(document, sort_keys=False, allow_unicode=True).rstrip()
+        + "\n```"
+    )
+    text = re.sub(
+        r"```yaml parsed-spec\n.*?\n```",
+        lambda _match: block,
+        path.read_text(encoding="utf-8"),
+        count=1,
+        flags=re.DOTALL,
+    )
+    path.write_text(text, encoding="utf-8")
+    parse_board(root / BOARD)
+
+
+def _edit_document(root: Path, mutate) -> None:
+    document = json.loads((root / PARSED).read_text(encoding="utf-8"))
     assert isinstance(document, dict)
-    simulation = document["simulation"]
-    assert isinstance(simulation, dict)
-    for metric in simulation["metrics"]:
-        if metric["id"] == metric_id:
-            metric.update(changes)
-    _write(path, json.dumps(document, indent=2) + "\n")
+    mutate(document)
+    _write_ts_document(root, document)
+
+
+def _edit_metric(root: Path, metric_id: str, **changes: object) -> None:
+    def mutate(document: dict[str, object]) -> None:
+        simulation = document["simulation"]
+        assert isinstance(simulation, dict)
+        for metric in simulation["metrics"]:
+            if metric["id"] == metric_id:
+                metric.update(changes)
+
+    _edit_document(root, mutate)
 
 
 def test_g4_passes_and_writes_verdict(tmp_path: Path) -> None:
@@ -183,10 +210,13 @@ def test_missing_testbench_fails_closed(tmp_path: Path) -> None:
 def test_testbench_outside_sim_is_rejected(tmp_path: Path) -> None:
     root = _workspace(tmp_path)
     _approve_g3(root)
-    path = root / PARSED
-    document = json.loads(path.read_text(encoding="utf-8"))
-    document["simulation"]["testbench"] = "sim/../../spec/parsed.sp"
-    _write(path, json.dumps(document, indent=2) + "\n")
+
+    def mutate(document: dict[str, object]) -> None:
+        simulation = document["simulation"]
+        assert isinstance(simulation, dict)
+        simulation["testbench"] = "sim/../../spec/parsed.sp"
+
+    _edit_document(root, mutate)
     with pytest.raises(SimulationError, match="must live under sim/"):
         load_plan(root / BOARD)
 
@@ -210,10 +240,7 @@ def test_duplicate_metric_id_fails_closed(tmp_path: Path) -> None:
 def test_missing_simulation_plan_fails_closed(tmp_path: Path) -> None:
     root = _workspace(tmp_path)
     _approve_g3(root)
-    path = root / PARSED
-    document = json.loads(path.read_text(encoding="utf-8"))
-    document.pop("simulation")
-    _write(path, json.dumps(document, indent=2) + "\n")
+    _edit_document(root, lambda document: document.pop("simulation"))
     with pytest.raises(SimulationError, match="no simulation plan"):
         _check(root)
 
@@ -225,6 +252,16 @@ def test_missing_ngspice_fails_closed(tmp_path: Path, monkeypatch: pytest.Monkey
     empty.mkdir()
     monkeypatch.setenv("PATH", str(empty))
     with pytest.raises(SimulationError, match="ngspice is missing"):
+        _check(root)
+
+
+def test_g4_fails_stale_parsed_before_regeneration(tmp_path: Path) -> None:
+    root = _workspace(tmp_path)
+    _approve_g3(root)
+    path = root / BOARD / "spec" / "ts.md"
+    text = path.read_text(encoding="utf-8").replace("min: 0.49", "min: 0.48", 1)
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(SimulationError, match="STALE"):
         _check(root)
 
 
@@ -264,21 +301,24 @@ def _set_noise_plan(root: Path) -> None:
         ".endc\n"
         ".end\n",
     )
-    path = root / PARSED
-    document = json.loads(path.read_text(encoding="utf-8"))
-    document["simulation"]["metrics"] = [
-        {
-            "id": "SIM-010",
-            "ts_clause": "TS §1.7",
-            "statement": "Integrated output noise stays within budget",
-            "analysis": "noise",
-            "measure": "onoise_total",
-            "min": 1e-9,
-            "max": 1e-6,
-            "unit": "V",
-        }
-    ]
-    _write(path, json.dumps(document, indent=2) + "\n")
+
+    def mutate(document: dict[str, object]) -> None:
+        simulation = document["simulation"]
+        assert isinstance(simulation, dict)
+        simulation["metrics"] = [
+            {
+                "id": "SIM-010",
+                "ts_clause": "TS §1.7",
+                "statement": "Integrated output noise stays within budget",
+                "analysis": "noise",
+                "measure": "onoise_total",
+                "min": 1e-9,
+                "max": 1e-6,
+                "unit": "V",
+            }
+        ]
+
+    _edit_document(root, mutate)
 
 
 def test_noise_metric_uses_emitted_scalar(tmp_path: Path) -> None:
@@ -309,10 +349,13 @@ def test_noise_metric_requires_emitted_scalar(tmp_path: Path) -> None:
 def test_ngspice_failure_writes_fail_verdict(tmp_path: Path) -> None:
     root = _workspace(tmp_path)
     _approve_g3(root)
-    path = root / PARSED
-    document = json.loads(path.read_text(encoding="utf-8"))
-    document["simulation"]["metrics"] = [document["simulation"]["metrics"][0]]
-    _write(path, json.dumps(document, indent=2) + "\n")
+
+    def mutate(document: dict[str, object]) -> None:
+        simulation = document["simulation"]
+        assert isinstance(simulation, dict)
+        simulation["metrics"] = [simulation["metrics"][0]]
+
+    _edit_document(root, mutate)
     (root / TESTBENCH).write_text(
         "* broken deck\n"
         "V1 in 0 DC 1\n"

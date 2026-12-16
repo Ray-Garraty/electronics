@@ -219,7 +219,7 @@ documented in Discovery, not fixed here.
         `./pcb bom check --board ph_orp_ise`; `make check`.
       VALIDATES: README §6.9; TS sourcing clauses.
 
-- [ ] TASK-4: Make ts.md the owner of parsed spec data and generate parsed.json
+- [x] TASK-4: Make ts.md the owner of parsed spec data and generate parsed.json
       PRECONDITIONS: TASK-3 done; `boards/ph_orp_ise/spec/ts.md` and `parsed.json` read.
       ACTIONS: add one fenced `yaml` block tagged `parsed-spec` to `README.md` §6.10 contract and
       `boards/ph_orp_ise/spec/ts.md` containing `board_envelope_mm` and the simulation metrics
@@ -580,5 +580,5 @@ documented in Discovery, not fixed here.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the
 same step as the work, and an unticked card is not done.
 status: pending
-current_task: TASK-4
+current_task: TASK-5
 last_updated: 2026-12-16

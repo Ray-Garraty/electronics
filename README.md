@@ -356,7 +356,7 @@ groups and generator flags, so the generator cannot emit what the linter rejects
 ```
 status · erc · drc · sim · gerbers · gcode · handoff · new-board · regenerate
 check-deps · check-gitignore · lib report · parity · machine check · machine derive
-invariants render · invariants check · bom check · datasheet check
+invariants render · invariants check · bom check · datasheet check · spec parse
 ```
 
 `AGENTS.md` is one-page orientation pointing here; it restates nothing.
@@ -440,8 +440,13 @@ Committed candidates + selection decision CSV, plus non-parsed sourcing notes.
   rationale, both file hashes); any CSV change invalidates it.
 
 ### 6.10 Simulation plan
-Optional `simulation` object in the parsed spec: board-relative committed testbench +
-metrics. Unique metric id and measure name; supported analysis; explicit min/max
+`spec/ts.md` owns the machine-readable spec in exactly one fenced `yaml parsed-spec`
+block: the board envelope and the optional `simulation` object (board-relative
+committed testbench + metrics). `pcb spec parse` validates that block and generates
+`spec/parsed.json` deterministically; the file is a generated artifact, never
+hand-edited. G4 fails STALE when `parsed.json` differs from the block, and rejects
+a missing or duplicate block.
+Unique metric id and measure name; supported analysis; explicit min/max
 (numbers or null, at least one, `min <= max`) — the band is the tolerance; each
 metric cites a TS clause. The deck declares every referenced analysis and a matching
 measurement (or emitted scalar for noise) per metric; missing = FAIL, not skip.

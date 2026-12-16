@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
+import yaml
+
 from harness.common.hashing import sha256_bytes, sha256_file
 from harness.gates.decisions import Decision, DecisionError, require_approval
 from harness.gates.netlist import NetlistError, load_netlist
@@ -45,6 +47,7 @@ _ERROR_LINE = re.compile(r"^\s*Error\b", re.IGNORECASE)
 _FAILED_MEASURE = re.compile(r"^\s*meas\b.*\bfailed!", re.IGNORECASE)
 _TS_HEADING = re.compile(r"^#{1,6}\s+(?:§\s*)?([0-9]+(?:\.[0-9]+)*)\b", re.MULTILINE)
 _TS_CLAUSE = re.compile(r"^\s*(?:TS\s*)?§?\s*([0-9]+(?:\.[0-9]+)*)\b")
+_FENCE = re.compile(r"^```(?P<info>[^\n]*)$")
 
 
 class SimulationError(Exception):
@@ -95,6 +98,71 @@ class Testbench:
     emitted: frozenset[str]
 
 
+def _parsed_spec_blocks(text: str) -> list[str]:
+    lines = text.splitlines()
+    blocks: list[str] = []
+    index = 0
+    while index < len(lines):
+        match = _FENCE.match(lines[index])
+        if match is None:
+            index += 1
+            continue
+        info = match.group("info").strip()
+        body: list[str] = []
+        index += 1
+        while index < len(lines) and lines[index].strip() != "```":
+            body.append(lines[index])
+            index += 1
+        index += 1
+        tokens = info.split()
+        if "yaml" in tokens and "parsed-spec" in tokens:
+            blocks.append("\n".join(body))
+    return blocks
+
+
+def parse_parsed_spec(text: str, source: str = "spec/ts.md") -> dict[str, object]:
+    blocks = _parsed_spec_blocks(text)
+    if not blocks:
+        raise SimulationError(
+            f"{GATE}: {source} has no fenced yaml parsed-spec block; add one parsed-spec block"
+        )
+    if len(blocks) > 1:
+        raise SimulationError(
+            f"{GATE}: {source} has {len(blocks)} parsed-spec blocks; keep exactly one"
+        )
+    try:
+        raw = cast(object, yaml.safe_load(blocks[0]))
+    except yaml.YAMLError as exc:
+        raise SimulationError(
+            f"{GATE}: {source} parsed-spec block is not valid YAML: {exc}"
+        ) from exc
+    if not isinstance(raw, dict):
+        raise SimulationError(f"{GATE}: {source} parsed-spec block must contain a mapping")
+    document = cast(dict[str, object], raw)
+    try:
+        validate_document(document, PARSED_SCHEMA, f"{source} parsed-spec block")
+    except ManifestError as exc:
+        raise SimulationError(f"{GATE}: {exc}") from exc
+    return document
+
+
+def render_parsed_spec(document: Mapping[str, object]) -> str:
+    return json.dumps(document, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+
+
+def _expected_parsed(board_root: Path) -> dict[str, object]:
+    path = board_root / TS_PATH
+    if not path.is_file():
+        raise SimulationError(
+            f"{GATE}: technical specification '{path}' is missing; it owns the parsed-spec block"
+        )
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise SimulationError(f"{GATE}: technical specification cannot be read: {exc}") from exc
+    return parse_parsed_spec(text, str(TS_PATH))
+
+
 def _load_parsed(board_root: Path) -> dict[str, object]:
     path = board_root / PARSED_PATH
     if not path.is_file():
@@ -111,7 +179,14 @@ def _load_parsed(board_root: Path) -> dict[str, object]:
         raise SimulationError(f"{GATE}: {exc}") from exc
     if not isinstance(raw, dict):
         raise SimulationError(f"{GATE}: spec/parsed.json must be a mapping")
-    return cast(dict[str, object], raw)
+    document = cast(dict[str, object], raw)
+    expected = _expected_parsed(board_root)
+    if document != expected:
+        raise SimulationError(
+            f"{GATE}: STALE spec/parsed.json differs from the parsed-spec block in spec/ts.md; "
+            "run pcb spec parse"
+        )
+    return document
 
 
 def _number(value: object, label: str) -> float | None:

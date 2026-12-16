@@ -125,6 +125,8 @@ from harness.stages.schematic import promote_board as promote_schematic_board
 from harness.stages.schematic import relayout_board as relayout_schematic_board
 from harness.stages.schematic import render_board as render_schematic_board
 from harness.stages.simulation import check_board as check_simulation_board
+from harness.stages.spec_parse import SpecParseError
+from harness.stages.spec_parse import parse_board as parse_spec_board
 
 
 def _add_board_option(parser: argparse.ArgumentParser) -> None:
@@ -188,6 +190,13 @@ def _build_parser() -> argparse.ArgumentParser:
     invariants_check = invariants_commands.add_parser("check", help="run the G1 invariants gate")
     _add_board_option(invariants_check)
     _add_reason_option(invariants_check)
+
+    spec = commands.add_parser("spec", help="technical specification parsing commands")
+    spec_commands = spec.add_subparsers(dest="spec_command", required=True)
+    spec_parse = spec_commands.add_parser(
+        "parse", help="generate spec/parsed.json from the parsed-spec block in spec/ts.md"
+    )
+    _add_board_option(spec_parse)
 
     bom = commands.add_parser("bom", help="BOM and G2 commands")
     bom_commands = bom.add_subparsers(dest="bom_command", required=True)
@@ -980,6 +989,27 @@ def _invariants(args: argparse.Namespace) -> int:
     if cast(str, args.invariants_command) == "render":
         return _invariants_render(args)
     return _invariants_check(args)
+
+
+def _spec_parse(args: argparse.Namespace) -> int:
+    try:
+        root = _root()
+    except RepoError as exc:
+        return _fail(str(exc))
+    try:
+        context = resolve_context(root, board=cast(str | None, args.board))
+        path = parse_spec_board(context.root)
+    except (ResolveError, SpecParseError) as exc:
+        return _fail(str(exc))
+    print(format_context(context, root))
+    print(f"parsed={path.relative_to(root).as_posix()}")
+    return 0
+
+
+def _spec(args: argparse.Namespace) -> int:
+    if cast(str, args.spec_command) == "parse":
+        return _spec_parse(args)
+    return _fail(f"unknown spec command '{args.spec_command}'")
 
 
 def _bom_check(args: argparse.Namespace) -> int:
@@ -2190,6 +2220,7 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "machine": _machine,
     "datasheet": _datasheet_check,
     "invariants": _invariants,
+    "spec": _spec,
     "bom": _bom_check,
     "erc": _erc,
     "schematic": _schematic,

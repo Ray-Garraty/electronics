@@ -284,15 +284,72 @@ Stage 4 (G4) проверяет только то, что выражается �
 - Высокоомная точность (п. 2.8) — characterization, не приёмочный критерий.
 
 ### 5.5 Машиночитаемые метрики G4 (`spec/parsed.json:simulation`)
-| id | ts_clause | analysis | measure | min | max | unit |
-|---|---|---|---|---|---|---|
-| SIM-001 | TS §5.1 | dc | vain0_zero | 1.240 | 1.260 | V |
-| SIM-002 | TS §5.1 | dc | vdiff_zero | -0.001 | 0.001 | V |
-| SIM-003 | TS §5.2 | noise | inoise_rms | null | 5e-6 | V |
-| SIM-004 | TS §5.3 | dc | vain0_pos | 2.240 | 2.260 | V |
-| SIM-005 | TS §5.3 | dc | vain0_neg | 0.240 | 0.260 | V |
-| SIM-006 | TS §5.3 | dc | vdiff_pos | 0.999 | 1.001 | V |
-| SIM-007 | TS §5.3 | dc | vdiff_neg | -1.001 | -0.999 | V |
+```yaml parsed-spec
+schema_version: 1
+board_envelope_mm:
+- 60
+- 45
+simulation:
+  testbench: sim/testbench.sp
+  metrics:
+  - id: SIM-001
+    ts_clause: TS §5.1
+    statement: Quiescent AIN0 sits at VG within the reference/divider/offset budget
+    analysis: dc
+    measure: vain0_zero
+    min: 1.24
+    max: 1.26
+    unit: V
+  - id: SIM-002
+    ts_clause: TS §5.1
+    statement: Differential output is zero at Vin=0 within the two-buffer offset budget
+    analysis: dc
+    measure: vdiff_zero
+    min: -0.001
+    max: 0.001
+    unit: V
+  - id: SIM-003
+    ts_clause: TS §5.2
+    statement: Input-referred analog noise (0.1-10 Hz, ADC excluded) stays within
+      budget
+    analysis: noise
+    measure: inoise_rms
+    min: null
+    max: 5.0e-06
+    unit: V
+  - id: SIM-004
+    ts_clause: TS §5.3
+    statement: At +1 V input, AIN0 stays in the 0.25-2.25 V window
+    analysis: dc
+    measure: vain0_pos
+    min: 2.24
+    max: 2.26
+    unit: V
+  - id: SIM-005
+    ts_clause: TS §5.3
+    statement: At -1 V input, AIN0 stays in the 0.25-2.25 V window
+    analysis: dc
+    measure: vain0_neg
+    min: 0.24
+    max: 0.26
+    unit: V
+  - id: SIM-006
+    ts_clause: TS §5.3
+    statement: Differential gain is unity at +1 V input
+    analysis: dc
+    measure: vdiff_pos
+    min: 0.999
+    max: 1.001
+    unit: V
+  - id: SIM-007
+    ts_clause: TS §5.3
+    statement: Differential gain is unity at -1 V input
+    analysis: dc
+    measure: vdiff_neg
+    min: -1.001
+    max: -0.999
+    unit: V
+```
 
 `sim/testbench.sp` реализует эти `measure`; для `noise` скаляр выдаётся через
 `.control` (README §6.10). Допуски — предложение; они утверждаются вместе с ТЗ.
