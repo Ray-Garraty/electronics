@@ -100,6 +100,7 @@ from harness.stages.circuit_check import CircuitCheckError, check_circuit
 from harness.stages.circuit_edit import (
     CircuitEditError,
     EditResult,
+    SyncResult,
     add_ref,
     merge_nets,
     parse_merge,
@@ -108,6 +109,7 @@ from harness.stages.circuit_edit import (
     remove_ref,
     rename_net,
     split_net,
+    sync_board,
 )
 from harness.stages.circuit_source import (
     CircuitGenerationError,
@@ -253,6 +255,15 @@ def _build_parser() -> argparse.ArgumentParser:
         "check", help="fail if committed artifacts or board inputs drift from circuit.yaml"
     )
     _add_board_option(circuit_check)
+    circuit_sync = circuit_commands.add_parser(
+        "sync", help="report or apply the refdes/BOM/local-part sweep after a circuit edit"
+    )
+    _add_board_option(circuit_sync)
+    circuit_sync.add_argument(
+        "--apply-sweep",
+        action="store_true",
+        help="apply mechanical refdes/BOM/local-part updates (default: report only)",
+    )
 
     circuit_ref = circuit_commands.add_parser(
         "ref", help="add or remove a part on the canonical circuit source"
@@ -1202,6 +1213,19 @@ def _print_edit_result(result: EditResult, root: Path, context: Context) -> int:
     return 0
 
 
+def _print_sync_result(result: SyncResult, root: Path, context: Context) -> int:
+    print(format_context(context, root))
+    for finding in result.findings:
+        print(f"sweep: {finding.line()}")
+    if result.report_only:
+        print(f"SYNC: report-only findings={len(result.findings)} (no files written)")
+        return 0
+    for path in result.applied:
+        print(f"applied: {path}")
+    print(f"SYNC: applied={len(result.applied)} human_findings={len(result.findings)}")
+    return 0
+
+
 def _circuit_edit(args: argparse.Namespace, root: Path, context: Context) -> int:
     try:
         command = cast(str, args.circuit_command)
@@ -1273,6 +1297,12 @@ def _circuit(args: argparse.Namespace) -> int:
     command = cast(str, args.circuit_command)
     if command in {"ref", "net"}:
         return _circuit_edit(args, root, context)
+    if command == "sync":
+        try:
+            result = sync_board(root, context.root, apply_sweep=bool(args.apply_sweep))
+        except CircuitEditError as exc:
+            return _fail(str(exc))
+        return _print_sync_result(result, root, context)
     try:
         if command == "render":
             output = Path(cast(str, args.out)) if args.out else context.root / "output" / "circuit"

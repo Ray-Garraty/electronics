@@ -497,7 +497,7 @@ documented in Discovery, not fixed here.
         `make check`.
       VALIDATES: README §6.5; Stage 5 placement workflow.
 
-- [ ] TASK-11: Add circuit sync --apply-sweep for mechanical edits
+- [x] TASK-11: Add circuit sync --apply-sweep for mechanical edits
       PRECONDITIONS: TASK-10 done; `harness/stages/circuit_edit.py` sweep and README C0-005 read.
       ACTIONS: add `pcb circuit sync` and `--apply-sweep` (default remains report-only); use the
         existing sweep findings to apply deterministic mechanical changes only: remove deleted refs
@@ -580,5 +580,5 @@ documented in Discovery, not fixed here.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the
 same step as the work, and an unticked card is not done.
 status: pending
-current_task: TASK-11
+current_task: TASK-12
 last_updated: 2026-12-16

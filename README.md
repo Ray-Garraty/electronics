@@ -94,7 +94,14 @@ circuit check: regenerate → compare schematic + netlist → FAIL on any diverg
 
 Never hand-edit schematic or netlist. Topology commands regenerate consumers, run
 the circuit check, and report refdes/net updates still required in placement intent,
-schematic layout, board config and BOM. Shared blocks are flattened into the single
+schematic layout, board config and BOM. `pcb circuit sync` reports that sweep and
+writes nothing by default; `pcb circuit sync --apply-sweep` is the explicit opt-in
+that writes the mechanical updates (remove deleted refs, add a new ref only when
+exactly one sheet/group destination follows from circuit connectivity, BOM
+placeholders in the `ref,variant,rationale` format, `board.yaml:local_parts`).
+Invariants that mention a removed ref/net and ambiguous sheet/group destinations
+stay human-only findings. Edited YAML is validated against its schema before an
+atomic write. Shared blocks are flattened into the single
 sheet; no child-sheet references. A separate placement pass for the image is
 forbidden. The agent MUST read image + sidecar in-stage, reconstruct every
 connection from the image, and reconcile it with the canonical netlist; a drawing

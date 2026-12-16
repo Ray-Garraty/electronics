@@ -13,6 +13,8 @@ the board's own files.
 from __future__ import annotations
 
 import copy
+import csv
+import io
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -23,6 +25,13 @@ import yaml
 
 from harness.gates.bom import SELECTED_PATH, BomError, load_selected
 from harness.gates.circuit import CIRCUIT_RELPATH, CircuitError, load_circuit_document
+from harness.schemas.manifest import (
+    BOARD_SCHEMA,
+    PLACEMENT_SCHEMA,
+    SCHEMATIC_LAYOUT_SCHEMA,
+    ManifestError,
+    validate_document,
+)
 from harness.stages.circuit_check import (
     LAYOUT_PATH,
     PLACEMENT_PATH,
@@ -743,10 +752,321 @@ def parse_merge(spec: str) -> tuple[str, str]:
     return source, target
 
 
+@dataclass(frozen=True)
+class SyncResult:
+    """Mechanical circuit-sync outcome and the findings left for a human."""
+
+    findings: tuple[EditFinding, ...]
+    applied: tuple[str, ...]
+    report_only: bool
+
+
+def _local_refs(parts: Mapping[str, object]) -> set[str]:
+    return {ref for ref, declaration in parts.items() if _declared_local(declaration)}
+
+
+def _node_ref(node: Mapping[str, object]) -> str | None:
+    ref = node.get("ref")
+    return ref if isinstance(ref, str) else None
+
+
+def _net_refs(document: Mapping[str, object]) -> dict[str, set[str]]:
+    result: dict[str, set[str]] = {}
+    for name, nodes in _nets(document).items():
+        result[name] = {ref for node in nodes if (ref := _node_ref(node)) is not None}
+    return result
+
+
+def _ref_nets(document: Mapping[str, object]) -> dict[str, set[str]]:
+    result: dict[str, set[str]] = {}
+    for name, nodes in _nets(document).items():
+        for node in nodes:
+            ref = _node_ref(node)
+            if ref is not None:
+                result.setdefault(ref, set()).add(name)
+    return result
+
+
+def _string_list(value: object) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [item for item in cast(list[object], value) if isinstance(item, str)]
+
+
+def _single_destination(
+    ref: str,
+    nets: dict[str, set[str]],
+    net_refs: dict[str, set[str]],
+    membership: Mapping[str, str],
+) -> str | None:
+    votes = {
+        membership[other]
+        for net in nets.get(ref, set())
+        for other in net_refs.get(net, set())
+        if other != ref and other in membership
+    }
+    return next(iter(votes)) if len(votes) == 1 else None
+
+
+def _prune_keys(mapping: object, known: set[str]) -> None:
+    if not isinstance(mapping, dict):
+        return
+    table = cast(dict[str, object], mapping)
+    for key in [key for key in table if key not in known]:
+        del table[key]
+
+
+def _prune_list(container: object, key: str, known: set[str]) -> None:
+    if not isinstance(container, dict):
+        return
+    table = cast(dict[str, object], container)
+    values = table.get(key)
+    if isinstance(values, list):
+        entries = cast(list[object], values)
+        table[key] = [entry for entry in entries if isinstance(entry, str) and entry in known]
+
+
+def _strip_refs(document: dict[str, object], known: set[str]) -> None:
+    for key in ("anchors", "fixed", "orientations"):
+        _prune_keys(document.get(key), known)
+    groups = document.get("groups")
+    if isinstance(groups, dict):
+        for group in cast(dict[str, object], groups).values():
+            _prune_list(group, "refs", known)
+    _prune_list(document.get("ring"), "allowed_refs", known)
+    _prune_list(document.get("orientation_search"), "refs", known)
+    tie = document.get("tie")
+    if isinstance(tie, dict) and cast(dict[str, object], tie).get("component") not in known:
+        document.pop("tie", None)
+
+
+def _nc_pair_touches_removed(pair: object, known: set[str]) -> bool:
+    if not isinstance(pair, list):
+        return False
+    entries = cast(list[object], pair)
+    if not entries:
+        return False
+    head = entries[0]
+    return isinstance(head, str) and head not in known
+
+
+def _strip_layout_refs(document: dict[str, object], known: set[str]) -> None:
+    sheets = document.get("sheets")
+    if isinstance(sheets, dict):
+        table = cast(dict[str, object], sheets)
+        for sheet, refs in table.items():
+            table[sheet] = [ref for ref in _string_list(refs) if ref in known]
+    diagen = document.get("diagen")
+    if not isinstance(diagen, dict):
+        return
+    record = cast(dict[str, object], diagen)
+    for key in ("decoupling", "rank", "unit_regions"):
+        _prune_keys(record.get(key), known)
+    _prune_list(record, "hflip", known)
+    nc = record.get("nc")
+    if isinstance(nc, list):
+        entries = cast(list[object], nc)
+        record["nc"] = [pair for pair in entries if not _nc_pair_touches_removed(pair, known)]
+
+
+def _sync_placement(
+    board_root: Path,
+    document: Mapping[str, object],
+    known: set[str],
+    new_refs: set[str],
+) -> dict[str, object] | None:
+    path = board_root / PLACEMENT_PATH
+    raw = _read_yaml(path)
+    if not isinstance(raw, dict):
+        return None
+    placement = copy.deepcopy(cast(dict[str, object], raw))
+    _strip_refs(placement, known)
+    groups = placement.get("groups")
+    group_table = cast(dict[str, object], groups) if isinstance(groups, dict) else {}
+    membership = {
+        ref: name
+        for name, group in group_table.items()
+        if isinstance(group, dict)
+        for ref in _string_list(cast(dict[str, object], group).get("refs"))
+    }
+    nets = _ref_nets(document)
+    net_refs = _net_refs(document)
+    for ref in sorted(new_refs):
+        destination = _single_destination(ref, nets, net_refs, membership)
+        if destination is None:
+            continue
+        group = group_table.get(destination)
+        if isinstance(group, dict):
+            record = cast(dict[str, object], group)
+            refs = _string_list(record.get("refs"))
+            if ref not in refs:
+                refs.append(ref)
+                record["refs"] = refs
+                membership[ref] = destination
+    return placement
+
+
+def _sync_layout(
+    board_root: Path,
+    document: Mapping[str, object],
+    known: set[str],
+    new_refs: set[str],
+) -> dict[str, object] | None:
+    path = board_root / LAYOUT_PATH
+    raw = _read_yaml(path)
+    if not isinstance(raw, dict):
+        return None
+    layout = copy.deepcopy(cast(dict[str, object], raw))
+    _strip_layout_refs(layout, known)
+    sheets = layout.get("sheets")
+    sheet_table = cast(dict[str, object], sheets) if isinstance(sheets, dict) else {}
+    membership = {ref: name for name, refs in sheet_table.items() for ref in _string_list(refs)}
+    nets = _ref_nets(document)
+    net_refs = _net_refs(document)
+    for ref in sorted(new_refs):
+        destination = _single_destination(ref, nets, net_refs, membership)
+        if destination is None:
+            continue
+        refs = _string_list(sheet_table.get(destination))
+        if ref not in refs:
+            refs.append(ref)
+            sheet_table[destination] = refs
+            membership[ref] = destination
+    return layout
+
+
+def _sync_local_parts(board_root: Path, local: set[str]) -> str | None:
+    path = board_root / BOARD_MANIFEST
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise CircuitEditError(f"cannot read {BOARD_MANIFEST}: {exc}") from exc
+    match = _LOCAL_LIST_RE.search(text)
+    current: set[str] = (
+        {item.strip() for item in match.group("items").split(",") if item.strip()}
+        if match is not None
+        else set()
+    )
+    if current == local:
+        return None
+    if match is None:
+        raise CircuitEditError(
+            "board.yaml local_parts is not a single-line list; update it manually"
+        )
+    replacement = f"{match.group('indent')}local_parts: [{', '.join(sorted(local))}]"
+    return text[: match.start()] + replacement + text[match.end() :]
+
+
+def _sync_bom(board_root: Path, parts: Mapping[str, object], known: set[str]) -> str | None:
+    path = board_root / SELECTED_PATH
+    if not path.is_file():
+        return None
+    try:
+        rows = list(csv.DictReader(io.StringIO(path.read_text(encoding="utf-8"))))
+    except OSError as exc:
+        raise CircuitEditError(f"cannot read {SELECTED_PATH}: {exc}") from exc
+    existing = {row.get("ref", "") for row in rows}
+    kept = [row for row in rows if row.get("ref", "") in known]
+    for ref in sorted(known - existing):
+        variant = _declared_variant(parts[ref])
+        if variant is not None:
+            kept.append({"ref": ref, "variant": variant, "rationale": "TBD: select and approve"})
+    if kept == rows:
+        return None
+    buffer = io.StringIO()
+    writer = csv.DictWriter(buffer, fieldnames=["ref", "variant", "rationale"], lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(kept)
+    return buffer.getvalue()
+
+
+def _render_yaml_update(document: dict[str, object], schema: str, name: str) -> str:
+    try:
+        validate_document(document, schema, name)
+    except ManifestError as exc:
+        raise CircuitEditError(str(exc)) from exc
+    return yaml.safe_dump(document, sort_keys=False, default_flow_style=False, allow_unicode=True)
+
+
+def _board_update(board_root: Path, local: set[str]) -> tuple[Path, str] | None:
+    text = _sync_local_parts(board_root, local)
+    if text is None:
+        return None
+    try:
+        board_doc = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise CircuitEditError(f"board.yaml would become invalid: {exc}") from exc
+    try:
+        validate_document(board_doc, BOARD_SCHEMA, BOARD_MANIFEST)
+    except ManifestError as exc:
+        raise CircuitEditError(str(exc)) from exc
+    return board_root / BOARD_MANIFEST, text
+
+
+def _build_updates(
+    board_root: Path,
+    document: Mapping[str, object],
+    known: set[str],
+    local: set[str],
+    placement: object,
+    layout: object,
+    new_refs: set[str],
+) -> dict[Path, str]:
+    updates: dict[Path, str] = {}
+    placement_doc = _sync_placement(board_root, document, known, new_refs)
+    if placement_doc is not None and placement_doc != placement:
+        updates[board_root / PLACEMENT_PATH] = _render_yaml_update(
+            placement_doc, PLACEMENT_SCHEMA, PLACEMENT_PATH.as_posix()
+        )
+    layout_doc = _sync_layout(board_root, document, known, new_refs)
+    if layout_doc is not None and layout_doc != layout:
+        updates[board_root / LAYOUT_PATH] = _render_yaml_update(
+            layout_doc, SCHEMATIC_LAYOUT_SCHEMA, LAYOUT_PATH.as_posix()
+        )
+    board_update = _board_update(board_root, local)
+    if board_update is not None:
+        updates[board_update[0]] = board_update[1]
+    bom_text = _sync_bom(board_root, _parts(document), known)
+    if bom_text is not None:
+        updates[board_root / SELECTED_PATH] = bom_text
+    return updates
+
+
+def sync_board(repo_root: Path, board_root: Path, *, apply_sweep: bool = False) -> SyncResult:
+    """Report or mechanically apply refdes/BOM/local-part updates for the current circuit."""
+    document = _load_document(board_root)
+    source = str(board_root / CIRCUIT_RELPATH)
+    try:
+        circuit = load_circuit_document(repo_root, board_root, document, source=source)
+    except CircuitError as exc:
+        raise CircuitEditError(str(exc)) from exc
+    parts = _parts(document)
+    known = set(parts)
+    local = _local_refs(parts)
+    placement = _read_yaml(board_root / PLACEMENT_PATH)
+    layout = _read_yaml(board_root / LAYOUT_PATH)
+    bom = _bom_refs(board_root) or set()
+    present = placement_refs(placement) | layout_refs(layout) | bom
+    removed_refs = frozenset(present - known)
+    _, used_nets = _invariant_terms(_read_yaml(board_root / INVARIANTS_PATH))
+    removed_nets = frozenset(used_nets - set(circuit.nets))
+    findings = _sweep(board_root, document, removed_refs, removed_nets)
+    if not apply_sweep:
+        return SyncResult(findings=findings, applied=(), report_only=True)
+    updates = _build_updates(board_root, document, known, local, placement, layout, known - present)
+    applied = tuple(path.relative_to(board_root).as_posix() for path in sorted(updates))
+    for path, text in updates.items():
+        _write_atomic(path, text)
+    if updates:
+        findings = _sweep(board_root, document, removed_refs, removed_nets)
+    return SyncResult(findings=findings, applied=applied, report_only=False)
+
+
 __all__ = [
     "CircuitEditError",
     "EditFinding",
     "EditResult",
+    "SyncResult",
     "add_ref",
     "merge_nets",
     "parse_merge",
@@ -755,4 +1075,5 @@ __all__ = [
     "remove_ref",
     "rename_net",
     "split_net",
+    "sync_board",
 ]

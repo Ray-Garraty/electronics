@@ -212,3 +212,140 @@ def test_cli_remove_bridge_without_choice_fails(
     err = capsys.readouterr().err
     assert "FAIL" in err
     assert "--merge" in err
+
+
+_PLACEMENT = """schema_version: 1
+board_size_mm: [40, 30]
+edge_clearance_mm: 0.5
+courtyard_clearance_mm: 0.3
+grid_mm: 1.0
+hard_rules: []
+anchors: {}
+fixed:
+  X1: [10.0, 10.0, 0]
+mounting_holes: {radius_mm: 2.0, positions: []}
+zones: {all: [0, 0, 40, 30]}
+groups:
+  analog:
+    zone: all
+    refs: [U1, R1, R2]
+orientations:
+  X1: 0
+loop:
+  max_variants: 1
+  attempts_per_variant: 1
+  passes: [5]
+  selections: [sequential]
+  max_runtime_s: 60
+  threads: 1
+"""
+
+_LAYOUT = """sheets:
+  afe: [U1, R1, X1]
+"""
+
+_BOM = """ref,variant,rationale
+U1,synth_opamp,low offset
+R1,synth_resistor,precision
+R2,synth_resistor,precision
+X1,synth_resistor,stale
+"""
+
+
+def _write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def _sweep_workspace(tmp_path: Path) -> tuple[Path, Path]:
+    root, board = _workspace(tmp_path)
+    _write(board / "design" / "placement.yaml", _PLACEMENT)
+    _write(board / "design" / "schematic_layout.yaml", _LAYOUT)
+    _write(board / "bom" / "selected.csv", _BOM)
+    text = (board / "board.yaml").read_text(encoding="utf-8")
+    (board / "board.yaml").write_text(
+        text.replace("local_parts: [J9]", "local_parts: [J9, X2]"), encoding="utf-8"
+    )
+    return root, board
+
+
+def test_circuit_sync_reports_without_writing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root, board = _sweep_workspace(tmp_path)
+    monkeypatch.chdir(root)
+    before = {
+        path: (board / path).read_bytes()
+        for path in ("design/placement.yaml", "design/schematic_layout.yaml", "board.yaml")
+    }
+    assert main(["circuit", "sync"]) == 0
+    out = capsys.readouterr().out
+    assert "SYNC: report-only" in out
+    assert "sweep: design/placement.yaml: remove ref 'X1'" in out
+    for path, data in before.items():
+        assert (board / path).read_bytes() == data
+
+
+def test_circuit_sync_apply_sweep_updates_mechanical_inputs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root, board = _sweep_workspace(tmp_path)
+    monkeypatch.chdir(root)
+    assert main(["circuit", "sync", "--apply-sweep"]) == 0
+    out = capsys.readouterr().out
+    placement = yaml.safe_load((board / "design" / "placement.yaml").read_text(encoding="utf-8"))
+    assert "X1" not in placement["fixed"]
+    assert "X1" not in placement["orientations"]
+    layout = yaml.safe_load(
+        (board / "design" / "schematic_layout.yaml").read_text(encoding="utf-8")
+    )
+    assert "X1" not in layout["sheets"]["afe"]
+    assert {"U1", "R1"} <= set(layout["sheets"]["afe"])
+    selected = (board / "bom" / "selected.csv").read_text(encoding="utf-8")
+    assert "X1" not in selected
+    assert "local_parts: [J9]" in (board / "board.yaml").read_text(encoding="utf-8")
+    assert "spec/invariants.yaml" in out
+    assert "applied: design/placement.yaml" in out
+
+
+def test_circuit_sync_adds_a_unique_sheet_and_group_destination(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, board = _sweep_workspace(tmp_path)
+    document = _document(board)
+    parts = cast(dict[str, object], document["parts"])
+    parts["R3"] = "synth_resistor"
+    nets = _nets(document)
+    nets["MID"].append({"ref": "R3", "pin": "1"})
+    nets["OUT"].append({"ref": "R3", "pin": "2"})
+    _write(board / CIRCUIT, yaml.safe_dump(document, sort_keys=False))
+    monkeypatch.chdir(root)
+    assert main(["circuit", "sync", "--apply-sweep"]) == 0
+    placement = yaml.safe_load((board / "design" / "placement.yaml").read_text(encoding="utf-8"))
+    assert "R3" in placement["groups"]["analog"]["refs"]
+    layout = yaml.safe_load(
+        (board / "design" / "schematic_layout.yaml").read_text(encoding="utf-8")
+    )
+    assert "R3" in layout["sheets"]["afe"]
+    assert "R3,synth_resistor,TBD: select and approve" in (
+        board / "bom" / "selected.csv"
+    ).read_text(encoding="utf-8")
+
+
+def test_circuit_sync_fails_closed_on_invalid_placement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root, board = _sweep_workspace(tmp_path)
+    _write(
+        board / "design" / "placement.yaml",
+        "schema_version: 1\nboard_size_mm: [20]\nfixed:\n  X1: [1.0, 1.0, 0]\n",
+    )
+    before = {
+        path: (board / path).read_bytes()
+        for path in ("design/placement.yaml", "design/schematic_layout.yaml", "board.yaml")
+    }
+    monkeypatch.chdir(root)
+    assert main(["circuit", "sync", "--apply-sweep"]) == 1
+    assert "placement.schema.json" in capsys.readouterr().err
+    for path, data in before.items():
+        assert (board / path).read_bytes() == data
