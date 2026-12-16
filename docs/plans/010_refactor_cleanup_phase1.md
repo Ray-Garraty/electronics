@@ -256,7 +256,7 @@ The red baseline found at authoring time (2026-12-16):
       VERIFICATION:
         `.venv/bin/pytest tests/harness/test_diagen_svg.py tests/harness/test_connectivity.py -q`
 
-- [ ] TASK-10: Make `visual_rules.yaml` loading single-source
+- [x] TASK-10: Make `visual_rules.yaml` loading single-source
       PRECONDITIONS: TASK-2 done.
       ACTIONS:
         1. Add `harness/common/visual_rules.py` with a cached `load_visual_rules()` reading
@@ -278,7 +278,7 @@ The red baseline found at authoring time (2026-12-16):
       VERIFICATION:
         `.venv/bin/pytest tests/harness/test_diagen_svg.py tests/harness/test_symbol_style.py -q`
 
-- [ ] TASK-11: Single-source the schematic/netlist/sidecar paths
+- [x] TASK-11: Single-source the schematic/netlist/sidecar paths
       PRECONDITIONS: TASK-2 done.
       ACTIONS:
         1. Add `harness/common/paths.py` with `SCHEMATIC_PATH`, `SIDECAR_PATH`, `NETLIST_PATH`.
@@ -339,5 +339,5 @@ The red baseline found at authoring time (2026-12-16):
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same step
 as the work, and an unticked card is not done.
 status: pending
-current_task: TASK-10
+current_task: TASK-12
 last_updated: 2026-12-16

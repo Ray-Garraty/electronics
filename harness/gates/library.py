@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from harness.common.paths import SCHEMATIC_PATH
 from harness.gates.bom import BomError, load_selected
 from harness.gates.catalog import CatalogError, Variant, load_variant
 from harness.gates.sexpr import (
@@ -19,7 +20,6 @@ from harness.gates.sexpr import (
 )
 
 GATE = "G-Lib"
-SCHEMATIC_PATH = Path("design") / "schematic.kicad_sch"
 
 
 class LibraryError(Exception):

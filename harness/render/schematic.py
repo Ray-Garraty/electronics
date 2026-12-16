@@ -12,7 +12,7 @@ from xml.sax.saxutils import escape, unescape
 
 from diagen import geom as dgeom
 
-from harness.render.values import visual_rules
+from harness.common.visual_rules import load_visual_rules
 
 SCHEMA_VERSION = 1
 _A_SIZES = {
@@ -27,7 +27,7 @@ _DEFAULT_PAPER = "A3"
 
 @lru_cache(maxsize=1)
 def _canvas_rule() -> tuple[str, float, float]:
-    data = visual_rules()
+    data = load_visual_rules()
     canvas = data.get("canvas")
     table = cast(dict[str, object], canvas) if isinstance(canvas, dict) else {}
     name = str(table.get("paper", _DEFAULT_PAPER)).upper()
@@ -902,7 +902,7 @@ class SemanticPort:
 
 @lru_cache(maxsize=1)
 def _pin_number_rules() -> Mapping[str, str]:
-    table = visual_rules().get("pin_numbers")
+    table = load_visual_rules().get("pin_numbers")
     if not isinstance(table, dict):
         return {}
     return {str(key): str(value) for key, value in cast(dict[object, object], table).items()}

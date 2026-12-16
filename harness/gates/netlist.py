@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
+from harness.common.paths import NETLIST_PATH
 from harness.gates.invariants import Invariant, Invariants
 from harness.gates.sexpr import (
     Node,
@@ -18,7 +19,6 @@ from harness.gates.sexpr import (
 )
 
 GATE = "G3"
-NETLIST_PATH = Path("design") / "netlist.net"
 
 PinKey = tuple[str, str]
 

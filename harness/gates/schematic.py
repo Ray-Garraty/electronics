@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import cast
 
 from harness.common.hashing import require_sha256_file, sha256_bytes
+from harness.common.paths import NETLIST_PATH, SCHEMATIC_PATH, SIDECAR_PATH
 from harness.common.toolchain import require_tool
 from harness.gates.connectivity import (
     ConnectivitySummary,
@@ -67,11 +68,8 @@ from harness.resolve.context import Context
 
 GATE = "G3"
 _ATTR_RE = re.compile(r'([\w:-]+)="([^"]*)"')
-SCHEMATIC_PATH = Path("design") / "schematic.kicad_sch"
-NETLIST_PATH = Path("design") / "netlist.net"
 SVG_FILENAME = "schematic.svg"
 SIDECAR_FILENAME = "schematic.json"
-SIDECAR_PATH = Path("design") / SIDECAR_FILENAME
 ERC_RAW_PATH = Path("design") / "reports" / "erc.rpt"
 ERC_REPORT_PATH = Path("reports") / "erc_report.md"
 

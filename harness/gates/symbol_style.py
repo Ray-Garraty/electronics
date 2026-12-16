@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
+from harness.common.paths import SCHEMATIC_PATH
+from harness.common.visual_rules import load_visual_rules
 from harness.gates.bom import BomError, load_selected
 from harness.gates.sexpr import (
     Node,
@@ -18,10 +20,8 @@ from harness.gates.sexpr import (
     parse,
     scalar,
 )
-from harness.render.values import visual_rules
 
 GATE = "G3"
-SCHEMATIC_PATH = Path("design") / "schematic.kicad_sch"
 
 Point = tuple[float, float]
 Segment = tuple[Point, Point]
@@ -302,7 +302,7 @@ def _check_diode(symbol: Node, label: str) -> None:
 
 
 def _pin_visibility_rule(kind: str) -> str | None:
-    rules = visual_rules().get("pin_numbers")
+    rules = load_visual_rules().get("pin_numbers")
     if not isinstance(rules, dict):
         return None
     value = cast(dict[str, object], rules).get(kind)

@@ -8,12 +8,9 @@ from __future__ import annotations
 
 import re
 from functools import lru_cache
-from pathlib import Path
 from typing import cast
 
-import yaml
-
-VISUAL_RULES_PATH = Path(__file__).resolve().parents[2] / "lib" / "components" / "visual_rules.yaml"
+from harness.common.visual_rules import load_visual_rules
 
 _RESISTANCE_PREFIX = re.compile(r"^(\d+)([kKmMrR])(\d+)$")
 _RESISTANCE_SUFFIX = re.compile(r"^(\d+(?:\.\d+)?)([kKmMrR])$")
@@ -23,15 +20,9 @@ _CAPACITANCE_SUFFIX = re.compile(r"^(\d+(?:\.\d+)?)([pnumµ])(?:F)?$")
 _UNIT_SUFFIX = {"p": "pF", "n": "nF", "u": "uF", "µ": "uF", "m": "mF"}
 
 
-@lru_cache(maxsize=1)
 def visual_rules() -> dict[str, object]:
-    """Load ``lib/components/visual_rules.yaml`` once; a read error yields no rules."""
-    try:
-        with VISUAL_RULES_PATH.open(encoding="utf-8") as stream:
-            data = yaml.safe_load(stream)
-    except (OSError, yaml.YAMLError):
-        return {}
-    return cast(dict[str, object], data) if isinstance(data, dict) else {}
+    """Return the shared visual-rules table loaded once from its SSOT."""
+    return load_visual_rules()
 
 
 def format_value(raw: str, kind: str) -> str:
