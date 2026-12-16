@@ -117,6 +117,11 @@ gaps; never mask a missing critical dependency.
   authoring or editing a plan under `docs/plans/`. NEVER load it when implementing
   work from an already-authored plan — execution follows the plan and `README.md`,
   not the authoring rules.
+- `board-spec-interview` (`.opencode/skills/board-spec-interview/SKILL.md`):
+  load when authoring a new board's `spec/ts.md` and Stage 1 invariant draft via
+  operator interview and brainstorming. Expensive-to-change decisions first, via
+  the Question Tool; cheap-to-fix details second or skipped. NEVER load it to
+  execute an approved TS (Stage 1+) or to rework a committed board.
 
 ## Repo shape
 
