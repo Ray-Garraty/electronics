@@ -58,7 +58,7 @@ The red baseline found at authoring time (2026-12-16):
 - [x] Plan linter available: `.venv/bin/python -m scripts.checks.plans`.
 
 ## Tasks
-- [ ] TASK-1: Neutralize the board-id token that fails ARCH-001
+- [x] TASK-1: Neutralize the board-id token that fails ARCH-001
       PRECONDITIONS: `scripts/checks/arch_001.py` exists; the datasheet note contains `ph_orp_ise`.
       ACTIONS:
         Replace each `ph_orp_ise` token in the two prose notes of
@@ -81,7 +81,7 @@ The red baseline found at authoring time (2026-12-16):
       VERIFICATION:
         `scripts/checks/arch_001.py lib/components/hoyutec_hyr_0142ar/datasheets/datasheet.txt`
 
-- [ ] TASK-2: Repair the red pytest baseline (collection collision + stale snapshot)
+- [x] TASK-2: Repair the red pytest baseline (collection collision + stale snapshot)
       PRECONDITIONS: TASK-1 done or not required; `pytest` currently errors on two module collisions
         and fails `test_promoted_baseline_snapshot`.
       ACTIONS:
@@ -107,7 +107,7 @@ The red baseline found at authoring time (2026-12-16):
         fail for a real product defect, record it and stop for operator triage.
       VERIFICATION: `.venv/bin/pytest -q`
 
-- [ ] TASK-3: Remove dead code in `harness/layout`
+- [x] TASK-3: Remove dead code in `harness/layout`
       PRECONDITIONS: TASK-2 done (green baseline) so removal is measurable.
       ACTIONS:
         1. Delete `redraw_outline` (in `harness/layout/placement.py`, line 1528) and
@@ -129,7 +129,7 @@ The red baseline found at authoring time (2026-12-16):
       VERIFICATION:
         `.venv/bin/pytest tests/harness/test_routing_metrics.py tests/harness/test_placement.py -q`
 
-- [ ] TASK-4: Remove dead code in stages and gates
+- [x] TASK-4: Remove dead code in stages and gates
       PRECONDITIONS: TASK-2 done.
       ACTIONS:
         1. Delete `_OPAMP_NAMES` (in `harness/stages/diagen_adapter.py`, line 31) and the write-only
@@ -151,7 +151,7 @@ The red baseline found at authoring time (2026-12-16):
       ROLLBACK: restore the deleted symbols by re-edit.
       VERIFICATION: `.venv/bin/pytest tests/harness/test_diagen_svg.py tests/harness/test_cam.py -q`
 
-- [ ] TASK-5: Remove dead code in `tools/cnc_sender`
+- [x] TASK-5: Remove dead code in `tools/cnc_sender`
       PRECONDITIONS: TASK-2 done; `project_file` and `STATES` have no callers (confirmed).
       ACTIONS:
         1. Delete `project_file` (in `tools/cnc_sender/state.py`, line 929) and its `__all__` entry.
@@ -339,5 +339,5 @@ The red baseline found at authoring time (2026-12-16):
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same step
 as the work, and an unticked card is not done.
 status: pending
-current_task: TASK-1
+current_task: TASK-6
 last_updated: 2026-12-16

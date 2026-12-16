@@ -50,7 +50,6 @@ class GcodeLint:
     kind: str
     codes: tuple[str, ...]
     min_z_mm: float
-    max_z_mm: float
     max_feed_mm_min: float
     max_plunge_feed_mm_min: float
     max_spindle_rpm: float
@@ -79,7 +78,6 @@ class _State:
     y: float | None = None
     z: float | None = None
     min_z: float | None = None
-    max_z: float | None = None
     max_feed: float | None = None
     max_plunge: float | None = None
     max_spindle: float | None = None
@@ -246,7 +244,6 @@ def _apply_z(state: _State, target: float, limits: GcodeLimits, lineno: int) -> 
         )
     state.z = target
     state.min_z = _bound(state.min_z, target, minimum=True)
-    state.max_z = _bound(state.max_z, target, minimum=False)
 
 
 def _check_retract(
@@ -413,7 +410,6 @@ def lint_gcode(
         kind=expected.kind,
         codes=tuple(sorted(state.codes)),
         min_z_mm=min_z,
-        max_z_mm=_finite(state.max_z, "Z coordinate"),
         max_feed_mm_min=_finite(state.max_feed, "feed rate"),
         max_plunge_feed_mm_min=state.max_plunge or 0.0,
         max_spindle_rpm=state.max_spindle or 0.0,

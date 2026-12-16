@@ -28,7 +28,6 @@ _GRID_TOL = 1e-6
 _UNCONNECTED = "unconnected-"
 _TWO_TERMINAL = {"resistor", "capacitor", "inductor", "fuse"}
 _CONNECTOR_TOKENS = ("CONN", "HEADER", "JACK", "BNC", "COAX", "BANANA", "PLUG", "SOCKET")
-_OPAMP_NAMES = {"+", "-", "out", "v+", "v-"}
 _SUPPLY_NAMES = {"vcc", "vdd", "vbat", "vsup", "avdd", "dvdd"}
 _POWER_FLAG = "PWR_FLAG"
 _TEXT_TYPES = {"resistor", "capacitor", "inductor", "fuse", "diode", "opamp"}
@@ -61,7 +60,6 @@ class _RawSymbol:
 class _KiCadSpec:
     symbol: SymbolDef
     order: list[str]
-    aliases: dict[str, str]
 
     def build(self, comp: object, opts: object) -> SymbolDef:
         _ = comp, opts
@@ -602,7 +600,7 @@ def _circuit_component(
     component = Component(
         id=component_id,
         type=logical,
-        spec=_KiCadSpec(symbol, _canonical_order(logical, canonical), {}),
+        spec=_KiCadSpec(symbol, _canonical_order(logical, canonical)),
         pins=pins,
         attrs=attrs,
     )

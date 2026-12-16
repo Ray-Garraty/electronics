@@ -179,9 +179,6 @@ class PlacementSpec:
     def group_of(self) -> dict[str, Group]:
         return {ref: group for group in self.groups for ref in group.refs}
 
-    def all_refs(self) -> set[str]:
-        return {ref for group in self.groups for ref in group.refs}
-
 
 @dataclass(frozen=True)
 class Foot:
@@ -1613,14 +1610,6 @@ def _draw_outline(board: Any, module: Any, spec: PlacementSpec) -> None:
     shape.SetLayer(module.Edge_Cuts)
     shape.SetWidth(module.FromMM(0.1))
     board.Add(shape)
-
-
-def redraw_outline(board_path: Path, spec: PlacementSpec, output: Path) -> Path:
-    module = pcbnew()
-    board = load_board(board_path)
-    _draw_outline(board, module, spec)
-    save_board(board, output)
-    return output
 
 
 def prepare_base(

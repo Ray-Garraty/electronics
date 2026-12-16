@@ -5,8 +5,6 @@ from typing import cast
 
 import yaml
 
-RENDERED_FILENAME = "invariants.md"
-
 
 def _mapping(value: object, label: str) -> dict[str, object]:
     if not isinstance(value, dict):

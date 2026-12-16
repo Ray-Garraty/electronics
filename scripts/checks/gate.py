@@ -238,6 +238,11 @@ def _run_python_checks(layout: Layout, root: Path) -> None:
     _run_check("STY-001", [ruff, "format", "--check", *layout.python], root)
     _run_check("STY-002", [ruff, "check", *layout.python], root)
     _run_check("STY-003", [pyright], root)
+    _run_check(
+        "STY-009",
+        [sys.executable, "-m", "scripts.checks.dead_code", "--root", str(root)],
+        root,
+    )
 
 
 def _run_shell_checks(layout: Layout, root: Path) -> None:

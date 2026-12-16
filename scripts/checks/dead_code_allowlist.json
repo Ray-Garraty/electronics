@@ -1,0 +1,26 @@
+[
+  {
+    "file": "harness/schemas/manifest.py",
+    "symbol": "schema_files",
+    "rule": "STY-009",
+    "reason": "Public helper; removal requires an API review."
+  },
+  {
+    "file": "tools/cnc_sender/transcript.py",
+    "symbol": "trace",
+    "rule": "STY-009",
+    "reason": "Public transcript inspection property; removal requires an API review."
+  },
+  {
+    "file": "tests/acceptance/test_section_11.py",
+    "symbol": "_drop_gate",
+    "rule": "STY-009",
+    "reason": "Existing unused test helper accepted at gate rollout; remove with the acceptance-report refactor."
+  },
+  {
+    "file": "tests/harness/test_diagen_svg.py",
+    "symbol": "_svg_connection_problems",
+    "rule": "STY-009",
+    "reason": "Existing unused test helper accepted at gate rollout; remove with the SVG diagnostics refactor."
+  }
+]

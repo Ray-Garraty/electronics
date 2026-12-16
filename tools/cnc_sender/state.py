@@ -9,12 +9,11 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
-from pathlib import Path
 from types import MappingProxyType
 from typing import cast
 
 from harness.common.gcode_contract import GrblResponses
-from tools.cnc_sender.events import Event, read_events
+from tools.cnc_sender.events import Event
 from tools.cnc_sender.protocol import (
     BufferState,
     ErrorResponse,
@@ -926,12 +925,6 @@ def project_events(
     )
 
 
-def project_file(path: Path, *, responses: GrblResponses | None = None) -> MachineState:
-    if not path.is_file():
-        return MachineState()
-    return project_events(read_events(path), responses=responses)
-
-
 __all__ = [
     "BASELINE_COMMANDS",
     "Alert",
@@ -945,5 +938,4 @@ __all__ = [
     "ProbeState",
     "TransformState",
     "project_events",
-    "project_file",
 ]

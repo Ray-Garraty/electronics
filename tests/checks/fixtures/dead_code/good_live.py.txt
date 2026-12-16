@@ -1,0 +1,33 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import StrEnum
+
+import pytest
+
+
+@dataclass(frozen=True)
+class Spec:
+    value: int = 0
+
+
+class Mode(StrEnum):
+    ACTIVE = "active"
+
+
+@pytest.fixture(autouse=True)
+def helper_fixture() -> int:
+    return 1
+
+
+def used_helper() -> int:
+    return 2
+
+
+def caller() -> int:
+    Spec(value=1)
+    return used_helper() + len(Mode)
+
+
+if __name__ == "__main__":
+    caller()

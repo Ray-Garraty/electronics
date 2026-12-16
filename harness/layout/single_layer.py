@@ -33,7 +33,6 @@ SExpr = str | list["SExpr"]
 TRANSFORM_VERSION = "single-layer-dsn-v1"
 TWO_LAYER_TRANSFORM_VERSION = "two-layer-dsn-v1"
 FREEROUTING_TIMEOUT_SECONDS = 1200
-_FINAL_SCORE = re.compile(r"(\d+)\s+unrouted\s+and\s+(\d+)\s+violations", re.IGNORECASE)
 
 
 class SingleLayerError(Exception):

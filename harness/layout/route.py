@@ -35,8 +35,6 @@ _KEEPOUT_CIRCLE = re.compile(r'(\(keepout "" \(circle (?:F|B)\.Cu )(\d+)(\))')
 @dataclass(frozen=True)
 class RouteResult:
     board_path: Path
-    dsn_path: Path
-    ses_path: Path
     log_path: Path
     passes: int
     unrouted: int
@@ -628,8 +626,6 @@ def route_board(
         shutil.copy2(routed_split, output_path)
     return RouteResult(
         board_path=output_path,
-        dsn_path=dsn_path,
-        ses_path=ses_path,
         log_path=log_path,
         passes=passes,
         unrouted=unrouted,

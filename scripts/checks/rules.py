@@ -11,6 +11,7 @@ IMPLEMENTED: dict[str, str] = {
     "STY-006": "scripts.checks.paths",
     "STY-007": "ruff T20",
     "STY-008": "ruff C901",
+    "STY-009": "scripts.checks.dead_code",
     "SEC-001": "ruff S",
     "SEC-002": "ruff S",
     "CMT-001": "scripts.checks.comments",

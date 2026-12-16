@@ -12,7 +12,7 @@ Key mechanical data (mm), from the drawing:
 - Body about 12.5 x 14.7; barrel 9.6, thread 1/2-28UNEF, overall length 34.5 +/- 0.7.
 - View side: the "PCB HOLE" pattern is drawn from the board's back (solder) side;
   mirror it for a component-side footprint (board decision LR-006).
-- Row order (J2 on ph_orp_ise): the 2 x 1.8 mounting posts are the row nearest the
+- Row order (J2 on this board): the 2 x 1.8 mounting posts are the row nearest the
   board edge; the 2 x 0.7 electrical holes are the inboard row toward the analog
   components (board decision LR-007). The two groups were reversed in the first
   footprint interpretation.

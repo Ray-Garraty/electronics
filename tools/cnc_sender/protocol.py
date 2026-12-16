@@ -32,8 +32,6 @@ MODAL_LINE = re.compile(r"^\[GC:([^\]]*)\]$")
 MESSAGE_LINE = re.compile(r"^\[MSG:([^\]]*)\]$")
 STATUS_LINE = re.compile(r"^<([^>]*)>$")
 
-STATES = frozenset({"Idle", "Run", "Hold", "Jog", "Alarm", "Door", "Check", "Home", "Sleep"})
-
 
 class ProtocolError(Exception):
     """A received line of a known type is malformed."""
@@ -520,7 +518,6 @@ class GrblProtocol:
 
 __all__ = [
     "FIRMWARE_EVENTS_PATH",
-    "STATES",
     "Ack",
     "BufferState",
     "CommandTracker",

@@ -123,7 +123,7 @@ decide, the outcome is FAIL.
 
 - Python ≥ 3.11 (`pyproject.toml` `requires-python`, pinned in `uv.lock`).
 - `pyproject.toml` declares dependencies and owns tool configuration
-  (`[tool.ruff]`, `[tool.pyright]`, `[tool.pytest.ini_options]`).
+  (`[tool.ruff]`, `[tool.pyright]`, `[tool.pytest.ini_options]`, `[tool.vulture]`).
 - `uv.lock` is committed and pins every dev tool and runtime dependency.
   `toolchain.sh` gains a user-space `dev` phase that materializes the locked
   environment; it still never touches sudo.
@@ -186,6 +186,7 @@ a fixture test (see §10).
 | `STY-006` | Paths are lowercase `snake_case` with no spaces (`AGENTS.md`, Repo shape) | ERROR | runner path check |
 | `STY-007` | Library code does not print; CLI layer may | ERROR | `ruff` (`T20`) with a CLI-only exemption |
 | `STY-008` | Function complexity stays under the configured ceiling | ERROR | `ruff` (`C901`), threshold in `pyproject.toml` |
+| `STY-009` | No unused Python functions, methods, classes, properties or module-level constants | ERROR | `vulture` with precision filter in `scripts.checks.dead_code` |
 | `SEC-001` | No `shell=True`, `eval`, `exec`, or unsafe subprocess construction | ERROR | `ruff` (`S`) |
 | `SEC-002` | No hardcoded credentials or secrets | ERROR | `ruff` (`S`) plus review |
 | `CMT-001` | Comments and docstrings are written in English | ERROR | narrow comment checker (`tokenize`), see §6.5 |
@@ -199,6 +200,12 @@ duplicate or fight the formatter stay off — line length (`E501`), quote style
 lint set is correctness, imports, naming, bug classes, upgrades, simplification,
 performance, security and complexity: findings that prevent real defects, not
 findings that express taste.
+
+`STY-009` earns its cost because unreferenced helpers and constants were
+previously caught only by review. The filter keeps structural non-findings out
+of the blocking path: interface parameters, dataclass and enum fields,
+dynamically assigned attributes, dunder hooks and `pytest.fixture` functions.
+The tool is pinned in `uv.lock` and runs offline.
 
 ### 6.2 Architecture
 
@@ -291,8 +298,11 @@ rule and the rule is named by `README.md` or this document. Then:
   delete it. Never accumulate waivers to keep a brittle rule alive.
 
 The custom checks allowed today are `ARCH-001`, the shared comment checker
-(`CMT-001` / `CMT-002`), `ARCH-004`, `ARCH-006`, `PROC-001` and the plan linter
-(`PLN-001`-`PLN-008`). `ARCH-004` is added before the first harness layer exists
+(`CMT-001` / `CMT-002`), `ARCH-004`, `ARCH-006`, `PROC-001`, the plan linter
+(`PLN-001`-`PLN-008`) and the `STY-009` precision filter around pinned `vulture`.
+`STY-009` keeps the heavy scan in the pinned tool and only post-processes its
+output in stdlib; it runs only when Python files are staged and stays within the
+§4.3 commit budget. `ARCH-004` is added before the first harness layer exists
 (§4.5), so that layer cannot arrive without it.
 
 ### 6.6 Plan documents
@@ -436,7 +446,11 @@ implemented check is missing from the catalog.
   in the gate;
 - Markdown and YAML/JSON reformatting;
 - commit-message conventions;
-- dead-code and complexity metrics beyond the configured `ruff` ceiling;
+- unused dataclass fields, enum members and interface parameters (generated
+  methods, reflection and protocol contracts make them unsafe to flag);
+- single-underscore module variables and constants (`vulture` ignores the
+  convention by design; human review);
+- complexity metrics beyond the configured `ruff` ceiling;
 - documentation/CLI drift (revisit when the command surface stabilizes).
 
 ## 13. Changing a rule
@@ -482,3 +496,5 @@ The gate system is correct when:
     empty-tree pass is the expected initial state.
 15. A shell entry point that grows selection, classification or orchestration
     logic fails `ARCH-006`.
+16. `STY-009` rejects an unused function, and accepts used code, dataclass
+    fields, enum members and pytest fixtures.

@@ -34,6 +34,7 @@ dev = [
 	"pytest-xdist>=3.9.0",
 	"ruff>=0.6",
 	"types-PyYAML>=6.0",
+	"vulture>=2.14",
 ]
 
 [tool.ruff]
@@ -99,7 +100,12 @@ pythonVersion = "3.11"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
-addopts = "-n auto"
+addopts = "-n auto --import-mode=importlib"
+
+[tool.vulture]
+min_confidence = 60
+paths = ["harness", "lib", "scripts", "tools", "tests"]
+ignore_decorators = ["@pytest.fixture*"]
 
 [tool.uv.build-backend]
 module-name = ["harness", "tools"]

@@ -486,8 +486,6 @@ def _augment_lib_symbols(
 _LABEL_CHAR_WIDTH = 0.8
 _LABEL_ABOVE = 1.10
 _LABEL_BELOW = 0.71
-_TEXT_CHAR_WIDTH = 0.34
-_TEXT_LINE_HEIGHT = 0.85
 
 
 def _body_box(
