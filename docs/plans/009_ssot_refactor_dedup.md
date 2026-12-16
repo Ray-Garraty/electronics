@@ -286,7 +286,7 @@ documented in Discovery, not fixed here.
         tests/harness/test_layout_automation.py -q`; `make check`.
       VALIDATES: README §3, §6.7; INV-017; INV-021.
 
-- [ ] TASK-6: Move DRC/ERC justifications to a committed SSOT and generate reports
+- [x] TASK-6: Move DRC/ERC justifications to a committed SSOT and generate reports
       PRECONDITIONS: TASK-5 done; `reports/drc_report.md`, `reports/erc_report.md`, gates read.
       ACTIONS: add `boards/ph_orp_ise/design/justifications.yaml` with `drc:` and `erc:` type->
         reason maps moved from current reports (including all three ERC types); add
@@ -580,5 +580,5 @@ documented in Discovery, not fixed here.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the
 same step as the work, and an unticked card is not done.
 status: pending
-current_task: TASK-6
+current_task: TASK-7
 last_updated: 2026-12-16

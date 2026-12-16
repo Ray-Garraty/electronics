@@ -185,6 +185,7 @@ def _copy_into(dst: Path, src: Path) -> None:
         "design/schematic_layout.yaml",
         "design/board.kicad_pcb",
         "design/board.kicad_pro",
+        "design/justifications.yaml",
         "reports/erc_report.md",
         "reports/drc_report.md",
         "reports/parity_report.md",

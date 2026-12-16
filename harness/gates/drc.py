@@ -1,23 +1,20 @@
 from __future__ import annotations
 
 import json
-import re
 import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
+from harness.gates.justifications import JustificationsError, for_gate
 from harness.gates.pcb import BOARD_PATH
 
 GATE = "G5"
 RULES_PATH = Path("design") / "rules.kicad_dru"
 RAW_REPORT_PATH = Path("design") / "reports" / "drc.rpt"
 RUN_DIR = Path("design") / "reports" / "drc_run"
-REPORT_PATH = Path("reports") / "drc_report.md"
 TIMEOUT_SECONDS = 120
-
-_JUSTIFICATION = re.compile(r"^\s*[-*]\s+([a-z][a-z0-9_]*)\s*:\s*(\S.*)$")
 
 
 class DrcError(Exception):
@@ -162,22 +159,6 @@ def run_drc(board_root: Path) -> DrcReport:
         raise DrcError(f"{GATE}: design/reports/drc.rpt cannot be read: {exc}") from exc
 
 
-def justifications(board_root: Path) -> dict[str, str]:
-    path = board_root / REPORT_PATH
-    if not path.is_file():
-        return {}
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError as exc:
-        raise DrcError(f"{GATE}: reports/drc_report.md cannot be read: {exc}") from exc
-    reasons: dict[str, str] = {}
-    for line in text.splitlines():
-        match = _JUSTIFICATION.match(line)
-        if match is not None and match.group(2).strip():
-            reasons[match.group(1)] = match.group(2).strip()
-    return reasons
-
-
 def check_drc(report: DrcReport, board_root: Path) -> None:
     if report.unconnected:
         raise DrcError(
@@ -192,22 +173,23 @@ def check_drc(report: DrcReport, board_root: Path) -> None:
     required = sorted({item.type for item in report.warnings})
     if not required:
         return
-    justified = justifications(board_root)
+    try:
+        justified = for_gate(board_root, GATE)
+    except JustificationsError as exc:
+        raise DrcError(f"{GATE}: {exc}") from exc
     missing = [kind for kind in required if kind not in justified]
     if missing:
         raise DrcError(
-            f"{GATE}: DRC warning type(s) {', '.join(missing)} are not justified; record one "
-            "'- <drc_type>: <reason>' line per type in reports/drc_report.md"
+            f"{GATE}: DRC warning type(s) {', '.join(missing)} are not justified; add one "
+            "'<drc_type>: <reason>' entry per type under 'drc:' in design/justifications.yaml"
         )
 
 
 __all__ = [
     "RAW_REPORT_PATH",
-    "REPORT_PATH",
     "DrcError",
     "DrcReport",
     "DrcViolation",
     "check_drc",
-    "justifications",
     "run_drc",
 ]

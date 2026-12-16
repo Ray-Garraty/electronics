@@ -26,6 +26,7 @@ BOARD = Path("boards") / "synth_board"
 SELECTED = BOARD / "bom" / "selected.csv"
 SCHEMATIC = BOARD / "design" / "schematic.kicad_sch"
 ERC_REPORT = BOARD / "reports" / "erc_report.md"
+JUSTIFICATIONS = BOARD / "design" / "justifications.yaml"
 DECISIONS = BOARD / "spec" / "decisions.md"
 
 DEFAULT_SELECTED = (
@@ -299,10 +300,26 @@ def test_erc_error_fails_g3(tmp_path: Path) -> None:
 def test_missing_erc_justification_fails_g3(tmp_path: Path) -> None:
     root = _workspace(tmp_path)
     _write_bom(root)
-    (root / ERC_REPORT).unlink()
+    (root / JUSTIFICATIONS).unlink()
     _render_and_approve_g1(root)
     with pytest.raises(SchematicError, match="not justified"):
         _check(root)
+
+
+def test_g3_regenerates_erc_report_from_justifications(tmp_path: Path) -> None:
+    root = _workspace(tmp_path)
+    _write_bom(root)
+    _approve_and_check(root)
+    (root / ERC_REPORT).unlink()
+    _check(root)
+    text = (root / ERC_REPORT).read_text(encoding="utf-8")
+    types = re.search(r"erc_warning_types: (\d+)", text)
+    assert types is not None
+    justifications = text.split("## ERC justifications", 1)[1]
+    listed = [line for line in justifications.splitlines() if line.startswith("- ")]
+    assert len(listed) == int(types.group(1))
+    assert "- lib_symbol_issues:" in text
+    assert "- footprint_link_issues:" in text
 
 
 def test_changed_schematic_invalidates_g3_approval(tmp_path: Path) -> None:

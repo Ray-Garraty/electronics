@@ -105,10 +105,11 @@ G-Lib → G3: symbol identity (§6.8) or declared board-local; drawing conventio
 (§6.8.1); every component pin wired to another component pin — a net label is an
 annotation, not connectivity; an unused pin only with an X or NC; netlist-phase
 invariants PASS; ERC 0 errors / 0 critical warnings, every remaining warning
-justified on its own `- <erc_type>: <reason>` line; engine report OK; exported
-netlist equals canonical; image-reconstructed partition equals canonical. Human
-approves the image; log approval + schematic/netlist/image/sidecar hashes (§7 hash
-normalization).
+justified by type under `erc:` in `design/justifications.yaml`; engine report OK;
+exported netlist equals canonical; image-reconstructed partition equals canonical.
+`reports/erc_report.md` is generated from that SSOT plus the actual warning types
+and counts. Human approves the image; log approval + schematic/netlist/image/sidecar
+hashes (§7 hash normalization).
 
 ### Stage 4 — Simulation
 Refuse stale input (schematic + netlist hashes must equal the G3 approval). Run the
@@ -183,13 +184,14 @@ stale schematic/netlist, then after applying the pin map requires identical
 pin-to-net partition and normalized net names, full ref/pin coverage, no undeclared
 pad connected; the report records schematic/netlist/PCB hashes + partition. Layout
 invariants PASS. DRC 0 errors / 0 unconnected with the rules set exactly matching G0
-constraints; every warning on its own `- <drc_type>: <reason>` line. Effective
+constraints; every warning justified by type under `drc:` in
+`design/justifications.yaml`. Effective
 minima from the committed project (board setup + every netclass) plus custom rules
 must satisfy `effective >= derived` — a matching rules hash alone is not accepted.
 Human approves the top image (and bottom when the process has bottom-side features);
-log approval + board/image/constraints hashes; the DRC report carries justification,
-effective minima, design-source hash and an advisory routing-quality section
-(vias, copper length, bends, cycles, reversals, `detour_ratio`). The advisory
+log approval + board/image/constraints hashes; the generated DRC report carries
+justification, effective minima, design-source hash and an advisory routing-quality
+section (vias, copper length, bends, cycles, reversals, `detour_ratio`). The advisory
 metrics are reported, never part of the G5 verdict.
 
 ### Stage 6 — Manufacturing export

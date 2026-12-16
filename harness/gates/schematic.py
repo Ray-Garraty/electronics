@@ -24,6 +24,7 @@ from harness.gates.connectivity import (
 )
 from harness.gates.decisions import Decision, DecisionError, require_approval
 from harness.gates.invariants import InvariantsError, require_g1_approval
+from harness.gates.justifications import JustificationsError, for_gate
 from harness.gates.library import GLibResult, LibraryError, check_g_lib
 from harness.gates.netlist import (
     Netlist,
@@ -73,8 +74,6 @@ SIDECAR_FILENAME = "schematic.json"
 SIDECAR_PATH = Path("design") / SIDECAR_FILENAME
 ERC_RAW_PATH = Path("design") / "reports" / "erc.rpt"
 ERC_REPORT_PATH = Path("reports") / "erc_report.md"
-
-_JUSTIFICATION = re.compile(r"^\s*[-*]\s+([a-z][a-z0-9_]*)\s*:\s*(\S.*)$")
 
 
 class SchematicError(Exception):
@@ -730,20 +729,30 @@ def run_erc(board_root: Path) -> ErcReport:
     return _parse_erc(text)
 
 
-def _justified_warning_types(board_root: Path) -> set[str]:
+def _write_erc_report(board_root: Path, report: ErcReport, reasons: dict[str, str]) -> Path:
+    kinds = sorted(reasons)
+    lines = [
+        "# ERC report",
+        "",
+        "ERC is run by `pcb erc` (`kicad-cli sch erc`, all severities).",
+        f"- erc_errors: {len(report.errors)}",
+        f"- erc_warnings: {len(report.warnings)}",
+        f"- erc_warning_types: {len(kinds)}",
+        "",
+        "## ERC justifications",
+        "",
+    ]
+    lines.extend(f"- {kind}: {reasons[kind]}" for kind in kinds)
+    if not kinds:
+        lines.append("No ERC warnings required justification.")
+    lines.append("")
     path = board_root / ERC_REPORT_PATH
-    if not path.is_file():
-        return set()
+    path.parent.mkdir(parents=True, exist_ok=True)
     try:
-        text = path.read_text(encoding="utf-8")
+        path.write_text("\n".join(lines), encoding="utf-8")
     except OSError as exc:
-        raise SchematicError(f"{GATE}: reports/erc_report.md cannot be read: {exc}") from exc
-    justified: set[str] = set()
-    for line in text.splitlines():
-        match = _JUSTIFICATION.match(line)
-        if match is not None and match.group(2).strip():
-            justified.add(match.group(1))
-    return justified
+        raise SchematicError(f"{GATE}: cannot write reports/erc_report.md: {exc}") from exc
+    return path
 
 
 def _check_erc(report: ErcReport, board_root: Path) -> None:
@@ -755,15 +764,18 @@ def _check_erc(report: ErcReport, board_root: Path) -> None:
             f"{first.type}: {details}"
         )
     required = sorted({item.type for item in report.warnings})
-    if not required:
-        return
-    justified = _justified_warning_types(board_root)
+    try:
+        justified = for_gate(board_root, GATE)
+    except JustificationsError as exc:
+        raise SchematicError(f"{GATE}: {exc}") from exc
     missing = [kind for kind in required if kind not in justified]
     if missing:
         raise SchematicError(
             f"{GATE}: ERC warning type(s) {', '.join(missing)} are not justified; "
-            "record one '- <erc_type>: <reason>' line per type in reports/erc_report.md"
+            "add one '<erc_type>: <reason>' entry per type under 'erc:' in "
+            "design/justifications.yaml"
         )
+    _write_erc_report(board_root, report, {kind: justified[kind] for kind in required})
 
 
 def _hash_file(path: Path) -> str:

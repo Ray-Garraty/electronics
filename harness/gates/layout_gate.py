@@ -7,8 +7,9 @@ from pathlib import Path
 
 from harness.common.hashing import sha256_file
 from harness.gates.decisions import Decision, DecisionError, require_approval
-from harness.gates.drc import DrcError, DrcReport, check_drc, justifications, run_drc
+from harness.gates.drc import DrcError, DrcReport, check_drc, run_drc
 from harness.gates.invariants import InvariantsError, require_g1_approval
+from harness.gates.justifications import JustificationsError, for_gate
 from harness.gates.layout import (
     EffectiveMinima,
     LayoutError,
@@ -271,7 +272,7 @@ def check_g5(
     try:
         reasons = {
             kind: reason
-            for kind, reason in justifications(board_root).items()
+            for kind, reason in for_gate(board_root, GATE).items()
             if kind in warning_types
         }
         report = _write_report(
@@ -284,7 +285,7 @@ def check_g5(
             reasons,
             routing_lines,
         )
-    except DrcError as exc:
+    except (DrcError, JustificationsError) as exc:
         raise G5Error(str(exc)) from exc
     approval = _require_g5_approval(board_root, board_sha, svg_sha, constraints.constraints_sha256)
     return G5Result(

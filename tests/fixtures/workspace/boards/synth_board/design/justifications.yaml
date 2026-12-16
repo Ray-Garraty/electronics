@@ -1,0 +1,12 @@
+# Synthetic DRC/ERC warning justifications for the fixture board.
+drc:
+  lib_footprint_issues: >-
+    The synthetic board embeds local footprints and has no project footprint
+    library table.
+erc:
+  lib_symbol_issues: >-
+    Symbols are committed snapshots embedded in lib_symbols; the synthetic
+    `local` library is intentionally not installed globally.
+  footprint_link_issues: >-
+    Footprints are committed snapshots; the synthetic `local` footprint library
+    is intentionally not installed globally.

@@ -31,6 +31,7 @@ DECISIONS = BOARD / "spec" / "decisions.md"
 PCB = BOARD / "design" / "board.kicad_pcb"
 PROJECT = BOARD / "design" / "board.kicad_pro"
 RULES = BOARD / "design" / "rules.kicad_dru"
+JUSTIFICATIONS = BOARD / "design" / "justifications.yaml"
 _HASH = re.compile(r"([a-z_]+_sha256)=([0-9a-f]{64})")
 
 
@@ -368,9 +369,20 @@ def test_g5_rejects_broken_guard_ring(tmp_path: Path) -> None:
 def test_g5_requires_drc_justification(tmp_path: Path) -> None:
     root = _workspace(tmp_path)
     _setup(root)
-    (root / BOARD / REPORT_PATH).unlink()
+    (root / JUSTIFICATIONS).unlink()
     with pytest.raises(G5Error, match="not justified"):
         check_g5(root, _context(root))
+
+
+def test_g5_regenerates_drc_report_from_justifications(tmp_path: Path) -> None:
+    root = _workspace(tmp_path)
+    _setup(root)
+    _g5_pass(root)
+    (root / BOARD / REPORT_PATH).unlink()
+    check_g5(root, _context(root))
+    text = (root / BOARD / REPORT_PATH).read_text(encoding="utf-8")
+    assert "## DRC justifications" in text
+    assert "- lib_footprint_issues:" in text
 
 
 def test_g5_svg_timestamp_does_not_invalidate_approval(tmp_path: Path) -> None:
