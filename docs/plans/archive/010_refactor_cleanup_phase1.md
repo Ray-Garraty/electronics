@@ -301,7 +301,7 @@ The red baseline found at authoring time (2026-12-16):
       ROLLBACK: restore the local definitions by re-edit.
       VERIFICATION: `.venv/bin/pytest tests/harness/test_schematic.py tests/harness/test_netlist.py -q`
 
-- [ ] TASK-12: Single-source the PCB board path
+- [x] TASK-12: Single-source the PCB board path
       PRECONDITIONS: TASK-11 done (`harness/common/paths.py` exists).
       ACTIONS:
         1. Add `BOARD_PATH` to `harness/common/paths.py`; re-export it from `harness/gates/pcb.py`.
@@ -338,6 +338,6 @@ The red baseline found at authoring time (2026-12-16):
 ## Progress
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same step
 as the work, and an unticked card is not done.
-status: pending
-current_task: TASK-12
+status: completed
+current_task: none
 last_updated: 2026-12-16

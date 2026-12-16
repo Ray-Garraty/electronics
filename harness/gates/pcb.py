@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from harness.common.paths import BOARD_PATH
 from harness.gates.netlist import normalize_net_name
 from harness.gates.sexpr import (
     Node,
@@ -16,8 +17,6 @@ from harness.gates.sexpr import (
     parse,
     scalar,
 )
-
-BOARD_PATH = Path("design") / "board.kicad_pcb"
 
 
 class PcbError(Exception):

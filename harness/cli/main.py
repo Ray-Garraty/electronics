@@ -12,6 +12,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
 
+from harness.common.paths import BOARD_PATH
 from harness.gates.bom import BomError
 from harness.gates.cam import CamError
 from harness.gates.constraints import ConstraintsError
@@ -1412,7 +1413,7 @@ def _drc(args: argparse.Namespace) -> int:
 
 
 def _layout_board(root: Path, context: Context) -> Path:
-    return context.root / "design" / "board.kicad_pcb"
+    return context.root / BOARD_PATH
 
 
 def _parse_move(text: str) -> tuple[str, tuple[float, float, float]]:
@@ -1956,7 +1957,7 @@ def _layout_orient(args: argparse.Namespace) -> int:
         allow_bcu=spec.loop.allow_bcu,
         allow_vias=spec.loop.allow_vias,
     )
-    board = context.root / "design" / "board.kicad_pcb"
+    board = context.root / BOARD_PATH
     source = Path(args.board_file).resolve() if args.board_file else board
     work = context.root / "output" / "orientation"
     output = Path(args.output).resolve() if args.output else work / "candidate.kicad_pcb"
@@ -2077,7 +2078,7 @@ def _layout_orient_exhaustive(args: argparse.Namespace) -> int:
         allow_bcu=spec.loop.allow_bcu,
         allow_vias=spec.loop.allow_vias,
     )
-    board = context.root / "design" / "board.kicad_pcb"
+    board = context.root / BOARD_PATH
     source = Path(args.board_file).resolve() if args.board_file else board
     work = context.root / "output" / "orientation-exhaustive"
     output = Path(args.output).resolve() if args.output else work / "best.kicad_pcb"

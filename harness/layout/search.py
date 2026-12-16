@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
+from harness.common.paths import BOARD_PATH
 from harness.layout.board import apply_placement
 from harness.layout.route import RouteResult, drc_counts, route_board
 from harness.layout.tools import LayoutToolError
@@ -138,7 +139,7 @@ def search_placements(
     if workers < 1:
         raise LayoutToolError("workers must be >= 1")
     board_root = board_root.resolve()
-    board = board_root / "design" / "board.kicad_pcb"
+    board = board_root / BOARD_PATH
     if not board.is_file():
         raise LayoutToolError(f"{board} is missing; author the Stage 5 layout first")
     work_dir = work_dir.resolve()

@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+from harness.common.paths import BOARD_PATH
 from harness.common.toolchain import require_tool
 
 DEFAULT_SCALE = 10.0
@@ -517,7 +518,7 @@ def render_layout_views(
         raise LayoutRenderError(f"label scale must be in (0, 1], got {label_scale:g}")
     if _HEX_COLOR.fullmatch(silk_color) is None:
         raise LayoutRenderError(f"silk color must be #RRGGBB, got '{silk_color}'")
-    board = board_root / "design" / "board.kicad_pcb"
+    board = board_root / BOARD_PATH
     if not board.is_file():
         raise LayoutRenderError(f"design/board.kicad_pcb is missing under {board_root}")
     target = output_dir if output_dir is not None else board_root / "output" / "renders"
