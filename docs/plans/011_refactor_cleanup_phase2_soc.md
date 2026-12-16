@@ -118,7 +118,7 @@ restructure is explicitly not part of this plan (see `docs/plans/archive/010_ref
       ROLLBACK: delete the new module and test.
       VERIFICATION: `.venv/bin/pytest tests/harness/test_regenerate_pipeline.py -q`
 
-- [ ] TASK-4: Wire the CLI `regenerate` to the extracted pipeline
+- [x] TASK-4: Wire the CLI `regenerate` to the extracted pipeline
       PRECONDITIONS: TASK-3 done.
       ACTIONS:
         Replace the ordered step list and exception tuple in `_regenerate` with a call to
@@ -237,5 +237,5 @@ restructure is explicitly not part of this plan (see `docs/plans/archive/010_ref
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same step
 as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-4
+current_task: TASK-5
 last_updated: 2026-12-16

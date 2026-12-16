@@ -119,6 +119,7 @@ from harness.stages.invariants import render_board
 from harness.stages.layout import check_board as check_layout_board
 from harness.stages.machine import derive_board
 from harness.stages.parity import check_board as check_parity_board
+from harness.stages.pipeline import PipelineError, regenerate_all
 from harness.stages.schematic import check_board as check_schematic_board
 from harness.stages.schematic import promote_board as promote_schematic_board
 from harness.stages.schematic import relayout_board as relayout_schematic_board
@@ -822,45 +823,10 @@ def _regenerate(args: argparse.Namespace) -> int:
             "regenerate: committed inputs must match the working tree; "
             "commit or stash changes before regenerating"
         )
-    steps: list[tuple[str, Callable[[], object]]] = [
-        ("G0", lambda: derive_board(root, context)),
-        (
-            "G0",
-            lambda: check_g0(
-                root,
-                context.board_id,
-                context.machine,
-                context.cam_overrides,
-                context.root,
-            ),
-        ),
-        ("invariants", lambda: render_board(root, context)),
-        ("G1", lambda: check_invariants_board(root, context)),
-        ("G2", lambda: check_bom_board(root, context)),
-        ("G3", lambda: check_schematic_board(root, context)),
-        ("G4", lambda: check_simulation_board(root, context)),
-        ("G-Parity", lambda: check_parity_board(root, context)),
-        ("G5", lambda: check_layout_board(root, context)),
-        ("G6", lambda: check_fabrication_board(root, context)),
-        ("G7", lambda: check_cam_board(root, context)),
-        ("handoff", lambda: check_handoff_board(root, context)),
-    ]
-    for label, step in steps:
-        try:
-            step()
-        except (
-            MachineError,
-            InvariantsError,
-            BomError,
-            SchematicError,
-            SimulationError,
-            ParityError,
-            G5Error,
-            FabricationError,
-            CamError,
-            HandoffError,
-        ) as exc:
-            return _fail(f"regenerate {label}: {exc}")
+    try:
+        regenerate_all(root, context)
+    except PipelineError as exc:
+        return _fail(str(exc))
     print(format_context(context, root))
     print("regenerate: reproduced every gate artifact from committed inputs")
     return 0
