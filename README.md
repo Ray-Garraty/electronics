@@ -329,14 +329,18 @@ board; `min_annular_ring_mm` / `min_copper_width_mm` = process minima; `stock_xy
 stock envelope; `require_height_map` selects the probing procedure. The dialect is a
 firmware contract, not a limit.
 
-### 6.3 Generated constraints and DRC rules
-Both generated and ignored, regenerated before G5 and G7, hash recorded in the
-ledger; G5 and G7 MUST use the same hash; neither file may be hand-edited. Because
-the committed project carries its own minimums, G5 also reads the effective
-clearance / track width / annular width across board setup, every netclass and
-custom rules, and accepts only `effective >= derived`. A hand-lowered netclass fails
-G5 even with a matching rules hash. Settings outside the profile (e.g.
-hole-to-hole) stay design rules.
+### 6.3 Generated constraints, DRC rules and project minima
+`design/machine_constraints.json` and `design/rules.kicad_dru` are generated and
+ignored, regenerated before G5 and G7, hash recorded in the ledger; G5 and G7 MUST use
+the same hash; neither file may be hand-edited. `design/board.kicad_pro` is generated
+by `pcb machine derive` from the derived constraints plus the optional board manifest
+override `board.yaml:min_clearance_mm` / `min_track_width_mm`, each of which MUST be
+>= derived; the effective minimum is `max(derived, override)` and feeds both the
+project board/netclass minima and the layout tie generator. G5 reads the effective
+clearance / track width / annular width across board setup, every netclass and custom
+rules, accepts only `effective >= derived`, and rejects project minima that differ
+from the generated values. A hand-lowered netclass fails G5 even with a matching rules
+hash. Settings outside the profile (e.g. hole-to-hole) stay design rules.
 
 ### 6.4 CAM configuration and dialect
 Render every placeholder from derived constraints + profile limits; never

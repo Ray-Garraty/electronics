@@ -8,6 +8,7 @@ material:
   sides: 2
   back_copper: signal
   surface_finish: chemical_tin
+min_track_width_mm: 0.30
 cam_overrides: {}
 human_gates: [G1, G2, G3, G5]
 local_parts: [J3]

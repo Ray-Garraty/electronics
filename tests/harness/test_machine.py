@@ -382,14 +382,61 @@ def test_generated_artifacts_are_reproducible(tmp_path: Path) -> None:
     first = derive_board(root, context)
     first_constraints = first.constraints_path.read_bytes()
     first_rules = first.rules_path.read_bytes()
+    first_project = first.project_path.read_bytes()
     second = derive_board(root, context)
     assert second.constraints_path.read_bytes() == first_constraints
     assert second.rules_path.read_bytes() == first_rules
+    assert second.project_path.read_bytes() == first_project
     rules = first_rules.decode(encoding="utf-8")
     assert "(constraint clearance" in rules
     assert "0.238564mm" in rules
     assert "0.250000mm" in rules
     assert "0.150000mm" in rules
+    project = json.loads(first_project)
+    assert project["board"]["design_settings"]["rules"]["min_track_width"] == 0.25
+    assert project["net_settings"]["classes"][0]["name"] == "Default"
+
+
+def test_board_override_raises_generated_project_minima(tmp_path: Path) -> None:
+    root = _root(tmp_path)
+    manifest = root / "boards" / "synth_board" / "board.yaml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8") + "min_track_width_mm: 0.30\n",
+        encoding="utf-8",
+    )
+    context = _context(root)
+    constraints = derive_for_board(
+        root,
+        context.board_id,
+        context.machine,
+        context.cam_overrides,
+        context.root / "board.yaml",
+    )
+    assert constraints.min_width_mm == pytest.approx(0.25)
+    assert constraints.effective_min_width_mm == pytest.approx(0.30)
+    artifacts = derive_board(root, context)
+    project = json.loads(artifacts.project_path.read_text(encoding="utf-8"))
+    rules = project["board"]["design_settings"]["rules"]
+    assert rules["min_track_width"] == pytest.approx(0.30)
+    assert project["net_settings"]["classes"][0]["track_width"] == pytest.approx(0.30)
+
+
+def test_board_override_below_derived_fails(tmp_path: Path) -> None:
+    root = _root(tmp_path)
+    manifest = root / "boards" / "synth_board" / "board.yaml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8") + "min_track_width_mm: 0.10\n",
+        encoding="utf-8",
+    )
+    context = _context(root)
+    with pytest.raises(MachineError, match="below the derived minimum"):
+        derive_for_board(
+            root,
+            context.board_id,
+            context.machine,
+            context.cam_overrides,
+            context.root / "board.yaml",
+        )
 
 
 def test_generated_artifacts_are_git_ignored() -> None:

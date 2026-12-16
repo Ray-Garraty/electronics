@@ -101,6 +101,16 @@ class MachineConstraints:
     inputs: Mapping[str, str]
     material: Material | None = None
     constraints_sha256: str = ""
+    min_clearance_override_mm: float | None = None
+    min_track_width_override_mm: float | None = None
+
+    @property
+    def effective_min_clearance_mm(self) -> float:
+        return _effective_minimum(self.min_clearance_mm, self.min_clearance_override_mm)
+
+    @property
+    def effective_min_width_mm(self) -> float:
+        return _effective_minimum(self.min_width_mm, self.min_track_width_override_mm)
 
     def derived(self) -> dict[str, object]:
         isolation = {
@@ -122,6 +132,10 @@ class MachineConstraints:
             "outline_tool": outline,
             "min_clearance_mm": self.min_clearance_mm,
             "min_width_mm": self.min_width_mm,
+            "min_clearance_override_mm": self.min_clearance_override_mm,
+            "min_track_width_override_mm": self.min_track_width_override_mm,
+            "effective_min_clearance_mm": self.effective_min_clearance_mm,
+            "effective_min_width_mm": self.effective_min_width_mm,
             "outline_corner_radius_mm": self.outline_corner_radius_mm,
             "min_annular_ring_mm": self.min_annular_ring_mm,
             "stock_xy_mm": list(self.stock_xy_mm),
@@ -402,6 +416,45 @@ def _check_material(material: Material, limits: Limits, z_work: float) -> None:
         )
 
 
+def _effective_minimum(base: float, override: float | None) -> float:
+    if override is None:
+        return base
+    return max(base, override)
+
+
+def effective_minima_mm(derived: Mapping[str, object]) -> tuple[float, float]:
+    clearance = _as_float(derived.get("min_clearance_mm"), "derived.min_clearance_mm")
+    width = _as_float(derived.get("min_width_mm"), "derived.min_width_mm")
+    raw_clearance = derived.get("min_clearance_override_mm")
+    raw_width = derived.get("min_track_width_override_mm")
+    clearance_override = (
+        None
+        if raw_clearance is None
+        else _as_float(raw_clearance, "derived.min_clearance_override_mm")
+    )
+    width_override = (
+        None if raw_width is None else _as_float(raw_width, "derived.min_track_width_override_mm")
+    )
+    return (
+        _effective_minimum(clearance, clearance_override),
+        _effective_minimum(width, width_override),
+    )
+
+
+def _board_minima_overrides(board_manifest: Path) -> tuple[float | None, float | None]:
+    raw = _load_yaml(board_manifest, "board manifest")
+    if not isinstance(raw, dict):
+        raise MachineError(f"{GATE}: board manifest must be a mapping")
+    record = cast(Mapping[str, object], raw)
+    clearance = _optional_float(record, "min_clearance_mm", "board manifest")
+    width = _optional_float(record, "min_track_width_mm", "board manifest")
+    if clearance is not None and clearance <= 0:
+        raise MachineError(f"{GATE}: board manifest min_clearance_mm must be positive")
+    if width is not None and width <= 0:
+        raise MachineError(f"{GATE}: board manifest min_track_width_mm must be positive")
+    return clearance, width
+
+
 def _derive(
     repo_root: Path,
     machine: str,
@@ -409,6 +462,9 @@ def _derive(
     cam_overrides: Mapping[str, float],
     board_manifest: Path | None,
     material: Material | None = None,
+    *,
+    clearance_override_mm: float | None = None,
+    track_width_override_mm: float | None = None,
 ) -> MachineConstraints:
     inventory_path, limits_path = profile_paths(repo_root, machine)
     inventory = load_inventory(inventory_path)
@@ -429,6 +485,18 @@ def _derive(
     outline_diameter = _quantize(endmill_effective_diameter_mm(outline.diameter_mm))
     _check_cached(isolation, isolation_diameter)
     _check_cached(outline, outline_diameter)
+    derived_clearance = isolation_diameter
+    derived_width = limits.min_copper_width_mm
+    if clearance_override_mm is not None and clearance_override_mm < derived_clearance:
+        raise MachineError(
+            f"{GATE}: board manifest min_clearance_mm={clearance_override_mm:g} is below "
+            f"the derived minimum {derived_clearance:g} mm; remove it or raise it"
+        )
+    if track_width_override_mm is not None and track_width_override_mm < derived_width:
+        raise MachineError(
+            f"{GATE}: board manifest min_track_width_mm={track_width_override_mm:g} is below "
+            f"the derived minimum {derived_width:g} mm; remove it or raise it"
+        )
     inputs = {
         "inventory_sha256": sha256_file(inventory_path),
         "limits_sha256": sha256_file(limits_path),
@@ -443,14 +511,16 @@ def _derive(
         isolation_effective_diameter_mm=isolation_diameter,
         outline_tool=outline,
         outline_effective_diameter_mm=outline_diameter,
-        min_clearance_mm=isolation_diameter,
-        min_width_mm=limits.min_copper_width_mm,
+        min_clearance_mm=derived_clearance,
+        min_width_mm=derived_width,
         outline_corner_radius_mm=_quantize(outline_diameter / 2.0),
         min_annular_ring_mm=limits.min_annular_ring_mm,
         stock_xy_mm=limits.stock_xy_mm,
         drill_diameters_mm=tuple(drill.diameter_mm for drill in inventory.drills),
         inputs=inputs,
         material=material,
+        min_clearance_override_mm=clearance_override_mm,
+        min_track_width_override_mm=track_width_override_mm,
     )
     digest = canonical_sha(
         {"schema_version": 1, "machine": machine, "derived": constraints.derived()}
@@ -469,7 +539,17 @@ def derive_for_board(
         material = load_material(board_manifest)
     except MaterialError as exc:
         raise MachineError(str(exc)) from exc
-    return _derive(repo_root, machine, board_id, cam_overrides, board_manifest, material)
+    clearance_override, track_width_override = _board_minima_overrides(board_manifest)
+    return _derive(
+        repo_root,
+        machine,
+        board_id,
+        cam_overrides,
+        board_manifest,
+        material,
+        clearance_override_mm=clearance_override,
+        track_width_override_mm=track_width_override,
+    )
 
 
 def derive_for_profile(repo_root: Path, machine: str) -> MachineConstraints:

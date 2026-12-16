@@ -176,6 +176,20 @@ def test_load_tie_spec_derives_boundary_from_zone(tmp_path: Path) -> None:
     assert (spec.clearance_mm, spec.min_width_mm) == (0.25, 0.3)
 
 
+def test_load_tie_spec_uses_effective_width_override(tmp_path: Path) -> None:
+    root = tmp_path / "synth_board"
+    shutil.copytree(BOARD, root)
+    _install_tie_artifacts(root, (28.0, 10.0, 32.0, 30.0))
+    constraints = root / "design" / "machine_constraints.json"
+    document = json.loads(constraints.read_text(encoding="utf-8"))
+    document["derived"]["min_width_mm"] = 0.2
+    document["derived"]["min_track_width_override_mm"] = 0.3
+    constraints.write_text(json.dumps(document), encoding="utf-8")
+    spec = load_tie_spec(root)
+    assert spec is not None
+    assert spec.min_width_mm == pytest.approx(0.3)
+
+
 def test_load_tie_spec_returns_none_without_invariant(tmp_path: Path) -> None:
     root = tmp_path / "synth_board"
     shutil.copytree(BOARD, root)

@@ -107,7 +107,7 @@ documented in Discovery, not fixed here.
 
 ## Tasks
 
-- [ ] TASK-1: Reproduce the SSOT drift as RED evidence on scratch copies
+- [x] TASK-1: Reproduce the SSOT drift as RED evidence on scratch copies
       PRECONDITIONS: Discovery done; `/tmp/opencode/009_recon/` writable; no tree edits.
       ACTIONS: copy the board and minimal harness inputs into scratch; run the current
       `pcb machine derive`, tie splitter and `pcb layout orient` probes; record RED for (a) tie
@@ -133,7 +133,7 @@ documented in Discovery, not fixed here.
       VERIFICATION: `git status --short` prints nothing; `test -s /tmp/opencode/009_recon/RESULTS.md`.
       VALIDATES: AGENTS.md evidence-over-invention; README §6.3, §7.
 
-- [ ] TASK-2: Generate board.kicad_pro minima and feed the tie bridge from the same override
+- [x] TASK-2: Generate board.kicad_pro minima and feed the tie bridge from the same override
       PRECONDITIONS: TASK-1 done; `git status --short` clean.
       ACTIONS: add optional `min_track_width_mm`/`min_clearance_mm` (>= derived) to board schema and
       `boards/ph_orp_ise/board.yaml` (set `min_track_width_mm: 0.30`); extend `derive_board` to
@@ -580,5 +580,5 @@ documented in Discovery, not fixed here.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the
 same step as the work, and an unticked card is not done.
 status: pending
-current_task: TASK-1
+current_task: TASK-3
 last_updated: 2026-12-16

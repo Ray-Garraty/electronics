@@ -11,6 +11,7 @@ import yaml
 
 from harness.gates.invariants import InvariantsError, load_invariants
 from harness.gates.layout import boundary_crossing_points
+from harness.gates.machine import MachineError, effective_minima_mm
 from harness.gates.pcb import Pcb, PcbError, Point, load_pcb, parse_pcb
 from harness.layout.tools import LayoutToolError, load_board, pcbnew, save_board
 
@@ -203,9 +204,10 @@ def _machine_minima(board_root: Path) -> tuple[float, float]:
     if not isinstance(derived, dict):
         raise TieError(f"G5: {path} has no derived block")
     record = cast(dict[str, object], derived)
-    clearance = _number(record.get("min_clearance_mm"), f"{path} derived.min_clearance_mm")
-    width = _number(record.get("min_width_mm"), f"{path} derived.min_width_mm")
-    return clearance, width
+    try:
+        return effective_minima_mm(record)
+    except MachineError as exc:
+        raise TieError(str(exc)) from exc
 
 
 def load_tie_spec(board_root: Path) -> TieSpec | None:

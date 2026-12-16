@@ -273,7 +273,7 @@ def test_g5_passes_and_records_evidence(tmp_path: Path) -> None:
     assert {item.type for item in result.drc.warnings} == {"lib_footprint_issues"}
     report = (root / BOARD / REPORT_PATH).read_text(encoding="utf-8")
     assert result.constraints_sha256 in report
-    assert "| netclass Default | 0.25 | 0.3 | 0.2 |" in report
+    assert "| netclass Default | 0.238564 | 0.25 | 0.15 |" in report
     assert "- lib_footprint_issues:" in report
     assert result.approval.actor == "operator"
 
@@ -322,6 +322,18 @@ def test_g5_rejects_rules_mismatch(tmp_path: Path) -> None:
     path = root / RULES
     path.write_text(path.read_text(encoding="utf-8") + "\n", encoding="utf-8")
     with pytest.raises(G5Error, match=r"rules\.kicad_dru does not match"):
+        check_g5(root, _context(root))
+
+
+def test_g5_rejects_stale_project_minima(tmp_path: Path) -> None:
+    root = _workspace(tmp_path)
+    _setup(root)
+    path = root / PROJECT
+    document = json.loads(path.read_text(encoding="utf-8"))
+    document["board"]["design_settings"]["rules"]["min_track_width"] = 0.9
+    document["net_settings"]["classes"][0]["track_width"] = 0.9
+    _write(path, json.dumps(document, indent=2) + "\n")
+    with pytest.raises(G5Error, match=r"board\.kicad_pro does not match"):
         check_g5(root, _context(root))
 
 

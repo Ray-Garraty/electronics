@@ -11,6 +11,7 @@ from harness.gates.invariants import Invariant, Invariants
 from harness.gates.machine import MachineConstraints
 from harness.gates.pcb import Footprint, Pad, Pcb, Point, Segment, Via, Zone
 from harness.render.machine import render_rules
+from harness.render.project import render_project
 
 GATE = "G5"
 PROJECT_DIR = Path("design")
@@ -170,8 +171,10 @@ def check_effective_minima(board_root: Path, constraints: MachineConstraints) ->
     _check_machine_artifacts(board_root, constraints)
     project = _project(board_root)
     board = _board_minima(project)
-    _compare("board min_clearance", board.clearance_mm, constraints.min_clearance_mm, "clearance")
-    _compare("board min_track_width", board.track_width_mm, constraints.min_width_mm, "track width")
+    effective_clearance = constraints.effective_min_clearance_mm
+    effective_width = constraints.effective_min_width_mm
+    _compare("board min_clearance", board.clearance_mm, effective_clearance, "clearance")
+    _compare("board min_track_width", board.track_width_mm, effective_width, "track width")
     _compare(
         "board min_via_annular_width",
         board.annular_ring_mm,
@@ -184,13 +187,13 @@ def check_effective_minima(board_root: Path, constraints: MachineConstraints) ->
         _compare(
             f"netclass '{entry.name}'",
             minima.clearance_mm,
-            constraints.min_clearance_mm,
+            effective_clearance,
             "clearance",
         )
         _compare(
             f"netclass '{entry.name}'",
             minima.track_width_mm,
-            constraints.min_width_mm,
+            effective_width,
             "track width",
         )
         _compare(
@@ -199,12 +202,33 @@ def check_effective_minima(board_root: Path, constraints: MachineConstraints) ->
             constraints.min_annular_ring_mm,
             "annular ring",
         )
+    _check_project_artifact(board_root, constraints)
     custom = Minima(
-        clearance_mm=constraints.min_clearance_mm,
-        track_width_mm=constraints.min_width_mm,
+        clearance_mm=effective_clearance,
+        track_width_mm=effective_width,
         annular_ring_mm=constraints.min_annular_ring_mm,
     )
     return EffectiveMinima(board=board, netclasses=classes, custom=custom)
+
+
+def _check_project_artifact(board_root: Path, constraints: MachineConstraints) -> None:
+    path = board_root / PROJECT_DIR / "board.kicad_pro"
+    if not path.is_file():
+        raise LayoutError(f"{GATE}: design/board.kicad_pro is missing; run pcb machine derive")
+    expected = render_project(
+        min_clearance_mm=constraints.effective_min_clearance_mm,
+        min_track_width_mm=constraints.effective_min_width_mm,
+        min_annular_ring_mm=constraints.min_annular_ring_mm,
+    )
+    try:
+        actual = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise LayoutError(f"{GATE}: design/board.kicad_pro cannot be read: {exc}") from exc
+    if actual != expected:
+        raise LayoutError(
+            f"{GATE}: design/board.kicad_pro does not match the G0 constraints; "
+            "re-run pcb machine derive instead of editing it"
+        )
 
 
 def _point_segment_distance(point: Point, start: Point, end: Point) -> float:
