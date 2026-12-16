@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -9,14 +8,14 @@ from typing import cast
 
 import yaml
 
+from harness.common.identifiers import VARIANT_PATTERN
+
 RULE = "G-Param"
 COMPONENTS_DIR = Path("lib") / "components"
 BOM_RELPATH = Path("bom") / "selected.csv"
 PARAMS_FILENAME = "params.yaml"
 DATASHEETS_DIR = "datasheets"
 DATASHEET_PREFIX = "datasheet."
-
-_VARIANT_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_.-]*$")
 
 
 class ProvenanceError(Exception):
@@ -86,7 +85,7 @@ def _check_variant(
     tracked: set[str],
 ) -> list[ProvenanceFinding]:
     findings: list[ProvenanceFinding] = []
-    if not _VARIANT_PATTERN.fullmatch(variant):
+    if not VARIANT_PATTERN.fullmatch(variant):
         return [
             ProvenanceFinding(
                 ref,

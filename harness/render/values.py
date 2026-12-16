@@ -24,9 +24,13 @@ _UNIT_SUFFIX = {"p": "pF", "n": "nF", "u": "uF", "µ": "uF", "m": "mF"}
 
 
 @lru_cache(maxsize=1)
-def _rules() -> dict[str, object]:
-    with VISUAL_RULES_PATH.open(encoding="utf-8") as stream:
-        data = yaml.safe_load(stream)
+def visual_rules() -> dict[str, object]:
+    """Load ``lib/components/visual_rules.yaml`` once; a read error yields no rules."""
+    try:
+        with VISUAL_RULES_PATH.open(encoding="utf-8") as stream:
+            data = yaml.safe_load(stream)
+    except (OSError, yaml.YAMLError):
+        return {}
     return cast(dict[str, object], data) if isinstance(data, dict) else {}
 
 
@@ -40,7 +44,7 @@ def format_value(raw: str, kind: str) -> str:
     value = raw.strip()
     if not value:
         return raw
-    formats = _rules().get("value_format")
+    formats = visual_rules().get("value_format")
     rule = cast(dict[str, object], formats).get(kind) if isinstance(formats, dict) else None
     if rule == "plain_prefix":
         return _plain_prefix(value)
@@ -74,11 +78,11 @@ def _unit_suffix(value: str) -> str:
 @lru_cache(maxsize=1)
 def ground_glyphs() -> dict[str, str]:
     """Map ground net name -> glyph name from the visual-rules SSOT."""
-    rules = _rules().get("ground_glyphs")
+    rules = visual_rules().get("ground_glyphs")
     if not isinstance(rules, dict):
         return {}
     mapping = cast(dict[str, object], rules)
     return {str(net): str(glyph) for net, glyph in mapping.items()}
 
 
-__all__ = ["format_value", "ground_glyphs"]
+__all__ = ["format_value", "ground_glyphs", "visual_rules"]

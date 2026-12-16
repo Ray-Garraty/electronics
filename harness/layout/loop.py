@@ -44,12 +44,10 @@ from harness.layout.single_layer import (
     run_attempt,
 )
 from harness.layout.topology import RingSpec, TopologyError, author_topology, guard_ring_spec
+from harness.layout.verdict import IGNORED_DRC_TYPES
 
 VariantSource = Callable[[Path, Path, int, int], list[Candidate]]
 AttemptRunner = Callable[[Path, Path, Path, AttemptConfig], AttemptResult]
-IGNORED_DRC_TYPES = frozenset(
-    {"lib_footprint_issues", "silk_overlap", "silk_over_copper", "silk_edge_clearance"}
-)
 
 
 class LoopError(Exception):

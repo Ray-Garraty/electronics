@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import math
-import re
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -10,6 +9,7 @@ from typing import cast
 import yaml
 
 from harness.common.hashing import canonical_sha, sha256_file
+from harness.common.identifiers import ID_PATTERN
 from harness.gates.material import Material, MaterialError, load_material
 from harness.resolve.context import BOARD_FILENAME
 from harness.schemas.manifest import (
@@ -26,7 +26,6 @@ INVENTORY_FILENAME = "inventory.yaml"
 LIMITS_FILENAME = "limits.yaml"
 PARSED_FILENAME = Path("spec") / "parsed.json"
 
-_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_]*$")
 _CACHE_TOLERANCE = 1e-6
 
 
@@ -325,7 +324,7 @@ def load_board_envelope(path: Path) -> tuple[float, float]:
 
 
 def profile_paths(repo_root: Path, machine: str) -> tuple[Path, Path]:
-    if not _ID_PATTERN.fullmatch(machine):
+    if not ID_PATTERN.fullmatch(machine):
         raise MachineError(f"{GATE}: machine id '{machine}' must be lowercase snake_case")
     base = repo_root / MACHINE_DIR / machine
     return base / INVENTORY_FILENAME, base / LIMITS_FILENAME

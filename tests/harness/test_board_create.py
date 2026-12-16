@@ -45,3 +45,15 @@ def test_rejects_invalid_machine_id(tmp_path: Path) -> None:
     root.mkdir()
     with pytest.raises(BoardCreateError, match="snake_case"):
         create_board(root, "fresh_board", "../machine")
+
+
+def test_identifier_patterns_have_one_owner() -> None:
+    from harness.common.identifiers import ID_PATTERN, VARIANT_PATTERN
+    from harness.gates import catalog, datasheet, machine
+    from harness.resolve import board_create, context
+
+    assert board_create.ID_PATTERN is ID_PATTERN
+    assert context.ID_PATTERN is ID_PATTERN
+    assert machine.ID_PATTERN is ID_PATTERN
+    assert catalog.VARIANT_PATTERN is VARIANT_PATTERN
+    assert datasheet.VARIANT_PATTERN is VARIANT_PATTERN

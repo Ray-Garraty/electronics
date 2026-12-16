@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -8,11 +7,10 @@ from typing import cast
 
 import yaml
 
+from harness.common.identifiers import VARIANT_PATTERN
 from harness.schemas.manifest import VARIANT_SCHEMA, ManifestError, validate_document
 
 CATALOG_DIR = Path("lib") / "components"
-
-_VARIANT_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_.-]*$")
 
 
 class CatalogError(Exception):
@@ -170,7 +168,7 @@ def _geometry(record: Mapping[str, object]) -> PackageGeometry:
 
 
 def load_variant(repo_root: Path, variant_id: str) -> Variant:
-    if not _VARIANT_PATTERN.fullmatch(variant_id):
+    if not VARIANT_PATTERN.fullmatch(variant_id):
         raise CatalogError(f"variant id '{variant_id}' must be lowercase snake_case")
     path = repo_root / CATALOG_DIR / variant_id / f"{variant_id}.yaml"
     raw = _load_yaml(path)

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
+from harness.common.kicad_project import KicadProjectError, single_project
 from harness.gates.justifications import JustificationsError, for_gate
 from harness.gates.pcb import BOARD_PATH
 
@@ -45,13 +46,10 @@ def _tool() -> str:
 
 
 def _project_path(board_root: Path) -> Path:
-    projects = sorted((board_root / "design").glob("*.kicad_pro"))
-    if not projects:
-        raise DrcError(f"{GATE}: design/*.kicad_pro is missing; commit the KiCad project settings")
-    if len(projects) > 1:
-        names = ", ".join(path.name for path in projects)
-        raise DrcError(f"{GATE}: design/ has multiple .kicad_pro files ({names}); keep one")
-    return projects[0]
+    try:
+        return single_project(board_root)
+    except KicadProjectError as exc:
+        raise DrcError(f"{GATE}: {exc}") from exc
 
 
 def _prepare_run(board_root: Path) -> tuple[Path, Path]:

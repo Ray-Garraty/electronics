@@ -6,16 +6,15 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from functools import lru_cache
-from pathlib import Path
 from typing import cast
 from xml.etree import ElementTree
 from xml.sax.saxutils import escape, unescape
 
-import yaml
 from diagen import geom as dgeom
 
+from harness.render.values import visual_rules
+
 SCHEMA_VERSION = 1
-VISUAL_RULES_PATH = Path(__file__).resolve().parents[2] / "lib" / "components" / "visual_rules.yaml"
 _A_SIZES = {
     "A0": (1189.0, 841.0),
     "A1": (841.0, 594.0),
@@ -28,12 +27,7 @@ _DEFAULT_PAPER = "A3"
 
 @lru_cache(maxsize=1)
 def _canvas_rule() -> tuple[str, float, float]:
-    try:
-        with VISUAL_RULES_PATH.open(encoding="utf-8") as stream:
-            loaded = cast(object, yaml.safe_load(stream))
-    except (OSError, yaml.YAMLError):
-        loaded = {}
-    data = cast(dict[str, object], loaded) if isinstance(loaded, dict) else {}
+    data = visual_rules()
     canvas = data.get("canvas")
     table = cast(dict[str, object], canvas) if isinstance(canvas, dict) else {}
     name = str(table.get("paper", _DEFAULT_PAPER)).upper()
@@ -908,13 +902,7 @@ class SemanticPort:
 
 @lru_cache(maxsize=1)
 def _pin_number_rules() -> Mapping[str, str]:
-    try:
-        with VISUAL_RULES_PATH.open(encoding="utf-8") as stream:
-            loaded = cast(object, yaml.safe_load(stream))
-    except (OSError, yaml.YAMLError):
-        return {}
-    data = cast(dict[str, object], loaded) if isinstance(loaded, dict) else {}
-    table = data.get("pin_numbers")
+    table = visual_rules().get("pin_numbers")
     if not isinstance(table, dict):
         return {}
     return {str(key): str(value) for key, value in cast(dict[object, object], table).items()}

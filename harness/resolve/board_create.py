@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-import re
 import shutil
 from pathlib import Path
 
 import yaml
 
+from harness.common.identifiers import ID_PATTERN
 from harness.resolve.context import BOARD_FILENAME, BOARDS_DIRNAME
 from harness.schemas.manifest import BOARD_SCHEMA, ManifestError, validate_document
 
@@ -24,15 +24,13 @@ BOARD_DIRECTORIES = (
     "logs",
 )
 
-_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_]*$")
-
 
 class BoardCreateError(Exception):
     """A new board cannot be created from the template."""
 
 
 def _checked_id(value: str, label: str) -> str:
-    if not _ID_PATTERN.fullmatch(value):
+    if not ID_PATTERN.fullmatch(value):
         raise BoardCreateError(f"{label} '{value}' must be lowercase snake_case")
     return value
 

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
+from harness.common.kicad_project import KicadProjectError, single_project
 from harness.gates.invariants import Invariant, Invariants
 from harness.gates.machine import MachineConstraints
 from harness.gates.pcb import Footprint, Pad, Pcb, Point, Segment, Via, Zone
@@ -66,19 +67,15 @@ def _mapping(value: object, label: str) -> dict[str, object]:
 
 
 def _project(board_root: Path) -> dict[str, object]:
-    projects = sorted((board_root / PROJECT_DIR).glob("*.kicad_pro"))
-    if not projects:
-        raise LayoutError(
-            f"{GATE}: design/*.kicad_pro is missing; commit the KiCad project settings"
-        )
-    if len(projects) > 1:
-        names = ", ".join(path.name for path in projects)
-        raise LayoutError(f"{GATE}: design/ has multiple .kicad_pro files ({names}); keep one")
     try:
-        raw = cast(object, json.loads(projects[0].read_text(encoding="utf-8")))
+        project = single_project(board_root, PROJECT_DIR)
+    except KicadProjectError as exc:
+        raise LayoutError(f"{GATE}: {exc}") from exc
+    try:
+        raw = cast(object, json.loads(project.read_text(encoding="utf-8")))
     except (OSError, json.JSONDecodeError) as exc:
-        raise LayoutError(f"{GATE}: {projects[0].name} cannot be read: {exc}") from exc
-    return _mapping(raw, projects[0].name)
+        raise LayoutError(f"{GATE}: {project.name} cannot be read: {exc}") from exc
+    return _mapping(raw, project.name)
 
 
 def _compare(scope: str, value: float, required: float, kind: str) -> None:

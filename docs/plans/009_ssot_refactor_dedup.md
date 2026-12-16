@@ -380,7 +380,7 @@ documented in Discovery, not fixed here.
         tests/tools/test_serial_config.py tests/tools/test_firmware_config.py -q`; `make check`.
       VALIDATES: README §6.6, §6.7; `tools/cnc_sender/serial_config.py` baud contract.
 
-- [ ] TASK-8: Collapse shared loaders, constants and project lookup helpers
+- [x] TASK-8: Collapse shared loaders, constants and project lookup helpers
       PRECONDITIONS: TASK-7 done; `make check` PASS; card 6 shared justification module exists.
       ACTIONS: export one `@lru_cache` `visual_rules()` loader from `harness/render/values.py` and
       import it from `harness/render/schematic.py` and `harness/gates/symbol_style.py` (remove their
@@ -580,5 +580,5 @@ documented in Discovery, not fixed here.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the
 same step as the work, and an unticked card is not done.
 status: pending
-current_task: TASK-8
+current_task: TASK-9
 last_updated: 2026-12-16

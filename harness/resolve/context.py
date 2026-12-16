@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -10,6 +9,7 @@ from typing import cast
 
 import yaml
 
+from harness.common.identifiers import ID_PATTERN
 from harness.schemas.manifest import (
     BOARD_SCHEMA,
     WORKSPACE_SCHEMA,
@@ -22,7 +22,6 @@ WORKSPACE_FILENAME = "workspace.yaml"
 BOARD_FILENAME = "board.yaml"
 ENV_SELECTOR = "PCB_BOARD"
 
-_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_]*$")
 EMPTY_OVERRIDES: Mapping[str, float] = MappingProxyType({})
 
 
@@ -55,7 +54,7 @@ def _load_yaml_mapping(path: Path, label: str) -> dict[str, object]:
 
 
 def _valid_id(value: str, label: str, source: str) -> str:
-    if not _ID_PATTERN.fullmatch(value):
+    if not ID_PATTERN.fullmatch(value):
         raise ResolveError(f"{label} '{value}' selected by {source} must be lowercase snake_case")
     return value
 

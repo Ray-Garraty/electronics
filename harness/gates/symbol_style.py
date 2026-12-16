@@ -3,11 +3,8 @@ from __future__ import annotations
 import itertools
 import math
 from dataclasses import dataclass
-from functools import lru_cache
 from pathlib import Path
 from typing import cast
-
-import yaml
 
 from harness.gates.bom import BomError, load_selected
 from harness.gates.sexpr import (
@@ -21,6 +18,7 @@ from harness.gates.sexpr import (
     parse,
     scalar,
 )
+from harness.render.values import visual_rules
 
 GATE = "G3"
 SCHEMATIC_PATH = Path("design") / "schematic.kicad_sch"
@@ -39,7 +37,6 @@ COAX_CONNECTOR = "coax_connector"
 NET_TIE = "net_tie"
 UNKNOWN = "unknown"
 
-VISUAL_RULES_PATH = Path(__file__).resolve().parents[2] / "lib" / "components" / "visual_rules.yaml"
 _PIN_LEAD_TOLERANCE_MM = 0.3
 TOLERANCE_MM = 0.001
 _PARALLEL_EPSILON = 1e-6
@@ -304,18 +301,8 @@ def _check_diode(symbol: Node, label: str) -> None:
         raise SymbolStyleError(f"{label}: diode must use the triangle-and-bar symbol")
 
 
-@lru_cache(maxsize=1)
-def _visual_rules() -> dict[str, object]:
-    try:
-        with VISUAL_RULES_PATH.open(encoding="utf-8") as stream:
-            data = yaml.safe_load(stream)
-    except (OSError, yaml.YAMLError):
-        return {}
-    return cast(dict[str, object], data) if isinstance(data, dict) else {}
-
-
 def _pin_visibility_rule(kind: str) -> str | None:
-    rules = _visual_rules().get("pin_numbers")
+    rules = visual_rules().get("pin_numbers")
     if not isinstance(rules, dict):
         return None
     value = cast(dict[str, object], rules).get(kind)

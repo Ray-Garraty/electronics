@@ -275,3 +275,29 @@ def test_value_formatter_normalises_values() -> None:
     assert format_value("100n", "capacitance") == "100 nF"
     assert format_value("1u", "capacitance") == "1 uF"
     assert format_value("odd", "resistance") == "odd"
+
+
+def test_visual_rules_loader_is_shared(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from harness.gates import symbol_style
+    from harness.render import schematic, values
+
+    rules = tmp_path / "visual_rules.yaml"
+    rules.write_text(
+        "pin_numbers: {ic: hidden}\n"
+        "ground_glyphs: {}\n"
+        "value_format: {resistance: unit_suffix, capacitance: unit_suffix}\n"
+        "canvas: {paper: A4, orientation: portrait}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(values, "VISUAL_RULES_PATH", rules)
+    values.visual_rules.cache_clear()
+    schematic._canvas_rule.cache_clear()
+    schematic._pin_number_rules.cache_clear()
+    try:
+        assert values.format_value("4k7", "resistance") == "4k7"
+        assert schematic._canvas_rule() == ("A4", 210.0, 297.0)
+        assert symbol_style._pin_visibility_rule("ic") == "hidden"
+    finally:
+        values.visual_rules.cache_clear()
+        schematic._canvas_rule.cache_clear()
+        schematic._pin_number_rules.cache_clear()

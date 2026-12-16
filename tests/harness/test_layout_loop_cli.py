@@ -99,3 +99,25 @@ def test_layout_loop_reports_budget_override(
     report = json.loads((run_dir / "placement_report.json").read_text())
     assert len(report) == 2
     assert report[0]["name"] == "keep"
+
+
+def test_ignored_drc_types_have_one_owner() -> None:
+    from harness.layout import loop, verdict
+
+    assert loop.IGNORED_DRC_TYPES is verdict.IGNORED_DRC_TYPES
+
+
+def test_kicad_project_finder_is_shared(tmp_path: Path) -> None:
+    from harness.common.kicad_project import KicadProjectError, single_project
+    from harness.gates import drc, layout
+
+    assert drc.single_project is single_project
+    assert layout.single_project is single_project
+    with pytest.raises(KicadProjectError, match="missing"):
+        single_project(tmp_path)
+    design = tmp_path / "design"
+    design.mkdir()
+    (design / "a.kicad_pro").write_text("{}", encoding="utf-8")
+    (design / "b.kicad_pro").write_text("{}", encoding="utf-8")
+    with pytest.raises(KicadProjectError, match="multiple"):
+        single_project(tmp_path)
