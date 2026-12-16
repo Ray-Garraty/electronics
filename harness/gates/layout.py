@@ -9,6 +9,7 @@ from typing import cast
 
 from harness.common.geometry import rect_circle_gap
 from harness.common.kicad_project import KicadProjectError, single_project
+from harness.common.typing_extract import number
 from harness.gates.invariants import Invariant, Invariants
 from harness.gates.machine import MachineConstraints
 from harness.gates.pcb import Footprint, Pad, Pcb, Point, Segment, Via, Zone
@@ -55,10 +56,8 @@ class _Edge:
     segment: Segment
 
 
-def _number(value: object, label: str) -> float:
-    if not isinstance(value, int | float) or isinstance(value, bool):
-        raise LayoutError(f"{GATE}: {label} must be a number")
-    return float(value)
+def _required_number(value: object, label: str) -> float:
+    return number(value, f"{GATE}: {label} must be a number", LayoutError)
 
 
 def _mapping(value: object, label: str) -> dict[str, object]:
@@ -93,9 +92,11 @@ def _board_minima(project: dict[str, object]) -> Minima:
     settings = _mapping(board.get("design_settings"), "board.design_settings")
     rules = _mapping(settings.get("rules"), "board.design_settings.rules")
     return Minima(
-        clearance_mm=_number(rules.get("min_clearance"), "board rules.min_clearance"),
-        track_width_mm=_number(rules.get("min_track_width"), "board rules.min_track_width"),
-        annular_ring_mm=_number(
+        clearance_mm=_required_number(rules.get("min_clearance"), "board rules.min_clearance"),
+        track_width_mm=_required_number(
+            rules.get("min_track_width"), "board rules.min_track_width"
+        ),
+        annular_ring_mm=_required_number(
             rules.get("min_via_annular_width"), "board rules.min_via_annular_width"
         ),
     )
@@ -112,14 +113,18 @@ def _netclass_minima(project: dict[str, object]) -> tuple[NetclassMinima, ...]:
         name = record.get("name")
         if not isinstance(name, str) or not name:
             raise LayoutError(f"{GATE}: net_settings.classes[{index}] has no name")
-        via_diameter = _number(record.get("via_diameter"), f"netclass '{name}' via_diameter")
-        via_drill = _number(record.get("via_drill"), f"netclass '{name}' via_drill")
+        via_diameter = _required_number(
+            record.get("via_diameter"), f"netclass '{name}' via_diameter"
+        )
+        via_drill = _required_number(record.get("via_drill"), f"netclass '{name}' via_drill")
         classes.append(
             NetclassMinima(
                 name=name,
                 minima=Minima(
-                    clearance_mm=_number(record.get("clearance"), f"netclass '{name}' clearance"),
-                    track_width_mm=_number(
+                    clearance_mm=_required_number(
+                        record.get("clearance"), f"netclass '{name}' clearance"
+                    ),
+                    track_width_mm=_required_number(
                         record.get("track_width"), f"netclass '{name}' track_width"
                     ),
                     annular_ring_mm=(via_diameter - via_drill) / 2.0,
@@ -523,8 +528,8 @@ def _pad_node(
     pin = record.get("pin")
     if not isinstance(reference, str) or not isinstance(pin, str):
         raise LayoutError(f"{GATE}: invariant {invariant.id} {label} needs string ref/pin")
-    for index, (item, ref, number) in enumerate(items):
-        if isinstance(item, Pad) and ref == reference and number == pin:
+    for index, (item, ref, pad_number) in enumerate(items):
+        if isinstance(item, Pad) and ref == reference and pad_number == pin:
             return index
     raise LayoutError(
         f"{GATE}: invariant {invariant.id} {label} pad {reference}.{pin} is not on the net"
@@ -565,7 +570,9 @@ def _boundary_spec(invariant: Invariant) -> tuple[str, float, float, float] | No
     axis = record.get("axis")
     if axis not in {"x", "y"}:
         raise LayoutError(f"{GATE}: invariant {invariant.id} boundary.axis must be 'x' or 'y'")
-    coordinate = _number(record.get("coordinate"), f"invariant {invariant.id} boundary.coordinate")
+    coordinate = _required_number(
+        record.get("coordinate"), f"invariant {invariant.id} boundary.coordinate"
+    )
     raw_range = record.get("range")
     if not isinstance(raw_range, list):
         raise LayoutError(
@@ -576,8 +583,8 @@ def _boundary_spec(invariant: Invariant) -> tuple[str, float, float, float] | No
         raise LayoutError(
             f"{GATE}: invariant {invariant.id} boundary.range must be a two-number list"
         )
-    low = _number(values[0], f"invariant {invariant.id} boundary.range[0]")
-    high = _number(values[1], f"invariant {invariant.id} boundary.range[1]")
+    low = _required_number(values[0], f"invariant {invariant.id} boundary.range[0]")
+    high = _required_number(values[1], f"invariant {invariant.id} boundary.range[1]")
     if low > high:
         raise LayoutError(
             f"{GATE}: invariant {invariant.id} boundary.range minimum {low:g} exceeds {high:g}"
@@ -856,7 +863,7 @@ def _check_geometry_ring(invariant: Invariant, pcb: Pcb) -> None:
     around_net = invariant.target.get("around_net")
     ring_net = invariant.target.get("ring_net")
     closure = invariant.target.get("closure")
-    gap = _number(invariant.params.get("gap_mm"), f"invariant {invariant.id} gap_mm")
+    gap = _required_number(invariant.params.get("gap_mm"), f"invariant {invariant.id} gap_mm")
     if not isinstance(around_net, str) or not isinstance(ring_net, str):
         raise LayoutError(f"{GATE}: invariant {invariant.id} needs string nets")
     if not isinstance(closure, bool):
@@ -946,7 +953,7 @@ def _via_hole_violations(
 
 def _check_mounting_hole_clearance(invariant: Invariant, pcb: Pcb) -> None:
     raw = invariant.params.get("min_clearance_mm", 0.0)
-    min_clearance = _number(raw, f"invariant {invariant.id} min_clearance_mm")
+    min_clearance = _required_number(raw, f"invariant {invariant.id} min_clearance_mm")
     holes = _mounting_holes(pcb)
     if not holes:
         raise LayoutError(f"{GATE}: invariant {invariant.id} found no mounting-hole footprints")

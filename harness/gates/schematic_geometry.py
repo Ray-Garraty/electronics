@@ -12,6 +12,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
+from harness.common.typing_extract import parsed_number
 from harness.gates.connectivity import (
     build_union as _build_union,
 )
@@ -137,15 +138,6 @@ def _parse(text: str) -> Node:
         ) from exc
 
 
-def _number(value: str | None) -> float | None:
-    if value is None:
-        return None
-    try:
-        return float(value)
-    except ValueError:
-        return None
-
-
 def _paper_size(root: Node) -> tuple[float, float]:
     paper = first_child(root, "paper")
     if paper is None:
@@ -154,8 +146,8 @@ def _paper_size(root: Node) -> tuple[float, float]:
     if name in _PAPER_SIZES:
         return _PAPER_SIZES[name]
     if name == "USER":
-        width = _number(scalar(paper, 2))
-        height = _number(scalar(paper, 3))
+        width = parsed_number(scalar(paper, 2))
+        height = parsed_number(scalar(paper, 3))
         if width is not None and height is not None:
             return (width, height)
     return _DEFAULT_PAPER
@@ -165,8 +157,8 @@ def _at(node: Node) -> Point | None:
     at = first_child(node, "at")
     if at is None:
         return None
-    x = _number(scalar(at, 1))
-    y = _number(scalar(at, 2))
+    x = parsed_number(scalar(at, 1))
+    y = parsed_number(scalar(at, 2))
     if x is None or y is None:
         return None
     return (x, y)
@@ -174,7 +166,7 @@ def _at(node: Node) -> Point | None:
 
 def _angle(node: Node) -> float:
     at = first_child(node, "at")
-    return _number(scalar(at, 3) or "0") or 0.0 if at is not None else 0.0
+    return parsed_number(scalar(at, 3) or "0") or 0.0 if at is not None else 0.0
 
 
 def _justify(node: Node) -> str:
@@ -594,11 +586,11 @@ def _pin_text_items(root: Node, lib_symbols: Node) -> list[_TextItem]:
         reference = _reference(symbol)
         if not lib_id or at is None or not reference or _is_flag(reference):
             continue
-        placed_x = _number(scalar(at, 1))
-        placed_y = _number(scalar(at, 2))
+        placed_x = parsed_number(scalar(at, 1))
+        placed_y = parsed_number(scalar(at, 2))
         if placed_x is None or placed_y is None:
             continue
-        angle = int(_number(scalar(at, 3) or "0") or 0)
+        angle = int(parsed_number(scalar(at, 3) or "0") or 0)
         unit = int(child_value(symbol, "unit") or "1")
         mirror_node = first_child(symbol, "mirror")
         mirror = scalar(mirror_node, 1) if mirror_node is not None else None
@@ -686,11 +678,11 @@ def _symbol_body_boxes(root: Node, lib_symbols: Node) -> dict[str, Box]:
         reference = _reference(symbol)
         if not lib_id or at is None or not reference:
             continue
-        placed_x = _number(scalar(at, 1))
-        placed_y = _number(scalar(at, 2))
+        placed_x = parsed_number(scalar(at, 1))
+        placed_y = parsed_number(scalar(at, 2))
         if placed_x is None or placed_y is None:
             continue
-        angle = int(_number(scalar(at, 3) or "0") or 0)
+        angle = int(parsed_number(scalar(at, 3) or "0") or 0)
         unit = int(child_value(symbol, "unit") or "1")
         mirror_node = first_child(symbol, "mirror")
         mirror = scalar(mirror_node, 1) if mirror_node is not None else None
@@ -826,17 +818,17 @@ def _shape_box(node: Node) -> Box | None:
         coords = [
             (x, y)
             for xy in child_lists(points, "xy")
-            if (x := _number(scalar(xy, 1))) is not None
-            and (y := _number(scalar(xy, 2))) is not None
+            if (x := parsed_number(scalar(xy, 1))) is not None
+            and (y := parsed_number(scalar(xy, 2))) is not None
         ]
         return _bbox(coords) if coords else None
     if kind == "circle":
         center = first_child(node, "center")
-        radius = _number(child_value(node, "radius"))
+        radius = parsed_number(child_value(node, "radius"))
         if center is None or radius is None:
             return None
-        x = _number(scalar(center, 1))
-        y = _number(scalar(center, 2))
+        x = parsed_number(scalar(center, 1))
+        y = parsed_number(scalar(center, 2))
         if x is None or y is None:
             return None
         return (x - radius, y - radius, x + radius, y + radius)
@@ -858,8 +850,8 @@ def _points_from(first: Node, second: Node) -> list[Point]:
 
 
 def _point(node: Node) -> Point | None:
-    x = _number(scalar(node, 1))
-    y = _number(scalar(node, 2))
+    x = parsed_number(scalar(node, 1))
+    y = parsed_number(scalar(node, 2))
     return None if x is None or y is None else (x, y)
 
 
@@ -898,11 +890,11 @@ def _placed_body_boxes(root: Node, lib_symbols: Node) -> list[Box]:
         at = first_child(symbol, "at")
         if not lib_id or at is None:
             continue
-        placed_x = _number(scalar(at, 1))
-        placed_y = _number(scalar(at, 2))
+        placed_x = parsed_number(scalar(at, 1))
+        placed_y = parsed_number(scalar(at, 2))
         if placed_x is None or placed_y is None:
             continue
-        angle = int(_number(scalar(at, 3) or "0") or 0)
+        angle = int(parsed_number(scalar(at, 3) or "0") or 0)
         unit = int(child_value(symbol, "unit") or "1")
         mirror_node = first_child(symbol, "mirror")
         mirror = scalar(mirror_node, 1) if mirror_node is not None else None

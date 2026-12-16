@@ -194,7 +194,7 @@ restructure is explicitly not part of this plan (see `docs/plans/archive/010_ref
       ROLLBACK: restore the local guards by re-edit.
       VERIFICATION: `.venv/bin/pytest tests/harness/test_simulation.py tests/harness/test_connectivity.py -q`
 
-- [ ] TASK-8: Collapse the numeric guards (batch B2: layout, symbol_style, schematic_geometry, gcode_contract)
+- [x] TASK-8: Collapse the numeric guards (batch B2: layout, symbol_style, schematic_geometry, gcode_contract)
       PRECONDITIONS: TASK-7 done.
       ACTIONS:
         Replace the local `_number`/`integer` helpers in `harness/gates/layout.py`,
@@ -236,6 +236,6 @@ restructure is explicitly not part of this plan (see `docs/plans/archive/010_ref
 ## Progress
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same step
 as the work, and an unticked card is not done.
-status: in_progress
+status: completed
 current_task: TASK-8
 last_updated: 2026-12-16

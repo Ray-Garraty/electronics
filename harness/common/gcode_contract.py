@@ -9,6 +9,7 @@ from typing import cast
 
 import yaml
 
+from harness.common.typing_extract import integer, number
 from harness.schemas.manifest import GCODE_DIALECT_SCHEMA, ManifestError, validate_document
 
 GATE = "G7"
@@ -100,18 +101,6 @@ def _boolean(value: object, label: str) -> bool:
     return value
 
 
-def _integer(value: object, label: str) -> int:
-    if not isinstance(value, int) or isinstance(value, bool):
-        raise GcodeError(f"{GATE}: {label} must be an integer")
-    return value
-
-
-def _number(value: object, label: str) -> float:
-    if not isinstance(value, int | float) or isinstance(value, bool):
-        raise GcodeError(f"{GATE}: {label} must be a number")
-    return float(value)
-
-
 def _string_list(value: object, label: str) -> tuple[str, ...]:
     if not isinstance(value, list):
         raise GcodeError(f"{GATE}: {label} must be a list")
@@ -125,7 +114,10 @@ def _value_sets(value: object, label: str) -> Mapping[str, frozenset[float]]:
         if not isinstance(item, list):
             raise GcodeError(f"{GATE}: {label}.{key} must be a list")
         numbers = cast(list[object], item)
-        result[key] = frozenset(_number(number, f"{label}.{key}") for number in numbers)
+        result[key] = frozenset(
+            number(entry, f"{GATE}: {label}.{key} must be a number", GcodeError)
+            for entry in numbers
+        )
     return result
 
 
@@ -260,7 +252,9 @@ def load_message_markers(repo_root: Path) -> MessageMarkers:
         )
     return MessageMarkers(
         source=_string(document.get("source"), "msg_markers.source"),
-        version=_integer(document.get("version"), "msg_markers.version"),
+        version=integer(
+            document.get("version"), f"{GATE}: msg_markers.version must be an integer", GcodeError
+        ),
         prefix=_string(document.get("prefix"), "msg_markers.prefix"),
         markers=markers,
         path=path,
@@ -289,7 +283,11 @@ def load_grbl_responses(repo_root: Path) -> GrblResponses:
         )
     return GrblResponses(
         source=_string(document.get("source"), "grbl_responses.source"),
-        version=_integer(document.get("version"), "grbl_responses.version"),
+        version=integer(
+            document.get("version"),
+            f"{GATE}: grbl_responses.version must be an integer",
+            GcodeError,
+        ),
         responses=responses,
         path=path,
         sha256=sha256,

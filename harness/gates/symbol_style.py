@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import cast
 
 from harness.common.paths import SCHEMATIC_PATH
+from harness.common.typing_extract import parsed_number
 from harness.common.visual_rules import load_visual_rules
 from harness.gates.bom import BomError, load_selected
 from harness.gates.sexpr import (
@@ -85,14 +86,8 @@ def _kind_from_lib_id(lib_id: str) -> str:
     return UNKNOWN
 
 
-def _number(node: Node, index: int) -> float | None:
-    value = scalar(node, index)
-    if value is None:
-        return None
-    try:
-        return float(value)
-    except ValueError:
-        return None
+def _parsed_at(node: Node, index: int) -> float | None:
+    return parsed_number(scalar(node, index))
 
 
 def _float(value: str | None) -> float | None:
@@ -105,8 +100,8 @@ def _float(value: str | None) -> float | None:
 
 
 def _xy(node: Node) -> Point | None:
-    x = _number(node, 1)
-    y = _number(node, 2)
+    x = _parsed_at(node, 1)
+    y = _parsed_at(node, 2)
     if x is None or y is None:
         return None
     return (x, y)
@@ -191,7 +186,7 @@ def _circles(symbol: Node) -> list[_Circle]:
     circles: list[_Circle] = []
     for circle in iter_lists(symbol, "circle"):
         center = _xy(first_child(circle, "center") or ())
-        radius = _number(first_child(circle, "radius") or (), 1)
+        radius = _parsed_at(first_child(circle, "radius") or (), 1)
         if center is None or radius is None or radius <= 0:
             continue
         fill = first_child(circle, "fill")
@@ -368,7 +363,7 @@ def _distance_to_shape(point: Point, shape: Node) -> float:
         coords = [
             (x, y)
             for xy in child_lists(points, "xy")
-            if (x := _number(xy, 1)) is not None and (y := _number(xy, 2)) is not None
+            if (x := _parsed_at(xy, 1)) is not None and (y := _parsed_at(xy, 2)) is not None
         ]
         if len(coords) < 2:
             return math.inf
@@ -484,7 +479,7 @@ def _shape_box(node: Node) -> Box | None:
         coords = [
             (x, y)
             for xy in child_lists(points, "xy")
-            if (x := _number(xy, 1)) is not None and (y := _number(xy, 2)) is not None
+            if (x := _parsed_at(xy, 1)) is not None and (y := _parsed_at(xy, 2)) is not None
         ]
         return _box(coords)
     if kind == "circle":

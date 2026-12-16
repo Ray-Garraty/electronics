@@ -185,8 +185,8 @@ CNC3020 is connected, exactly like plan 004 TASK-8. The GUI, arcs, jog and MCP s
       ACTIONS: add `harness/schemas/probing.schema.json` (required `schema_version`, `method`,
         `reference_x_mm`, `reference_y_mm`, `safe_z_mm`, `probe_depth_mm`,
         `probe_feed_mm_min`, `grid_points_x`, `grid_points_y`, `border_margin_mm`,
-        `interpolation_points_x`, `interpolation_points_y`, `interpolation_kind`); register it
-        in `harness/schemas/registry.toml` and `harness/schemas/manifest.py`; add the
+        `interpolation_points_x`, `interpolation_points_y`, `interpolation_kind`); let
+        `harness/schemas/manifest.py` derive its registry entry from that file; add the
         `lib/machine/example/probing.yaml` synthetic example; add the tracked and ignored
         entries in `harness/schemas/artifact_classification.yaml`; add
         `tools/cnc_sender/probe_config.py` with `ProbeConfig.load` using the shared manifest
@@ -196,14 +196,14 @@ CNC3020 is connected, exactly like plan 004 TASK-8. The GUI, arcs, jog and MCP s
       DONE WHEN: `.venv/bin/pytest tests/harness/test_probing_schema.py
         tests/tools/test_probe_config.py tests/checks/test_drift_002.py -q` exits 0; a valid
         example loads; every missing field, a positive depth, a zero feed, a 1-point grid and
-        a non-bit method each fail with a named error; `rg -n 'probing.schema.json'
-        harness/schemas/registry.toml` exits 0; `make check-all` exits 0.
-      AFFECTS: harness/schemas/probing.schema.json; harness/schemas/registry.toml;
+        a non-bit method each fail with a named error; `test -f
+        harness/schemas/probing.schema.json` exits 0; `make check-all` exits 0.
+      AFFECTS: harness/schemas/probing.schema.json;
         harness/schemas/manifest.py; harness/schemas/artifact_classification.yaml;
         lib/machine/example/probing.yaml; tools/cnc_sender/probe_config.py;
         tests/harness/test_probing_schema.py; tests/tools/test_probe_config.py;
         tests/checks/test_drift_002.py
-      READ SET: `harness/schemas/limits.schema.json`; `harness/schemas/registry.toml`;
+      READ SET: `harness/schemas/limits.schema.json`;
         `harness/schemas/manifest.py`; `harness/schemas/artifact_classification.yaml`;
         `tests/checks/test_drift_001.py`; `tests/checks/test_drift_002.py`;
         `harness/gates/machine.py` §Limits.
