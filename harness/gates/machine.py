@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
@@ -182,19 +183,23 @@ def _quantize(value: float) -> float:
     return round(value, 6)
 
 
-def _load_yaml(path: Path, label: str) -> object:
+def _load_file(path: Path, label: str) -> object:
     if not path.is_file():
         raise MachineError(f"{label} '{path}' is missing; restore it or ask the operator")
     try:
-        return cast(object, yaml.safe_load(path.read_text(encoding="utf-8")))
-    except yaml.YAMLError as exc:
-        raise MachineError(f"{label} '{path}' is not valid YAML: {exc}") from exc
+        text = path.read_text(encoding="utf-8")
     except OSError as exc:
         raise MachineError(f"{label} '{path}' cannot be read: {exc}") from exc
+    try:
+        if path.suffix == ".json":
+            return cast(object, json.loads(text))
+        return cast(object, yaml.safe_load(text))
+    except (json.JSONDecodeError, yaml.YAMLError) as exc:
+        raise MachineError(f"{label} '{path}' is not valid: {exc}") from exc
 
 
 def _validated_document(path: Path, label: str, schema: str) -> dict[str, object]:
-    raw = _load_yaml(path, label)
+    raw = _load_file(path, label)
     try:
         validate_document(raw, schema, str(path))
     except ManifestError as exc:
@@ -441,7 +446,7 @@ def effective_minima_mm(derived: Mapping[str, object]) -> tuple[float, float]:
 
 
 def _board_minima_overrides(board_manifest: Path) -> tuple[float | None, float | None]:
-    raw = _load_yaml(board_manifest, "board manifest")
+    raw = _load_file(board_manifest, "board manifest")
     if not isinstance(raw, dict):
         raise MachineError(f"{GATE}: board manifest must be a mapping")
     record = cast(Mapping[str, object], raw)

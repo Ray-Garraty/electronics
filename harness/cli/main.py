@@ -2013,7 +2013,7 @@ def _layout_orient(args: argparse.Namespace) -> int:
         print(
             "accepted flips: " + ", ".join(f"{item.ref}->{item.to_rotation:g}" for item in changed)
         )
-    print("orientations:  # paste under design/placement.yaml")
+    print("orientations (report-only; pass --apply to write design/placement.yaml):")
     for ref in sorted(result.rotations):
         print(f"  {ref}: {result.rotations[ref] % 360.0:g}")
     if result.best_board is not None:
@@ -2135,7 +2135,7 @@ def _layout_orient_exhaustive(args: argparse.Namespace) -> int:
             f"best: vias={best.score.vias} length_mm={best.score.length_mm:.3f} "
             f"bcu={best.score.tracks_on_bcu}"
         )
-        print("orientations:  # add/update under design/placement.yaml")
+        print("orientations (pass --apply to write the best clean candidate):")
         for ref in sorted(best.rotations):
             print(f"  {ref}: {best.rotations[ref] % 360.0:g}")
         print(f"candidate board: {output}")

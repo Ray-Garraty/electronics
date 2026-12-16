@@ -397,6 +397,25 @@ def test_check_g0_requires_parsed_spec(tmp_path: Path) -> None:
         )
 
 
+def test_check_g0_reads_json_exponent_numbers(tmp_path: Path) -> None:
+    root = _root(tmp_path)
+    parsed = root / "boards" / "synth_board" / "spec" / "parsed.json"
+    document = json.loads(parsed.read_text(encoding="utf-8"))
+    document["simulation"]["metrics"][0]["max"] = 5e-06
+    text = json.dumps(document, indent=2)
+    assert "5e-06" in text
+    parsed.write_text(text, encoding="utf-8")
+    context = _context(root)
+    constraints = check_g0(
+        root,
+        context.board_id,
+        context.machine,
+        context.cam_overrides,
+        context.root,
+    )
+    assert constraints.board_id == "synth_board"
+
+
 def test_generated_artifacts_are_reproducible(tmp_path: Path) -> None:
     root = _root(tmp_path)
     context = _context(root)

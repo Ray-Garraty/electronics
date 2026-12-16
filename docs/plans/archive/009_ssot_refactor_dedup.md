@@ -1,7 +1,7 @@
 # SSOT Refactor and Duplication Removal Plan 009
 
 Document type: implementation plan
-Status: pending
+Status: completed
 Last updated: 2026-12-16
 Normative sources: `README.md` (stages, gates, data contracts); `AGENTS.md`;
 `docs/code_style.md`. On conflict, `README.md` wins and this file is wrong.
@@ -533,7 +533,7 @@ documented in Discovery, not fixed here.
         tests/harness/test_circuit_drift.py -q`; `make check`.
       VALIDATES: README §3; AGENTS.md work order.
 
-- [ ] TASK-12: Closing adversarial run and contract consistency sweep
+- [x] TASK-12: Closing adversarial run and contract consistency sweep
       PRECONDITIONS: TASK-11 done; all prior cards ticked; `git status --short` shows only card
         changes.
       ACTIONS: re-run every TASK-1 probe GREEN on fresh scratch copies; verify all generated
@@ -549,10 +549,10 @@ documented in Discovery, not fixed here.
         exits 0; no generated report contains a stale manual count; all plan cards are `[x]` and
         `## Progress` status is `derived` from them.
       AFFECTS:
-        docs/plans/009_ssot_refactor_dedup.md
+        docs/plans/archive/009_ssot_refactor_dedup.md
         README.md
       READ SET:
-        - `docs/plans/009_ssot_refactor_dedup.md` (cards, acceptance, progress)
+        - `docs/plans/archive/009_ssot_refactor_dedup.md` (cards, acceptance, progress)
         - `README.md` §3, §6, §7, §11
         - `/tmp/opencode/009_recon/RESULTS.md`
       LOCKED DECISIONS: D-1; D-2.
@@ -579,6 +579,6 @@ documented in Discovery, not fixed here.
 ## Progress
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the
 same step as the work, and an unticked card is not done.
-status: pending
-current_task: TASK-12
+status: completed
+current_task: none
 last_updated: 2026-12-16
