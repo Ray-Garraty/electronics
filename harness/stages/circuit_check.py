@@ -18,7 +18,7 @@ import yaml
 
 from harness.gates.bom import BomError, load_selected
 from harness.gates.circuit import CanonicalCircuit, CircuitError, load_circuit
-from harness.gates.netlist import Netlist, NetlistError, parse_netlist
+from harness.gates.netlist import NetlistError, connected_nets, parse_netlist
 from harness.gates.schematic import (
     NETLIST_PATH,
     SCHEMATIC_PATH,
@@ -116,14 +116,6 @@ def layout_sheet_refs(document: object) -> set[str]:
     return refs
 
 
-def _connected(netlist: Netlist) -> dict[str, frozenset[tuple[str, str]]]:
-    return {
-        name: nodes
-        for name, nodes in netlist.nets.items()
-        if not name.lower().startswith("unconnected-")
-    }
-
-
 def _compare_netlist(circuit: CanonicalCircuit, board_root: Path) -> None:
     path = board_root / NETLIST_PATH
     if not path.is_file():
@@ -138,7 +130,7 @@ def _compare_netlist(circuit: CanonicalCircuit, board_root: Path) -> None:
             f"{GATE}: committed {NETLIST_PATH.as_posix()} has a different component set; "
             "regenerate it with pcb circuit promote"
         )
-    if _connected(committed) != _connected(expected):
+    if connected_nets(committed) != connected_nets(expected):
         raise CircuitCheckError(
             f"{GATE}: committed {NETLIST_PATH.as_posix()} does not match the canonical nets; "
             "regenerate it with pcb circuit promote"

@@ -230,7 +230,7 @@ The red baseline found at authoring time (2026-12-16):
       ROLLBACK: restore the local helpers by re-edit.
       VERIFICATION: `.venv/bin/pytest tests/harness/test_placement.py tests/harness/test_freespace.py -q`
 
-- [ ] TASK-9: Collapse the duplicated `_sub_unit`, `_quote` and `_connected` helpers
+- [x] TASK-9: Collapse the duplicated `_sub_unit`, `_quote` and `_connected` helpers
       PRECONDITIONS: TASK-2 done.
       ACTIONS:
         1. Add `sub_unit(name)` and `quote(value)` to `harness/gates/sexpr.py`.
@@ -339,5 +339,5 @@ The red baseline found at authoring time (2026-12-16):
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same step
 as the work, and an unticked card is not done.
 status: pending
-current_task: TASK-9
+current_task: TASK-10
 last_updated: 2026-12-16

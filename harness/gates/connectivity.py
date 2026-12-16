@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import itertools
 import math
-import re
 from collections import defaultdict
 from dataclasses import dataclass
 
@@ -14,6 +13,7 @@ from harness.gates.sexpr import (
     first_child,
     parse,
     scalar,
+    sub_unit,
 )
 
 GATE = "G3"
@@ -219,11 +219,6 @@ def _wires(root: Node) -> list[tuple[Point, Point]]:
     return segments
 
 
-def _sub_unit(name: str | None) -> int | None:
-    match = re.search(r"_(\d+)_(\d+)$", name or "")
-    return int(match.group(1)) if match else None
-
-
 def _lib_pins(lib_symbols: Node) -> dict[str, list[tuple[str, float, float, int | None]]]:
     result: dict[str, list[tuple[str, float, float, int | None]]] = {}
     for symbol in child_lists(lib_symbols, "symbol"):
@@ -232,7 +227,7 @@ def _lib_pins(lib_symbols: Node) -> dict[str, list[tuple[str, float, float, int 
             continue
         pins: list[tuple[str, float, float, int | None]] = []
         for sub in child_lists(symbol, "symbol"):
-            unit = _sub_unit(scalar(sub, 1))
+            unit = sub_unit(scalar(sub, 1))
             for pin in child_lists(sub, "pin"):
                 number = child_value(pin, "number")
                 at = first_child(pin, "at")

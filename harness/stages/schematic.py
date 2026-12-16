@@ -14,7 +14,7 @@ from diagen.geom import Drawing
 from diagen.layout import Layout
 from diagen.netlist import Circuit
 
-from harness.gates.netlist import Netlist, NetlistError, parse_netlist
+from harness.gates.netlist import Netlist, NetlistError, connected_nets, parse_netlist
 from harness.gates.schematic import (
     SCHEMATIC_PATH,
     SIDECAR_PATH,
@@ -366,14 +366,6 @@ def build_diagen_from(board_root: Path, netlist: Netlist, schematic_text: str) -
     )
 
 
-def _connected(netlist: Netlist) -> dict[str, frozenset[tuple[str, str]]]:
-    return {
-        name: nodes
-        for name, nodes in netlist.nets.items()
-        if not name.lower().startswith("unconnected-")
-    }
-
-
 def _verify_round_trip(build: DiagenBuild, board_root: Path) -> None:
     with tempfile.TemporaryDirectory(prefix="diagen-") as tmp:
         schematic = Path(tmp) / "candidate.kicad_sch"
@@ -382,7 +374,7 @@ def _verify_round_trip(build: DiagenBuild, board_root: Path) -> None:
         exported = parse_netlist(netlist_path.read_text(encoding="utf-8"))
     if exported.components != build.netlist.components:
         raise SchematicError("diagen candidate netlist has a different component set")
-    if _connected(exported) != _connected(build.netlist):
+    if connected_nets(exported) != connected_nets(build.netlist):
         raise SchematicError(
             "diagen candidate netlist does not round-trip to the canonical netlist"
         )

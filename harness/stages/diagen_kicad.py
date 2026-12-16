@@ -23,6 +23,7 @@ from diagen.symbols import Pin
 from harness.gates.connectivity import on_segment, transform_point
 from harness.gates.netlist import Netlist
 from harness.gates.schematic_geometry import junction_points
+from harness.gates.sexpr import quote
 from harness.stages.diagen_adapter import GRID_MM, ImportedSymbol, SymbolTable
 
 _NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "https://pcb-harness.invalid/diagen-kicad")
@@ -61,10 +62,6 @@ def _rail_kind(circuit: _Railable, net: str) -> str | None:
 
 def _uuid(*parts: str) -> str:
     return str(uuid.uuid5(_NAMESPACE, ":".join(parts)))
-
-
-def _quote(value: str) -> str:
-    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
 def _mm(value: float) -> str:
@@ -318,7 +315,7 @@ def _symbol_text(
     }
     lines = [
         "  (symbol",
-        f"    (lib_id {_quote(entry.lib_id)})",
+        f"    (lib_id {quote(entry.lib_id)})",
         f"    (at {_mm(px)} {_mm(py)} {angle})",
     ]
     if mirror is not None:
@@ -351,19 +348,19 @@ def _symbol_text(
             "          (size 1.27 1.27))))",
         ]
         lines += [
-            f"    (property {_quote(name)} {_quote(values[name])}",
+            f"    (property {quote(name)} {quote(values[name])}",
             f"      (at {_mm(origin[0])} {_mm(origin[1])} 0)",
             *effects,
         ]
     numbers = sorted({pin.number for pin in entry.pins.values()})
     for number in numbers:
-        lines.append(f"    (pin {_quote(number)}")
+        lines.append(f"    (pin {quote(number)}")
         lines.append(f"      (uuid {_uuid(identity, f'pin:{number}')}))")
     lines += [
         "    (instances",
-        f"      (project {_quote(project)}",
-        f"        (path {_quote(path)}",
-        f"          (reference {_quote(entry.reference)})",
+        f"      (project {quote(project)}",
+        f"        (path {quote(path)}",
+        f"          (reference {quote(entry.reference)})",
         f"          (unit {entry.unit})))))",
     ]
     return "\n".join(lines)
@@ -383,7 +380,7 @@ def _power_text(
     return "\n".join(
         [
             "  (symbol",
-            f"    (lib_id {_quote(lib_id)})",
+            f"    (lib_id {quote(lib_id)})",
             f"    (at {_mm(x)} {_mm(y)} 0)",
             "    (unit 1)",
             "    (exclude_from_sim yes)",
@@ -391,10 +388,10 @@ def _power_text(
             "    (on_board yes)",
             "    (dnp no)",
             f"    (uuid {_uuid(identity)})",
-            f'    (property "Reference" {_quote(reference)}',
+            f'    (property "Reference" {quote(reference)}',
             f"      (at {_mm(x)} {_mm(y)} 0)",
             "      (effects (font (size 1.27 1.27)) (hide yes)))",
-            f'    (property "Value" {_quote(net)}',
+            f'    (property "Value" {quote(net)}',
             f"      (at {_mm(x)} {_mm(y)} 0)",
             "      (effects (font (size 1.27 1.27)) (hide yes)))",
             '    (property "Footprint" ""',
@@ -406,9 +403,9 @@ def _power_text(
             '    (pin "1"',
             f"      (uuid {_uuid(identity, 'pin:1')}))",
             "    (instances",
-            f"      (project {_quote(project)}",
-            f"        (path {_quote(path)}",
-            f"          (reference {_quote(reference)})",
+            f"      (project {quote(project)}",
+            f"        (path {quote(path)}",
+            f"          (reference {quote(reference)})",
             "          (unit 1)))))",
         ]
     )
@@ -811,7 +808,7 @@ def _label_texts(
             lines.append(
                 "\n".join(
                     [
-                        f"  (label {_quote(net)}",
+                        f"  (label {quote(net)}",
                         f"    (at {_mm(x / GRID_MM)} {_mm(y / GRID_MM)} 0)",
                         f"    (effects (font (size 1.27 1.27)) (justify {justify}))",
                         f"    (uuid {_uuid(identity)}))",
@@ -1063,7 +1060,7 @@ def export_kicad(
         f"  (uuid {root_uuid})",
         '  (paper "A3")',
         "  (title_block",
-        f"    (title {_quote(title)})",
+        f"    (title {quote(title)})",
         '    (company "")',
         '    (comment 1 "Generated from a diagen drawing")',
         '    (comment 2 "")',

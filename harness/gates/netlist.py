@@ -47,6 +47,14 @@ def normalize_net_name(name: str) -> str:
     return name[1:] if name.startswith("/") else name
 
 
+def connected_nets(netlist: Netlist) -> dict[str, frozenset[PinKey]]:
+    return {
+        name: nodes
+        for name, nodes in netlist.nets.items()
+        if not name.lower().startswith("unconnected-")
+    }
+
+
 def _pin_from_node(node: Node) -> PinKey | None:
     ref = child_value(node, "ref")
     pin = child_value(node, "pin")
@@ -325,6 +333,7 @@ __all__ = [
     "NetlistError",
     "check_netlist_invariants",
     "check_no_floating_components",
+    "connected_nets",
     "load_netlist",
     "normalize_net_name",
     "parse_netlist",

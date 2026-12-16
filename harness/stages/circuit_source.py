@@ -21,7 +21,7 @@ from types import MappingProxyType
 from harness.gates.circuit import CanonicalCircuit, CircuitError, load_circuit
 from harness.gates.netlist import Netlist, PinKey
 from harness.gates.schematic import SCHEMATIC_PATH, SIDECAR_PATH
-from harness.gates.sexpr import Node, parse
+from harness.gates.sexpr import Node, parse, quote
 from harness.render.schematic import sidecar_json
 from harness.render.svg import canonical_svg_text
 from harness.stages.schematic import (
@@ -222,22 +222,18 @@ def _units(block: str) -> list[int]:
     return sorted(units) or [1]
 
 
-def _quote(value: str) -> str:
-    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
-
-
 def _placed_node(part_ref: str, symbol: str, unit: int, value: str, footprint: str) -> str:
     identity = f"{part_ref}:{unit}"
     return "\n".join(
         [
-            f"  (symbol (lib_id {_quote(symbol)}) (at 0 0 0) (unit {unit})",
+            f"  (symbol (lib_id {quote(symbol)}) (at 0 0 0) (unit {unit})",
             "    (in_bom yes) (on_board yes) (dnp no)",
-            f"    (uuid {_quote(str(uuid.uuid5(_UUID_NAMESPACE, identity)))})",
-            f'    (property "Reference" {_quote(part_ref)}',
+            f"    (uuid {quote(str(uuid.uuid5(_UUID_NAMESPACE, identity)))})",
+            f'    (property "Reference" {quote(part_ref)}',
             "      (at 0 0 0) (effects (font (size 1.27 1.27))))",
-            f'    (property "Value" {_quote(value)}',
+            f'    (property "Value" {quote(value)}',
             "      (at 0 0 0) (effects (font (size 1.27 1.27))))",
-            f'    (property "Footprint" {_quote(footprint)}',
+            f'    (property "Footprint" {quote(footprint)}',
             "      (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))",
             '    (property "Datasheet" ""',
             "      (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes))))",
@@ -260,7 +256,7 @@ def build_scaffold(board_root: Path, circuit: CanonicalCircuit) -> str:
             '  (paper "A3")',
             symbols,
             "  (title_block",
-            f"    (title {_quote(title)}))",
+            f"    (title {quote(title)}))",
             ")",
         ]
     )

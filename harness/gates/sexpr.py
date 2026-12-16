@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from typing import TypeAlias
 
@@ -130,3 +131,12 @@ def iter_lists(node: Node, name: str) -> Iterator[tuple[Node, ...]]:
         yield node
     for child in node[1:]:
         yield from iter_lists(child, name)
+
+
+def sub_unit(name: str | None) -> int | None:
+    match = re.search(r"_(\d+)_(\d+)$", name or "")
+    return int(match.group(1)) if match else None
+
+
+def quote(value: str) -> str:
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'

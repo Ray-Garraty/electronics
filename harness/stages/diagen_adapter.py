@@ -9,7 +9,6 @@ units, and builds the diagen ``Circuit`` the layout engine consumes.
 from __future__ import annotations
 
 import math
-import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import cast
@@ -20,7 +19,16 @@ from diagen.symbols import Pin, SymbolDef
 
 from harness.gates.netlist import Netlist, normalize_net_name
 from harness.gates.schematic import schematic_title
-from harness.gates.sexpr import Node, child_lists, child_value, first_child, head, parse, scalar
+from harness.gates.sexpr import (
+    Node,
+    child_lists,
+    child_value,
+    first_child,
+    head,
+    parse,
+    scalar,
+    sub_unit,
+)
 from harness.render.values import ground_glyphs
 
 GRID_MM = 1.27
@@ -169,11 +177,6 @@ def _diagen_kind(electrical: str) -> str | None:
 
 def _hidden(node: Node) -> bool:
     return "hide" in node or first_child(node, "hide") is not None
-
-
-def _sub_unit(name: str | None) -> int | None:
-    match = re.search(r"_(\d+)_(\d+)$", name or "")
-    return int(match.group(1)) if match else None
 
 
 def _poly_points(node: Node) -> list[tuple[float, float]]:
@@ -329,8 +332,8 @@ def _raw_symbol(lib_symbol: Node, unit: int) -> _RawSymbol:
     graphics: list[object] = []
     pins: list[_RawPin] = []
     for sub in child_lists(lib_symbol, "symbol"):
-        sub_unit = _sub_unit(scalar(sub, 1))
-        if sub_unit not in (None, 0, unit):
+        sub_unit_id = sub_unit(scalar(sub, 1))
+        if sub_unit_id not in (None, 0, unit):
             continue
         for child in sub[1:]:
             if head(child) == "pin":
