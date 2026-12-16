@@ -1,0 +1,132 @@
+{
+  "board_envelope_mm": [
+    100,
+    70
+  ],
+  "schema_version": 1,
+  "simulation": {
+    "metrics": [
+      {
+        "analysis": "dc",
+        "id": "SIM-001",
+        "max": 3.6,
+        "measure": "v_en_idle",
+        "min": 3.0,
+        "statement": "TMC2209 EN idle level is pulled HIGH through 10 kOhm to 3V3",
+        "ts_clause": "TS §2.2",
+        "unit": "V"
+      },
+      {
+        "analysis": "dc",
+        "id": "SIM-002",
+        "max": 3.6,
+        "measure": "v_empty_idle",
+        "min": 3.0,
+        "statement": "EMPTY limit idle level is pulled HIGH through 10 kOhm to 3V3",
+        "ts_clause": "TS §2.5",
+        "unit": "V"
+      },
+      {
+        "analysis": "dc",
+        "id": "SIM-003",
+        "max": 0.825,
+        "measure": "v_empty_active",
+        "min": 0.0,
+        "statement": "EMPTY limit closed to GND reads below ESP32 VIL",
+        "ts_clause": "TS §2.5",
+        "unit": "V"
+      },
+      {
+        "analysis": "dc",
+        "id": "SIM-004",
+        "max": 3.6,
+        "measure": "v_u2rx_idle",
+        "min": 3.0,
+        "statement": "U2RXD idle level with client absent is pulled HIGH through 10 kOhm",
+        "ts_clause": "TS §2.8",
+        "unit": "V"
+      },
+      {
+        "analysis": "dc",
+        "id": "SIM-005",
+        "max": 0.033,
+        "measure": "i_u2tx_short",
+        "min": null,
+        "statement": "U2TXD series resistor bounds the short-circuit current",
+        "ts_clause": "TS §2.8",
+        "unit": "A"
+      },
+      {
+        "analysis": "dc",
+        "id": "SIM-006",
+        "max": 3.6,
+        "measure": "v_ds_data_idle",
+        "min": 3.0,
+        "statement": "DS18B20 data idle level is pulled HIGH through 4.7 kOhm",
+        "ts_clause": "TS §2.6",
+        "unit": "V"
+      },
+      {
+        "analysis": "dc",
+        "id": "SIM-007",
+        "max": 0.5,
+        "measure": "v_stir_gate_off",
+        "min": 0.0,
+        "statement": "Stirrer MOSFET gate is held LOW by 10 kOhm pull-down when undriven",
+        "ts_clause": "TS §2.4",
+        "unit": "V"
+      },
+      {
+        "analysis": "dc",
+        "id": "SIM-008",
+        "max": 0.5,
+        "measure": "v_stir_drain_on",
+        "min": 0.0,
+        "statement": "Stirrer MOSFET drain is LOW when GPIO23 is HIGH at 0.2 A",
+        "ts_clause": "TS §2.4",
+        "unit": "V"
+      },
+      {
+        "analysis": "dc",
+        "id": "SIM-009",
+        "max": 0.5,
+        "measure": "v_valve_gate_off",
+        "min": 0.0,
+        "statement": "Valve MOSFET gate is held LOW by 10 kOhm pull-down when undriven",
+        "ts_clause": "TS §2.3",
+        "unit": "V"
+      },
+      {
+        "analysis": "dc",
+        "id": "SIM-010",
+        "max": 0.5,
+        "measure": "v_valve_drain_on",
+        "min": 0.0,
+        "statement": "Valve MOSFET drain is LOW when GPIO14 is HIGH at 24 V / 0.1 A",
+        "ts_clause": "TS §2.3",
+        "unit": "V"
+      },
+      {
+        "analysis": "dc",
+        "id": "SIM-011",
+        "max": 3.6,
+        "measure": "v_boot_idle",
+        "min": 3.0,
+        "statement": "BOOT/GPIO0 idle level is pulled HIGH through 10 kOhm",
+        "ts_clause": "TS §2.1",
+        "unit": "V"
+      },
+      {
+        "analysis": "dc",
+        "id": "SIM-012",
+        "max": 0.825,
+        "measure": "v_boot_active",
+        "min": 0.0,
+        "statement": "BOOT button pressed pulls GPIO0 below ESP32 VIL",
+        "ts_clause": "TS §2.1",
+        "unit": "V"
+      }
+    ],
+    "testbench": "sim/testbench.sp"
+  }
+}
