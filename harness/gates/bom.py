@@ -2,9 +2,13 @@ from __future__ import annotations
 
 import csv
 import math
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
+
+import yaml
 
 from harness.common.hashing import sha256_file
 from harness.gates.catalog import CatalogError, Variant, load_variant
@@ -27,11 +31,6 @@ SOURCING_NOTES_PATH = BOM_DIR / "sourcing_notes.md"
 _SELECTED_COLUMNS = (
     "ref",
     "variant",
-    "block",
-    "vendor",
-    "sku",
-    "price_rub",
-    "stock",
     "rationale",
 )
 _CANDIDATE_COLUMNS = (
@@ -44,6 +43,8 @@ _CANDIDATE_COLUMNS = (
     "rationale",
 )
 _GEOMETRY_TOLERANCE = 1e-6
+_VARIANT_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_.-]*$")
+_CIRCUIT_RELPATH = Path("design") / "circuit.yaml"
 
 
 class BomError(Exception):
@@ -94,6 +95,8 @@ def _read_rows(
     path: Path,
     board_root: Path,
     required: tuple[str, ...],
+    *,
+    exact_columns: bool = False,
 ) -> list[tuple[int, dict[str, str]]]:
     relative = _relative(path, board_root)
     if not path.is_file():
@@ -105,10 +108,11 @@ def _read_rows(
             reader = csv.DictReader(handle)
             fieldnames = [name.strip() for name in (reader.fieldnames or [])]
             missing = [name for name in required if name not in fieldnames]
-            if missing:
+            extra = sorted(set(fieldnames) - set(required))
+            if missing or (exact_columns and extra):
+                detail = f"missing {', '.join(missing)}" if missing else f"extra {', '.join(extra)}"
                 raise BomError(
-                    f"{GATE}: {relative} requires columns {', '.join(required)}; "
-                    f"missing {', '.join(missing)}"
+                    f"{GATE}: {relative} requires columns {', '.join(required)}; {detail}"
                 )
             rows: list[tuple[int, dict[str, str]]] = []
             for line, raw_row in enumerate(reader, start=2):
@@ -157,25 +161,119 @@ def _stock(row: Mapping[str, str], relative: str, line: int) -> int:
     return value
 
 
+def _circuit_variant_value(declaration: object) -> str | None:
+    if isinstance(declaration, str):
+        return declaration
+    if not isinstance(declaration, dict):
+        return None
+    record = cast(dict[str, object], declaration)
+    if record.get("local") is True:
+        return None
+    variant = record.get("variant")
+    return variant if isinstance(variant, str) else None
+
+
+def _circuit_variants(board_root: Path) -> dict[str, str]:
+    path = board_root / _CIRCUIT_RELPATH
+    if not path.is_file():
+        return {}
+    try:
+        raw = cast(object, yaml.safe_load(path.read_text(encoding="utf-8")))
+    except (OSError, yaml.YAMLError) as exc:
+        raise BomError(f"{GATE}: design/circuit.yaml cannot be read: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise BomError(f"{GATE}: design/circuit.yaml must contain a mapping")
+    parts = cast(dict[str, object], raw).get("parts")
+    if not isinstance(parts, dict):
+        raise BomError(f"{GATE}: design/circuit.yaml has no parts mapping")
+    variants: dict[str, str] = {}
+    for ref, declaration in cast(dict[object, object], parts).items():
+        if not isinstance(ref, str):
+            continue
+        value = _circuit_variant_value(declaration)
+        if value is not None:
+            variants[ref] = value
+    return variants
+
+
+def _candidate_block(
+    variant: str,
+    candidates: tuple[CandidateRow, ...],
+) -> str:
+    blocks = sorted({candidate.block for candidate in candidates if candidate.variant == variant})
+    if not blocks:
+        raise BomError(f"{GATE}: variant '{variant}' is not among the candidates")
+    if len(blocks) > 1:
+        raise BomError(
+            f"{GATE}: variant '{variant}' appears in multiple candidate blocks "
+            f"({', '.join(blocks)}); keep one block per variant"
+        )
+    return blocks[0]
+
+
+def _candidate_for(
+    ref: str,
+    variant: str,
+    circuit_variant: str | None,
+    candidates: tuple[CandidateRow, ...],
+) -> CandidateRow:
+    lookup_variant = circuit_variant if circuit_variant is not None else variant
+    if circuit_variant is not None and not any(
+        candidate.variant == circuit_variant for candidate in candidates
+    ):
+        lookup_variant = variant
+    block = _candidate_block(lookup_variant, candidates)
+    matches = [
+        candidate
+        for candidate in candidates
+        if candidate.block == block and candidate.variant == variant
+    ]
+    if not matches:
+        raise BomError(
+            f"{GATE}: selected ref '{ref}' variant '{variant}' is not among the candidates "
+            f"for block '{block}'"
+        )
+    return matches[0]
+
+
 def _selected_rows(board_root: Path) -> tuple[BomRow, ...]:
     relative = _relative(board_root / SELECTED_PATH, board_root)
-    rows: list[BomRow] = []
+    decisions: list[tuple[str, str, str]] = []
     seen: set[str] = set()
-    for line, row in _read_rows(board_root / SELECTED_PATH, board_root, _SELECTED_COLUMNS):
-        bom_row = BomRow(
-            ref=_text(row, "ref", relative, line),
-            variant=_text(row, "variant", relative, line),
-            block=_text(row, "block", relative, line),
-            vendor=_text(row, "vendor", relative, line),
-            sku=_text(row, "sku", relative, line),
-            price_rub=_price(row, relative, line),
-            stock=_stock(row, relative, line),
-            rationale=_text(row, "rationale", relative, line),
+    for line, row in _read_rows(
+        board_root / SELECTED_PATH,
+        board_root,
+        _SELECTED_COLUMNS,
+        exact_columns=True,
+    ):
+        ref = _text(row, "ref", relative, line)
+        variant = _text(row, "variant", relative, line)
+        rationale = _text(row, "rationale", relative, line)
+        if not _VARIANT_PATTERN.fullmatch(variant):
+            raise BomError(
+                f"{GATE}: {relative} row {line} variant '{variant}' must be lowercase snake_case"
+            )
+        if ref in seen:
+            raise BomError(f"{GATE}: {relative} repeats ref '{ref}'")
+        seen.add(ref)
+        decisions.append((ref, variant, rationale))
+    candidates = _candidate_rows(board_root)
+    circuit = _circuit_variants(board_root)
+    rows: list[BomRow] = []
+    for ref, variant, rationale in decisions:
+        candidate = _candidate_for(ref, variant, circuit.get(ref), candidates)
+        rows.append(
+            BomRow(
+                ref=ref,
+                variant=variant,
+                block=candidate.block,
+                vendor=candidate.vendor,
+                sku=candidate.sku,
+                price_rub=candidate.price_rub,
+                stock=candidate.stock,
+                rationale=rationale,
+            )
         )
-        if bom_row.ref in seen:
-            raise BomError(f"{GATE}: {relative} repeats ref '{bom_row.ref}'")
-        seen.add(bom_row.ref)
-        rows.append(bom_row)
     return tuple(rows)
 
 
@@ -187,6 +285,7 @@ def _candidate_rows(board_root: Path) -> tuple[CandidateRow, ...]:
     relative = _relative(board_root / CANDIDATES_PATH, board_root)
     rows: list[CandidateRow] = []
     seen: set[tuple[str, str, str, str]] = set()
+    seen_pairs: set[tuple[str, str]] = set()
     for line, row in _read_rows(board_root / CANDIDATES_PATH, board_root, _CANDIDATE_COLUMNS):
         candidate = CandidateRow(
             block=_text(row, "block", relative, line),
@@ -197,6 +296,13 @@ def _candidate_rows(board_root: Path) -> tuple[CandidateRow, ...]:
             stock=_stock(row, relative, line),
             rationale=_text(row, "rationale", relative, line),
         )
+        pair = (candidate.block, candidate.variant)
+        if pair in seen_pairs:
+            raise BomError(
+                f"{GATE}: {relative} repeats candidate pair "
+                f"'{candidate.block}/{candidate.variant}'; keep one row per (block, variant)"
+            )
+        seen_pairs.add(pair)
         key = (candidate.block, candidate.variant, candidate.vendor, candidate.sku)
         if key in seen:
             raise BomError(

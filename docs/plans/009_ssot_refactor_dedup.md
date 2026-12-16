@@ -180,7 +180,7 @@ documented in Discovery, not fixed here.
         tests/harness/test_layout.py -q`; `make check`; scratch determinism `sha256sum`.
       VALIDATES: README §6.3; AGENTS.md DRY.
 
-- [ ] TASK-3: Keep only the selection decision in selected.csv and enrich BOM rows
+- [x] TASK-3: Keep only the selection decision in selected.csv and enrich BOM rows
       PRECONDITIONS: TASK-2 done; `make check` PASS on staged changes.
       ACTIONS: change `_SELECTED_COLUMNS` to `ref,variant,rationale`; resolve block from
       `design/circuit.yaml` and vendor/SKU/price/stock from `bom/candidates.csv` by `(block,
@@ -580,5 +580,5 @@ documented in Discovery, not fixed here.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the
 same step as the work, and an unticked card is not done.
 status: pending
-current_task: TASK-3
+current_task: TASK-4
 last_updated: 2026-12-16

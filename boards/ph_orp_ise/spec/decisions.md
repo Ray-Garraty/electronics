@@ -209,6 +209,22 @@ selected_sha256: 7558a4c1b80c8454c3c28f80b1ec99e8eae7c702f267dca98f15e08a5529474
 candidates_sha256: 1f258acd12e76c2e2d89cfae54eeeee58a81c6dbfd43945a10c1ed543a6924e0
 ```
 
+## G2 re-approval after selected.csv format migration 2026-12-16
+
+The operator approved the migrated BOM via the runtime question tool: `selected.csv`
+now keeps only `ref,variant,rationale`; the approved selection facts are unchanged
+and vendor/SKU/price/stock come from `candidates.csv`.
+
+```yaml
+gate: G2
+approved: true
+date: 2026-12-16
+actor: operator
+rationale: "Operator approved the format-only selected.csv migration to ref,variant,rationale with the approved selection unchanged; candidates.csv is the sourcing source."
+selected_sha256: e35cc258cc6b1049e9f96969612dc46abd724ad424d09e155e1cb9e67eab86f1
+candidates_sha256: 2d1169b8b7123cd193d06a101c46579026d0c96f1d01536da71db776ceac91d0
+```
+
 ## G3 approval
 
 The operator approved the regenerated schematic after the REQ-017 clamp change

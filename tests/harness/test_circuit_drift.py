@@ -13,10 +13,10 @@ FIXTURE = Path(__file__).parents[1] / "fixtures" / "workspace"
 BOARD = Path("boards") / "synth_board"
 
 SELECTED = (
-    "ref,variant,block,vendor,sku,price_rub,stock,rationale\n"
-    "U1,synth_opamp,amp,chipdip,SKU1,100,10,low offset\n"
-    "R1,synth_resistor,passive,chipdip,SKU4,10,20,precision\n"
-    "R2,synth_resistor,passive,chipdip,SKU5,10,20,precision\n"
+    "ref,variant,rationale\n"
+    "U1,synth_opamp,low offset\n"
+    "R1,synth_resistor,precision\n"
+    "R2,synth_resistor,precision\n"
 )
 PLACEMENT = """schema_version: 1
 board_size_mm: [40, 30]
@@ -116,8 +116,7 @@ def test_orphan_bom_ref_fails(tmp_path: Path) -> None:
     board = _seed_inputs(root)
     selected = board / "bom" / "selected.csv"
     selected.write_text(
-        selected.read_text(encoding="utf-8")
-        + "Z9,synth_resistor,passive,chipdip,SKU9,10,20,orphan\n",
+        selected.read_text(encoding="utf-8") + "Z9,synth_resistor,orphan\n",
         encoding="utf-8",
     )
     with pytest.raises(CircuitCheckError, match=r"not in design/circuit\.yaml"):

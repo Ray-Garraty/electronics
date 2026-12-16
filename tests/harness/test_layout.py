@@ -99,10 +99,10 @@ def _approve_g3(root: Path) -> None:
 def _write_bom(root: Path) -> None:
     _write(
         root / BOARD / "bom" / "selected.csv",
-        "ref,variant,block,vendor,sku,price_rub,stock,rationale\n"
-        "U1,synth_opamp,amp,chipdip,SKU1,100,10,low offset\n"
-        "R4,synth_resistor,passive,chipdip,SKU4,10,20,precision\n"
-        "J1,synth_header,conn,chipdip,SKU3,50,20,standard header\n",
+        "ref,variant,rationale\n"
+        "U1,synth_opamp,low offset\n"
+        "R4,synth_resistor,precision\n"
+        "J1,synth_header,standard header\n",
     )
 
 
@@ -172,8 +172,13 @@ def test_parity_local_part_absent_from_bom_uses_identity_pin_map(tmp_path: Path)
     board = tmp_path / "board"
     _write(
         board / "bom" / "selected.csv",
-        "ref,variant,block,vendor,sku,price_rub,stock,rationale\n"
-        "U1,synth_opamp,amp,chipdip,SKU1,100,10,low offset\n",
+        "ref,variant,rationale\nU1,synth_opamp,low offset\n",
+    )
+    _write(
+        board / "bom" / "candidates.csv",
+        "block,variant,vendor,sku,price_rub,stock,rationale\n"
+        "amp,synth_opamp,chipdip,SKU1,100,10,low offset\n"
+        "amp,synth_opamp_alt,chipdip,SKU2,120,5,alternative\n",
     )
     variant_src = FIXTURE / "lib" / "components" / "synth_opamp"
     variant_dst = tmp_path / "lib" / "components" / "synth_opamp"

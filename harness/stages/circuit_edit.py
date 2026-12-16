@@ -21,7 +21,7 @@ from typing import cast
 
 import yaml
 
-from harness.gates.bom import SELECTED_PATH
+from harness.gates.bom import SELECTED_PATH, BomError, load_selected
 from harness.gates.circuit import CIRCUIT_RELPATH, CircuitError, load_circuit_document
 from harness.stages.circuit_check import (
     LAYOUT_PATH,
@@ -346,13 +346,9 @@ def _bom_refs(board_root: Path) -> set[str] | None:
     path = board_root / SELECTED_PATH
     if not path.is_file():
         return None
-    import csv
-
     try:
-        with path.open(newline="", encoding="utf-8") as handle:
-            reader = csv.DictReader(handle)
-            return {row.get("ref", "").strip() for row in reader if row.get("ref", "").strip()}
-    except OSError:
+        return {row.ref for row in load_selected(board_root)}
+    except BomError:
         return None
 
 

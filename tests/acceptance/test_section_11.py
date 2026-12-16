@@ -43,10 +43,10 @@ _HASH = re.compile(r"([a-z0-9_]+_sha256)=([0-9a-f]{64})")
 _FENCE = re.compile(r"```yaml\n.*?```\n?", re.DOTALL)
 
 SELECTED = (
-    "ref,variant,block,vendor,sku,price_rub,stock,rationale\n"
-    "U1,synth_opamp,amp,chipdip,SKU1,100,10,low offset\n"
-    "R4,synth_resistor,passive,chipdip,SKU4,10,20,precision\n"
-    "J1,synth_header,conn,chipdip,SKU3,50,20,standard header\n"
+    "ref,variant,rationale\n"
+    "U1,synth_opamp,low offset\n"
+    "R4,synth_resistor,precision\n"
+    "J1,synth_header,standard header\n"
 )
 CANDIDATES = (
     "block,variant,vendor,sku,price_rub,stock,rationale\n"

@@ -18,10 +18,7 @@ CANDIDATES = BOARD / "bom" / "candidates.csv"
 NOTES = BOARD / "bom" / "sourcing_notes.md"
 DECISIONS = BOARD / "spec" / "decisions.md"
 
-DEFAULT_SELECTED = (
-    "ref,variant,block,vendor,sku,price_rub,stock,rationale\n"
-    "U1,synth_opamp,amp,chipdip,SKU1,100,10,low offset\n"
-)
+DEFAULT_SELECTED = "ref,variant,rationale\nU1,synth_opamp,low offset\n"
 DEFAULT_CANDIDATES = (
     "block,variant,vendor,sku,price_rub,stock,rationale\n"
     "amp,synth_opamp,chipdip,SKU1,100,10,low offset\n"
@@ -54,7 +51,9 @@ def _write_bom(
         (root / CANDIDATES, candidates),
         (root / NOTES, notes),
     ):
-        if text is not None:
+        if text is None:
+            path.unlink(missing_ok=True)
+        else:
             _write(path, text)
 
 
@@ -119,6 +118,9 @@ def test_g2_passes_with_feasible_catalog_and_approval(tmp_path: Path) -> None:
     assert len(result.candidates) == 2
     assert set(result.variants) == {"synth_opamp", "synth_opamp_alt"}
     assert result.approval.actor == "operator"
+    row = result.selected[0]
+    assert (row.block, row.vendor, row.sku) == ("amp", "chipdip", "SKU1")
+    assert (row.price_rub, row.stock, row.rationale) == (100.0, 10, "low offset")
 
 
 def test_pin_gap_below_isolation_diameter_fails(tmp_path: Path) -> None:
@@ -138,10 +140,7 @@ def test_drill_not_in_machine_inventory_fails(tmp_path: Path) -> None:
     root = _root(tmp_path)
     _write_bom(
         root,
-        selected=(
-            "ref,variant,block,vendor,sku,price_rub,stock,rationale\n"
-            "J1,synth_header,conn,chipdip,SKU3,50,20,standard header\n"
-        ),
+        selected=("ref,variant,rationale\nJ1,synth_header,standard header\n"),
         candidates=(
             "block,variant,vendor,sku,price_rub,stock,rationale\n"
             "conn,synth_header,chipdip,SKU3,50,20,standard header\n"
@@ -162,10 +161,7 @@ def test_annular_ring_below_limit_fails(tmp_path: Path) -> None:
     root = _root(tmp_path)
     _write_bom(
         root,
-        selected=(
-            "ref,variant,block,vendor,sku,price_rub,stock,rationale\n"
-            "J1,synth_header,conn,chipdip,SKU3,50,20,standard header\n"
-        ),
+        selected=("ref,variant,rationale\nJ1,synth_header,standard header\n"),
         candidates=(
             "block,variant,vendor,sku,price_rub,stock,rationale\n"
             "conn,synth_header,chipdip,SKU3,50,20,standard header\n"
@@ -197,9 +193,11 @@ def test_missing_stock_fails(tmp_path: Path) -> None:
     root = _root(tmp_path)
     _write_bom(
         root,
-        selected=(
-            "ref,variant,block,vendor,sku,price_rub,stock,rationale\n"
-            "U1,synth_opamp,amp,chipdip,SKU1,100,0,low offset\n"
+        selected=("ref,variant,rationale\nU1,synth_opamp,low offset\n"),
+        candidates=(
+            "block,variant,vendor,sku,price_rub,stock,rationale\n"
+            "amp,synth_opamp,chipdip,SKU1,100,0,low offset\n"
+            "amp,synth_opamp_alt,chipdip,SKU2,120,5,alternative\n"
         ),
     )
     with pytest.raises(BomError, match="has no stock"):
@@ -223,10 +221,7 @@ def test_selected_variant_must_be_a_candidate(tmp_path: Path) -> None:
     root = _root(tmp_path)
     _write_bom(
         root,
-        selected=(
-            "ref,variant,block,vendor,sku,price_rub,stock,rationale\n"
-            "U1,synth_opamp_alt,amp,chipdip,SKU2,120,5,alternative\n"
-        ),
+        selected=("ref,variant,rationale\nU1,synth_opamp_alt,alternative\n"),
         candidates=(
             "block,variant,vendor,sku,price_rub,stock,rationale\n"
             "amp,synth_opamp,chipdip,SKU1,100,10,low offset\n"
@@ -277,7 +272,7 @@ def test_changed_bom_invalidates_approval(tmp_path: Path) -> None:
     _approve(root)
     _write(
         root / SELECTED,
-        DEFAULT_SELECTED.replace(",100,10,", ",100,11,"),
+        DEFAULT_SELECTED.replace("low offset", "lower offset"),
     )
     with pytest.raises(BomError, match="differs from the G2-approved"):
         _check(root)
@@ -301,6 +296,35 @@ def test_missing_selected_file_fails(tmp_path: Path) -> None:
     root = _root(tmp_path)
     _write_bom(root, selected=None)
     with pytest.raises(BomError, match=r"selected\.csv is missing"):
+        _check(root)
+
+
+def test_selected_csv_keeps_only_selection_columns(tmp_path: Path) -> None:
+    root = _root(tmp_path)
+    _write_bom(root)
+    with pytest.raises(BomError, match="requires columns ref, variant, rationale"):
+        _write_bom(
+            root,
+            selected=(
+                "ref,variant,block,vendor,sku,price_rub,stock,rationale\n"
+                "U1,synth_opamp,amp,chipdip,SKU1,100,10,low offset\n"
+            ),
+        )
+        _check(root)
+
+
+def test_duplicate_candidate_pair_fails(tmp_path: Path) -> None:
+    root = _root(tmp_path)
+    _write_bom(
+        root,
+        candidates=(
+            "block,variant,vendor,sku,price_rub,stock,rationale\n"
+            "amp,synth_opamp,chipdip,SKU1,100,10,low offset\n"
+            "amp,synth_opamp,other,SKU9,110,10,duplicate\n"
+            "amp,synth_opamp_alt,chipdip,SKU2,120,5,alternative\n"
+        ),
+    )
+    with pytest.raises(BomError, match="repeats candidate pair"):
         _check(root)
 
 

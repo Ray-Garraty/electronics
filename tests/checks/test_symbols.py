@@ -18,8 +18,12 @@ def _workspace(tmp_path: Path, body: str) -> Path:
     design.mkdir(parents=True)
     (board / "bom").mkdir()
     (board / "bom" / "selected.csv").write_text(
-        "ref,variant,block,vendor,sku,price_rub,stock,rationale\n"
-        "C1,demo_cap,cap_100n,on-hand,on-hand,0,1,demo\n",
+        "ref,variant,rationale\nC1,demo_cap,demo\n",
+        encoding="utf-8",
+    )
+    (board / "bom" / "candidates.csv").write_text(
+        "block,variant,vendor,sku,price_rub,stock,rationale\n"
+        "cap_100n,demo_cap,on-hand,on-hand,0,1,demo\n",
         encoding="utf-8",
     )
     (design / "schematic.kicad_sch").write_text(

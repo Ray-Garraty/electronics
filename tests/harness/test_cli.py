@@ -211,8 +211,15 @@ def test_datasheet_check_passes_with_presence(
     (component / "datasheets" / "doc.page.png").write_text("page", encoding="utf-8")
     (component / "params.yaml").write_text('- id: ib_max\n  raw: "1"\n', encoding="utf-8")
     bom = root / "boards" / "synth_board" / "bom"
-    bom.mkdir()
-    (bom / "selected.csv").write_text("ref,variant\nU1,opa333aidbvr\n", encoding="utf-8")
+    bom.mkdir(parents=True, exist_ok=True)
+    (bom / "selected.csv").write_text(
+        "ref,variant,rationale\nU1,opa333aidbvr,selected\n", encoding="utf-8"
+    )
+    (bom / "candidates.csv").write_text(
+        "block,variant,vendor,sku,price_rub,stock,rationale\n"
+        "amp,opa333aidbvr,on-hand,on-hand,0,1,selected\n",
+        encoding="utf-8",
+    )
     subprocess.run(["git", "add", "-A"], cwd=root, check=True)
     assert main(["datasheet", "check"]) == 0
     out = capsys.readouterr().out
@@ -313,10 +320,7 @@ def test_bom_check_passes(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     root = _workspace(tmp_path, monkeypatch)
-    selected = (
-        "ref,variant,block,vendor,sku,price_rub,stock,rationale\n"
-        "U1,synth_opamp,amp,chipdip,SKU1,100,10,low offset\n"
-    )
+    selected = "ref,variant,rationale\nU1,synth_opamp,low offset\n"
     candidates = (
         "block,variant,vendor,sku,price_rub,stock,rationale\n"
         "amp,synth_opamp,chipdip,SKU1,100,10,low offset\n"
@@ -352,10 +356,9 @@ def test_bom_check_rejects_missing_stock(
     root = _workspace(tmp_path, monkeypatch)
     _write_bom(
         root,
-        "ref,variant,block,vendor,sku,price_rub,stock,rationale\n"
-        "U1,synth_opamp,amp,chipdip,SKU1,100,0,low offset\n",
+        "ref,variant,rationale\nU1,synth_opamp,low offset\n",
         "block,variant,vendor,sku,price_rub,stock,rationale\n"
-        "amp,synth_opamp,chipdip,SKU1,100,10,low offset\n"
+        "amp,synth_opamp,chipdip,SKU1,100,0,low offset\n"
         "amp,synth_opamp_alt,chipdip,SKU2,120,5,alternative\n",
     )
     assert main(["bom", "check"]) == 1
@@ -371,10 +374,10 @@ def test_erc_requires_g3_approval_and_passes(
     bom = root / "boards" / "synth_board" / "bom"
     bom.mkdir(parents=True, exist_ok=True)
     (bom / "selected.csv").write_text(
-        "ref,variant,block,vendor,sku,price_rub,stock,rationale\n"
-        "U1,synth_opamp,amp,chipdip,SKU1,100,10,low offset\n"
-        "R4,synth_resistor,passive,chipdip,SKU4,10,20,precision\n"
-        "J1,synth_header,conn,chipdip,SKU3,50,20,standard header\n",
+        "ref,variant,rationale\n"
+        "U1,synth_opamp,low offset\n"
+        "R4,synth_resistor,precision\n"
+        "J1,synth_header,standard header\n",
         encoding="utf-8",
     )
     assert main(["invariants", "render"]) == 0

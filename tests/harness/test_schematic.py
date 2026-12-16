@@ -29,10 +29,10 @@ ERC_REPORT = BOARD / "reports" / "erc_report.md"
 DECISIONS = BOARD / "spec" / "decisions.md"
 
 DEFAULT_SELECTED = (
-    "ref,variant,block,vendor,sku,price_rub,stock,rationale\n"
-    "U1,synth_opamp,amp,chipdip,SKU1,100,10,low offset\n"
-    "R4,synth_resistor,passive,chipdip,SKU4,10,20,precision\n"
-    "J1,synth_header,conn,chipdip,SKU3,50,20,standard header\n"
+    "ref,variant,rationale\n"
+    "U1,synth_opamp,low offset\n"
+    "R4,synth_resistor,precision\n"
+    "J1,synth_header,standard header\n"
 )
 _HASH = re.compile(r"([a-z_]+_sha256)=([0-9a-f]{64})")
 
@@ -161,7 +161,7 @@ def test_unplaced_bom_part_fails_g_lib(tmp_path: Path) -> None:
     root = _workspace(tmp_path)
     _write_bom(
         root,
-        DEFAULT_SELECTED + "U2,synth_opamp,amp,chipdip,SKU1,100,10,low offset\n",
+        DEFAULT_SELECTED + "U2,synth_opamp,low offset\n",
     )
     with pytest.raises(LibraryError, match="'U2' is not placed"):
         check_g_lib(root, root / BOARD, ())
@@ -171,9 +171,7 @@ def test_placed_part_outside_bom_and_local_fails_g_lib(tmp_path: Path) -> None:
     root = _workspace(tmp_path)
     _write_bom(
         root,
-        "ref,variant,block,vendor,sku,price_rub,stock,rationale\n"
-        "U1,synth_opamp,amp,chipdip,SKU1,100,10,low offset\n"
-        "R4,synth_resistor,passive,chipdip,SKU4,10,20,precision\n",
+        "ref,variant,rationale\nU1,synth_opamp,low offset\nR4,synth_resistor,precision\n",
     )
     with pytest.raises(LibraryError, match=r"neither in bom/selected\.csv"):
         check_g_lib(root, root / BOARD, ())
@@ -183,9 +181,7 @@ def test_local_part_is_accepted(tmp_path: Path) -> None:
     root = _workspace(tmp_path)
     _write_bom(
         root,
-        "ref,variant,block,vendor,sku,price_rub,stock,rationale\n"
-        "U1,synth_opamp,amp,chipdip,SKU1,100,10,low offset\n"
-        "R4,synth_resistor,passive,chipdip,SKU4,10,20,precision\n",
+        "ref,variant,rationale\nU1,synth_opamp,low offset\nR4,synth_resistor,precision\n",
     )
     board_yaml = root / BOARD / "board.yaml"
     document = yaml.safe_load(board_yaml.read_text(encoding="utf-8"))

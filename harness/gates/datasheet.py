@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import csv
 import re
 import shutil
 import subprocess
@@ -18,7 +17,6 @@ DATASHEETS_DIR = "datasheets"
 DATASHEET_PREFIX = "datasheet."
 
 _VARIANT_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_.-]*$")
-_REQUIRED_COLUMNS = ("ref", "variant")
 
 
 class ProvenanceError(Exception):
@@ -55,51 +53,6 @@ def _relative(path: Path, repo_root: Path) -> str:
         return path.relative_to(repo_root).as_posix()
     except ValueError:
         return path.as_posix()
-
-
-def _read_rows(
-    path: Path,
-    repo_root: Path,
-) -> tuple[list[dict[str, str]], list[ProvenanceFinding]]:
-    relative = _relative(path, repo_root)
-    if not path.is_file():
-        return [], [
-            ProvenanceFinding(
-                "<board>",
-                relative,
-                f"{RULE}: bom/selected.csv is missing; select parts before G2",
-            )
-        ]
-    try:
-        with path.open(newline="", encoding="utf-8") as handle:
-            reader = csv.DictReader(handle)
-            fieldnames = [name.strip() for name in (reader.fieldnames or [])]
-            if any(name not in fieldnames for name in _REQUIRED_COLUMNS):
-                return [], [
-                    ProvenanceFinding(
-                        "<board>",
-                        relative,
-                        f"{RULE}: bom/selected.csv requires columns {', '.join(_REQUIRED_COLUMNS)}",
-                    )
-                ]
-            rows: list[dict[str, str]] = []
-            for row in reader:
-                normalized: dict[str, str] = {}
-                for key, value in row.items():
-                    if isinstance(key, str) and isinstance(value, str):
-                        normalized[key.strip()] = value.strip()
-                rows.append(normalized)
-    except (OSError, csv.Error) as exc:
-        return [], [ProvenanceFinding("<board>", relative, f"{RULE}: cannot read BOM: {exc}")]
-    if not rows:
-        return [], [
-            ProvenanceFinding(
-                "<board>",
-                relative,
-                f"{RULE}: bom/selected.csv has no selected parts",
-            )
-        ]
-    return rows, []
 
 
 def _datasheet_artifacts(component_dir: Path) -> list[Path]:
@@ -198,33 +151,23 @@ def check_datasheet_provenance(
     repo_root: Path,
     board_root: Path,
 ) -> list[ProvenanceFinding]:
+    from harness.gates.bom import BomError, load_selected
+
     tracked = _tracked_files(repo_root)
-    rows, findings = _read_rows(board_root / BOM_RELPATH, repo_root)
+    relative = _relative(board_root / BOM_RELPATH, repo_root)
+    try:
+        rows = load_selected(board_root)
+    except BomError as exc:
+        message = str(exc)
+        if message.startswith("G2: "):
+            message = message[4:]
+        return [ProvenanceFinding("<board>", relative, f"{RULE}: {message}")]
+    findings: list[ProvenanceFinding] = []
     seen: set[tuple[str, str]] = set()
     for row in rows:
-        ref = row.get("ref", "")
-        variant = row.get("variant", "")
-        if not ref:
-            findings.append(
-                ProvenanceFinding(
-                    "<row>",
-                    _relative(board_root / BOM_RELPATH, repo_root),
-                    f"{RULE}: BOM row has no ref",
-                )
-            )
-            continue
-        if not variant:
-            findings.append(
-                ProvenanceFinding(
-                    ref,
-                    _relative(board_root / BOM_RELPATH, repo_root),
-                    f"{RULE}: BOM row has no variant",
-                )
-            )
-            continue
-        key = (ref, variant)
+        key = (row.ref, row.variant)
         if key in seen:
             continue
         seen.add(key)
-        findings.extend(_check_variant(repo_root, variant, ref, tracked))
+        findings.extend(_check_variant(repo_root, row.variant, row.ref, tracked))
     return findings

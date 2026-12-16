@@ -425,10 +425,13 @@ project-local symbol only when none exists, reproducing standard geometry. DSG-0
 capacitor blocks the commit.
 
 ### 6.9 BOM and sourcing
-Committed candidates + selected CSV, plus non-parsed sourcing notes.
+Committed candidates + selection decision CSV, plus non-parsed sourcing notes.
 
-- Every selected row names a catalog variant and matches a candidate row for the
-  same block/variant/vendor/SKU.
+- `bom/selected.csv` keeps only `ref,variant,rationale` (the selection decision).
+  Block is resolved from the `design/circuit.yaml` part variant (falling back to the
+  selected variant for refs absent from the circuit), and vendor, SKU, price and
+  stock are resolved from `bom/candidates.csv` by `(block, variant)`; one candidate
+  row per `(block, variant)` is required and a duplicate pair fails G2.
 - ≥2 distinct candidate variants per selected block; one option is not a selection.
 - Stock is a non-negative integer; zero stock on a selected row fails G2 — flag an
   alternative.

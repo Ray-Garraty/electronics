@@ -1,0 +1,7 @@
+block,variant,vendor,sku,price_rub,stock,rationale
+amp,synth_opamp,chipdip,SKU1,100,10,low offset
+amp,synth_opamp_alt,chipdip,SKU2,120,5,alternative
+passive,synth_resistor,chipdip,SKU4,10,20,precision
+passive,synth_resistor_alt,chipdip,SKU5,12,8,alternative
+conn,synth_header,chipdip,SKU3,50,20,standard
+conn,synth_header_alt,chipdip,SKU6,55,10,alternative

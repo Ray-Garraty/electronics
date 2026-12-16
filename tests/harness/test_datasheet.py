@@ -51,7 +51,12 @@ def _variant(
 
 def _bom(board: Path, variant: str = "opa333aidbvr", ref: str = "U1") -> None:
     (board / "bom" / "selected.csv").write_text(
-        f"ref,variant\n{ref},{variant}\n",
+        f"ref,variant,rationale\n{ref},{variant},selected\n",
+        encoding="utf-8",
+    )
+    (board / "bom" / "candidates.csv").write_text(
+        "block,variant,vendor,sku,price_rub,stock,rationale\n"
+        f"amp,{variant},on-hand,on-hand,0,1,selected\n",
         encoding="utf-8",
     )
 
@@ -73,15 +78,20 @@ def test_missing_bom_fails(tmp_path: Path) -> None:
 def test_empty_bom_fails(tmp_path: Path) -> None:
     root, board = _repo(tmp_path)
     _variant(root)
-    (board / "bom" / "selected.csv").write_text("ref,variant\n", encoding="utf-8")
+    (board / "bom" / "selected.csv").write_text("ref,variant,rationale\n", encoding="utf-8")
     _track(root)
     findings = check_datasheet_provenance(root, board)
-    assert any("no selected parts" in finding.message for finding in findings)
+    assert any("has no rows" in finding.message for finding in findings)
 
 
 def test_bom_requires_columns(tmp_path: Path) -> None:
     root, board = _repo(tmp_path)
     (board / "bom" / "selected.csv").write_text("ref,mpn\nU1,OPA333\n", encoding="utf-8")
+    (board / "bom" / "candidates.csv").write_text(
+        "block,variant,vendor,sku,price_rub,stock,rationale\n"
+        "amp,opa333aidbvr,on-hand,on-hand,0,1,selected\n",
+        encoding="utf-8",
+    )
     _track(root)
     findings = check_datasheet_provenance(root, board)
     assert any("requires columns ref, variant" in finding.message for finding in findings)
