@@ -11,6 +11,7 @@ from typing import cast
 import yaml
 
 from harness.common.hashing import require_sha256_file
+from harness.common.toolchain import require_tool
 from harness.gates.constraints import ConstraintsError, LoadedConstraints, load_constraints
 from harness.gates.decisions import Decision, DecisionError, require_approval
 from harness.gates.fabrication import MANIFEST_PATH
@@ -112,13 +113,9 @@ class G7Result:
     mirror_axis_mm: float = 0.0
 
 
-def _tool() -> str:
-    binary = shutil.which("pcb2gcode")
-    if binary is None:
-        raise CamError(
-            f"{GATE}: pcb2gcode is missing; run scripts/provision/dev_pc/toolchain.sh pcb2gcode"
-        )
-    return binary
+_PCB2GCODE_HINT = (
+    f"{GATE}: pcb2gcode is missing; run scripts/provision/dev_pc/toolchain.sh pcb2gcode"
+)
 
 
 def _board_path(board_root: Path) -> Path:
@@ -355,7 +352,7 @@ def _pcb2gcode_command(
     board_root: Path, millproject: Path, source: G6Source, staging: Path, dialect: Dialect
 ) -> list[str]:
     command = [
-        _tool(),
+        require_tool("pcb2gcode", CamError, _PCB2GCODE_HINT),
         "--config",
         str(millproject),
         *dialect.generator_flags,
@@ -389,7 +386,7 @@ def _pcb2gcode_command(
 def _pcb2gcode_version() -> str:
     try:
         result = subprocess.run(  # noqa: S603  # G7: explicit argv, trusted pcb2gcode binary
-            [_tool(), "--version"],
+            [require_tool("pcb2gcode", CamError, _PCB2GCODE_HINT), "--version"],
             capture_output=True,
             text=True,
             check=False,

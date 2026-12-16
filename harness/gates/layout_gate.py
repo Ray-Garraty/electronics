@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
 from harness.common.hashing import require_sha256_file
+from harness.common.toolchain import require_tool
 from harness.gates.decisions import Decision, DecisionError, require_approval
 from harness.gates.drc import DrcError, DrcReport, check_drc, run_drc
 from harness.gates.invariants import InvariantsError, require_g1_approval
@@ -56,13 +56,7 @@ class G5Result:
     report_path: Path
 
 
-def _tool() -> str:
-    binary = shutil.which("kicad-cli")
-    if binary is None:
-        raise G5Error(
-            f"{GATE}: kicad-cli is missing; install KiCad with scripts/provision/dev_pc/system.sh"
-        )
-    return binary
+_KICAD_HINT = f"{GATE}: kicad-cli is missing; install KiCad with scripts/provision/dev_pc/system.sh"
 
 
 def _process_svgs(process: str) -> tuple[tuple[str, str], ...]:
@@ -86,7 +80,7 @@ def _export_svg(board_root: Path, filename: str, layers: str) -> Path:
     try:
         result = subprocess.run(  # noqa: S603  # G5: explicit argv, trusted kicad-cli binary
             [
-                _tool(),
+                require_tool("kicad-cli", G5Error, _KICAD_HINT),
                 "pcb",
                 "export",
                 "svg",

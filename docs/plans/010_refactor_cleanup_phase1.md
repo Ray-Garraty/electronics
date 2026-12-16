@@ -189,7 +189,7 @@ The red baseline found at authoring time (2026-12-16):
       ROLLBACK: restore the local wrappers by re-edit.
       VERIFICATION: `.venv/bin/pytest tests/harness/test_ledger.py tests/harness/test_cam.py -q`
 
-- [ ] TASK-7: Collapse the `kicad-cli`/`pcb2gcode` lookups
+- [x] TASK-7: Collapse the `kicad-cli`/`pcb2gcode` lookups
       PRECONDITIONS: TASK-2 done.
       ACTIONS:
         1. Add `harness/common/toolchain.py` with `require_tool(name, error_cls, hint)` that returns
@@ -339,5 +339,5 @@ The red baseline found at authoring time (2026-12-16):
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same step
 as the work, and an unticked card is not done.
 status: pending
-current_task: TASK-7
+current_task: TASK-8
 last_updated: 2026-12-16

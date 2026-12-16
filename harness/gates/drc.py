@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import cast
 
 from harness.common.kicad_project import KicadProjectError, single_project
+from harness.common.toolchain import require_tool
 from harness.gates.justifications import JustificationsError, for_gate
 from harness.gates.pcb import BOARD_PATH
 
@@ -36,13 +37,7 @@ class DrcReport:
     unconnected: int
 
 
-def _tool() -> str:
-    binary = shutil.which("kicad-cli")
-    if binary is None:
-        raise DrcError(
-            f"{GATE}: kicad-cli is missing; install KiCad with scripts/provision/dev_pc/system.sh"
-        )
-    return binary
+_KICAD_HINT = f"{GATE}: kicad-cli is missing; install KiCad with scripts/provision/dev_pc/system.sh"
 
 
 def _project_path(board_root: Path) -> Path:
@@ -124,7 +119,7 @@ def run_drc(board_root: Path) -> DrcReport:
     try:
         result = subprocess.run(  # noqa: S603  # G5: explicit argv, trusted kicad-cli binary
             [
-                _tool(),
+                require_tool("kicad-cli", DrcError, _KICAD_HINT),
                 "pcb",
                 "drc",
                 "--output",

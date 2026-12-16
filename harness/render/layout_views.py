@@ -16,13 +16,14 @@ from __future__ import annotations
 
 import math
 import re
-import shutil
 import subprocess
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from xml.sax.saxutils import escape
+
+from harness.common.toolchain import require_tool
 
 DEFAULT_SCALE = 10.0
 TIMEOUT_SECONDS = 120
@@ -92,13 +93,7 @@ class ViewSpec:
     mirror: bool = False
 
 
-def _kicad_cli() -> str:
-    binary = shutil.which("kicad-cli")
-    if binary is None:
-        raise LayoutRenderError(
-            "kicad-cli is missing; install KiCad with scripts/provision/dev_pc/system.sh"
-        )
-    return binary
+_KICAD_HINT = "kicad-cli is missing; install KiCad with scripts/provision/dev_pc/system.sh"
 
 
 def _export_svg(tool: str, board: Path, svg: Path, layers: str, *, mirror: bool = False) -> None:
@@ -527,7 +522,7 @@ def render_layout_views(
         raise LayoutRenderError(f"design/board.kicad_pcb is missing under {board_root}")
     target = output_dir if output_dir is not None else board_root / "output" / "renders"
     target.mkdir(parents=True, exist_ok=True)
-    tool = _kicad_cli()
+    tool = require_tool("kicad-cli", LayoutRenderError, _KICAD_HINT)
 
     def _write_review_svg(spec: ViewSpec, svg: Path, *, mirror: bool) -> None:
         _export_svg(tool, board, svg, spec.layers, mirror=mirror)

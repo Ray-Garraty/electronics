@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import re
-import shutil
 import subprocess
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -10,6 +9,7 @@ from pathlib import Path
 from typing import cast
 
 from harness.common.hashing import require_sha256_file, sha256_bytes
+from harness.common.toolchain import require_tool
 from harness.gates.connectivity import (
     ConnectivitySummary,
     WireConnectivityError,
@@ -124,18 +124,12 @@ class G3Result:
     diagen: DiagenEvidence | None = None
 
 
-def _tool() -> str:
-    binary = shutil.which("kicad-cli")
-    if binary is None:
-        raise SchematicError(
-            f"{GATE}: kicad-cli is missing; install KiCad with scripts/provision/dev_pc/system.sh"
-        )
-    return binary
+_KICAD_HINT = f"{GATE}: kicad-cli is missing; install KiCad with scripts/provision/dev_pc/system.sh"
 
 
 def _run(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
     result = subprocess.run(  # noqa: S603  # G3: explicit argv, trusted kicad-cli binary
-        [_tool(), *args],
+        [require_tool("kicad-cli", SchematicError, _KICAD_HINT), *args],
         cwd=cwd,
         capture_output=True,
         text=True,

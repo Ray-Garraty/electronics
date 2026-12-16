@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from harness.common.hashing import require_sha256_file
+from harness.common.toolchain import require_tool
 from harness.gates.circuit import CircuitError, circuit_values
 from harness.gates.constraints import ConstraintsError, LoadedConstraints, load_constraints
 from harness.gates.decisions import Decision, DecisionError, require_approval
@@ -94,13 +95,7 @@ class G6Result:
     approval: Decision
 
 
-def _tool() -> str:
-    binary = shutil.which("kicad-cli")
-    if binary is None:
-        raise FabricationError(
-            f"{GATE}: kicad-cli is missing; install KiCad with scripts/provision/dev_pc/system.sh"
-        )
-    return binary
+_KICAD_HINT = f"{GATE}: kicad-cli is missing; install KiCad with scripts/provision/dev_pc/system.sh"
 
 
 def _clean_dir(path: Path) -> None:
@@ -161,7 +156,7 @@ def _export_gerbers(board_root: Path, process: Process) -> tuple[ExportedLayer, 
     layer_names = [layer.kicad_layer for layer in process.fabrication_layers()]
     _run(
         [
-            _tool(),
+            require_tool("kicad-cli", FabricationError, _KICAD_HINT),
             "pcb",
             "export",
             "gerbers",
@@ -198,7 +193,7 @@ def _export_drill(board_root: Path, process: Process) -> Path:
     _clean_dir(directory)
     _run(
         [
-            _tool(),
+            require_tool("kicad-cli", FabricationError, _KICAD_HINT),
             "pcb",
             "export",
             "drill",
