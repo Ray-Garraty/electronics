@@ -1,0 +1,613 @@
+schema_version: 1
+invariants:
+- id: INV-001
+  ts_clause: "TS \xA72.2"
+  statement: The TMC2209 socket STEP input (pin 7) is driven by ESP32 GPIO25 through
+    STEP_STEP.
+  phase: netlist
+  check: net_membership
+  target:
+    net: STEP_STEP
+  params:
+    includes:
+    - ref: U1
+      pin: '10'
+    - ref: U2
+      pin: '7'
+    excludes: []
+    allow_extra: true
+- id: INV-002
+  ts_clause: "TS \xA72.2"
+  statement: The TMC2209 socket DIR input (pin 8) is driven by ESP32 GPIO26.
+  phase: netlist
+  check: net_membership
+  target:
+    net: STEP_DIR
+  params:
+    includes:
+    - ref: U1
+      pin: '11'
+    - ref: U2
+      pin: '8'
+    excludes: []
+    allow_extra: true
+- id: INV-003
+  ts_clause: "TS \xA72.2"
+  statement: 'TMC2209 EN is active LOW: GPIO27 drives the socket EN pin and R10 pulls
+    it HIGH to 3V3 through STEP_EN; no direct 24 V connection exists on the logic
+    pin.'
+  phase: netlist
+  check: net_membership
+  target:
+    net: STEP_EN
+  params:
+    includes:
+    - ref: U1
+      pin: '12'
+    - ref: U2
+      pin: '1'
+    - ref: R10
+      pin: '2'
+    excludes: []
+    allow_extra: true
+- id: INV-004
+  ts_clause: "TS \xA72.1"
+  statement: R10 is the 10 kOhm pull-up that ties STEP_EN to the 3V3 rail.
+  phase: netlist
+  check: net_membership
+  target:
+    net: +3V3
+  params:
+    includes:
+    - ref: R10
+      pin: '1'
+    excludes: []
+    allow_extra: true
+- id: INV-005
+  ts_clause: "TS \xA72.2"
+  statement: TMC2209 VMOT and the motor power ground are supplied from +24V and GND,
+    while VIO is powered from +3V3.
+  phase: netlist
+  check: net_membership
+  target:
+    net: +24V
+  params:
+    includes:
+    - ref: U2
+      pin: '16'
+    excludes:
+    - ref: U2
+      pin: '8'
+    - ref: U1
+      pin: '2'
+    allow_extra: true
+- id: INV-006
+  ts_clause: "TS \xA73.1"
+  statement: The 24 V input enters at J1 pin 1 and reaches the protected +24V rail
+    through F1 and reverse-polarity diode D1.
+  phase: netlist
+  check: net_membership
+  target:
+    net: +24V
+  params:
+    includes:
+    - ref: D1
+      pin: '1'
+    - ref: F4
+      pin: '1'
+    - ref: U3
+      pin: '1'
+    - ref: U4
+      pin: '1'
+    excludes:
+    - ref: J1
+      pin: '1'
+    allow_extra: true
+- id: INV-007
+  ts_clause: "TS \xA73.2"
+  statement: The 5 V converter U3 output feeds the +5V rail through fuse F2, and +5V
+    supplies J10 pin 1 and the stirrer branch fuse F5.
+  phase: netlist
+  check: net_membership
+  target:
+    net: +5V
+  params:
+    includes:
+    - ref: F2
+      pin: '2'
+    - ref: C3
+      pin: '1'
+    - ref: C4
+      pin: '1'
+    - ref: J10
+      pin: '1'
+    - ref: F5
+      pin: '1'
+    excludes:
+    - ref: U1
+      pin: '2'
+    allow_extra: true
+- id: INV-008
+  ts_clause: "TS \xA73.2"
+  statement: The 5 V converter U3 switch node drives L1; after L1 the +5V_RAW output
+    feeds U3 FB (pin 4) and enters fuse F2.
+  phase: netlist
+  check: net_membership
+  target:
+    net: +5V_RAW
+  params:
+    includes:
+    - ref: F2
+      pin: '1'
+    - ref: U3
+      pin: '4'
+    - ref: L1
+      pin: '2'
+    excludes: []
+    allow_extra: true
+- id: INV-009
+  ts_clause: "TS \xA73.3"
+  statement: The 3.3 V converter U4 output is fused by F3 and the protected +3V3 rail
+    supplies the ESP32 VDD, TMC2209 VIO (socket pin 10), connector J7 pin 1 and J10
+    pin 2.
+  phase: netlist
+  check: net_membership
+  target:
+    net: +3V3
+  params:
+    includes:
+    - ref: F3
+      pin: '2'
+    - ref: U1
+      pin: '2'
+    - ref: U2
+      pin: '10'
+    - ref: J7
+      pin: '1'
+    - ref: J10
+      pin: '2'
+    - ref: R1
+      pin: '1'
+    - ref: R2
+      pin: '1'
+    - ref: R3
+      pin: '1'
+    - ref: R7
+      pin: '1'
+    - ref: R9
+      pin: '1'
+    - ref: R16
+      pin: '1'
+    excludes:
+    - ref: U2
+      pin: '16'
+    - ref: J1
+      pin: '1'
+    allow_extra: true
+- id: INV-010
+  ts_clause: "TS \xA73.3"
+  statement: The 3.3 V converter U4 switch node drives L2; after L2 the +3V3_RAW output
+    feeds U4 FB (pin 4) and enters fuse F3.
+  phase: netlist
+  check: net_membership
+  target:
+    net: +3V3_RAW
+  params:
+    includes:
+    - ref: F3
+      pin: '1'
+    - ref: U4
+      pin: '4'
+    - ref: L2
+      pin: '2'
+    excludes: []
+    allow_extra: true
+- id: INV-011
+  ts_clause: "TS \xA73.3"
+  statement: The 3.3 V crowbar consists of 2.7 V zener D4 sensing +3V3 and driving
+    SCR Q3 gate CROWBAR_GATE with pulldown R17 to GND; Q3 shorts +3V3 to GND on overvoltage
+    (trip ~3.4 V, below ESP32 3.6 V max).
+  phase: netlist
+  check: net_membership
+  target:
+    net: CROWBAR_GATE
+  params:
+    includes:
+    - ref: D4
+      pin: '1'
+    - ref: Q3
+      pin: '2'
+    - ref: R17
+      pin: '1'
+    excludes:
+    - ref: U1
+      pin: '2'
+    allow_extra: true
+- id: INV-012
+  ts_clause: "TS \xA73.3"
+  statement: Zener D4 cathode (pin 3) senses protected +3V3, D4 anode (pin 1) drives
+    CROWBAR_GATE; SCR Q3 anode (pin 3) is on +3V3 and cathode (pin 1) on GND.
+  phase: netlist
+  check: net_membership
+  target:
+    net: +3V3
+  params:
+    includes:
+    - ref: D4
+      pin: '3'
+    - ref: Q3
+      pin: '3'
+    excludes:
+    - ref: D4
+      pin: '1'
+    allow_extra: true
+- id: INV-013
+  ts_clause: "TS \xA72.1"
+  statement: ESP32 EN is driven by the RC reset network R1/C12 and RESET button SW1;
+    R1 pulls EN to +3V3 and C12/SW1 return to GND.
+  phase: netlist
+  check: net_membership
+  target:
+    net: ESP_EN
+  params:
+    includes:
+    - ref: U1
+      pin: '3'
+    - ref: R1
+      pin: '2'
+    - ref: C12
+      pin: '1'
+    - ref: SW1
+      pin: '1'
+    excludes: []
+    allow_extra: true
+- id: INV-014
+  ts_clause: "TS \xA72.1"
+  statement: BOOT button SW2 pulls GPIO0 to GND while R2 pulls BOOT0 to +3V3.
+  phase: netlist
+  check: net_membership
+  target:
+    net: BOOT0
+  params:
+    includes:
+    - ref: U1
+      pin: '25'
+    - ref: R2
+      pin: '2'
+    - ref: SW2
+      pin: '1'
+    excludes: []
+    allow_extra: true
+- id: INV-015
+  ts_clause: "TS \xA72.3"
+  statement: Valve control GPIO14 reaches the Q1 gate only through series resistor
+    R12; R13 is the gate pull-down to GND.
+  phase: netlist
+  check: net_membership
+  target:
+    net: VALVE_GATE
+  params:
+    includes:
+    - ref: R12
+      pin: '2'
+    - ref: R13
+      pin: '1'
+    - ref: Q1
+      pin: '1'
+    excludes:
+    - ref: U1
+      pin: '13'
+    allow_extra: true
+- id: INV-016
+  ts_clause: "TS \xA72.3"
+  statement: 'The valve is a low-side switch: Q1 drain drives J3 pin 2 and flyback
+    diode D2 anode, while J3 pin 1 and diode cathode return to the fused 24 V valve
+    branch.'
+  phase: netlist
+  check: net_membership
+  target:
+    net: VALVE_LOW
+  params:
+    includes:
+    - ref: Q1
+      pin: '3'
+    - ref: D2
+      pin: '2'
+    - ref: J3
+      pin: '2'
+    excludes:
+    - ref: J3
+      pin: '1'
+    allow_extra: true
+- id: INV-017
+  ts_clause: "TS \xA72.3"
+  statement: The valve coil high side is protected by F4 on the 24 V branch and is
+    clamped by flyback diode D2.
+  phase: netlist
+  check: net_membership
+  target:
+    net: +24V_VALVE
+  params:
+    includes:
+    - ref: F4
+      pin: '2'
+    - ref: J3
+      pin: '1'
+    - ref: D2
+      pin: '1'
+    excludes:
+    - ref: Q1
+      pin: '3'
+    allow_extra: true
+- id: INV-018
+  ts_clause: "TS \xA72.4"
+  statement: Stirrer control GPIO23 reaches the Q2 gate only through series resistor
+    R14; R15 is the gate pull-down to GND.
+  phase: netlist
+  check: net_membership
+  target:
+    net: STIR_GATE
+  params:
+    includes:
+    - ref: R14
+      pin: '2'
+    - ref: R15
+      pin: '1'
+    - ref: Q2
+      pin: '1'
+    excludes:
+    - ref: U1
+      pin: '37'
+    allow_extra: true
+- id: INV-019
+  ts_clause: "TS \xA72.4"
+  statement: 'The stirrer is a low-side switch: Q2 drain drives J4 pin 2 and flyback
+    diode D3 anode; Q2 source is on GND.'
+  phase: netlist
+  check: net_membership
+  target:
+    net: STIR_LOW
+  params:
+    includes:
+    - ref: Q2
+      pin: '3'
+    - ref: D3
+      pin: '2'
+    - ref: J4
+      pin: '2'
+    excludes:
+    - ref: J4
+      pin: '1'
+    allow_extra: true
+- id: INV-020
+  ts_clause: "TS \xA72.4"
+  statement: The stirrer high side is supplied from +5V through branch fuse F5 and
+    clamped by flyback diode D3.
+  phase: netlist
+  check: net_membership
+  target:
+    net: +5V_STIR
+  params:
+    includes:
+    - ref: F5
+      pin: '2'
+    - ref: J4
+      pin: '1'
+    - ref: D3
+      pin: '1'
+    excludes:
+    - ref: Q2
+      pin: '3'
+    allow_extra: true
+- id: INV-021
+  ts_clause: "TS \xA72.5"
+  statement: FULL is GPIO32 (U1 pin 8) through series resistor R5 and pulled up by
+    R18 to +3V3; switch connector J5 pin 1 is on LIMIT_FULL_CONN.
+  phase: netlist
+  check: net_membership
+  target:
+    net: LIMIT_FULL
+  params:
+    includes:
+    - ref: U1
+      pin: '8'
+    - ref: R5
+      pin: '2'
+    - ref: R18
+      pin: '2'
+    excludes:
+    - ref: R7
+      pin: '2'
+    allow_extra: true
+- id: INV-022
+  ts_clause: "TS \xA72.5"
+  statement: EMPTY is GPIO35 (U1 pin 7) through series resistor R6; R7 pulls the EMPTY
+    input up to +3V3 because GPIO35 has no internal pull.
+  phase: netlist
+  check: net_membership
+  target:
+    net: LIMIT_EMPTY
+  params:
+    includes:
+    - ref: U1
+      pin: '7'
+    - ref: R6
+      pin: '2'
+    - ref: R7
+      pin: '2'
+    excludes: []
+    allow_extra: true
+- id: INV-023
+  ts_clause: "TS \xA72.6"
+  statement: DS18B20 data reaches GPIO33 (U1 pin 9) through series resistor R8 and
+    is pulled up to +3V3 by R9; J7 carries +3V3, data and GND.
+  phase: netlist
+  check: net_membership
+  target:
+    net: DS18B20_DATA
+  params:
+    includes:
+    - ref: U1
+      pin: '9'
+    - ref: R8
+      pin: '2'
+    - ref: R9
+      pin: '2'
+    excludes: []
+    allow_extra: true
+- id: INV-024
+  ts_clause: "TS \xA72.7"
+  statement: I2C SDA connects only the ESP32 GPIO18 and J10 pin 4; the controller
+    board has no I2C pull-ups.
+  phase: netlist
+  check: component_on_net
+  target:
+    net: I2C_SDA
+  params:
+    allowed_refs:
+    - U1
+    - J10
+    required_refs:
+    - U1
+    - J10
+    exact: true
+- id: INV-025
+  ts_clause: "TS \xA72.7"
+  statement: I2C SCL connects only the ESP32 GPIO19 and J10 pin 5; the controller
+    board has no I2C pull-ups.
+  phase: netlist
+  check: component_on_net
+  target:
+    net: I2C_SCL
+  params:
+    allowed_refs:
+    - U1
+    - J10
+    required_refs:
+    - U1
+    - J10
+    exact: true
+- id: INV-026
+  ts_clause: "TS \xA72.7"
+  statement: 'J10 matches the ph_orp_ise 5-pin interface: pin 1 +5V, pin 2 +3V3, pin
+    3 GND, pin 4 I2C_SDA, pin 5 I2C_SCL.'
+  phase: netlist
+  check: net_membership
+  target:
+    net: GND
+  params:
+    includes:
+    - ref: J10
+      pin: '3'
+    - ref: J1
+      pin: '2'
+    - ref: J5
+      pin: '2'
+    - ref: J6
+      pin: '2'
+    - ref: J7
+      pin: '3'
+    - ref: J8
+      pin: '3'
+    - ref: J9
+      pin: '3'
+    - ref: U1
+      pin: '1'
+    - ref: U1
+      pin: '15'
+    - ref: U1
+      pin: '38'
+    - ref: U1
+      pin: '39'
+    excludes: []
+    allow_extra: true
+- id: INV-027
+  ts_clause: "TS \xA72.8"
+  statement: UART2 U2RXD is pulled up by R3 to +3V3, reaches GPIO16 (U1 pin 27) and
+    connects through series resistor R11 to J8 pin 1.
+  phase: netlist
+  check: net_membership
+  target:
+    net: U2RXD
+  params:
+    includes:
+    - ref: U1
+      pin: '27'
+    - ref: R3
+      pin: '2'
+    - ref: R11
+      pin: '2'
+    excludes: []
+    allow_extra: true
+- id: INV-028
+  ts_clause: "TS \xA72.8"
+  statement: UART2 U2TXD leaves GPIO17 (U1 pin 28) through series resistor R4 to J8
+    pin 2.
+  phase: netlist
+  check: net_membership
+  target:
+    net: U2TXD
+  params:
+    includes:
+    - ref: R4
+      pin: '2'
+    - ref: J8
+      pin: '2'
+    excludes:
+    - ref: U1
+      pin: '28'
+    allow_extra: true
+- id: INV-029
+  ts_clause: "TS \xA72.8"
+  statement: UART0 console exposes U0TXD (GPIO1) and U0RXD (GPIO3) directly on J9
+    pins 1 and 2 with no pull-up, pull-down or load on GPIO3.
+  phase: netlist
+  check: component_on_net
+  target:
+    net: U0RXD
+  params:
+    allowed_refs:
+    - U1
+    - J9
+    required_refs:
+    - U1
+    - J9
+    exact: true
+- id: INV-030
+  ts_clause: "TS \xA73.4"
+  statement: The 3.3 V power indicator LED D5 and its series resistor R16 are on +3V3,
+    not driven by any GPIO.
+  phase: netlist
+  check: component_on_net
+  target:
+    net: LED_A
+  params:
+    allowed_refs:
+    - R16
+    - D5
+    required_refs:
+    - R16
+    - D5
+    exact: true
+- id: INV-031
+  ts_clause: "TS \xA72.9"
+  statement: The 24 V rail, 5 V rail and 3.3 V rail are distinct nets with no shared
+    component pin.
+  phase: netlist
+  check: net_isolation
+  target:
+    nets:
+    - +24V
+    - +5V
+    - +3V3
+  params:
+    min_gap_mm: 0
+- id: INV-032
+  ts_clause: "TS \xA74.1"
+  statement: No component courtyard, track, pad or via comes within the stated clearance
+    of a mounting hole; the mechanical holes are kept free of parts and copper.
+  phase: layout
+  check: mounting_hole_clearance
+  target: {}
+  params:
+    min_clearance_mm: 1.0

@@ -1,0 +1,767 @@
+schema_version: 1
+title: 'ecotitr_main: EcoTiter titrator controller board'
+parts:
+  C1:
+    local: true
+    value: 100n
+    symbol: local:C
+    footprint: local:C_0805
+  C10:
+    local: true
+    value: 100n
+    symbol: local:C
+    footprint: local:C_0805
+  C11:
+    local: true
+    value: 100u 16V
+    symbol: local:C
+    footprint: local:C_0805
+  C12:
+    local: true
+    value: 1u
+    symbol: local:C
+    footprint: local:C_0805
+  C13:
+    local: true
+    value: 100u 16V
+    symbol: local:C
+    footprint: local:C_0805
+  C2:
+    local: true
+    value: 100u 35V
+    symbol: local:C
+    footprint: local:CP_6x5
+  C3:
+    local: true
+    value: 100n
+    symbol: local:C
+    footprint: local:C_0805
+  C4:
+    local: true
+    value: 10u 16V
+    symbol: local:C
+    footprint: local:C_0805
+  C5:
+    local: true
+    value: 22u 10V
+    symbol: local:C
+    footprint: local:C_0805
+  C6:
+    local: true
+    value: 100n
+    symbol: local:C
+    footprint: local:C_0805
+  C7:
+    local: true
+    value: 100n
+    symbol: local:C
+    footprint: local:C_0805
+  C8:
+    local: true
+    value: 100n
+    symbol: local:C
+    footprint: local:C_0805
+  C9:
+    local: true
+    value: 10u 35V
+    symbol: local:C
+    footprint: local:C_0805
+  D1:
+    local: true
+    value: SS34
+    symbol: local:D
+    footprint: local:SMA
+  D2:
+    local: true
+    value: SS34
+    symbol: local:D
+    footprint: local:SMA
+  D3:
+    local: true
+    value: SS34
+    symbol: local:D
+    footprint: local:SMA
+  D4:
+    local: true
+    value: BZX84C2V7
+    symbol: local:ZENER3
+    footprint: local:SOT-23
+  D5:
+    local: true
+    value: Power LED
+    symbol: local:LED
+    footprint: local:LED-0805
+  D6:
+    local: true
+    value: SS34
+    symbol: local:D
+    footprint: local:SMA
+  D7:
+    local: true
+    value: SS34
+    symbol: local:D
+    footprint: local:SMA
+  F1:
+    local: true
+    value: PTC 2.5A
+    symbol: local:FUSE
+    footprint: local:PTC-1812
+  F2:
+    local: true
+    value: PTC 1A
+    symbol: local:FUSE
+    footprint: local:PTC-1812
+  F3:
+    local: true
+    value: PTC 0.75A
+    symbol: local:FUSE
+    footprint: local:PTC-1812
+  F4:
+    local: true
+    value: PTC 0.5A
+    symbol: local:FUSE
+    footprint: local:PTC-1812
+  F5:
+    local: true
+    value: PTC 0.5A
+    symbol: local:FUSE
+    footprint: local:PTC-1812
+  J1:
+    local: true
+    value: JST-XH 1x02
+    symbol: local:CONN_1X02
+    footprint: local:JST-XH-2
+  J10:
+    local: true
+    value: JST-XH 1x05
+    symbol: local:CONN_1X05
+    footprint: local:JST-XH-5
+  J2:
+    local: true
+    value: JST-XH 1x04
+    symbol: local:CONN_1X04
+    footprint: local:JST-XH-4
+  J3:
+    local: true
+    value: JST-XH 1x02
+    symbol: local:CONN_1X02
+    footprint: local:JST-XH-2
+  J4:
+    local: true
+    value: JST-XH 1x02
+    symbol: local:CONN_1X02
+    footprint: local:JST-XH-2
+  J5:
+    local: true
+    value: JST-XH 1x02
+    symbol: local:CONN_1X02
+    footprint: local:JST-XH-2
+  J6:
+    local: true
+    value: JST-XH 1x02
+    symbol: local:CONN_1X02
+    footprint: local:JST-XH-2
+  J7:
+    local: true
+    value: JST-XH 1x03
+    symbol: local:CONN_1X03
+    footprint: local:JST-XH-3
+  J8:
+    local: true
+    value: JST-XH 1x03
+    symbol: local:CONN_1X03
+    footprint: local:JST-XH-3
+  J9:
+    local: true
+    value: JST-XH 1x03
+    symbol: local:CONN_1X03
+    footprint: local:JST-XH-3
+  L1:
+    local: true
+    value: 47uH
+    symbol: local:L
+    footprint: local:L_6x6
+  L2:
+    local: true
+    value: 47uH
+    symbol: local:L
+    footprint: local:L_6x6
+  Q1:
+    local: true
+    value: AO3400A
+    symbol: local:NMOS
+    footprint: local:SOT-23
+  Q2:
+    local: true
+    value: AO3400A
+    symbol: local:NMOS
+    footprint: local:SOT-23
+  Q3:
+    local: true
+    value: MCR100-3
+    symbol: local:SCR
+    footprint: local:TO-92
+  R1:
+    local: true
+    value: 10k Ohm
+    symbol: local:R
+    footprint: local:R_0603
+  R10:
+    local: true
+    value: 10k Ohm
+    symbol: local:R
+    footprint: local:R_0603
+  R11:
+    local: true
+    value: 220 Ohm
+    symbol: local:R
+    footprint: local:R_0603
+  R12:
+    local: true
+    value: 100 Ohm
+    symbol: local:R
+    footprint: local:R_0603
+  R13:
+    local: true
+    value: 10k Ohm
+    symbol: local:R
+    footprint: local:R_0603
+  R14:
+    local: true
+    value: 100 Ohm
+    symbol: local:R
+    footprint: local:R_0603
+  R15:
+    local: true
+    value: 10k Ohm
+    symbol: local:R
+    footprint: local:R_0603
+  R16:
+    local: true
+    value: 1k Ohm
+    symbol: local:R
+    footprint: local:R_0603
+  R17:
+    local: true
+    value: 10k Ohm
+    symbol: local:R
+    footprint: local:R_0603
+  R18:
+    local: true
+    value: 10k Ohm
+    symbol: local:R
+    footprint: local:R_0603
+  R2:
+    local: true
+    value: 10k Ohm
+    symbol: local:R
+    footprint: local:R_0603
+  R3:
+    local: true
+    value: 10k Ohm
+    symbol: local:R
+    footprint: local:R_0603
+  R4:
+    local: true
+    value: 220 Ohm
+    symbol: local:R
+    footprint: local:R_0603
+  R5:
+    local: true
+    value: 220 Ohm
+    symbol: local:R
+    footprint: local:R_0603
+  R6:
+    local: true
+    value: 220 Ohm
+    symbol: local:R
+    footprint: local:R_0603
+  R7:
+    local: true
+    value: 10k Ohm
+    symbol: local:R
+    footprint: local:R_0603
+  R8:
+    local: true
+    value: 220 Ohm
+    symbol: local:R
+    footprint: local:R_0603
+  R9:
+    local: true
+    value: 4.7k Ohm
+    symbol: local:R
+    footprint: local:R_0603
+  SW1:
+    local: true
+    value: RESET tactile
+    symbol: local:SW
+    footprint: local:SW-PB
+  SW2:
+    local: true
+    value: BOOT tactile
+    symbol: local:SW
+    footprint: local:SW-PB
+  U1:
+    local: true
+    value: ESP32-WROOM-32E-N4
+    symbol: local:ESP32_WROOM_32E
+    footprint: local:ESP32-WROOM-32E
+  U2:
+    local: true
+    value: TMC2209 stepstick socket 2x8
+    symbol: local:TMC2209_SOCKET
+    footprint: local:STICK_2X8_2.54
+  U3:
+    local: true
+    value: LM2596S-5.0
+    symbol: local:BUCK
+    footprint: local:TO-263-5
+  U4:
+    local: true
+    value: LM2596S-3.3
+    symbol: local:BUCK
+    footprint: local:TO-263-5
+nets:
+  +24V:
+  - ref: D1
+    pin: '1'
+  - ref: F4
+    pin: '1'
+  - ref: U3
+    pin: '1'
+  - ref: U4
+    pin: '1'
+  - ref: U2
+    pin: '16'
+  - ref: C1
+    pin: '1'
+  - ref: C2
+    pin: '1'
+  - ref: C8
+    pin: '1'
+  - ref: C9
+    pin: '1'
+  +24V_FUSED:
+  - ref: F1
+    pin: '2'
+  - ref: D1
+    pin: '2'
+  +24V_IN:
+  - ref: J1
+    pin: '1'
+  - ref: F1
+    pin: '1'
+  +24V_VALVE:
+  - ref: F4
+    pin: '2'
+  - ref: J3
+    pin: '1'
+  - ref: D2
+    pin: '1'
+  +3V3:
+  - ref: F3
+    pin: '2'
+  - ref: U1
+    pin: '2'
+  - ref: J7
+    pin: '1'
+  - ref: J10
+    pin: '2'
+  - ref: R1
+    pin: '1'
+  - ref: R2
+    pin: '1'
+  - ref: R3
+    pin: '1'
+  - ref: R7
+    pin: '1'
+  - ref: R9
+    pin: '1'
+  - ref: R16
+    pin: '1'
+  - ref: C5
+    pin: '1'
+  - ref: C6
+    pin: '1'
+  - ref: C7
+    pin: '1'
+  - ref: C10
+    pin: '1'
+  - ref: D4
+    pin: '3'
+  - ref: Q3
+    pin: '3'
+  - ref: R10
+    pin: '1'
+  - ref: U2
+    pin: '10'
+  - ref: R18
+    pin: '1'
+  +3V3_RAW:
+  - ref: L2
+    pin: '2'
+  - ref: U4
+    pin: '4'
+  - ref: C11
+    pin: '1'
+  - ref: F3
+    pin: '1'
+  +5V:
+  - ref: F2
+    pin: '2'
+  - ref: C3
+    pin: '1'
+  - ref: C4
+    pin: '1'
+  - ref: J10
+    pin: '1'
+  - ref: F5
+    pin: '1'
+  +5V_RAW:
+  - ref: L1
+    pin: '2'
+  - ref: U3
+    pin: '4'
+  - ref: C13
+    pin: '1'
+  - ref: F2
+    pin: '1'
+  +5V_STIR:
+  - ref: F5
+    pin: '2'
+  - ref: J4
+    pin: '1'
+  - ref: D3
+    pin: '1'
+  BOOT0:
+  - ref: U1
+    pin: '25'
+  - ref: R2
+    pin: '2'
+  - ref: SW2
+    pin: '1'
+  CROWBAR_GATE:
+  - ref: D4
+    pin: '1'
+  - ref: Q3
+    pin: '2'
+  - ref: R17
+    pin: '1'
+  DS18B20_CONN:
+  - ref: R8
+    pin: '1'
+  - ref: J7
+    pin: '2'
+  DS18B20_DATA:
+  - ref: U1
+    pin: '9'
+  - ref: R8
+    pin: '2'
+  - ref: R9
+    pin: '2'
+  ESP_EN:
+  - ref: U1
+    pin: '3'
+  - ref: R1
+    pin: '2'
+  - ref: C12
+    pin: '1'
+  - ref: SW1
+    pin: '1'
+  GND:
+  - ref: J1
+    pin: '2'
+  - ref: J5
+    pin: '2'
+  - ref: J6
+    pin: '2'
+  - ref: J7
+    pin: '3'
+  - ref: J8
+    pin: '3'
+  - ref: J9
+    pin: '3'
+  - ref: J10
+    pin: '3'
+  - ref: U1
+    pin: '1'
+  - ref: U1
+    pin: '15'
+  - ref: U1
+    pin: '38'
+  - ref: U1
+    pin: '39'
+  - ref: U2
+    pin: '9'
+  - ref: U2
+    pin: '15'
+  - ref: Q1
+    pin: '2'
+  - ref: Q2
+    pin: '2'
+  - ref: C1
+    pin: '2'
+  - ref: C2
+    pin: '2'
+  - ref: C3
+    pin: '2'
+  - ref: C4
+    pin: '2'
+  - ref: C5
+    pin: '2'
+  - ref: C6
+    pin: '2'
+  - ref: C7
+    pin: '2'
+  - ref: C8
+    pin: '2'
+  - ref: C9
+    pin: '2'
+  - ref: C10
+    pin: '2'
+  - ref: C11
+    pin: '2'
+  - ref: C12
+    pin: '2'
+  - ref: C13
+    pin: '2'
+  - ref: R13
+    pin: '2'
+  - ref: R15
+    pin: '2'
+  - ref: R17
+    pin: '2'
+  - ref: SW1
+    pin: '2'
+  - ref: SW2
+    pin: '2'
+  - ref: U3
+    pin: '3'
+  - ref: U4
+    pin: '3'
+  - ref: U3
+    pin: '5'
+  - ref: U4
+    pin: '5'
+  - ref: D6
+    pin: '2'
+  - ref: D7
+    pin: '2'
+  - ref: D5
+    pin: '1'
+  - ref: Q3
+    pin: '1'
+  I2C_SCL:
+  - ref: U1
+    pin: '31'
+  - ref: J10
+    pin: '5'
+  I2C_SDA:
+  - ref: U1
+    pin: '30'
+  - ref: J10
+    pin: '4'
+  LED_A:
+  - ref: R16
+    pin: '2'
+  - ref: D5
+    pin: '2'
+  LIMIT_EMPTY:
+  - ref: U1
+    pin: '7'
+  - ref: R6
+    pin: '2'
+  - ref: R7
+    pin: '2'
+  LIMIT_EMPTY_CONN:
+  - ref: R6
+    pin: '1'
+  - ref: J6
+    pin: '1'
+  LIMIT_FULL:
+  - ref: U1
+    pin: '8'
+  - ref: R5
+    pin: '2'
+  - ref: R18
+    pin: '2'
+  LIMIT_FULL_CONN:
+  - ref: R5
+    pin: '1'
+  - ref: J5
+    pin: '1'
+  MOTOR_1A:
+  - ref: J2
+    pin: '1'
+  - ref: U2
+    pin: '13'
+  MOTOR_1B:
+  - ref: J2
+    pin: '2'
+  - ref: U2
+    pin: '14'
+  MOTOR_2A:
+  - ref: J2
+    pin: '3'
+  - ref: U2
+    pin: '12'
+  MOTOR_2B:
+  - ref: J2
+    pin: '4'
+  - ref: U2
+    pin: '11'
+  STEP_DIR:
+  - ref: U1
+    pin: '11'
+  - ref: U2
+    pin: '8'
+  STEP_EN:
+  - ref: U1
+    pin: '12'
+  - ref: U2
+    pin: '1'
+  - ref: R10
+    pin: '2'
+  STEP_STEP:
+  - ref: U1
+    pin: '10'
+  - ref: U2
+    pin: '7'
+  STIR_CTRL:
+  - ref: U1
+    pin: '37'
+  - ref: R14
+    pin: '1'
+  STIR_GATE:
+  - ref: R14
+    pin: '2'
+  - ref: R15
+    pin: '1'
+  - ref: Q2
+    pin: '1'
+  STIR_LOW:
+  - ref: Q2
+    pin: '3'
+  - ref: D3
+    pin: '2'
+  - ref: J4
+    pin: '2'
+  SW_3V3:
+  - ref: U4
+    pin: '2'
+  - ref: L2
+    pin: '1'
+  - ref: D7
+    pin: '1'
+  SW_5V:
+  - ref: U3
+    pin: '2'
+  - ref: L1
+    pin: '1'
+  - ref: D6
+    pin: '1'
+  U0RXD:
+  - ref: U1
+    pin: '34'
+  - ref: J9
+    pin: '2'
+  U0TXD:
+  - ref: U1
+    pin: '35'
+  - ref: J9
+    pin: '1'
+  U2RXD:
+  - ref: U1
+    pin: '27'
+  - ref: R3
+    pin: '2'
+  - ref: R11
+    pin: '2'
+  U2RXD_CONN:
+  - ref: R11
+    pin: '1'
+  - ref: J8
+    pin: '1'
+  U2TXD:
+  - ref: R4
+    pin: '2'
+  - ref: J8
+    pin: '2'
+  U2TXD_MCU:
+  - ref: U1
+    pin: '28'
+  - ref: R4
+    pin: '1'
+  VALVE_CTRL:
+  - ref: U1
+    pin: '13'
+  - ref: R12
+    pin: '1'
+  VALVE_GATE:
+  - ref: R12
+    pin: '2'
+  - ref: R13
+    pin: '1'
+  - ref: Q1
+    pin: '1'
+  VALVE_LOW:
+  - ref: Q1
+    pin: '3'
+  - ref: D2
+    pin: '2'
+  - ref: J3
+    pin: '2'
+no_connect:
+- ref: U2
+  pin: '2'
+- ref: U2
+  pin: '3'
+- ref: U2
+  pin: '4'
+- ref: U2
+  pin: '5'
+- ref: U2
+  pin: '6'
+- ref: D4
+  pin: '2'
+- ref: U1
+  pin: '4'
+- ref: U1
+  pin: '5'
+- ref: U1
+  pin: '6'
+- ref: U1
+  pin: '14'
+- ref: U1
+  pin: '16'
+- ref: U1
+  pin: '17'
+- ref: U1
+  pin: '18'
+- ref: U1
+  pin: '19'
+- ref: U1
+  pin: '20'
+- ref: U1
+  pin: '21'
+- ref: U1
+  pin: '22'
+- ref: U1
+  pin: '23'
+- ref: U1
+  pin: '24'
+- ref: U1
+  pin: '26'
+- ref: U1
+  pin: '29'
+- ref: U1
+  pin: '32'
+- ref: U1
+  pin: '33'
+- ref: U1
+  pin: '36'
+rails:
+  +24V: pos
+  +5V: pos
+  +3V3: pos
+  GND: gnd
