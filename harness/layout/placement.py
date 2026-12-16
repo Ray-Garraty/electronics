@@ -483,6 +483,14 @@ def apply_orientations(board_root: Path, rotations: Mapping[str, float]) -> str:
     )
 
 
+def _schema_checked(document: dict[str, object]) -> dict[str, object]:
+    try:
+        validate_document(document, PLACEMENT_SCHEMA, "design/placement.yaml")
+    except ManifestError as exc:
+        raise PlacementError(str(exc)) from exc
+    return document
+
+
 def load_spec(board_root: Path) -> PlacementSpec:
     path = board_root / "design" / "placement.yaml"
     try:
@@ -491,7 +499,7 @@ def load_spec(board_root: Path) -> PlacementSpec:
         raise PlacementError(f"design/placement.yaml cannot be read: {exc}") from exc
     except yaml.YAMLError as exc:
         raise PlacementError(f"design/placement.yaml is invalid YAML: {exc}") from exc
-    document = _mapping(raw, "root")
+    document = _schema_checked(_mapping(raw, "root"))
     if _integer(document.get("schema_version"), "schema_version") != 1:
         raise PlacementError("design/placement.yaml: unsupported schema_version")
     size = _numbers(document.get("board_size_mm"), "board_size_mm", 2)

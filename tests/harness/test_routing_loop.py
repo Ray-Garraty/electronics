@@ -39,6 +39,7 @@ board_size_mm: [20, 20]
 edge_clearance_mm: 0.5
 courtyard_clearance_mm: 0.2
 grid_mm: 1.0
+hard_rules: []
 anchors:
   J1: {edge: left, position: 0.5}
   U1: {edge: right, position: 0.5}
@@ -95,6 +96,7 @@ def _placement(
         "edge_clearance_mm: 0.5\n"
         "courtyard_clearance_mm: 0.2\n"
         "grid_mm: 1.0\n"
+        "hard_rules: []\n"
         "anchors:\n"
         "  J1: {edge: left, position: 0.5}\n"
         "  U1: {edge: right, position: 0.5}\n"

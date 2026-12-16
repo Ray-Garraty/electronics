@@ -541,3 +541,12 @@ def test_load_spec_rejects_bad_orientation_step(tmp_path: Path) -> None:
     _write_placement(tmp_path, "orientation_search: {refs: [U1], step_deg: 45}\n")
     with pytest.raises(PlacementError):
         load_spec(tmp_path)
+
+
+def test_load_spec_rejects_a_document_missing_a_required_schema_key(tmp_path: Path) -> None:
+    _write_placement(tmp_path)
+    path = tmp_path / "design" / "placement.yaml"
+    text = path.read_text(encoding="utf-8").replace("zones: {all: [0, 0, 20, 20]}\n", "")
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(PlacementError, match="zones"):
+        load_spec(tmp_path)
