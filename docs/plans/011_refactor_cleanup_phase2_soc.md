@@ -6,7 +6,7 @@ Last updated: 2026-12-16
 Normative sources: `README.md` §3 (pipeline), §7 (gates), §11 (acceptance); `AGENTS.md`;
 `docs/code_style.md` §6.2 (ARCH-004), §11 (maintenance budget). On conflict, `README.md` wins.
 
-Related: `docs/plans/010_refactor_cleanup_phase1.md` (phase 1, safe cleanup). This plan is a
+Related: `docs/plans/archive/010_refactor_cleanup_phase1.md` (phase 1, safe cleanup). This plan is a
 sequencing document, not a second specification. It moves workflow and validation logic out of the
 CLI and out of ad-hoc parsers into owned modules, and collapses the duplicated numeric guards.
 
@@ -25,7 +25,7 @@ numeric type guard. This plan extracts each responsibility into a single owned m
 contracts unchanged, and proves behavior with focused tests.
 
 No gate pass criterion, `INV-*`, or `README.md` clause changes. The "gates produce what they certify"
-restructure is explicitly not part of this plan (see `docs/plans/010_refactor_cleanup_phase1.md` D-1).
+restructure is explicitly not part of this plan (see `docs/plans/archive/010_refactor_cleanup_phase1.md` D-1).
 
 ## Resolved decisions
 - D-1 Ordering is risk-first: isolate the route workflow and prove it with a test before wiring the
@@ -42,7 +42,7 @@ restructure is explicitly not part of this plan (see `docs/plans/010_refactor_cl
   check plus `float(value)`. Each module keeps its own message and error class via a factory.
 
 ## Discovery
-- [x] Phase 1 baseline and shared-helper placement read (`docs/plans/010_refactor_cleanup_phase1.md`).
+- [x] Phase 1 baseline and shared-helper placement read (`docs/plans/archive/010_refactor_cleanup_phase1.md`).
 - [x] `README.md` §3, §7, §11 read; `docs/code_style.md` §6.2 (ARCH-004) read.
 - [x] `harness/cli/main.py` `_layout_route` (line 1394) and `_regenerate` (line 752) read.
 - [x] `harness/layout/placement.py` `load_spec` (line 400) and `harness/schemas/placement.schema.json` read.
@@ -55,8 +55,8 @@ restructure is explicitly not part of this plan (see `docs/plans/010_refactor_cl
   `evaluate_verdict` (`harness/layout/verdict.py`).
 
 ## Tasks
-- [ ] TASK-1: Extract the route workflow into `harness/layout/route_workflow.py`
-      PRECONDITIONS: `docs/plans/010_refactor_cleanup_phase1.md` TASK-3 accepted (route fields removed).
+- [x] TASK-1: Extract the route workflow into `harness/layout/route_workflow.py`
+      PRECONDITIONS: `docs/plans/archive/010_refactor_cleanup_phase1.md` TASK-3 accepted (route fields removed).
       ACTIONS:
         1. Add `route_layout_board(board, board_root, work, *, passes, output_path, machine_min_width,
            optimize, optimize_budget)` that performs exactly the sequence in `_layout_route`:
@@ -236,6 +236,6 @@ restructure is explicitly not part of this plan (see `docs/plans/010_refactor_cl
 ## Progress
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same step
 as the work, and an unticked card is not done.
-status: pending
-current_task: TASK-1
+status: in_progress
+current_task: TASK-2
 last_updated: 2026-12-16
