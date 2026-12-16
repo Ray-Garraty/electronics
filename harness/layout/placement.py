@@ -10,6 +10,7 @@ from typing import Any, cast
 
 import yaml
 
+from harness.common.geometry import intersects, rect_circle_gap
 from harness.gates.circuit import CircuitError, load_circuit
 from harness.gates.constraints import ConstraintsError, load_constraints
 from harness.gates.invariants import InvariantsError, load_invariants
@@ -735,22 +736,6 @@ def _pinned(spec: PlacementSpec, feet: dict[str, Foot]) -> dict[str, Move]:
     return pinned
 
 
-def _rect_circle_gap(image: Image, centre: MountingHole) -> float:
-    x0, y0, x1, y1 = image
-    dx = max(x0 - centre.x, 0.0, centre.x - x1)
-    dy = max(y0 - centre.y, 0.0, centre.y - y1)
-    return math.hypot(dx, dy)
-
-
-def _intersects(first: Image, second: Image) -> bool:
-    return (
-        first[0] < second[2]
-        and second[0] < first[2]
-        and first[1] < second[3]
-        and second[1] < first[3]
-    )
-
-
 def _image(x: float, y: float, foot: Foot) -> Image:
     return (
         x + foot.center_x - foot.width / 2,
@@ -1084,7 +1069,7 @@ def _fits(
             return False
     for other, (ox, oy) in placed.items():
         other_image = _image(ox, oy, feet[other])
-        if _intersects(
+        if intersects(
             (
                 image[0] - clearance,
                 image[1] - clearance,
@@ -1094,7 +1079,7 @@ def _fits(
             other_image,
         ):
             return False
-    return all(_rect_circle_gap(image, hole) >= hole.radius + clearance for hole in holes)
+    return all(rect_circle_gap(image, hole.x, hole.y) >= hole.radius + clearance for hole in holes)
 
 
 def _validate_edges_and_zones(
@@ -1153,7 +1138,7 @@ def _validate_overlaps(
                 first_image[2] + pair_clearance,
                 first_image[3] + pair_clearance,
             )
-            if _intersects(padded, second_image):
+            if intersects(padded, second_image):
                 violations.append(f"{first}/{second}: courtyard overlap")
     return violations
 
@@ -1167,7 +1152,7 @@ def _validate_holes(
         f"{ref}: intersects mounting-hole keepout"
         for ref, (x, y) in placed.items()
         for hole in spec.holes
-        if _rect_circle_gap(_image(x, y, feet[ref]), hole) < hole.radius
+        if rect_circle_gap(_image(x, y, feet[ref]), hole.x, hole.y) < hole.radius
     ]
 
 
@@ -1185,7 +1170,7 @@ def _validate_ring(
         for ref, (x, y) in placed.items()
         if ref not in spec.ring.allowed_refs
         and ref not in anchors
-        and _intersects(_image(x, y, feet[ref]), ring_zone)
+        and intersects(_image(x, y, feet[ref]), ring_zone)
     ]
 
 
@@ -1206,7 +1191,7 @@ def _validate_tie(
         for ref, (x, y) in placed.items()
         if ref != spec.tie.component
         and ref not in anchors
-        and _intersects(_image(x, y, feet[ref]), tie_zone)
+        and intersects(_image(x, y, feet[ref]), tie_zone)
     ]
 
 

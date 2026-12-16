@@ -4,6 +4,7 @@ import math
 from dataclasses import dataclass
 from pathlib import Path
 
+from harness.common.geometry import intersects
 from harness.layout.tools import LayoutToolError, load_board, pcbnew
 
 Image = tuple[float, float, float, float]
@@ -33,15 +34,6 @@ class FreeSpaceReport:
 
 def _expand(rect: Image, distance: float) -> Image:
     return (rect[0] - distance, rect[1] - distance, rect[2] + distance, rect[3] + distance)
-
-
-def _intersects(first: Image, second: Image) -> bool:
-    return (
-        first[0] < second[2]
-        and second[0] < first[2]
-        and first[1] < second[3]
-        and second[1] < first[3]
-    )
 
 
 def _grid(low: float, high: float, step: float) -> list[float]:
@@ -96,7 +88,7 @@ def find_free_spaces(
     for x in _grid(x_low, x_high, step):
         for y in _grid(y_low, y_high, step):
             rect = (x - half_width, y - half_height, x + half_width, y + half_height)
-            if any(_intersects(rect, obstacle) for obstacle in padded):
+            if any(intersects(rect, obstacle) for obstacle in padded):
                 continue
             distance = 0.0 if near is None else math.hypot(x - near[0], y - near[1])
             candidates.append(FreeSpace(x=x, y=y, rect=rect, distance=distance))

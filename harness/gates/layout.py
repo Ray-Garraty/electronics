@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
+from harness.common.geometry import rect_circle_gap
 from harness.common.kicad_project import KicadProjectError, single_project
 from harness.gates.invariants import Invariant, Invariants
 from harness.gates.machine import MachineConstraints
@@ -879,13 +880,6 @@ def _mounting_holes(pcb: Pcb) -> list[tuple[Point, float]]:
     return holes
 
 
-def _rect_circle_gap(bbox: tuple[float, float, float, float], centre: Point) -> float:
-    x0, y0, x1, y1 = bbox
-    dx = max(x0 - centre.x, 0.0, centre.x - x1)
-    dy = max(y0 - centre.y, 0.0, centre.y - y1)
-    return math.hypot(dx, dy)
-
-
 def _clearance_short(gap: float, radius: float, min_clearance: float) -> bool:
     return gap + _EPSILON < radius + min_clearance
 
@@ -903,7 +897,9 @@ def _footprint_hole_violations(
         )
     found: list[str] = []
     for centre, radius in holes:
-        if _clearance_short(_rect_circle_gap(footprint.bbox, centre), radius, min_clearance):
+        if _clearance_short(
+            rect_circle_gap(footprint.bbox, centre.x, centre.y), radius, min_clearance
+        ):
             found.append(f"courtyard {footprint.reference}")
             break
     for pad in footprint.pads:
@@ -914,7 +910,9 @@ def _footprint_hole_violations(
             pad.position.y + pad.size[1] / 2.0,
         )
         for centre, radius in holes:
-            if _clearance_short(_rect_circle_gap(pad_bbox, centre), radius, min_clearance):
+            if _clearance_short(
+                rect_circle_gap(pad_bbox, centre.x, centre.y), radius, min_clearance
+            ):
                 found.append(f"pad {footprint.reference}.{pad.number}")
                 break
     return found

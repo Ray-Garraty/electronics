@@ -211,7 +211,7 @@ The red baseline found at authoring time (2026-12-16):
       ROLLBACK: restore the local functions by re-edit.
       VERIFICATION: `.venv/bin/pytest tests/harness/test_fabrication.py tests/harness/test_cam.py -q`
 
-- [ ] TASK-8: Collapse the duplicated rectangle/intersection geometry
+- [x] TASK-8: Collapse the duplicated rectangle/intersection geometry
       PRECONDITIONS: TASK-2 done.
       ACTIONS:
         1. Add `harness/common/geometry.py` with `rect_circle_gap(bbox, cx, cy)` and
@@ -339,5 +339,5 @@ The red baseline found at authoring time (2026-12-16):
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same step
 as the work, and an unticked card is not done.
 status: pending
-current_task: TASK-8
+current_task: TASK-9
 last_updated: 2026-12-16
