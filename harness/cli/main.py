@@ -46,8 +46,6 @@ from harness.layout.freespace import (
 from harness.layout.inspect import inspect_board
 from harness.layout.loop import LoopError, run_loop
 from harness.layout.metrics import RoutingMetrics, compute_routing_metrics, routing_metrics
-from harness.layout.optimize import OptimizeError
-from harness.layout.optimize import optimize_board as optimize_routing_board
 from harness.layout.orientation import (
     DEFAULT_OBJECTIVE,
     OrientationCandidate,
@@ -70,18 +68,15 @@ from harness.layout.placement import (
     search_moves,
 )
 from harness.layout.preflight import preflight_board
-from harness.layout.route import drc_counts, route_board
+from harness.layout.route_workflow import route_layout_board
 from harness.layout.scoring import OBJECTIVES
 from harness.layout.search import load_candidates, search_placements
 from harness.layout.single_layer import (
     AttemptConfig,
     SingleLayerError,
     machine_min_width,
-    widen_tracks,
 )
 from harness.layout.tools import LayoutToolError
-from harness.layout.topology import snap_dangling_ends
-from harness.layout.verdict import VerdictError, evaluate_verdict
 from harness.layout.views import view_specs
 from harness.render.layout_views import (
     DEFAULT_SCALE,
@@ -1474,49 +1469,32 @@ def _layout_route(args: argparse.Namespace) -> int:
     work = context.root / "design" / "reports" / "layout_route"
     routed = work / "routed.kicad_pcb"
     try:
-        result = route_board(
+        result = route_layout_board(
             board,
             context.root,
             work,
             passes=args.passes,
             output_path=routed,
+            machine_min_width=machine_min_width(context.root),
+            optimize=not args.no_optimize,
+            optimize_budget=cast(int, args.optimize_budget),
             cache=not args.no_cache,
+            repo_root=root,
         )
-        widen_tracks(routed, machine_min_width(context.root))
-        snap_dangling_ends(routed, routed)
-        optimizer: str = ""
-        if not args.no_optimize:
-
-            def verify(candidate: Path) -> bool:
-                try:
-                    return evaluate_verdict(
-                        root,
-                        context.root,
-                        candidate,
-                        allow_bcu=True,
-                        allow_vias=True,
-                    ).clean
-                except VerdictError:
-                    return False
-
-            optimized = optimize_routing_board(
-                routed,
-                routed,
-                verify=verify,
-                budget=cast(int, args.optimize_budget),
-            )
-            optimizer = (
-                f" optimizer_accepted={optimized.accepted} "
-                f"vias={optimized.after.vias} length_mm={optimized.after.length_mm:.3f}"
-            )
-        errors, warnings, unconnected = drc_counts(routed, context.root, work)
-    except (LayoutToolError, OptimizeError) as exc:
+    except LayoutToolError as exc:
         return _fail(str(exc))
+    optimizer = ""
+    if result.optimizer is not None:
+        optimizer = (
+            f" optimizer_accepted={result.optimizer.accepted} "
+            f"vias={result.optimizer.vias} length_mm={result.optimizer.length_mm:.3f}"
+        )
     print(
         f"route: unrouted={result.unrouted} routing_violations={result.violations} "
-        f"drc_errors={errors} drc_warnings={warnings} unconnected={unconnected}{optimizer}"
+        f"drc_errors={result.drc_errors} drc_warnings={result.drc_warnings} "
+        f"unconnected={result.unconnected}{optimizer}"
     )
-    if errors or unconnected:
+    if result.drc_errors or result.unconnected:
         print(f"incomplete route kept at {routed}", file=sys.stderr)
         return _fail("routed board is not clean; fix placement/routing and retry")
     _print_advisory_metrics(_board_routing_metrics(routed))

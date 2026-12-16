@@ -79,7 +79,7 @@ restructure is explicitly not part of this plan (see `docs/plans/archive/010_ref
       ROLLBACK: delete the new module and test.
       VERIFICATION: `.venv/bin/pytest tests/harness/test_layout_route_workflow.py -q`
 
-- [ ] TASK-2: Wire the CLI `layout route` to the extracted workflow
+- [x] TASK-2: Wire the CLI `layout route` to the extracted workflow
       PRECONDITIONS: TASK-1 done.
       ACTIONS:
         Replace the body of `_layout_route` (in `harness/cli/main.py`, lines 1394-1458) with a call to
@@ -237,5 +237,5 @@ restructure is explicitly not part of this plan (see `docs/plans/archive/010_ref
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same step
 as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-2
+current_task: TASK-3
 last_updated: 2026-12-16
