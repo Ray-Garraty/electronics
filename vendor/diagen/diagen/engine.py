@@ -400,7 +400,7 @@ def _build_once(ckt: Circuit, opts):
                     hollow[(round(q.c[0], 6), round(q.c[1], 6))] = q.r
                 prims.append(q)
                 eps = 0.2 if isinstance(q, Text) else 0.05
-                blocked.update(_grid_points(prim_box(q), eps))
+                blocked.update(_grid_points(prim_box(q, lay.char_w, lay.line_h), eps))
             # wires keep clear of a body: none may graze it on a row a hair away
             # (an inverter's tip sits 0.1 from the rows above and below it)
             blocked.update(
@@ -411,7 +411,7 @@ def _build_once(ckt: Circuit, opts):
                 q = apply(shift, p)
                 prims.append(q)
                 eps = 0.2 if isinstance(q, Text) else 0.05
-                blocked.update(_grid_points(prim_box(q), eps))
+                blocked.update(_grid_points(prim_box(q, lay.char_w, lay.line_h), eps))
             for pn, net in inst.comp.pins.items():
                 if pn not in inst.sym.pins:
                     continue
@@ -468,7 +468,7 @@ def _build_once(ckt: Circuit, opts):
         unique_prims.append(prim)
     prims = unique_prims
 
-    box = union([prim_box(p) for p in prims] + [(x, y, x, y) for x, y in pins])
+    box = union([prim_box(p, lay.char_w, lay.line_h) for p in prims] + [(x, y, x, y) for x, y in pins])
     margin = 4
     x0, x1 = math.floor(box[0]) - margin, math.ceil(box[2]) + margin
     # no wire runs outside the input or output port columns
@@ -515,7 +515,7 @@ def _build_once(ckt: Circuit, opts):
             )
             prims.append(Line([m, other], dashed=True, color="red"))
 
-    bbox = union([prim_box(p) for p in prims])
+    bbox = union([prim_box(p, lay.char_w, lay.line_h) for p in prims])
     pad = 0.6
     bbox = (bbox[0] - pad, bbox[1] - pad, bbox[2] + pad, bbox[3] + pad)
     report.width = bbox[2] - bbox[0]

@@ -17,17 +17,19 @@ The pipeline:
    that straighten wires (weighted median targets, resolved with isotonic
    regression so nodes never overlap).
 """
+
 from __future__ import annotations
 
 import math
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
 
-from .geom import DIRS, Line, Text, Transform, apply, prim_box, text_box, union
+from .geom import CHAR_W, LINE_H, DIRS, Line, Text, Transform, apply, prim_box, text_box, union
 from .netlist import Circuit, Component
 from .symbols import Port
 
-GAP_Y = 2          # minimum empty rows between nodes in one column
+GAP_Y = 2  # minimum empty rows between nodes in one column
+LABEL_LINE = 0.85  # default baseline step between stacked label lines, in grid units
 TRANSISTORS = ("npn", "pnp", "nmos", "pmos")
 
 
@@ -35,10 +37,10 @@ def _is_port(n):
     return n.anchor.comp.type in ("input", "output")
 
 
-def gap_y(a, b):
+def gap_y(a, b, gap=GAP_Y):
     """Rows kept free between two stacked nodes. Two ports only need one, so
     a column of ports can match the 2-unit pitch of the pins they feed."""
-    return 1 if _is_port(a) and _is_port(b) else GAP_Y
+    return 1 if _is_port(a) and _is_port(b) else gap
 
 
 def _rot_to(sym, desired):
@@ -54,7 +56,7 @@ def _rot_to(sym, desired):
     return 0
 
 
-CLEARANCE = 0.3    # a wire row this close to a drawing is not free (as in the router)
+CLEARANCE = 0.3  # a wire row this close to a drawing is not free (as in the router)
 
 
 def _free_rows(a, b, dy):
@@ -64,20 +66,22 @@ def _free_rows(a, b, dy):
     return max(0, hi - lo + 1)
 
 
-def min_dy(a, b):
+def min_dy(a, b, gap=GAP_Y):
     """Smallest whole-unit distance from node a down to node b. The gap is
     gap_y between the drawings, but rounding up to the grid must not waste a
     row: gates end 0.4 short of a grid row, and two NOR gates of a latch
     stacked 2.8 apart leave three wire rows where the gap promised two.
     So the distance is the smallest that still leaves as many free rows as
     the exact gap does."""
-    ideal = a.box[3] + gap_y(a, b) - b.box[1]
+    ideal = a.box[3] + gap_y(a, b, gap) - b.box[1]
     need = _free_rows(a, b, ideal)
     dy = math.ceil(ideal - 1e-9)
     while dy > 0 and _free_rows(a, b, dy - 1) >= need and dy - 1 + b.box[1] > a.box[3]:
         dy -= 1
     return dy
-MIN_COL_GAP = 1    # minimum free columns between node boxes (boxes include pin exits)
+
+
+MIN_COL_GAP = 1  # minimum free columns between node boxes (boxes include pin exits)
 
 
 @dataclass
@@ -85,7 +89,9 @@ class Inst:
     comp: Component
     sym: object
     t: Transform = field(default_factory=Transform)
-    decor: list = field(default_factory=list)   # rail symbols, labels (local, pre-transform? no: node frame)
+    decor: list = field(
+        default_factory=list
+    )  # rail symbols, labels (local, pre-transform? no: node frame)
 
     def pin_pos(self, p):
         pin = self.sym.pins[p]
@@ -102,11 +108,11 @@ class Inst:
 class Node:
     id: int
     anchor: Inst
-    members: list                    # Insts, anchor first
+    members: list  # Insts, anchor first
     layer: int = 0
     x: int = 0
     y: int = 0
-    box: tuple = (0, 0, 0, 0)        # local bbox of everything drawn
+    box: tuple = (0, 0, 0, 0)  # local bbox of everything drawn
 
     @property
     def w(self):
@@ -118,6 +124,7 @@ class Node:
 
 
 # --- rail symbols ---------------------------------------------------------------
+
 
 def rail_symbol(kind, net, pos, d, glyph=None):
     """Artwork for a ground/supply symbol attached to a pin at `pos` facing `d`.
@@ -168,7 +175,7 @@ def label_text(comp, sym):
     return lines
 
 
-def make_label(inst: Inst):
+def make_label(inst: Inst, label_line: float = LABEL_LINE):
     """Label primitives in the instance's final frame (before node translation)."""
     lines = label_text(inst.comp, inst.sym)
     if not lines:
@@ -178,23 +185,25 @@ def make_label(inst: Inst):
         a = inst.pin_pos("a")
         b = inst.pin_pos("b")
         bx = [inst.t.pt((sym.body[0], sym.body[1])), inst.t.pt((sym.body[2], sym.body[3]))]
-        if a[1] == b[1]:   # horizontal: stack above
+        if a[1] == b[1]:  # horizontal: stack above
             top = min(p[1] for p in bx) - 0.15
             cx = (a[0] + b[0]) / 2
             out = []
             for i, s in enumerate(reversed(lines)):
-                out.append(Text((cx, top - i * 0.85), s, "s"))
+                out.append(Text((cx, top - i * label_line), s, "s"))
             return out
         right = max(p[0] for p in bx) + 0.25
         cy = (a[1] + b[1]) / 2
         n = len(lines)
-        return [Text((right, cy + (i - (n - 1) / 2) * 0.85), s, "w") for i, s in enumerate(lines)]
+        return [
+            Text((right, cy + (i - (n - 1) / 2) * label_line), s, "w") for i, s in enumerate(lines)
+        ]
     x, y, anchor = sym.label_spot
     if inst.t.mirror and inst.t.rot == 2:
         # mirrored left-right: the label moves to the other side with the pins
         px, py = inst.t.pt((x, y))
         anchor = {"w": "e", "e": "w"}.get(anchor, anchor)
-        return [Text((px, py + i * 0.85), s, anchor) for i, s in enumerate(lines)]
+        return [Text((px, py + i * label_line), s, anchor) for i, s in enumerate(lines)]
     if inst.t.mirror:
         # Keep the label on the same visual side: place it as if unmirrored,
         # then shift by where the mirrored body centre actually lands.
@@ -208,7 +217,7 @@ def make_label(inst: Inst):
         px, py = inst.t.pt((x, y))
     anchor = anchor if inst.t.rot == 0 else "w"
     out = []
-    step = -0.85 if "s" in anchor else 0.85
+    step = -label_line if "s" in anchor else label_line
     order = list(reversed(lines)) if "s" in anchor else lines
     for i, s in enumerate(order):
         out.append(Text((px, py + i * step), s, anchor))
@@ -217,11 +226,17 @@ def make_label(inst: Inst):
 
 # --- the engine --------------------------------------------------------------------
 
+
 class Layout:
     def __init__(self, ckt: Circuit, opts=None):
         self.ckt = ckt
         self.opts = dict(ckt.options)
         self.opts.update({k: v for k, v in (opts or {}).items() if v is not None})
+        self.node_gap = self._gap_option("node_gap", GAP_Y)
+        self.column_gap = self._gap_option("column_gap", 0)
+        self.char_w = self._float_option("text_width", CHAR_W)
+        self.line_h = self._float_option("text_height", LINE_H)
+        self.label_line = self._float_option("label_line", LABEL_LINE)
         self.hflip = self._ref_set(self.opts.get("hflip"))
         self.declared_bus = self._ref_set(self.opts.get("bus_nets"))
         self.insts: dict[str, Inst] = {}
@@ -296,7 +311,7 @@ class Layout:
                     pa, pb = sym.pins[a], sym.pins[b]
                     pa.x, pb.x, pa.y, pb.y = pb.x, pa.x, pb.y, pa.y
             self.insts[c.id] = Inst(c, sym)
-        self.net_pins = defaultdict(list)       # net -> [(comp_id, pin)]
+        self.net_pins = defaultdict(list)  # net -> [(comp_id, pin)]
         for c in self.ckt.components:
             for p, n in c.pins.items():
                 if p in self.insts[c.id].sym.pins:
@@ -322,7 +337,7 @@ class Layout:
                 mirror = c.attrs.get("flip", "") not in ("", "0", "false", "no")
                 if c.type in ("opamp", "op", "oa", "comparator") and self._inv_shunt(c):
                     mirror = not mirror
-                if c.id in self.opts.get("flips", ()):     # the engine's search may mirror it
+                if c.id in self.opts.get("flips", ()):  # the engine's search may mirror it
                     mirror = not mirror
                 # A pure horizontal flip (mirror y, then a half turn) points the
                 # part's "in" pins into the sheet; the BNC centre lead then
@@ -360,7 +375,11 @@ class Layout:
             return None
         (oa, pa), (ob, pb) = ends[0][0], ends[1][0]
         other = self.insts[oa]
-        if oa != ob or other.sym.two_terminal or other.comp.type in ("opamp", "op", "oa", "comparator"):
+        if (
+            oa != ob
+            or other.sym.two_terminal
+            or other.comp.type in ("opamp", "op", "oa", "comparator")
+        ):
             return None
         A, B = other.sym.pins[pa], other.sym.pins[pb]
         if A.dir != B.dir or A.dir not in ("L", "R") or A.y == B.y:
@@ -462,12 +481,15 @@ class Layout:
         `option symmetry=off` turns this off.
         """
         self.cell_nets = set()
-        self.axis_pins = {}          # (comp, pin) -> (y of the axis, (comp, pin) of the partner)
+        self.axis_pins = {}  # (comp, pin) -> (y of the axis, (comp, pin) of the partner)
         if str(self.opts.get("symmetry", "auto")).lower() in ("off", "no", "0", "false"):
             return
         insts = self.insts
-        devs = [c for c in self.ckt.components if c.type in TRANSISTORS
-                and not any(k in c.attrs for k in ("flip", "rot", "rank"))]
+        devs = [
+            c
+            for c in self.ckt.components
+            if c.type in TRANSISTORS and not any(k in c.attrs for k in ("flip", "rot", "rank"))
+        ]
         if len(devs) < 2:
             return
         comp = {c.id: c for c in devs}
@@ -476,9 +498,12 @@ class Layout:
         def pin_to(cid, d):
             inst = insts[cid]
             return next((p for p in inst.sym.pins if inst.pin_dir(p) == d), None)
+
         pins = {c.id: {d: pin_to(c.id, d) for d in ("U", "D", "L")} for c in devs}
-        net = {cid: {d: comp[cid].pins.get(p) if p else None for d, p in ps.items()}
-               for cid, ps in pins.items()}
+        net = {
+            cid: {d: comp[cid].pins.get(p) if p else None for d, p in ps.items()}
+            for cid, ps in pins.items()
+        }
         top = {i: net[i]["U"] for i in comp}
         bot = {i: net[i]["D"] for i in comp}
         sig = lambda n: n is not None and self.is_signal(n)
@@ -492,8 +517,8 @@ class Layout:
                 if sig(n) and n not in seen:
                     seen.append(n)
         for n in seen:
-            ups = [i for i in comp if bot[i] == n]       # parts above the junction
-            downs = [i for i in comp if top[i] == n]     # parts below it
+            ups = [i for i in comp if bot[i] == n]  # parts above the junction
+            downs = [i for i in comp if top[i] == n]  # parts below it
 
             def pick(cands, far, upper):
                 # several parts on one side: the one on a rail, of the kind
@@ -501,15 +526,19 @@ class Layout:
                 # access transistor)
                 if len(cands) == 1:
                     return cands[0]
-                good = [i for i in cands if far[i] is not None and not sig(far[i])
-                        and (comp[i].type in pull_up) == upper]
+                good = [
+                    i
+                    for i in cands
+                    if far[i] is not None and not sig(far[i]) and (comp[i].type in pull_up) == upper
+                ]
                 return good[0] if len(good) == 1 else None
+
             if not ups or not downs:
                 continue
             u, d = pick(ups, top, True), pick(downs, bot, False)
             if u is None or d is None or u in below or d in above:
                 continue
-            k = u                                        # no loops
+            k = u  # no loops
             while k in above and k != d:
                 k = above[k]
             if k == d:
@@ -551,9 +580,15 @@ class Layout:
                 # Not an exact image (the diode-connected half of a current
                 # mirror load), but the same parts sharing a net on the same
                 # pin of the same level are still drawn as a pair.
-                return len(A) == len(B) and all(comp[a].type == comp[b].type for a, b in zip(A, B)) \
-                    and any(net[a][d] == net[b][d] and sig(net[a][d])
-                            for a, b in zip(A, B) for d in ("U", "D", "L"))
+                return (
+                    len(A) == len(B)
+                    and all(comp[a].type == comp[b].type for a, b in zip(A, B))
+                    and any(
+                        net[a][d] == net[b][d] and sig(net[a][d])
+                        for a, b in zip(A, B)
+                        for d in ("U", "D", "L")
+                    )
+                )
             mine = {net[a][d] for a in A for d in ("U", "D", "L")} - {None}
             fixed = any(s[x] == x and sig(x) for x in mine)
             cross = any(s[x] != x and s[x] in mine for x in mine)
@@ -566,7 +601,7 @@ class Layout:
             if A[0] in used:
                 continue
             group, mirror, smap = [A], False, {}
-            for B in cols[i + 1:]:
+            for B in cols[i + 1 :]:
                 if B[0] in used:
                     continue
                 s = mapping(A, B)
@@ -579,18 +614,20 @@ class Layout:
                     group, mirror, smap = [A, B], True, s or {}
                     break
             if len(group) == 1:
-                continue                                 # a lone stack waits: it may close a pair
+                continue  # a lone stack waits: it may close a pair
             for col in group:
                 used.add(col[0])
             below_c = above_c = None
             if len(group) > 1:
                 nb, nt = bot[A[-1]], top[A[0]]
                 if sig(nb) and all(bot[col[-1]] == nb for col in group):
-                    below_c = next((C for C in cols if C[0] not in used and top[C[0]] == nb), None) \
-                        or self._center_shunt(nb, used)
+                    below_c = next(
+                        (C for C in cols if C[0] not in used and top[C[0]] == nb), None
+                    ) or self._center_shunt(nb, used)
                 if sig(nt) and all(top[col[0]] == nt for col in group):
-                    above_c = next((C for C in cols if C[0] not in used and bot[C[-1]] == nt), None) \
-                        or self._center_shunt(nt, used)
+                    above_c = next(
+                        (C for C in cols if C[0] not in used and bot[C[-1]] == nt), None
+                    ) or self._center_shunt(nt, used)
                 for C in (below_c, above_c):
                     if C:
                         used.add(C[0])
@@ -605,9 +642,15 @@ class Layout:
                 mine = {net[a][d] for a in group[0] for d in ("U", "D", "L")}
                 for c in self.ckt.components:
                     ab = (c.pins.get("a"), c.pins.get("b"))
-                    if insts[c.id].sym.two_terminal and len(c.pins) == 2 and c.id not in used \
-                            and all(sig(n) for n in ab) and ab[0] != ab[1] \
-                            and smap.get(ab[0]) == ab[1] and (ab[0] in mine or ab[1] in mine):
+                    if (
+                        insts[c.id].sym.two_terminal
+                        and len(c.pins) == 2
+                        and c.id not in used
+                        and all(sig(n) for n in ab)
+                        and ab[0] != ab[1]
+                        and smap.get(ab[0]) == ab[1]
+                        and (ab[0] in mine or ab[1] in mine)
+                    ):
                         rung = c.id
                         used.add(c.id)
                         break
@@ -635,8 +678,11 @@ class Layout:
                         sides = [(a, 0, la, pa), (b, 1, lb, pb)]
                         used.update((a, b))
             cells.append((group, mirror, below_c, above_c, rung, sides))
-        cells += [([col], False, None, None, None, []) for col in cols
-                  if len(col) > 1 and col[0] not in used]
+        cells += [
+            ([col], False, None, None, None, [])
+            for col in cols
+            if len(col) > 1 and col[0] not in used
+        ]
 
         # 3) geometry: level i of every column has its top pin at y = 6i
         for group, mirror, below_c, above_c, rung, sides in cells:
@@ -661,7 +707,7 @@ class Layout:
                 px, py = inst.pin_pos(pins[cid][pin])
                 inst.t = inst.moved(x - px, y - py)
 
-            ext = []                                     # (left, right) of each column's pin line
+            ext = []  # (left, right) of each column's pin line
             for col, f in zip(group, flips):
                 for lvl, (cid, hf) in enumerate(zip(col, f)):
                     put(cid, hf, 0, 6 * lvl)
@@ -689,12 +735,12 @@ class Layout:
                     inst.t = Transform(rot, mir)
                     if inst.pin_dir(inner) == want and inst.pin_dir(pins[cid]["L"]) == "U":
                         break
-                y = 6 * lvl + 5                          # the junction inside the half
+                y = 6 * lvl + 5  # the junction inside the half
                 px, py = inst.pin_pos(inner)
                 inst.t = inst.moved(-px, y - py)
                 b = self._inst_box(inst)
                 half = [self._inst_box(insts[c]) for c in group[k]]
-                if k == 0:                               # clear of the half, with a free column
+                if k == 0:  # clear of the half, with a free column
                     dx = math.floor(min(h[0] for h in half) - 2 - b[2])
                 else:
                     dx = math.ceil(max(h[2] for h in half) + 2 - b[0])
@@ -707,7 +753,7 @@ class Layout:
                 y = None
                 for lvl, cid in enumerate(left):
                     if bot[cid] == n and lvl + 1 < len(left):
-                        y = 6 * lvl + 5                  # the junction between two levels
+                        y = 6 * lvl + 5  # the junction between two levels
                         break
                     for d in ("U", "D", "L"):
                         if net[cid][d] == n:
@@ -743,8 +789,11 @@ class Layout:
             for col in stacks:
                 for u, d in zip(col, col[1:]):
                     h = net[u]["L"]
-                    if (comp[u].type in pull_up) == (comp[d].type in pull_up) \
-                            or not sig(h) or h != net[d]["L"]:
+                    if (
+                        (comp[u].type in pull_up) == (comp[d].type in pull_up)
+                        or not sig(h)
+                        or h != net[d]["L"]
+                    ):
                         continue
                     ku, kd = (u, pins[u]["L"]), (d, pins[d]["L"])
                     if insts[u].pin_dir(ku[1]) != insts[d].pin_dir(kd[1]):
@@ -818,9 +867,15 @@ class Layout:
                 self._attach(sides["low"][0], sides["pos"][0], "under")
 
         # d) series parts: in parallel with each other, or feedback around a part
-        series = [c for c in comps if self.insts[c.id].sym.two_terminal and not taken(c.id)
-                  and len(c.pins) == 2 and all(self.orail(n) is None for n in c.pins.values())
-                  and c.pins["a"] != c.pins["b"]]
+        series = [
+            c
+            for c in comps
+            if self.insts[c.id].sym.two_terminal
+            and not taken(c.id)
+            and len(c.pins) == 2
+            and all(self.orail(n) is None for n in c.pins.values())
+            and c.pins["a"] != c.pins["b"]
+        ]
         groups = defaultdict(list)
         for c in series:
             groups[frozenset(c.pins.values())].append(c)
@@ -853,8 +908,11 @@ class Layout:
     def _feedback_below(self, host, fb):
         """Does feedback part `fb` go under its host (it feeds a lower input)?"""
         nets = set(fb.comp.pins.values())
-        ys = [host.pin_pos(p)[1] for p, pin in host.sym.pins.items()
-              if pin.kind == "in" and host.comp.pins.get(p) in nets]
+        ys = [
+            host.pin_pos(p)[1]
+            for p, pin in host.sym.pins.items()
+            if pin.kind == "in" and host.comp.pins.get(p) in nets
+        ]
         hb = self._inst_box(host)
         return bool(ys) and ys[0] > (hb[1] + hb[3]) / 2
 
@@ -863,8 +921,11 @@ class Layout:
         '-' node to ground) hangs straight down from the feedback part's end,
         so the '-' node is one vertical wire with R2 across and R1 below."""
         host_i, fb_i = self.insts[host.id], self.insts[fb.id]
-        ins = {host.pins[p] for p, pin in host_i.sym.pins.items()
-               if pin.kind == "in" and p in host.pins}
+        ins = {
+            host.pins[p]
+            for p, pin in host_i.sym.pins.items()
+            if pin.kind == "in" and p in host.pins
+        }
         below = self._feedback_below(host_i, fb_i)
         for p, net in fb.pins.items():
             if net not in ins:
@@ -885,6 +946,7 @@ class Layout:
             while cid in self.parent:
                 cid = self.parent[cid]
             return cid
+
         self.root = root
         idx = {a: i for i, a in enumerate(anchors)}
         # nets that carry a driven output: the source side of a series part
@@ -931,7 +993,7 @@ class Layout:
             # start the next island from a part with outputs but no driven inputs
             dist[rest[0]] = 0
             queue.append(rest[0])
-        node_nets = defaultdict(set)   # anchor -> signal nets it touches
+        node_nets = defaultdict(set)  # anchor -> signal nets it touches
         for net, nodes in net_nodes.items():
             for a in nodes:
                 node_nets[a].add(net)
@@ -968,8 +1030,12 @@ class Layout:
                             edges.add((a, b))
                         elif (a in sink) == (b in sink) and dist[a] < dist[b]:
                             edges.add((a, b))
-                        elif (a in sink) == (b in sink) and dist[a] == dist[b] \
-                                and node_nets[a] == {net} and node_nets[b] != {net}:
+                        elif (
+                            (a in sink) == (b in sink)
+                            and dist[a] == dist[b]
+                            and node_nets[a] == {net}
+                            and node_nets[b] != {net}
+                        ):
                             # A part that only hangs off this net is a shunt.
                             # When the carrier is a series part that ends on
                             # this net's `b` pin, the shunt sits on that part's
@@ -986,8 +1052,12 @@ class Layout:
         for a, b in sorted(edges, key=lambda e: (idx[e[0]], idx[e[1]])):
             if (b, a) in edges and rep[a] == a and rep[b] == b and idx[a] < idx[b]:
                 sa, sb = self.insts[a].sym, self.insts[b].sym
-                if not sa.two_terminal and not sb.two_terminal and \
-                        comps[a].type not in ("input", "output") and comps[b].type not in ("input", "output"):
+                if (
+                    not sa.two_terminal
+                    and not sb.two_terminal
+                    and comps[a].type not in ("input", "output")
+                    and comps[b].type not in ("input", "output")
+                ):
                     rep[b] = a
         edges = {(rep[a], rep[b]) for a, b in edges if rep[a] != rep[b]}
         members_of = defaultdict(list)
@@ -1007,12 +1077,14 @@ class Layout:
             state[u] = 1
             for v in succ[u]:
                 if state.get(v) == 1:
-                    continue          # back edge: drop it
+                    continue  # back edge: drop it
                 dag[u].add(v)
                 if v not in state:
                     dfs(v)
             state[u] = 2
+
         import sys
+
         sys.setrecursionlimit(max(10000, 4 * len(anchors)))
         for a in order:
             if a not in state:
@@ -1047,25 +1119,37 @@ class Layout:
         # so it would stay back beside its inputs. Line it up with its
         # siblings instead: the parts that read the same nets (the last AND
         # of a decoder joins the other three).
-        readers = defaultdict(set)          # net -> anchors reading it
+        readers = defaultdict(set)  # net -> anchors reading it
         for net, pins in self.net_pins.items():
             for cid, p in pins:
                 if cid in rep and self.insts[cid].sym.pins[p].kind == "in":
                     readers[net].add(rep[cid])
         for u in anchors:
-            if comps[u].type in ("input", "output") or not dag[u] \
-                    or any(comps[v].type != "output" for v in dag[u]):
+            if (
+                comps[u].type in ("input", "output")
+                or not dag[u]
+                or any(comps[v].type != "output" for v in dag[u])
+            ):
                 continue
             mine = [n for n, rs in readers.items() if u in rs]
-            sib = [layer[v] for n in mine for v in readers[n]
-                   if v != u and comps[v].type not in ("input", "output")]
+            sib = [
+                layer[v]
+                for n in mine
+                for v in readers[n]
+                if v != u and comps[v].type not in ("input", "output")
+            ]
             if sib:
                 layer[u] = max(layer[u], max(sib))
         # a source sharing a column with other parts moves one column left
         for u in anchors:
             if self.insts[u].sym.source and comps[u].type != "input":
-                if any(layer[o] == layer[u] and not self.insts[o].sym.source
-                       and comps[o].type not in ("input", "output") for o in anchors if o != u):
+                if any(
+                    layer[o] == layer[u]
+                    and not self.insts[o].sym.source
+                    and comps[o].type not in ("input", "output")
+                    for o in anchors
+                    if o != u
+                ):
                     layer[u] -= 1
         self.stages = []
         if self.opts.get("stages", "auto") not in ("off", "no", "0", "false"):
@@ -1094,8 +1178,9 @@ class Layout:
         for a in anchors:
             if comps[a].type != "input":
                 continue
-            ends = [(cid, p) for n in comps[a].pins.values() for cid, p in self.net_pins[n]
-                    if cid != a]
+            ends = [
+                (cid, p) for n in comps[a].pins.values() for cid, p in self.net_pins[n] if cid != a
+            ]
             if ends and all(self.insts[cid].pin_dir(p) == "R" for cid, p in ends):
                 from_right[a] = max(layer[root(cid)] for cid, _ in ends)
                 # drawn like an output port (pin on the left, name on the right),
@@ -1127,8 +1212,11 @@ class Layout:
                     used = [layer[v] for v in dag.get(a, ())]
                     layer[a] = min(used) - 1 if used else -1
                 elif comps[a].type == "output":
-                    drv = [layer[p] for p in anchors if a in dag.get(p, ())
-                           and comps[p].type not in ("input", "output")]
+                    drv = [
+                        layer[p]
+                        for p in anchors
+                        if a in dag.get(p, ()) and comps[p].type not in ("input", "output")
+                    ]
                     layer[a] = max(drv) + 1 if drv else 3 * hi + 1
             used = sorted(set(layer.values()))
             rank = {v: i for i, v in enumerate(used)}
@@ -1244,16 +1332,17 @@ class Layout:
 
         tags = {p: comps[p].attrs["stage"] for p in parts if "stage" in comps[p].attrs}
         if tags:
+
             def natural(t):
                 return (0, int(t), "") if t.lstrip("-").isdigit() else (1, 0, t)
+
             groups = defaultdict(list)
             for q, t in tags.items():
                 groups[t].append(q)
             chain = [sorted(groups[t], key=order.get) for t in sorted(groups, key=natural)]
             return [chain] if len(chain) >= 2 else []
         # a cut net: without it, some of its parts can no longer reach the others
-        cuts = {n for n, ps in nets.items()
-                if any(v not in reach(ps[0], {n}) for v in ps[1:])}
+        cuts = {n for n, ps in nets.items() if any(v not in reach(ps[0], {n}) for v in ps[1:])}
         piece_of, pieces = {}, []
         for q in parts:
             if q not in piece_of:
@@ -1262,7 +1351,7 @@ class Layout:
                     piece_of[v] = len(pieces)
                 pieces.append(pc)
         sig = [signature(pc) for pc in pieces]
-        link = defaultdict(set)          # piece -> same-kind pieces one cut net away
+        link = defaultdict(set)  # piece -> same-kind pieces one cut net away
         for n in sorted(cuts):
             ends = sorted({piece_of[v] for v in nets[n]})
             if len(ends) == 2:
@@ -1273,7 +1362,7 @@ class Layout:
         chains, seen = [], set()
         for start in sorted(link):
             if start in seen or len(link[start]) != 1:
-                continue                 # walk each chain from one of its ends
+                continue  # walk each chain from one of its ends
             path, prev, cur = [start], None, start
             while True:
                 nxt = [x for x in link[cur] if x != prev]
@@ -1348,7 +1437,7 @@ class Layout:
         for g in gorder:
             for h in gsucc[g]:
                 base[h] = max(base[h], base[g] + width[g])
-        for g in reversed(gorder):          # pull blocks toward what they drive
+        for g in reversed(gorder):  # pull blocks toward what they drive
             if gsucc[g]:
                 base[g] = max(base[g], min(base[h] for h in gsucc[g]) - width[g])
         for q in parts:
@@ -1393,8 +1482,11 @@ class Layout:
                 continue
             if cid in self.parent and self.sat_kind[cid] == "above":
                 host = self.insts[self.parent[cid]]
-                ins = {host.comp.pins[p] for p, pin in host.sym.pins.items()
-                       if pin.kind == "in" and p in host.comp.pins}
+                ins = {
+                    host.comp.pins[p]
+                    for p, pin in host.sym.pins.items()
+                    if pin.kind == "in" and p in host.comp.pins
+                }
                 if c.pins["b"] in ins and c.pins["a"] not in ins:
                     inst.t = Transform((inst.t.rot + 2) % 4, inst.t.mirror)
                 continue
@@ -1404,20 +1496,21 @@ class Layout:
             def side(net):
                 ls = [self.layer[root(o)] for o, _ in self.net_pins[net] if root(o) != me]
                 return sum(ls) / len(ls) if ls else my
+
             if side(c.pins["a"]) > side(c.pins["b"]):
                 inst.t = Transform((inst.t.rot + 2) % 4, inst.t.mirror)
 
     # node construction ------------------------------------------------------------------
     def _build_nodes(self):
         children = defaultdict(list)
-        for c in self.ckt.components:        # keep netlist order
+        for c in self.ckt.components:  # keep netlist order
             if c.id in self.parent:
                 children[self.parent[c.id]].append(c.id)
         for i, a in enumerate(self.anchors):
             anchor = self.insts[a]
             members = [anchor]
             box = self._inst_box(anchor)
-            later = []                       # above/below go outside everything else
+            later = []  # above/below go outside everything else
             queue = deque([a])
             while queue:
                 pid = queue.popleft()
@@ -1477,8 +1570,11 @@ class Layout:
                 m.decor = self._decor(m)
             node.box = union([self._inst_box(m) for m in node.members])
             node.core = union([self._inst_box(m, side_stubs=False) for m in node.members])
-            node.obst = [prim_box(apply(m.t, p)) for m in node.members for p in m.sym.prims] + \
-                [prim_box(p) for m in node.members for p in m.decor]
+            node.obst = [
+                prim_box(apply(m.t, p), self.char_w, self.line_h)
+                for m in node.members
+                for p in m.sym.prims
+            ] + [prim_box(p, self.char_w, self.line_h) for m in node.members for p in m.decor]
 
     def _place_child(self, inst, parent, kind):
         if kind == ("cell",):  # placed by _cells
@@ -1531,12 +1627,13 @@ class Layout:
             else:
                 inst.t = inst.moved(px - sx, py + 2 - sy)
             return
-        if kind == "beside":                   # parallel shunt to the right
+        if kind == "beside":  # parallel shunt to the right
             sx, sy = inst.pin_pos(csig)
             inst.t = inst.moved(px - sx, py - sy)
             pb = self._inst_box(parent)
             cb = self._inst_box(inst)
             import math
+
             inst.t = inst.moved(math.ceil(pb[2] + 0.6 - cb[0]), 0)
             return
         raise ValueError(kind)
@@ -1550,11 +1647,11 @@ class Layout:
             if kind:
                 glyph = self.ckt.ground_glyphs.get(net) if kind == "gnd" else None
                 prims += rail_symbol(kind, net, inst.pin_pos(p), inst.pin_dir(p), glyph)
-        prims += make_label(inst)
+        prims += make_label(inst, self.label_line)
         return prims
 
     def _inst_box(self, inst, side_stubs=True):
-        boxes = [prim_box(apply(inst.t, p)) for p in inst.sym.prims]
+        boxes = [prim_box(apply(inst.t, p), self.char_w, self.line_h) for p in inst.sym.prims]
         boxes += [(x, y, x, y) for x, y in (inst.pin_pos(p) for p in inst.sym.pins)]
         # the grid point just outside each wired pin belongs to the part too,
         # so two parts never offer different nets the same exit point
@@ -1568,7 +1665,7 @@ class Layout:
                 (x, y), (dx, dy) = inst.pin_pos(p), DIRS[d]
                 boxes.append((x + dx, y + dy, x + dx, y + dy))
         deco = inst.decor if inst.decor else self._decor(inst)
-        boxes += [prim_box(p) for p in deco]
+        boxes += [prim_box(p, self.char_w, self.line_h) for p in deco]
         return union(boxes)
 
     def _place_columns(self):
@@ -1579,8 +1676,8 @@ class Layout:
         jog up or down in a channel gets one extra column of room there.
         """
         cols = [c for c in self.cols if c]
-        exits = {}                      # node id -> [(dir, dx, y, net)] of left/right exits
-        ys = defaultdict(set)           # net -> exit heights (absolute)
+        exits = {}  # node id -> [(dir, dx, y, net)] of left/right exits
+        ys = defaultdict(set)  # net -> exit heights (absolute)
         for n in self.nodes:
             out = []
             for m in n.members:
@@ -1595,16 +1692,19 @@ class Layout:
             exits[n.id] = out
         straight = {net for net, h in ys.items() if len(h) == 1}
         placed_layers = []
-        right = None                   # right edge of the previous column
+        right = None  # right edge of the previous column
         for col in cols:
             width = max(n.core[2] - n.core[0] for n in col)
             if right is None:
                 left = 0
             else:
                 l = col[0].layer
-                spanning = {net for net in ys
-                            if any(self.node_of[c].layer < l for c, _ in self.net_pins[net])
-                            and any(self.node_of[c].layer >= l for c, _ in self.net_pins[net])}
+                spanning = {
+                    net
+                    for net in ys
+                    if any(self.node_of[c].layer < l for c, _ in self.net_pins[net])
+                    and any(self.node_of[c].layer >= l for c, _ in self.net_pins[net])
+                }
                 jogs = len(spanning - straight)
                 prev = placed_layers[-1]
                 left = math.floor(min(m.x + m.core[0] for m in prev))
@@ -1617,15 +1717,16 @@ class Layout:
                     default=None,
                 )
                 if placed_right is not None:
-                    left = max(left, math.ceil(placed_right) + 1)
-                for _ in range(200):          # always terminates; 200 columns is far enough
-                    if self._columns_clear(placed_layers[-1], col, left, width, exits, jogs,
-                                           straight):
+                    left = max(left, math.ceil(placed_right) + 1 + self.column_gap)
+                for _ in range(200):  # always terminates; 200 columns is far enough
+                    if self._columns_clear(
+                        placed_layers[-1], col, left, width, exits, jogs, straight
+                    ):
                         break
                     left += 1
             if right is not None:
-                left += int(self.opts.get("spacing", 0) or 0)   # extra room on retry
-                left += len(self.bus.get(col[0].layer, ()))    # one track per bus trunk
+                left += int(self.opts.get("spacing", 0) or 0)  # extra room on retry
+                left += len(self.bus.get(col[0].layer, ()))  # one track per bus trunk
             for n in col:
                 n.x = round(left + (width - (n.core[2] - n.core[0])) / 2 - n.core[0])
             right = max(n.x + n.core[2] for n in col)
@@ -1640,15 +1741,18 @@ class Layout:
         * drawings that overlap vertically keep a unit apart;
         * each net that jogs in the channel gets a column of its own.
         """
+
         def boxes(n, x):
             return [(b[0] + x, b[1] + n.y, b[2] + x, b[3] + n.y) for b in n.obst]
 
         def hits(pt, bs, eps=0.3):
-            return any(b[0] - eps <= pt[0] <= b[2] + eps and b[1] - eps <= pt[1] <= b[3] + eps
-                       for b in bs)
+            return any(
+                b[0] - eps <= pt[0] <= b[2] + eps and b[1] - eps <= pt[1] <= b[3] + eps for b in bs
+            )
+
         prev_boxes = [bb for m in prev for bb in boxes(m, m.x)]
         prev_pin_x = max((m.x + e[4] for m in prev for e in exits[m.id]), default=None)
-        prev_pts = {}                                   # exit/pin point -> net
+        prev_pts = {}  # exit/pin point -> net
         for m in prev:
             for d, ex, ey, net, px, py in exits[m.id]:
                 prev_pts[(m.x + ex, ey)] = net
@@ -1673,14 +1777,17 @@ class Layout:
         for pt in prev_pts:
             if hits(pt, new_boxes):
                 return False
+
         # a net that jogs climbs from its exit to where it meets the other
         # column; that climb must not run through a drawing
         def blocked(x, y0, y1, bs):
             lo, hi = min(y0, y1), max(y0, y1)
-            return any(b[0] - 0.3 <= x <= b[2] + 0.3 and b[1] - 0.3 <= hi and lo <= b[3] + 0.3
-                       for b in bs)
-        prev_pin_xs = defaultdict(list)     # net -> pin x in the previous column
-        new_pin_xs = defaultdict(list)      # net -> pin x in the new column
+            return any(
+                b[0] - 0.3 <= x <= b[2] + 0.3 and b[1] - 0.3 <= hi and lo <= b[3] + 0.3 for b in bs
+            )
+
+        prev_pin_xs = defaultdict(list)  # net -> pin x in the previous column
+        new_pin_xs = defaultdict(list)  # net -> pin x in the new column
         for m in prev:
             for e in exits[m.id]:
                 prev_pin_xs[e[3]].append(m.x + e[4])
@@ -1736,7 +1843,7 @@ class Layout:
                 nbrs[self.node_of[a].id].append(self.node_of[b])
 
         # where each node touches each net, as a fraction of its height
-        touch = defaultdict(dict)          # node id -> {net: fraction}
+        touch = defaultdict(dict)  # node id -> {net: fraction}
         for n in self.nodes:
             ys = {}
             for m in n.members:
@@ -1776,11 +1883,12 @@ class Layout:
                     if not xs:
                         return cur[n.id]
                     return sum(x * w for x, w in zip(xs, ws)) / sum(ws)
+
                 cols[l].sort(key=key)
         if self.opts.get("xmin"):
             self._reduce_crossings(cols, touch, net_nodes)
         self._copy_template(cols)
-        if self.bus:                     # bus sources go on top (see _bus_sources_on_top)
+        if self.bus:  # bus sources go on top (see _bus_sources_on_top)
             src = self._bus_sources()
             index = {c.id: i for i, c in enumerate(self.ckt.components)}
             for l in range(len(cols)):
@@ -1794,9 +1902,15 @@ class Layout:
                     cur = {n.id: i for i, n in enumerate(cols[l])}
 
                     def fed_from(n):
-                        xs = [pos[self.node_of[c].id] for m in n.members for net in m.comp.pins.values()
-                              for c, _ in self.net_pins.get(net, ()) if self.node_of[c].id in pos]
+                        xs = [
+                            pos[self.node_of[c].id]
+                            for m in n.members
+                            for net in m.comp.pins.values()
+                            for c, _ in self.net_pins.get(net, ())
+                            if self.node_of[c].id in pos
+                        ]
                         return (sum(xs) / len(xs) if xs else 2, cur[n.id])
+
                     cols[l].sort(key=fed_from)
                 cols[l].sort(key=lambda n: n.id not in src)
         # swaps requested by the engine's layout search: (layer, index); a
@@ -1828,15 +1942,19 @@ class Layout:
         self.bus = {}
         if self.opts.get("routing") != "bus":
             return
-        taps = defaultdict(lambda: defaultdict(int))     # net -> layer -> taps
+        taps = defaultdict(lambda: defaultdict(int))  # net -> layer -> taps
         for n in self.nodes:
             if _is_port(n):
                 continue
             for m in n.members:
                 for p, pin in m.sym.pins.items():
                     net = m.comp.pins.get(p)
-                    if net is not None and self.is_signal(net) and pin.kind == "in" \
-                            and m.pin_dir(p) == "L":
+                    if (
+                        net is not None
+                        and self.is_signal(net)
+                        and pin.kind == "in"
+                        and m.pin_dir(p) == "L"
+                    ):
                         taps[net][n.layer] += 1
         for net in sorted(taps):
             l, k = max(taps[net].items(), key=lambda t: (t[1], -t[0]))
@@ -1850,8 +1968,12 @@ class Layout:
         bus = {net: l for l, nets in self.bus.items() for net in nets}
         out = set()
         for n in self.nodes:
-            nets = {m.comp.pins[p] for m in n.members for p in m.sym.pins
-                    if p in m.comp.pins and self.is_signal(m.comp.pins[p])}
+            nets = {
+                m.comp.pins[p]
+                for m in n.members
+                for p in m.sym.pins
+                if p in m.comp.pins and self.is_signal(m.comp.pins[p])
+            }
             if nets and all(net in bus and n.layer < bus[net] for net in nets):
                 out.add(n.id)
         return out
@@ -1881,10 +2003,11 @@ class Layout:
             if n.id in order:
                 return
             order.append(n.id)
-            for col in self.cols[n.layer + 1:]:
+            for col in self.cols[n.layer + 1 :]:
                 for o in col:
                     if o.id in src and nets_of[o.id] & nets_of[n.id]:
                         visit(o)
+
         for col in self.cols:
             for n in col:
                 if n.id in src:
@@ -1898,7 +2021,7 @@ class Layout:
         # thread through the rows where source wires run to their trunks
         low_src = max(n.y + n.box[3] for n in self.nodes if n.id in src)
         top_tap = min(n.y + n.box[1] for n in self.nodes if n.id not in src)
-        delta = math.ceil(low_src + GAP_Y - top_tap)
+        delta = math.ceil(low_src + self.node_gap - top_tap)
         if delta > 0:
             for n in self.nodes:
                 if n.id not in src:
@@ -1911,12 +2034,14 @@ class Layout:
         self.node_stage, self.node_key, self.twin = {}, {}, {}
         self.stage_nodes, self.template, self.peers = {}, {}, {}
         index = {c.id: i for i, c in enumerate(self.ckt.components)}
-        comp_key = defaultdict(dict)        # chain -> {comp key: [comp ids by stage]}
+        comp_key = defaultdict(dict)  # chain -> {comp key: [comp ids by stage]}
         for ci, chain in enumerate(self.stages):
             self.template[ci] = len(chain) // 2
             for si, st in enumerate(chain):
-                nodes = sorted({self.node_of[q].id: self.node_of[q] for q in st}.values(),
-                               key=lambda n: index[n.anchor.comp.id])
+                nodes = sorted(
+                    {self.node_of[q].id: self.node_of[q] for q in st}.values(),
+                    key=lambda n: index[n.anchor.comp.id],
+                )
                 self.stage_nodes[(ci, si)] = nodes
                 count = defaultdict(int)
                 for n in nodes:
@@ -1926,7 +2051,9 @@ class Layout:
                     self.node_stage[n.id] = (ci, si)
                     self.node_key[n.id] = key
                     self.twin[(ci, si, key)] = n
-                comps = sorted((m.comp for n in nodes for m in n.members), key=lambda c: index[c.id])
+                comps = sorted(
+                    (m.comp for n in nodes for m in n.members), key=lambda c: index[c.id]
+                )
                 count = defaultdict(int)
                 for c in comps:
                     comp_key[ci].setdefault((c.type, count[c.type]), []).append(c.id)
@@ -1951,8 +2078,10 @@ class Layout:
                 slots = [i for i, n in enumerate(col) if n.id in mine]
                 if len(slots) < 2:
                     continue
-                want = sorted((col[i] for i in slots),
-                              key=lambda n: rank.get(self.twin.get((ci, t, self.node_key[n.id]), n).id, 1e9))
+                want = sorted(
+                    (col[i] for i in slots),
+                    key=lambda n: rank.get(self.twin.get((ci, t, self.node_key[n.id]), n).id, 1e9),
+                )
                 for i, n in zip(slots, want):
                     col[i] = n
 
@@ -1970,8 +2099,12 @@ class Layout:
                 for n in self.stage_nodes[(ci, si)]:
                     if self.node_key[n.id] in shape:
                         rel[n.id] = (n, shape[self.node_key[n.id]])
-            cands = [(m.y + o2 - o1 - r, w) for n, r in rel.values()
-                     for o1, m, o2, w in links[n.id] if m.id not in rel]
+            cands = [
+                (m.y + o2 - o1 - r, w)
+                for n, r in rel.values()
+                for o1, m, o2, w in links[n.id]
+                if m.id not in rel
+            ]
             now = sorted(n.y - r for n, r in rel.values())
             cur = now[len(now) // 2]
             shift = round(_wmedian(cands, cur)) if cands else cur
@@ -1998,9 +2131,9 @@ class Layout:
                         drivers[net].add(n.id)
         # an entry is a node id, or ("v", net, layer) for a virtual point
         layer_of = {n.id: n.layer for n in self.nodes}
-        adj = defaultdict(list)          # entry -> [(other entry, net)]
+        adj = defaultdict(list)  # entry -> [(other entry, net)]
         seen = set()
-        guess = defaultdict(list)        # virtual point -> initial height guesses
+        guess = defaultdict(list)  # virtual point -> initial height guesses
         home = {n.id: (cols[n.layer].index(n) + 0.5) / len(cols[n.layer]) for n in self.nodes}
 
         def link(a, b, net):
@@ -2009,6 +2142,7 @@ class Layout:
                 seen.add((b, a, net))
                 adj[a].append((b, net))
                 adj[b].append((a, net))
+
         for net, nodes in net_nodes.items():
             if len(nodes) < 2:
                 continue
@@ -2028,7 +2162,7 @@ class Layout:
                     prev = k
                 link(prev, v.id, net)
         if not guess:
-            return                       # no wire spans a column: nothing to add
+            return  # no wire spans a column: nothing to add
         seq = []
         for l in range(L):
             items = [(home[n.id], 0, n.id) for n in cols[l]]
@@ -2045,10 +2179,14 @@ class Layout:
             pos = positions(sq)
             total = 0
             for l in range(L - 1):
-                es = [(pos[a] + fr(a, net), pos[b] + fr(b, net), net)
-                      for a in sq[l] for b, net in adj[a] if layer_of[b] == l + 1]
+                es = [
+                    (pos[a] + fr(a, net), pos[b] + fr(b, net), net)
+                    for a in sq[l]
+                    for b, net in adj[a]
+                    if layer_of[b] == l + 1
+                ]
                 for i, (x1, y1, n1) in enumerate(es):
-                    for x2, y2, n2 in es[i + 1:]:
+                    for x2, y2, n2 in es[i + 1 :]:
                         if n1 != n2 and (x1 - x2) * (y1 - y2) < 0:
                             total += 1
             return total
@@ -2060,13 +2198,14 @@ class Layout:
             def bary(k):
                 xs = [pos[o] + fr(o, net) for o, net in adj[k] if layer_of[o] == l + side]
                 return sum(xs) / len(xs) if xs else cur[k] + 0.5
+
             sq[l] = sorted(sq[l], key=lambda k: (bary(k), cur[k]))
 
         start = crossings(seq)
         best, best_c = [list(c) for c in seq], start
         for it in range(4):
             forward = it % 2 == 0
-            for l in (range(1, L) if forward else range(L - 2, -1, -1)):
+            for l in range(1, L) if forward else range(L - 2, -1, -1):
                 sweep(seq, l, -1 if forward else 1)
             c = crossings(seq)
             if c < best_c:
@@ -2082,8 +2221,16 @@ class Layout:
                     u, v = col[i], col[i + 1]
                     delta = 0
                     for side in (-1, 1):
-                        eu = [(pos[o] + fr(o, net), net) for o, net in adj[u] if layer_of[o] == l + side]
-                        ev = [(pos[o] + fr(o, net), net) for o, net in adj[v] if layer_of[o] == l + side]
+                        eu = [
+                            (pos[o] + fr(o, net), net)
+                            for o, net in adj[u]
+                            if layer_of[o] == l + side
+                        ]
+                        ev = [
+                            (pos[o] + fr(o, net), net)
+                            for o, net in adj[v]
+                            if layer_of[o] == l + side
+                        ]
                         for ou, nu in eu:
                             for ov, nv in ev:
                                 if nu != nv:
@@ -2103,7 +2250,7 @@ class Layout:
     def _place(self):
         cols = self.cols
         # y: iterate towards straight wires
-        stub = {}   # (comp, pin) -> (node, dy of the stub point relative to node.y)
+        stub = {}  # (comp, pin) -> (node, dy of the stub point relative to node.y)
         for n in self.nodes:
             for m in n.members:
                 for p in m.sym.pins:
@@ -2111,7 +2258,7 @@ class Layout:
                         px, py = m.pin_pos(p)
                         dx, dy = DIRS[m.pin_dir(p)]
                         stub[(m.comp.id, p)] = (n, py + dy, len(m.comp.pins))
-        links = defaultdict(list)   # node id -> [(my_off, other node, other_off, weight)]
+        links = defaultdict(list)  # node id -> [(my_off, other node, other_off, weight)]
         # a bus net is tapped from its trunk: lining its pins up gains nothing
         bus = {net for nets in self.bus.values() for net in nets}
         for net, pins in self.net_pins.items():
@@ -2141,7 +2288,7 @@ class Layout:
             y = 0
             for n in col:
                 n.y = round(y - n.box[1])
-                y += n.h + GAP_Y
+                y += n.h + self.node_gap
         L = len(cols)
         sweeps = list(range(1, L)) + list(range(L - 2, -1, -1))
 
@@ -2162,9 +2309,10 @@ class Layout:
                     else:
                         desired.append(n.y)
                         weights.append(0.01)
-                ys = _stack(col, desired, weights)
+                ys = _stack(col, desired, weights, self.node_gap)
                 for n, y in zip(col, ys):
                     n.y = y
+
         sweep(sweeps * 4 + list(range(0, L)))
         # repeated stages: every stage takes the template's shape and moves
         # as one block, then the other parts settle around the stages
@@ -2173,7 +2321,7 @@ class Layout:
             for _ in range(3):
                 self._snap_stages(links)
                 sweep(sweeps * 2 + list(range(0, L)), pinned)
-        _straighten(self, links)
+        _straighten(self, links, self.node_gap)
         self._bus_sources_on_top()
         self._place_columns()
         # normalise
@@ -2241,7 +2389,7 @@ class Layout:
             prev = None
             for n in order:
                 if prev is not None:
-                    need = prev.y + min_dy(prev, n)
+                    need = prev.y + min_dy(prev, n, self.node_gap)
                     if n.y < need:
                         n.y = need
                 prev = n
@@ -2307,14 +2455,21 @@ class Layout:
         rows = {}
         for name in names:
             rows.setdefault(row_of.get(name, 0), []).append(name)
+        boxes = {name: bbox(nodes) for name, nodes in groups.items()}
+        row_width = {
+            row: sum(math.ceil(boxes[name][2] - boxes[name][0]) for name in members)
+            + gap * (len(members) - 1)
+            for row, members in rows.items()
+        }
+        widest = max(row_width.values())
         cursor_y = 0
         for row in sorted(rows):
             members = rows[row]
-            boxes = {name: bbox(groups[name]) for name in members}
             row_top = min(boxes[name][1] for name in members)
             band_h = max(boxes[name][3] for name in members) - row_top
             # one vertical offset for the whole row keeps cross-region rows
-            ty = round(cursor_y - row_top)
+            ty = math.ceil(cursor_y - row_top - 1e-9)
+            # centre a shorter row under the widest one so the sheet stays balanced
             cursor_x = 0
             for name in members:
                 left, _top, right, _bottom = boxes[name]
@@ -2334,19 +2489,27 @@ class Layout:
         except (TypeError, ValueError):
             return default
 
+    def _float_option(self, name, default):
+        """A positive floating-point text metric from the layout options."""
+        value = self.opts.get(name, default)
+        try:
+            parsed = float(value)
+        except (TypeError, ValueError):
+            return default
+        return parsed if parsed > 0 else default
+
 
 def _misalign(links, nodes):
-    return sum(w * abs((m.y + o2) - (n.y + o1))
-               for n in nodes for o1, m, o2, w in links[n.id])
+    return sum(w * abs((m.y + o2) - (n.y + o1)) for n in nodes for o1, m, o2, w in links[n.id])
 
 
-def _fits(cols, moved):
+def _fits(cols, moved, gap=GAP_Y):
     """Do the columns touched by `moved` still keep order and gaps?"""
     for col in cols:
         if not any(n.id in moved for n in col):
             continue
         for a, b in zip(col, col[1:]):
-            if b.y - a.y < min_dy(a, b):
+            if b.y - a.y < min_dy(a, b, gap):
                 return False
     return True
 
@@ -2368,33 +2531,36 @@ def _block(start, links, exclude, rigid=None):
     return seen
 
 
-def _straighten(lay, links):
+def _straighten(lay, links, gap=GAP_Y):
     """Whole-chain alignment. The per-node median sweeps can leave a chain
     split into two straight runs at different heights (each half is happy
     with its own neighbours). Here a whole straight run moves at once to
     remove a jog, as long as nothing overlaps and total misalignment drops."""
     nodes = lay.nodes
-    chains = defaultdict(list)          # a chain of stages moves as one block
+    chains = defaultdict(list)  # a chain of stages moves as one block
     for (ci, _), group in lay.stage_nodes.items():
         chains[ci] += group
     rigid = {n.id: group for group in chains.values() for n in group}
     for _ in range(4 * len(nodes)):
         improved = False
         base = _misalign(links, nodes)
-        jogs = [(w, n, o1, m, o2) for n in nodes for o1, m, o2, w in links[n.id]
-                if m.y + o2 != n.y + o1]
+        jogs = [
+            (w, n, o1, m, o2) for n in nodes for o1, m, o2, w in links[n.id] if m.y + o2 != n.y + o1
+        ]
         jogs.sort(key=lambda j: -j[0])
         for w, n, o1, m, o2 in jogs:
             if m.y + o2 == n.y + o1:
                 continue
-            for mover, other, delta in ((n, m, (m.y + o2) - (n.y + o1)),
-                                        (m, n, (n.y + o1) - (m.y + o2))):
+            for mover, other, delta in (
+                (n, m, (m.y + o2) - (n.y + o1)),
+                (m, n, (n.y + o1) - (m.y + o2)),
+            ):
                 blk = _block(mover, links, {other.id}, rigid)
                 if other.id in blk:
                     continue
                 for b in blk.values():
                     b.y += delta
-                if _fits(lay.cols, blk) and _misalign(links, nodes) < base - 1e-9:
+                if _fits(lay.cols, blk, gap) and _misalign(links, nodes) < base - 1e-9:
                     improved = True
                     break
                 for b in blk.values():
@@ -2421,7 +2587,7 @@ def _wmedian(cands, current):
     return cands[-1][0]
 
 
-def _stack(col, desired, weights):
+def _stack(col, desired, weights, gap=GAP_Y):
     """Closest y positions (weighted least squares) keeping order and gaps.
 
     Node tops must satisfy top[i+1] >= top[i] + h[i] + gap. Subtracting the
@@ -2429,12 +2595,13 @@ def _stack(col, desired, weights):
     regression, solved exactly by pool-adjacent-violators.
     """
     import math
+
     offs, acc = [], 0.0
     for i, n in enumerate(col):
         offs.append(acc)
-        acc += n.h + (gap_y(n, col[i + 1]) if i + 1 < len(col) else 0)
+        acc += n.h + (gap_y(n, col[i + 1], gap) if i + 1 < len(col) else 0)
     zs = [d + n.box[1] - o for d, n, o in zip(desired, col, offs)]
-    blocks = []   # [value, weight, count]
+    blocks = []  # [value, weight, count]
     for z, w in zip(zs, weights):
         blocks.append([z, w, 1])
         while len(blocks) > 1 and blocks[-2][0] > blocks[-1][0]:
@@ -2450,7 +2617,7 @@ def _stack(col, desired, weights):
         y = round(z + o - n.box[1])
         if prev is not None:
             pn, py = prev
-            y = max(y, py + min_dy(pn, n))
+            y = max(y, py + min_dy(pn, n, gap))
         res.append(y)
         prev = (n, y)
     return res

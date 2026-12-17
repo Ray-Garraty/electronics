@@ -154,12 +154,24 @@ def _quality_limits(config: Mapping[str, object]) -> tuple[int, int, dict[str, i
     return limit("bend_max", 2), limit("align_max", 0), exceptions
 
 
-def _region_membership(config: Mapping[str, object]) -> list[tuple[str, list[str]]]:
-    """Resolve the ordered functional regions and their component references."""
+def _layout_notes(config: Mapping[str, object]) -> tuple[str, ...]:
+    raw = config.get("notes")
+    if not isinstance(raw, list):
+        return ()
+    return tuple(str(item).strip() for item in cast(list[object], raw) if str(item).strip())
+
+
+def _region_membership(
+    config: Mapping[str, object], circuit: Circuit
+) -> list[tuple[str, list[str]]]:
+    """Resolve the ordered functional regions from the adapter's per-unit tags.
+
+    The adapter has already merged ``sheets`` and ``unit_regions`` into each
+    component's ``region`` attribute, so a multi-unit package is split by unit
+    (U1.1 in AFE, U1.2 in VG) instead of collapsing onto one reference.
+    """
     sheets = config.get("sheets")
-    if not isinstance(sheets, dict):
-        return []
-    table = cast(dict[str, object], sheets)
+    table = cast(dict[str, object], sheets) if isinstance(sheets, dict) else {}
     regions: list[str] = []
     diagen = config.get("diagen")
     if isinstance(diagen, dict):
@@ -168,12 +180,12 @@ def _region_membership(config: Mapping[str, object]) -> list[tuple[str, list[str
             regions = [name for name in cast(list[object], listed) if isinstance(name, str)]
     if not regions:
         regions = [str(key) for key in table]
-    membership: list[tuple[str, list[str]]] = []
-    for region in regions:
-        refs = table.get(region)
-        if isinstance(refs, list):
-            membership.append((region, [str(ref) for ref in cast(list[object], refs)]))
-    return membership
+    members: dict[str, list[str]] = {name: [] for name in regions}
+    for component in circuit.components:
+        region = component.attrs.get("region")
+        if isinstance(region, str) and region in members:
+            members[region].append(component.id)
+    return [(name, members[name]) for name in regions if members[name]]
 
 
 def _placed(layout: _Layout, component_id: str) -> _Transform:
@@ -203,7 +215,7 @@ def _semantics(
         ]
         bodies.append(
             (
-                entry.reference,
+                component.id,
                 (
                     min(point[0] for point in corners),
                     min(point[1] for point in corners),
@@ -223,6 +235,7 @@ def _semantics(
                     entry.logical_type,
                     point,
                     imported.name,
+                    component.id,
                 )
             )
             net = component.pins.get(canonical)
@@ -271,6 +284,7 @@ def _build_artifacts(
     schematic_text: str,
     project: str,
     regions: list[tuple[str, list[str]]],
+    notes: tuple[str, ...] = (),
 ) -> tuple[str, str, dict[str, object]]:
     title = schematic_title(schematic_text)
     pins, bodies, ports = _semantics(circuit, table, cast(_Layout, layout))
@@ -293,6 +307,7 @@ def _build_artifacts(
         bodies=bodies,
         ports=ports,
         regions=regions,
+        notes=notes,
         value_map=_value_map(table),
     )
     return kicad_text, svg, sidecar
@@ -348,7 +363,8 @@ def build_diagen_from(board_root: Path, netlist: Netlist, schematic_text: str) -
             netlist,
             schematic_text,
             board_root.name,
-            _region_membership(config),
+            _region_membership(config, circuit),
+            _layout_notes(config),
         )
     except (DiagenExportError, Exception) as exc:
         raise SchematicError(f"diagen export: {exc}") from exc

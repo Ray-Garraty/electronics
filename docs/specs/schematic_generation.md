@@ -59,8 +59,8 @@ that does not fit inside the inner frame is an error, not a reason to shrink it.
 | Stroke | one equal width for wires and symbols; `round` caps and joins; `fill` `none` for wires |
 | Junction | filled dot at every connected node of degree >= 3 and at every wire endpoint on another wire's interior |
 | Text | `sans-serif`, real `<text>` elements; tiered sizes (title > body > pin numbers), never below 1.0 mm equivalent; explicit baseline and anchor |
-| Colour | semantic palette: symbols and body text black; wires, junction dots and signal-net names green `#006b2d`; pin numbers dark red `#8a1c1c`; block headings blue `#123a6b`. The colour carries meaning (conductor vs annotation vs pin id), not decoration, so no legend is required |
-| Frame | double drawing border (inner at the 20 mm content margin, outer 5 mm outside it), zone markers (columns `1`-`8`, rows `A`-`F`) and a title block in the lower-right corner |
+| Colour | semantic palette: symbols and body text black; wires, junction dots and signal-net names green `#006b2d`; pin numbers dark red `#8a1c1c`; block headings and their dashed block frames blue `#123a6b`. The colour carries meaning (conductor vs annotation vs pin id), not decoration, so no legend is required |
+| Frame | double drawing border (inner at the 20 mm content margin, outer 5 mm outside it), zone markers (columns `1`-`8`, rows `A`-`F`) and a title block in the lower-right corner; the drawing keeps a small inset from the inner border so block frames and headings never sit on the border line |
 | Symbol fill | none or the KiCad background fill; wires never show through a body |
 | Metadata | `<title>` and `<desc>`; structured component/net data in `<metadata>` and the sidecar JSON |
 
@@ -225,7 +225,11 @@ labels touch neither lines nor each other. The schematic reads at 100 % zoom.
   the same text twice. The renderer shows pin numbers only as the source declares
   them (§3).
 - Separate functional blocks and title the large ones. The approved schematic is a
-  single flat sheet.
+  single flat sheet. Each titled block is enclosed by a dashed frame in the heading
+  colour, drawn around the block's parts and their rail/glyph annotations, with the
+  uppercased heading inside the frame's top-left corner. Block membership is per
+  component unit, so a dual op-amp's units can sit in different blocks and each is
+  framed only by its own block; frames never overlap one another or the sheet border.
 - Name every fully routed signal net with one net label placed off its wire. A block
   heading is the uppercased name of the region declared under `diagen.regions` in
   `design/schematic_layout.yaml`, drawn above the region it groups.
@@ -303,7 +307,8 @@ this comparison passes.
 - The rendered SVG uses a fixed A3 landscape canvas (`420 x 297` mm), a white
   background, a double drawing border with zone markers (columns `1`-`8`, rows
   `A`-`F`) and a title block in the lower-right corner. Content is laid out
-  inside the 20 mm inner border. It is not cropped to its content, and content
+  inside the 20 mm inner border with a small inset so block frames and headings
+  stay clear of the border line. It is not cropped to its content, and content
   that exceeds the inner frame is an error. The operator selected A3 after the
   A4 measurement showed the design does not fit (D-V7).
 - The title block is deterministic: it carries the sheet title, the netlist

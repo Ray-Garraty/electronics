@@ -18,3 +18,29 @@ value_format:
 canvas:
   paper: A3
   orientation: landscape
+# Tiered typography and stroke weight (mm on the A3 sheet). The renderer reads
+# these values; the tests pin the resulting size set.
+typography:
+  title: 4.0
+  heading: 3.0
+  body: 2.0
+  net: 2.0
+  note: 2.2
+  power: 1.8
+  pin_name: 1.7
+  pin_number: 1.5
+  frame: 3.0
+  title_block: 2.2
+stroke:
+  width: 0.35
+  dot_radius: 0.7
+# Glyph metrics shared by the renderer and the diagen placement engine so a
+# label's reserved box matches the text actually drawn. Widths are fractions of
+# the font size; line/label multipliers are multiples of the text line height.
+text_metrics:
+  char_width: 0.6
+  bold_char_width: 0.66
+  ascent: 0.78
+  descent: 0.22
+  line_height: 1.0
+  label_line: 1.1

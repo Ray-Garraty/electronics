@@ -1,3 +1,11 @@
+# Factual sheet notes rendered in the lower-right annotation block.
+notes:
+  - "J2 centre conductor feeds U1A through R4; the BNC screen and J3 (banana) tie to VG."
+  - "U1A buffers the electrode input; U1B drives the 1.25 V virtual ground VG."
+  - "REF3025 2.5 V is divided by R1/R2 to VG_REF; U1B buffers VG_REF to VG."
+  - "U3 ADS1115 digitises AIN0 and AIN1; R3/R7 pull SDA/SCL up to +3V3."
+  - "+5V supplies U1, U2 and J1; +3V3 supplies U3, the I2C pull-ups and J1."
+
 # Functional sheets and symbol geometry substitutions for the candidate
 # diagen layout. The committed schematic remains the source of truth.
 # Region membership follows the signal chain so the drawing reads left to
@@ -25,8 +33,11 @@ diagen:
   region_layout: "input:0,afe:0,adc:0,pullups:0,io:0,ref:1,vdiv:1,vg:1"
   # Page-scale spacing between functional blocks at the same row and between
   # the signal row and the reference row below it (grid units, 1.27 mm each).
-  region_gap: 32
-  region_row_gap: 28
+  # Node/column gaps give each block room for its rendered labels.
+  region_gap: 28
+  region_row_gap: 60
+  node_gap: 6
+  column_gap: 6
   # Align each series part's output pin to the row of the IC input it feeds;
   # a conflicting upstream side keeps one reserved L. Routability-guarded.
   align_rows: true
@@ -53,6 +64,9 @@ diagen:
     J2: 0
     J3: 0
     R4: 1
+    # R5/R6 sit right of U1A so the buffer output feeds the ADC left to right.
+    R5: 2
+    R6: 2
   # Decoupling capacitors mounted pin-to-pin on a downward IC power pin.
   # C3-C6 hang off upward (+5V/+3V3) IC pins; pin-mounting would flip their
   # rail to the bottom, so they stay rail-up shunts with their own power

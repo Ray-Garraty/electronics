@@ -29,6 +29,7 @@ from harness.gates.sexpr import (
     scalar,
     sub_unit,
 )
+from harness.render.schematic import diagen_text_metrics
 from harness.render.values import ground_glyphs
 
 GRID_MM = 1.27
@@ -708,7 +709,7 @@ def _apply_diagen_options(
     region_layout = diagen.get("region_layout")
     if isinstance(region_layout, str) and region_layout.strip():
         circuit.options["region_layout"] = region_layout.strip()
-    for key in ("region_gap", "region_row_gap"):
+    for key in ("region_gap", "region_row_gap", "node_gap", "column_gap"):
         value = diagen.get(key)
         if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
             circuit.options[key] = str(value)
@@ -720,6 +721,8 @@ def _apply_diagen_options(
         circuit.options["hflip"] = ",".join(hflip)
     if hints.bus_nets:
         circuit.options["bus_nets"] = ",".join(hints.bus_nets)
+    for key, value in diagen_text_metrics().items():
+        circuit.options[key] = f"{value:.6f}"
 
 
 def build_diagen_circuit(

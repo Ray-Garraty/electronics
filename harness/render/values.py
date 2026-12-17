@@ -13,7 +13,7 @@ from typing import cast
 from harness.common.visual_rules import load_visual_rules
 
 _RESISTANCE_PREFIX = re.compile(r"^(\d+)([kKmMrR])(\d+)$")
-_RESISTANCE_SUFFIX = re.compile(r"^(\d+(?:\.\d+)?)([kKmMrR])$")
+_RESISTANCE_SUFFIX = re.compile(r"^(\d+(?:\.\d+)?)\s*([kKmMrR])(?:\s*(?:ohms?|Ω))?$", re.IGNORECASE)
 _CAPACITANCE_PREFIX = re.compile(r"^(\d+)([pnumµ])(\d+)$")
 _CAPACITANCE_SUFFIX = re.compile(r"^(\d+(?:\.\d+)?)([pnumµ])(?:F)?$")
 
@@ -49,8 +49,11 @@ def _plain_prefix(value: str) -> str:
     if match is not None:
         whole, suffix, fraction = match.groups()
         return f"{whole}.{fraction}{suffix}"
-    if _RESISTANCE_SUFFIX.match(value) or value.endswith(("R", "r")):
-        return value
+    match = _RESISTANCE_SUFFIX.match(value)
+    if match is not None:
+        number, suffix = match.groups()
+        prefix = "k" if suffix.lower() == "k" else suffix
+        return f"{number}{prefix}"
     return value
 
 

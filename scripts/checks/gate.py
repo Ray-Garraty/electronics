@@ -359,6 +359,29 @@ def _board_has_circuit_inputs(board_rel: str, files: list[str]) -> bool:
     return False
 
 
+def _has_capture_artifacts(board_root: Path) -> bool:
+    """True when a board has committed Stage-3 consumers to compare with topology.
+
+    A board may commit ``design/circuit.yaml`` before schematic capture (for
+    example to capture topology during intake); without any committed
+    schematic/netlist/BOM/placement consumer there is nothing for CIRCUIT-001
+    to prove yet. A captured board that lost its schematic still carries one of
+    the other artifacts and stays fail-closed in ``check_circuit``.
+    """
+    return any(
+        (board_root / name).is_file()
+        for name in (
+            "design/schematic.kicad_sch",
+            "design/netlist.net",
+            "design/schematic.svg",
+            "design/schematic.json",
+            "design/schematic_layout.yaml",
+            "design/placement.yaml",
+            "bom/selected.csv",
+        )
+    )
+
+
 def _run_circuit_checks(all_files: list[str], root: Path, check_all: bool) -> None:
     from harness.stages.circuit_check import CircuitCheckError, check_circuit
 
@@ -369,6 +392,8 @@ def _run_circuit_checks(all_files: list[str], root: Path, check_all: bool) -> No
         board_root = circuit.parents[1]
         board_rel = board_root.relative_to(root).as_posix()
         if not check_all and not _board_has_circuit_inputs(board_rel, all_files):
+            continue
+        if not _has_capture_artifacts(board_root):
             continue
         try:
             check_circuit(root, board_root)

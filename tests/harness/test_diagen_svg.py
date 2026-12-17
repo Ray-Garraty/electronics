@@ -87,7 +87,7 @@ def _semantics() -> tuple[
         ]
         bodies.append(
             (
-                entry.reference,
+                component.id,
                 (
                     min(point[0] for point in corners),
                     min(point[1] for point in corners),
@@ -107,6 +107,7 @@ def _semantics() -> tuple[
                     entry.logical_type,
                     point,
                     imported.name,
+                    component.id,
                 )
             )
             net = component.pins.get(canonical)
@@ -129,10 +130,16 @@ def _value_map() -> dict[str, str]:
 
 
 def _regions() -> list[tuple[str, list[str]]]:
+    circuit, _, _, _, _, _, _ = _artifacts()  # type: ignore[misc]
     config = yaml.safe_load((DESIGN / "schematic_layout.yaml").read_text(encoding="utf-8"))
     sheets = config.get("sheets") or {}
     listed = (config.get("diagen") or {}).get("regions") or list(sheets)
-    return [(region, [str(ref) for ref in sheets[region]]) for region in listed if region in sheets]
+    members: dict[str, list[str]] = {str(region): [] for region in listed}
+    for component in circuit.components:  # type: ignore[attr-defined]
+        region = component.attrs.get("region")
+        if isinstance(region, str) and region in members:
+            members[region].append(component.id)
+    return [(region, members[str(region)]) for region in listed if members[str(region)]]
 
 
 def _render(drawing: Drawing | None = None) -> str:
@@ -167,6 +174,54 @@ def _text_boxes(svg: str) -> list[tuple[str, tuple[float, float, float, float]]]
 
 def _audit(svg: str) -> VisualAudit:
     return audit_svg(svg)
+
+
+def test_region_frames_tile_the_blocks_without_overlap() -> None:
+    svg = _render()
+    regions = _regions()
+    frames = _svg_elements(svg, "rect", "region")
+    assert len(frames) == len(regions)
+    boxes = [
+        (
+            float(frame["x"]),
+            float(frame["y"]),
+            float(frame["x"]) + float(frame["width"]),
+            float(frame["y"]) + float(frame["height"]),
+        )
+        for frame in frames
+    ]
+    for frame in frames:
+        assert frame.get("stroke") == "#123a6b"
+        assert frame.get("stroke-dasharray")
+    for x0, y0, x1, y1 in boxes:
+        assert 20.0 <= x0 < x1 <= 410.0
+        assert 10.0 <= y0 < y1 <= 287.0
+    overlaps = [
+        (left, right)
+        for index, left in enumerate(boxes)
+        for right in boxes[index + 1 :]
+        if _overlaps(left, right)
+    ]
+    assert overlaps == []
+    headings = set(re.findall(r'class="head"[^>]*>([^<]*)<', svg))
+    assert {region.replace("_", " ").upper() for region, _ in regions} <= headings
+    assert {"AFE", "VG"} <= headings
+
+
+def test_region_heading_sits_inside_its_frame() -> None:
+    svg = _render()
+    frames = _svg_elements(svg, "rect", "region")
+    matches = re.findall(r'<text class="head" x="([^"]+)" y="([^"]+)"[^>]*>([^<]*)<', svg)
+    assert len(matches) == len(frames)
+    for frame in frames:
+        x0 = float(frame["x"])
+        y0 = float(frame["y"])
+        x1 = x0 + float(frame["width"])
+        y1 = y0 + float(frame["height"])
+        inside = [
+            match for match in matches if x0 < float(match[0]) < x1 and y0 < float(match[1]) < y1
+        ]
+        assert len(inside) == 1
 
 
 def test_canvas_typography_and_semantics() -> None:

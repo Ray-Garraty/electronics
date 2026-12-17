@@ -47,7 +47,7 @@ def test_committed_baseline_snapshot() -> None:
     _no_drift("semantic pins", svg.semantic_pins, 57)
     _no_drift("semantic ports", svg.semantic_ports, 56)
     _no_drift("semantic bodies", svg.semantic_bodies, 21)
-    _no_drift("font sizes", svg.font_sizes, (1.3, 1.5, 2.2, 3.0))
+    _no_drift("font sizes", svg.font_sizes, (1.5, 1.7, 1.8, 2.0, 2.2, 3.0, 4.0))
 
     _no_drift("degree >= 3 nodes", schematic.degree3_nodes, 9)
     _no_drift("junction dots (.kicad_sch)", schematic.junction_dots, 9)
@@ -55,10 +55,10 @@ def test_committed_baseline_snapshot() -> None:
     _no_drift("single-occurrence labels", schematic.single_occurrence_labels, 0)
     _no_drift("visible IC pin numbers", schematic.visible_pin_numbers, 7)
     _no_drift("capacitor lead gap mm", schematic.lead_gap_mm, pytest.approx(0.254))
-    _no_drift("text overlaps", schematic.text_overlaps, 27)
+    _no_drift("text overlaps", schematic.text_overlaps, 24)
     _no_drift("part overlaps", schematic.part_overlaps, 31)
     _no_drift("crossings", schematic.crossings, 1)
-    _no_drift("wirelength mm", schematic.wirelength_mm, pytest.approx(764.54))
+    _no_drift("wirelength mm", schematic.wirelength_mm, pytest.approx(871.22))
 
 
 def test_committed_power_unit_snapshot() -> None:

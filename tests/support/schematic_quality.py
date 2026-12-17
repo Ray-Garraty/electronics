@@ -615,7 +615,7 @@ def audit_svg(text: str) -> VisualAudit:
     junction_dots = sum(
         1
         for index, (cx, cy, radius) in enumerate(circles)
-        if radius <= 0.6
+        if radius <= 0.9
         and not (circle_classes.get(index, set()) & {"pin", "port"})
         and (
             "dot" in circle_classes.get(index, set())
@@ -739,7 +739,7 @@ def _svg_text_box(point: Point, size: float, anchor: str, content: str) -> Box:
         x1, x2 = x - width, x
     else:
         x1, x2 = x, x + width
-    return (x1, y - size, x2, y + size * 0.25)
+    return (x1, y - size * 0.78, x2, y + size * 0.22)
 
 
 def _degree3_nodes(

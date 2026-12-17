@@ -120,8 +120,8 @@ def apply(t: Transform, prim):
 
 # --- text metrics -----------------------------------------------------------
 
-CHAR_W = 0.34  # average glyph advance at size 1.0, in grid units
-LINE_H = 0.85  # line height at size 1.0
+CHAR_W = 0.34  # default average glyph advance at size 1.0, in grid units
+LINE_H = 0.85  # default line height at size 1.0, in grid units
 
 
 def visible_text(s: str) -> str:
@@ -131,10 +131,10 @@ def visible_text(s: str) -> str:
     return to_plain(s)
 
 
-def text_box(t: Text) -> Box:
+def text_box(t: Text, char_w: float = CHAR_W, line_h: float = LINE_H) -> Box:
     """Bounding box (x0, y0, x1, y1) of a text primitive."""
-    w = max(len(visible_text(t.s)), 1) * CHAR_W * t.size + 0.2
-    h = LINE_H * t.size
+    w = max(len(visible_text(t.s)), 1) * char_w * t.size + 0.2
+    h = line_h * t.size
     x, y = t.pos
     a = t.anchor
     x0 = x - w / 2 if ("e" not in a and "w" not in a) else (x if "w" in a else x - w)
@@ -142,7 +142,7 @@ def text_box(t: Text) -> Box:
     return (x0, y0, x0 + w, y0 + h)
 
 
-def prim_box(prim: object) -> Box:
+def prim_box(prim: object, char_w: float = CHAR_W, line_h: float = LINE_H) -> Box:
     if isinstance(prim, (Line, Poly)):
         xs = [p[0] for p in prim.pts]
         ys = [p[1] for p in prim.pts]
@@ -156,7 +156,7 @@ def prim_box(prim: object) -> Box:
         ys = [p[1] for p in pts]
         return (min(xs), min(ys), max(xs), max(ys))
     if isinstance(prim, Text):
-        return text_box(prim)
+        return text_box(prim, char_w, line_h)
     raise TypeError(prim)
 
 

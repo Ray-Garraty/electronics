@@ -6,6 +6,13 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "notes": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
     "sheets": {
       "type": "object",
       "additionalProperties": {
@@ -81,6 +88,14 @@
           "minimum": 0
         },
         "region_row_gap": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "node_gap": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "column_gap": {
           "type": "integer",
           "minimum": 0
         },
