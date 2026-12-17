@@ -1,0 +1,24 @@
+- id: output_voltage
+  raw: 3.3 V
+  source: TI LM2596 SNVS124, Device Comparison
+- id: input_voltage_range
+  raw: 4.5-40 V
+  source: TI LM2596 SNVS124, Recommended Operating Conditions
+- id: output_current
+  raw: 3 A
+  source: TI LM2596 SNVS124, Features
+- id: switching_frequency
+  raw: 150 kHz
+  source: TI LM2596 SNVS124, Features
+- id: package
+  raw: TO-263-5
+  source: TI LM2596 SNVS124, Pin Configuration and Functions
+- id: external_components
+  raw: input capacitor, catch Schottky diode, inductor, output capacitor
+  source: TI LM2596 SNVS124, Typical Application
+- id: protection
+  raw: current limit and thermal shutdown
+  source: TI LM2596 SNVS124, Features
+- id: pinout
+  raw: 1 VIN, 2 OUT, 3 GND, 4 FB, 5 ON/OFF
+  source: TI LM2596 SNVS124, Pin Configuration and Functions

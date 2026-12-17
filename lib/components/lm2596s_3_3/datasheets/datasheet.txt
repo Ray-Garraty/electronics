@@ -1,0 +1,6 @@
+Source: Texas Instruments LM2596 SIMPLE SWITCHER Power Converter 150 kHz 3 A Step-Down Voltage Regulator datasheet, SNVS124.
+URL: https://www.ti.com/lit/ds/symlink/lm2596.pdf
+Key: LM2596S-3.3, fixed 3.3 V output, input 4.5-40 V, 3 A load, 150 kHz, TO-263-5.
+Requires external input capacitor, catch Schottky diode, inductor and output capacitor (fixed versions connect FB to output).
+Protection: current limit and thermal shutdown.
+Not selected: replaced by RECOM R-78E3.3-1.0; text provenance only, PDF not committed for an unselected alternative.

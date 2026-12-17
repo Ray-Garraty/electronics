@@ -1,0 +1,42 @@
+- id: output_voltage
+  raw: 5.0 V
+  source: RECOM R-78E-1.0 REV. 3/2016, Selection Guide
+- id: input_voltage_range
+  raw: 8-28 V
+  source: RECOM R-78E-1.0 REV. 3/2016, Selection Guide
+- id: output_current
+  raw: 1.0 A
+  source: RECOM R-78E-1.0 REV. 3/2016, Selection Guide
+- id: efficiency
+  raw: 91 % typ @ min Vin
+  source: RECOM R-78E-1.0 REV. 3/2016, Selection Guide
+- id: output_accuracy
+  raw: +/-3 % typ, +/-5 % max
+  source: RECOM R-78E-1.0 REV. 3/2016, Regulations
+- id: ripple_noise
+  raw: 120 mVp-p typ (20 MHz BW)
+  source: RECOM R-78E-1.0 REV. 3/2016, Basic Characteristics
+- id: short_circuit_protection
+  raw: automatic recovery
+  source: RECOM R-78E-1.0 REV. 3/2016, Protections
+- id: over_current_protection
+  raw: 200 % load (100 % = 1 A)
+  source: RECOM R-78E-1.0 REV. 3/2016, Protections
+- id: max_capacitive_load
+  raw: 220 uF
+  source: RECOM R-78E-1.0 REV. 3/2016, Selection Guide
+- id: operating_frequency
+  raw: 330 kHz
+  source: RECOM R-78E-1.0 REV. 3/2016, Basic Characteristics
+- id: package
+  raw: SIP3 11.6 x 8.5 x 10.4 mm
+  source: RECOM R-78E-1.0 REV. 3/2016, Dimension and Physical Characteristics
+- id: pinout
+  raw: 1 +Vin, 2 GND, 3 +Vout
+  source: RECOM R-78E-1.0 REV. 3/2016, Pin Connections
+- id: operating_temperature
+  raw: -40 to +85 C with derating
+  source: RECOM R-78E-1.0 REV. 3/2016, Environmental
+- id: external_components
+  raw: none required; 10 uF MLCC input/output optional
+  source: RECOM R-78E-1.0 REV. 3/2016, Standard Application

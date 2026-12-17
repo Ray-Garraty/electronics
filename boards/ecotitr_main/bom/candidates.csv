@@ -1,0 +1,5 @@
+block,variant,vendor,sku,price_rub,stock,rationale
+regulator_3v3,recom_r78e3_3_1_0,chipdip,9000381832,0,1,"selected: fixed 3.3 V/1 A, 7-28 V input, SIP3, SCP automatic recovery + OCP 200% load, no external inductor/catch diode; operator confirmed orderable in Russia (price not captured, 0 = not quoted; stock=1 conservative lower bound)"
+regulator_3v3,lm2596s_3_3,not-purchased,n/a,0,0,"alternative rejected: 150 kHz 3 A buck requires inductor, catch Schottky, feedback/output parts; no documented automatic-recovery short-circuit protection"
+regulator_5v,recom_r78e5_0_1_0,chipdip,9000381834,0,1,"selected: fixed 5.0 V/1 A, 8-28 V input, SIP3, SCP automatic recovery + OCP 200% load, no external inductor/catch diode; operator confirmed orderable in Russia (price not captured, 0 = not quoted; stock=1 conservative lower bound)"
+regulator_5v,lm2596s_5_0,not-purchased,n/a,0,0,"alternative rejected: 150 kHz 3 A buck requires inductor, catch Schottky, feedback/output parts; no documented automatic-recovery short-circuit protection"

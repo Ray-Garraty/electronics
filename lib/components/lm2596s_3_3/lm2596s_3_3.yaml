@@ -1,0 +1,21 @@
+id: lm2596s_3_3
+package: TO-263-5
+symbol: local:BUCK
+footprint: local:TO-263-5
+pin_map:
+  1: 1
+  2: 2
+  3: 3
+  4: 4
+  5: 5
+mechanical_pads: []
+datasheet: TI LM2596 SNVS124
+package_geometry:
+  mount: smd
+  pin_pitch_mm: 1.7
+  pad_width_mm: 1.0
+  pad_diameter_mm: null
+  drill_diameter_mm: null
+  envelope_mm:
+  - 10.4
+  - 9.2

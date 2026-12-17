@@ -1,0 +1,9 @@
+Source: RECOM R-78E-1.0 DC/DC Converter datasheet, REV. 3/2016 (ChipDip DOC002468954).
+URL: https://static.chipdip.ru/lib/468/DOC002468954.pdf
+PDF: datasheets/DOC002468954.pdf
+SHA-256: 321ebe97cb0e33ac3d724c1d17b637b611638dce44f095edd7ae3927c6c9b0d5
+Key: R-78E5.0-1.0, 5.0 V / 1.0 A, input 8-28 V, SIP3 11.6 x 8.5 x 10.4 mm.
+Protections: Short Circuit Protection automatic recovery; Over Current Protection at 200 % load (100 % = 1 A).
+Limits: output accuracy +/-3 % typ, +/-5 % max; ripple/noise 120 mVp-p typ at 20 MHz BW; max capacitive load 220 uF; operating frequency 330 kHz; -40 to +85 C with derating.
+Application: no external inductor or catch diode; 10 uF MLCC input/output optional; soft-start supply recommended for power-up.
+Newer RECOM revision 9/2024 also checked: documents continuous SCP with automatic recovery and efficiency 93 %/85 % (min/max Vin); the explicit OCP table line is absent in 9/2024.

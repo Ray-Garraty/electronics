@@ -34,8 +34,6 @@ local_parts:
 - D3
 - D4
 - D5
-- D6
-- D7
 - F1
 - F2
 - F3
@@ -51,8 +49,6 @@ local_parts:
 - J7
 - J8
 - J9
-- L1
-- L2
 - Q1
 - Q2
 - Q3
@@ -78,6 +74,4 @@ local_parts:
 - SW2
 - U1
 - U2
-- U3
-- U4
 stage: 0

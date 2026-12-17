@@ -1,0 +1,19 @@
+id: recom_r78e5_0_1_0
+package: SIP3
+symbol: local:R78E
+footprint: local:SIP3_R78E
+pin_map:
+  1: 1
+  2: 2
+  3: 3
+mechanical_pads: []
+datasheet: RECOM R-78E-1.0 REV. 3/2016
+package_geometry:
+  mount: through_hole
+  pin_pitch_mm: 2.54
+  pad_width_mm: 2.0
+  pad_diameter_mm: 2.0
+  drill_diameter_mm: 1.0
+  envelope_mm:
+  - 11.6
+  - 8.5

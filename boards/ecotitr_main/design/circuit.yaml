@@ -11,19 +11,9 @@ parts:
     value: 100n
     symbol: local:C
     footprint: local:C_0805
-  C11:
-    local: true
-    value: 100u 16V
-    symbol: local:C
-    footprint: local:C_0805
   C12:
     local: true
     value: 1u
-    symbol: local:C
-    footprint: local:C_0805
-  C13:
-    local: true
-    value: 100u 16V
     symbol: local:C
     footprint: local:C_0805
   C2:
@@ -91,16 +81,6 @@ parts:
     value: Power LED
     symbol: local:LED
     footprint: local:LED-0805
-  D6:
-    local: true
-    value: SS34
-    symbol: local:D
-    footprint: local:SMA
-  D7:
-    local: true
-    value: SS34
-    symbol: local:D
-    footprint: local:SMA
   F1:
     local: true
     value: PTC 2.5A
@@ -176,16 +156,6 @@ parts:
     value: JST-XH 1x03
     symbol: local:CONN_1X03
     footprint: local:JST-XH-3
-  L1:
-    local: true
-    value: 47uH
-    symbol: local:L
-    footprint: local:L_6x6
-  L2:
-    local: true
-    value: 47uH
-    symbol: local:L
-    footprint: local:L_6x6
   Q1:
     local: true
     value: AO3400A
@@ -311,25 +281,27 @@ parts:
     value: TMC2209 stepstick socket 2x8
     symbol: local:TMC2209_SOCKET
     footprint: local:STICK_2X8_2.54
+  C11:
+    local: true
+    value: 100u 16V
+    symbol: local:C
+    footprint: local:CP_6x5
+  C13:
+    local: true
+    value: 100u 16V
+    symbol: local:C
+    footprint: local:CP_6x5
   U3:
-    local: true
-    value: LM2596S-5.0
-    symbol: local:BUCK
-    footprint: local:TO-263-5
+    variant: recom_r78e5_0_1_0
+    value: R-78E5.0-1.0
   U4:
-    local: true
-    value: LM2596S-3.3
-    symbol: local:BUCK
-    footprint: local:TO-263-5
+    variant: recom_r78e3_3_1_0
+    value: R-78E3.3-1.0
 nets:
   +24V:
   - ref: D1
     pin: '1'
   - ref: F4
-    pin: '1'
-  - ref: U3
-    pin: '1'
-  - ref: U4
     pin: '1'
   - ref: U2
     pin: '16'
@@ -340,6 +312,10 @@ nets:
   - ref: C8
     pin: '1'
   - ref: C9
+    pin: '1'
+  - ref: U3
+    pin: '1'
+  - ref: U4
     pin: '1'
   +24V_FUSED:
   - ref: F1
@@ -398,14 +374,12 @@ nets:
   - ref: R18
     pin: '1'
   +3V3_RAW:
-  - ref: L2
-    pin: '2'
-  - ref: U4
-    pin: '4'
-  - ref: C11
-    pin: '1'
   - ref: F3
     pin: '1'
+  - ref: C11
+    pin: '1'
+  - ref: U4
+    pin: '3'
   +5V:
   - ref: F2
     pin: '2'
@@ -418,14 +392,12 @@ nets:
   - ref: F5
     pin: '1'
   +5V_RAW:
-  - ref: L1
-    pin: '2'
-  - ref: U3
-    pin: '4'
-  - ref: C13
-    pin: '1'
   - ref: F2
     pin: '1'
+  - ref: C13
+    pin: '1'
+  - ref: U3
+    pin: '3'
   +5V_STIR:
   - ref: F5
     pin: '2'
@@ -519,11 +491,7 @@ nets:
     pin: '2'
   - ref: C10
     pin: '2'
-  - ref: C11
-    pin: '2'
   - ref: C12
-    pin: '2'
-  - ref: C13
     pin: '2'
   - ref: R13
     pin: '2'
@@ -535,22 +503,18 @@ nets:
     pin: '2'
   - ref: SW2
     pin: '2'
-  - ref: U3
-    pin: '3'
-  - ref: U4
-    pin: '3'
-  - ref: U3
-    pin: '5'
-  - ref: U4
-    pin: '5'
-  - ref: D6
-    pin: '2'
-  - ref: D7
-    pin: '2'
   - ref: D5
     pin: '1'
   - ref: Q3
     pin: '1'
+  - ref: C11
+    pin: '2'
+  - ref: C13
+    pin: '2'
+  - ref: U3
+    pin: '2'
+  - ref: U4
+    pin: '2'
   I2C_SCL:
   - ref: U1
     pin: '31'
@@ -646,20 +610,6 @@ nets:
     pin: '2'
   - ref: J4
     pin: '2'
-  SW_3V3:
-  - ref: U4
-    pin: '2'
-  - ref: L2
-    pin: '1'
-  - ref: D7
-    pin: '1'
-  SW_5V:
-  - ref: U3
-    pin: '2'
-  - ref: L1
-    pin: '1'
-  - ref: D6
-    pin: '1'
   U0RXD:
   - ref: U1
     pin: '34'
