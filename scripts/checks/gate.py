@@ -488,12 +488,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     _run_symbol_checks(board_schematics, root)
     _run_external_config_checks(files, root)
     _run_circuit_checks(all_files, root, check_all)
-    tests = ["tests/checks"]
-    if not check_all:
-        tests += [
-            name for name in targeted_tests(files, root) if not name.startswith("tests/checks/")
-        ]
-    _run_check("DRIFT-004", [_venv_tool("pytest"), "-q", *tests], root)
+    tests = ["tests/checks"] if check_all else targeted_tests(files, root)
+    if tests:
+        _run_check("DRIFT-004", [_venv_tool("pytest"), "-q", *tests], root)
     sys.stdout.write("PASS: commit gate\n")
     return 0
 

@@ -2,7 +2,7 @@
 
 Document type: normative engineering specification
 Status: active
-Last updated: 2026-12-05
+Last updated: 2026-12-19
 Precedence: `README.md` defines the workflow and its gates. This document defines
 code style and static-gate policy for the harness and shared data. On conflict,
 `README.md` wins.
@@ -99,6 +99,25 @@ runner:
 This prevents the classic failure where a linter passes the working tree while
 the index commits a different, dirty blob.
 
+#### 4.2.1 Hard invariant: staged-only commit hook
+
+**`GATE-STAGED-ONLY` is a hard architectural invariant of this repository.** It
+is a strict requirement, mandatory for every agent, every session and every
+future check. It is not a preference and is never waived by a task-local or
+agent-local decision.
+
+The commit hook MUST bind ONLY checks whose inputs and reported findings are
+restricted to the staged set. A check that cannot be evaluated on the staged
+changes alone - for example the full pytest suite, whole-project type analysis,
+or a project-wide scan whose findings cannot be restricted to staged files - is
+FORBIDDEN from the commit hook. It MUST be run separately by hand (`make
+check-all`, `pytest`, or the owning tool command).
+
+Gate self-tests under `tests/checks/` are whole-repository checks and run
+manually through `make check-all`, not in the commit hook. Any violation of
+`GATE-STAGED-ONLY` is a gate defect: fix the runner or remove the check from the
+hook; never weaken the invariant.
+
 ### 4.3 Fail closed, offline, bounded
 
 A gate has exactly two outcomes: **PASS** or **FAIL**. There are no warnings,
@@ -115,9 +134,10 @@ decide, the outcome is FAIL.
 - Warm-cache budget: **≤ 5 s** for a typical commit, hard ceiling **10 s**.
   Anything slower does not belong in the commit path.
 - When run on the staged set, the gate also runs the pytest modules implied by
-  that set — staged test files and tests whose text imports a staged module — in
-  addition to the gate self-tests under `tests/checks/`. The full suite is a
-  manual or release step (`pytest`), not part of the commit path.
+  that set — staged test files and tests whose text imports a staged module.
+  Gate self-tests (`make check-all` -> `tests/checks/`) and the full suite
+  (`pytest`) are whole-repository checks, not staged-change checks; per §4.2
+  they are manual steps, not part of the commit path.
 
 ### 4.4 Toolchain and version ownership
 
@@ -498,3 +518,7 @@ The gate system is correct when:
     logic fails `ARCH-006`.
 16. `STY-009` rejects an unused function, and accepts used code, dataclass
     fields, enum members and pytest fixtures.
+17. `GATE-STAGED-ONLY` (§4.2.1): only staged-change checks are bound to the
+    commit hook; a dirty unrelated working-tree file does not fail it, and
+    whole-project checks (full pytest, whole-project type analysis, unrestricted
+    dead-code scans) are run manually (`make check-all`, `pytest`).

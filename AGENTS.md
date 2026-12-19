@@ -27,6 +27,10 @@ not belong here.
   alternate implementation is forbidden without explicit operator approval.
 - **Don't overwrite existing designs**; don't bend placement/routing to pass a gate
   or visual check.
+- **Staged-only commit hook (`GATE-STAGED-ONLY`, hard architectural invariant)**:
+  `docs/code_style.md` §4.2.1. The commit hook binds only staged-change checks;
+  whole-project checks run manually and are never wired into the hook. Violation is
+  a gate defect, never a preference.
 - **Don't commit unless asked.** Never create git branches (`git branch`,
   `checkout -b`, `switch -c`). Branching is the operator's decision.
 
