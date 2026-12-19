@@ -5,6 +5,7 @@ This fixture cites a planned file, `harness/layout/new_module.py`, declared in a
 
 ## Tasks
 - [ ] TASK-1: Create the module
+      DEPENDS ON: none
       PRECONDITIONS: none
       ACTIONS: create the file
       DONE WHEN: the file exists

@@ -326,7 +326,7 @@ rule and the rule is named by `README.md` or this document. Then:
 
 The custom checks allowed today are `ARCH-001`, the shared comment checker
 (`CMT-001` / `CMT-002`), `ARCH-004`, `ARCH-006`, `PROC-001`, `PROC-002`, the plan linter
-(`PLN-001`-`PLN-008`) and the `STY-009` precision filter around pinned `vulture`.
+(`PLN-001`-`PLN-011`) and the `STY-009` precision filter around pinned `vulture`.
 `STY-009` keeps the heavy scan in the pinned tool and only post-processes its
 output in stdlib; it runs only when Python files are staged and stays within the
 §4.3 commit budget. `ARCH-004` is added before the first harness layer exists
@@ -352,6 +352,8 @@ explicitly staged archive path, never by the automatic full audit.
 | `PLN-007` | Prose lines target the 100-120 band; shorter prose is reported | ADVISORY | `scripts.checks.plans` |
 | `PLN-008` | A `status: completed` plan lives under `docs/plans/archive/` | ERROR | `scripts.checks.plans` |
 | `PLN-009` | A repo-relative path cited in a plan exists, unless it is a planned file in an unticked card's `AFFECTS` | ERROR | `scripts.checks.plans` |
+| `PLN-010` | A `TASK-N` card does not depend on or reference a later `TASK-M`; dependencies are backward-only (`BLOCKS` and reverse notes are allowed) | ERROR | `scripts.checks.plans` |
+| `PLN-011` | Every active-plan card declares `DEPENDS ON:` with existing earlier `TASK-M` ids or `none`; archived plans are frozen | ERROR | `scripts.checks.plans` |
 
 ## 7. Semgrep policy
 

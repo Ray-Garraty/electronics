@@ -5,6 +5,7 @@ This fixture cites a missing file, `docs/adr/9999-missing.md`, so the reference 
 
 ## Tasks
 - [ ] TASK-1: Do the thing
+      DEPENDS ON: none
       PRECONDITIONS: none
       ACTIONS: write the file
       DONE WHEN: the file exists

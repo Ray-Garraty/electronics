@@ -19,12 +19,14 @@ RULE_BAND = "PLN-007"
 RULE_ARCHIVE = "PLN-008"
 RULE_REF = "PLN-009"
 RULE_DEPS = "PLN-010"
+RULE_DEPENDS = "PLN-011"
 
 _NAME = re.compile(r"^docs/plans/(?:archive/)?\d{3}_[a-z0-9_]+\.md$")
 _HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
 _TASK = re.compile(r"^\s*-\s*\[([ xX])\]\s*(TASK-\d+)\b")
 _FIELD = re.compile(r"^([a-z_]+):\s*(.*?)\s*$")
 _FIELD_LABEL = re.compile(r"^\s*([A-Z][A-Z _-]*):")
+_DEPENDS_ON = re.compile(r"^\s*DEPENDS ON:\s*(.*?)\s*$")
 _TASK_REF = re.compile(r"\bTASK-(\d+)\b")
 _REVERSE_DEPENDENCY = re.compile(r"\bTASK-\d+\s+depends\s+on\b", re.IGNORECASE)
 _DEPENDENCY_FIELDS = frozenset({"PRECONDITIONS", "DONE WHEN", "VERIFICATION", "READ SET"})
@@ -233,12 +235,77 @@ def _dependency_findings(
     return errors
 
 
+def _depends_ref_error(task_id: str, current: int, known: set[int], referenced: int) -> str | None:
+    if referenced not in known:
+        return f"{task_id} DEPENDS ON unknown TASK-{referenced}"
+    if referenced == current:
+        return f"{task_id} DEPENDS ON itself"
+    if referenced > current:
+        return f"{task_id} DEPENDS ON later TASK-{referenced}"
+    return None
+
+
+def _card_depends_errors(
+    path: str,
+    lines: list[str],
+    index: int,
+    end: int,
+    task_id: str,
+    current: int,
+    known: set[int],
+) -> list[Finding]:
+    values: list[str] = []
+    for offset in range(index, end):
+        match = _DEPENDS_ON.match(lines[offset])
+        if match is not None:
+            values.append(match.group(1))
+    if not values:
+        return [Finding(RULE_DEPENDS, path, index + 1, f"{task_id} has no DEPENDS ON clause")]
+    errors: list[Finding] = []
+    if len(values) > 1:
+        errors.append(
+            Finding(RULE_DEPENDS, path, index + 1, f"{task_id} has duplicate DEPENDS ON clauses")
+        )
+    value = values[0]
+    if value.lower() == "none":
+        return errors
+    refs = [int(match.group(1)) for match in _TASK_REF.finditer(value)]
+    if not refs:
+        errors.append(
+            Finding(
+                RULE_DEPENDS,
+                path,
+                index + 1,
+                f"{task_id} DEPENDS ON must be 'none' or a TASK-N list",
+            )
+        )
+    for referenced in refs:
+        message = _depends_ref_error(task_id, current, known, referenced)
+        if message is not None:
+            errors.append(Finding(RULE_DEPENDS, path, index + 1, message))
+    return errors
+
+
+def _depends_findings(path: str, lines: list[str], bounds: tuple[int, int] | None) -> list[Finding]:
+    if bounds is None or path.startswith("docs/plans/archive/"):
+        return []
+    tasks = _tasks(lines, bounds)
+    known = {int(task_id.split("-", 1)[1]) for _, task_id, _ in tasks}
+    errors: list[Finding] = []
+    for position, (index, task_id, _ticked) in enumerate(tasks):
+        end = tasks[position + 1][0] if position + 1 < len(tasks) else bounds[1]
+        current = int(task_id.split("-", 1)[1])
+        errors.extend(_card_depends_errors(path, lines, index, end, task_id, current, known))
+    return errors
+
+
 def _content(path: str, text: str) -> tuple[list[Finding], list[Finding]]:
     lines = text.splitlines()
     bounds = {name: _section(lines, name) for name in _SECTIONS}
     errors = _section_errors(path, bounds)
     errors.extend(_task_errors(path, lines, bounds["Tasks"]))
     errors.extend(_dependency_findings(path, lines, bounds["Tasks"]))
+    errors.extend(_depends_findings(path, lines, bounds["Tasks"]))
     progress_bounds = bounds["Progress"]
     if progress_bounds is not None:
         tasks = _tasks(lines, bounds["Tasks"]) if bounds["Tasks"] is not None else []

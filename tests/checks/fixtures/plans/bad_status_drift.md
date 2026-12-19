@@ -5,11 +5,13 @@ This fixture keeps status in_progress although every card is ticked.
 
 ## Tasks
 - [x] TASK-1: Write the check module
+      DEPENDS ON: none
       PRECONDITIONS: none
       ACTIONS: create scripts/checks/plans.py
       DONE WHEN: the module exists and imports cleanly
       AFFECTS: scripts/checks/plans.py
 - [x] TASK-2: Wire the check into the gate
+      DEPENDS ON: TASK-1
       PRECONDITIONS: TASK-1 done
       ACTIONS: call the module from gate.py
       DONE WHEN: the gate invokes PLN-001..PLN-008

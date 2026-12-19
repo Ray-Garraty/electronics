@@ -89,6 +89,7 @@ adds permanent regression tests.
 
 ## Tasks
 - [ ] TASK-1: Fail closed on malformed/non-finite responses and framing loss
+      DEPENDS ON: none
       PRECONDITIONS: Discovery done; plan 016 all `[x]`; no live port.
       ACTIONS: in `tools/cnc_sender/protocol.py`, `session.py` and `serial_io.py` reject
         non-finite position/WCO/settings/feed values, reject malformed `error:`/`ALARM:`
@@ -125,6 +126,7 @@ adds permanent regression tests.
       VALIDATES: audit F-16/F-17; plan 016 session guards.
 
 - [ ] TASK-2: Enforce journal sequence monotonicity and clean-release semantics
+      DEPENDS ON: TASK-1
       PRECONDITIONS: TASK-1 done; plan 016 all `[x]`; no live port.
       ACTIONS: in `tools/cnc_sender/events.py` and `session.py` validate strictly
         increasing `seq` on read/replay and reject non-monotonic/duplicate sequence with
@@ -154,6 +156,7 @@ adds permanent regression tests.
       VALIDATES: audit F-12/F-18; ADR 0007.
 
 - [ ] TASK-3: Reject unknown state/framer abuse and bound the command tracker
+      DEPENDS ON: TASK-2
       PRECONDITIONS: TASK-2 done; plan 016 all `[x]`; no live port.
       ACTIONS: in `state.py` map unknown status states to fail-closed Unknown (never
         known), in `serial_io.py` add a line-length cap and reject invalid UTF-8 rather
@@ -188,6 +191,7 @@ adds permanent regression tests.
       VALIDATES: audit F-19; ADR 0007.
 
 - [ ] TASK-4: Bind CLI/serial/board profiles and reject invalid baud/traversal
+      DEPENDS ON: TASK-3
       PRECONDITIONS: TASK-3 done; plan 016 all `[x]`; no live port.
       ACTIONS: update `tools/cnc_sender/cli.py`, `runtime.py`, `serial_config.py` and
         `gui/profiles.py` so baud comes from the active serial profile or an explicit
@@ -224,6 +228,7 @@ adds permanent regression tests.
       VALIDATES: audit F-20/F-23/F-24; AGENTS owner table.
 
 - [ ] TASK-5: Reject non-finite motion feed before any comparison or wire write
+      DEPENDS ON: TASK-4
       PRECONDITIONS: TASK-4 done; plan 016 all `[x]`; no live port.
       ACTIONS: in `tools/cnc_sender/motion.py:_feed` reject non-finite feed values
         before range comparisons, raise `MotionError` with zero wire writes, and add
@@ -246,6 +251,7 @@ adds permanent regression tests.
       VALIDATES: audit F-21; plan 006 D-10.
 
 - [ ] TASK-6: Make calibration writes atomic and close CLI diag/profile provenance gaps
+      DEPENDS ON: TASK-5
       PRECONDITIONS: TASK-5 done; plan 016 all `[x]`; no live port.
       ACTIONS: in `calibration.py:update_travel_profile` write temp in the same directory,
         fsync, `os.replace`, reload-validate and roll back prior bytes on failure; in
@@ -281,6 +287,7 @@ adds permanent regression tests.
       VALIDATES: audit F-25/F-26/F-27; plan 006 D-10.
 
 - [ ] TASK-7: Reject busy GUI submissions and validate raw command input
+      DEPENDS ON: TASK-6
       PRECONDITIONS: TASK-6 done; plan 016 all `[x]`; `QT_QPA_PLATFORM=offscreen`; no live.
       ACTIONS: in `gui/controller.py` reject motion/jog/raw/start submissions while the
         worker is busy (never queue motion behind an active operation); in
@@ -315,6 +322,7 @@ adds permanent regression tests.
       VALIDATES: audit F-29/F-33; plan 007 D-9.
 
 - [ ] TASK-8: Clear GUI job/map state on disconnect and harden modal/alert wiring
+      DEPENDS ON: TASK-7
       PRECONDITIONS: TASK-7 done; plan 016 all `[x]`; `QT_QPA_PLATFORM=offscreen`; no live.
       ACTIONS: in `gui/controller.py` clear loaded job, map, use_map and plan state on
         disconnect/loss and prevent stale Start; surface connection loss as a distinct
@@ -353,6 +361,7 @@ adds permanent regression tests.
       VALIDATES: audit F-30/F-32/F-34/F-35; plan 007 D-9; plan 014 C-4.
 
 - [ ] TASK-9: Gate and make calibration save transactional
+      DEPENDS ON: TASK-8, TASK-6
       PRECONDITIONS: TASK-8 done; TASK-6 done; plan 016 all `[x]`; no live port.
       ACTIONS: prevent calibration start/save unless connected+Idle+preflight ok; make
         save a single EEPROM/profile transaction: validate target/profile first, write
@@ -388,6 +397,7 @@ adds permanent regression tests.
       VALIDATES: audit F-36; plan 006 D-10.
 
 - [ ] TASK-10: Classify semicolon comments and M0 correctly in job plans
+      DEPENDS ON: TASK-9
       PRECONDITIONS: TASK-9 done; plan 016 all `[x]`; no live port.
       ACTIONS: in `tools/cnc_sender/job.py:_classify/_parse` strip `;.*` and `(...)`
         comments (MSG extraction first) before comment-only/M0 classification, skip
@@ -415,6 +425,7 @@ adds permanent regression tests.
       VALIDATES: audit F-11; plan 004 D-1/D-8.
 
 - [ ] TASK-11: Enforce the height-map delta envelope without clamping
+      DEPENDS ON: TASK-10
       PRECONDITIONS: TASK-10 done; plan 016 all `[x]`; no live port.
       ACTIONS: in `tools/cnc_sender/heightmap.py` require every stored map value and
         every interpolated bicubic correction to satisfy `z_bottom <= delta <= z_top`,
@@ -449,6 +460,7 @@ adds permanent regression tests.
       VALIDATES: plan 014 C-6; audit H-09/P-P08.
 
 - [ ] TASK-12: Close FakeGrbl fidelity gaps and prove regression coverage by mutation
+      DEPENDS ON: TASK-11
       PRECONDITIONS: TASK-11 done; plan 016 all `[x]`; no live port; scratch under
         `/tmp/opencode/safety_017_t12/`.
       ACTIONS: extend `tools/cnc_sender/fake_grbl.py` toward real Grbl 1.1 contracts from

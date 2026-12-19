@@ -207,6 +207,7 @@ Every card implements and verifies one or more contracts; a card MUST NOT weaken
 
 ## Tasks
 - [x] TASK-1: Measure firmware probe-guard feasibility and flash-size headroom
+      DEPENDS ON: none
       PRECONDITIONS: Discovery done; `/tmp/opencode/probe_guard_recon/` is empty or absent.
       ACTIONS: build the current patched firmware to `/tmp/opencode/probe_guard_recon/base`
         with `bash firmware/grbl_cnc3020/build.sh --out-dir ...`; confirm the 30692-byte image
@@ -235,6 +236,7 @@ Every card implements and verifies one or more contracts; a card MUST NOT weaken
       VALIDATES: C-3; D-1; D-2; D-5
 
 - [x] TASK-2: Free flash headroom by dropping unused firmware features
+      DEPENDS ON: TASK-1
       PRECONDITIONS: TASK-1 done; `/tmp/opencode/probe_guard_recon/RESULTS.md` records NO-FIT and
         `variants_more.log` records the 834-byte removal measurement.
       ACTIONS: add `firmware/grbl_cnc3020/patches/0004-flash-headroom.patch` on top of 0001-0003
@@ -283,6 +285,7 @@ Every card implements and verifies one or more contracts; a card MUST NOT weaken
       VALIDATES: C-3; D-5; D-10
 
 - [x] TASK-3: Commit the probe-event wire contract and sender parser
+      DEPENDS ON: TASK-1
       PRECONDITIONS: TASK-1 done.
       ACTIONS: add `lib/sender/probe_events.yaml` declaring `contract: probe_events`,
         `version: 1`, `prefix: PROBE_EVENT`, fields `axis`, `dir`, `state`, axis `Z`,
@@ -312,6 +315,7 @@ Every card implements and verifies one or more contracts; a card MUST NOT weaken
       VALIDATES: C-4; D-3
 
 - [x] TASK-4: Add the firmware Z-down probe guard patch and host model
+      DEPENDS ON: TASK-1, TASK-2, TASK-3
       PRECONDITIONS: TASK-1 done; TASK-2 done; TASK-3 done.
       ACTIONS: add `firmware/grbl_cnc3020/patches/0005-probe-guard.patch` on top of 0001-0004;
         hook the stepper ISR for an active negative-Z block outside a `G38.x` probe cycle;
@@ -344,6 +348,7 @@ Every card implements and verifies one or more contracts; a card MUST NOT weaken
       VALIDATES: C-3; D-1; D-2; D-3; D-7
 
 - [x] TASK-5: Enforce the machine probe feed cap in the limits and probing profiles
+      DEPENDS ON: TASK-1
       PRECONDITIONS: TASK-1 done.
       ACTIONS: add `max_probe_feed_z_mm_min: 20` to `lib/machine/cnc3020/limits.yaml` and the
         example profile, require it in `harness/schemas/limits.schema.json`, expose it in
@@ -375,6 +380,7 @@ Every card implements and verifies one or more contracts; a card MUST NOT weaken
       VALIDATES: C-2; D-8
 
 - [ ] TASK-6: Add trusted-position preconditions to probing preflight
+      DEPENDS ON: TASK-5
       PRECONDITIONS: TASK-5 done.
       ACTIONS: extend `tools/cnc_sender/preflight.py` with a fail-closed position-reference
         check that requires finite `MPos` and a known work-coordinate reference from the
@@ -397,6 +403,7 @@ Every card implements and verifies one or more contracts; a card MUST NOT weaken
       VALIDATES: C-4; D-6
 
 - [ ] TASK-7: Record probe-guard events and persisted telemetry in the session journal
+      DEPENDS ON: TASK-3
       PRECONDITIONS: TASK-3 done.
       ACTIONS: add `probe_guard` and `probe_telemetry` to the additive event types; handle
         the typed `ProbeGuardEvent` in `session.py` by recording one `probe_guard` event and
@@ -424,6 +431,7 @@ Every card implements and verifies one or more contracts; a card MUST NOT weaken
       VALIDATES: C-4; C-5; D-3; D-4
 
 - [ ] TASK-8: Serialize probe motion by completion with telemetry and guard aborts
+      DEPENDS ON: TASK-5, TASK-6, TASK-7
       PRECONDITIONS: TASK-5 done; TASK-6 done; TASK-7 done.
       ACTIONS: add one shared probe-motion executor in `tools/cnc_sender/probe.py` that sends
         one motion line, polls `?` at 20 Hz until Idle or a terminal event/error, records
@@ -457,6 +465,7 @@ Every card implements and verifies one or more contracts; a card MUST NOT weaken
       VALIDATES: C-1; C-2; C-5; C-7
 
 - [ ] TASK-9: Wire the validated limits and executor through the CLI probe entry points
+      DEPENDS ON: TASK-8
       PRECONDITIONS: TASK-8 done.
       ACTIONS: update `tools/cnc_sender/cli.py` so `probe run` and `machine probe-z` require
         both `--limits` and `--probing`, call `validate_probe_limits` before opening or moving,
@@ -479,6 +488,7 @@ Every card implements and verifies one or more contracts; a card MUST NOT weaken
       VALIDATES: C-1; C-2; C-4
 
 - [ ] TASK-10: Wire the validated limits and executor through the GUI probe and height-map path
+      DEPENDS ON: TASK-9
       PRECONDITIONS: TASK-9 done.
       ACTIONS: update `tools/cnc_sender/gui/controller.py` so the Z probe and height-map
         actions load and validate the limits profile with the probing profile, pass the
@@ -502,6 +512,7 @@ Every card implements and verifies one or more contracts; a card MUST NOT weaken
       VALIDATES: C-1; C-2; C-4; C-6
 
 - [ ] TASK-11: Enforce the map delta envelope in height-map application
+      DEPENDS ON: TASK-8
       PRECONDITIONS: TASK-8 done.
       ACTIONS: update `tools/cnc_sender/heightmap.py` so every stored map value and every
         interpolated bicubic correction must satisfy `heightmap.z_bottom <= delta <=
@@ -529,6 +540,7 @@ Every card implements and verifies one or more contracts; a card MUST NOT weaken
       VALIDATES: C-6; D-6
 
 - [ ] TASK-12: Close with offline regression, deterministic firmware build and adversarial checks
+      DEPENDS ON: TASK-1, TASK-2, TASK-3, TASK-4, TASK-5, TASK-6, TASK-7, TASK-8, TASK-9, TASK-10, TASK-11
       PRECONDITIONS: TASK-1 through TASK-11 done; `/tmp/opencode/probe_safety_close/` available.
       ACTIONS: run the full offline suite (`pytest tests/tools tests/firmware tests/checks -q`),
         `make check-all`, the plan linter on this file, and `build.sh` twice to confirm the
@@ -552,6 +564,7 @@ Every card implements and verifies one or more contracts; a card MUST NOT weaken
       VALIDATES: C-1; C-2; C-3; C-4; C-5; C-6; C-7
 
 - [ ] TASK-13: Run supervised live firmware flash and probe/height-map acceptance
+      DEPENDS ON: TASK-12
       PRECONDITIONS: TASK-12 done; operator present with hand on the e-stop; probe clips
         attached per D-1 and removed before any spindle use; shallow depth on scrap; one port
         owner; scratch evidence under `/tmp/opencode/probe_safety_live/`; firmware backup path

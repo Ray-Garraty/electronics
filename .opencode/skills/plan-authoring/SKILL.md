@@ -6,9 +6,10 @@ description: >
   executing them. Covers the mandatory discovery front-load, the isolated
   fresh-session task card (one card must be executable by a new agent with
   clean memory and no repo-wide study), the 100-150 KB per-card context budget,
-  the [x] checkbox as the single source of truth for completion, the 100-120
-  character line band, DONE-WHEN-as-contract, SSOT conformance against README.md
-  and the board invariants, and git authority per AGENTS.md and opencode.json.
+  the [x] checkbox as the single source of truth for completion, the mandatory
+  DEPENDS ON field enforced by PLN-011, the 100-120 character line band,
+  DONE-WHEN-as-contract, SSOT conformance against README.md and the board
+  invariants, and git authority per AGENTS.md and opencode.json.
 ---
 
 # Plan-authoring Skill - electronics
@@ -53,6 +54,23 @@ is a PLAN DEFECT: reorder, split, re-slice or move the prerequisite work into a
 previous card. Ticking a card with a later-card blocker recorded is FORBIDDEN;
 the dependency must be eliminated when authoring the plan, not excused at
 execution time.
+
+**Every active-plan card declares `DEPENDS ON:` (mandatory; `PLN-011`, archived
+plans are frozen).** The field
+lists the earlier `TASK-M` ids whose output or contract the card consumes, or
+`none`; every id must satisfy `0 < M < N` and exist in the plan. It is the card's
+only dependency declaration, and `PRECONDITIONS`/`ACTIONS`/`DONE WHEN`/
+`VERIFICATION` must agree with it.
+
+**Green at tick; contract changes co-change with their consumers.** A card is a
+de facto forward dependency when finishing it leaves the tree RED until a later
+card. If `TASK-N` changes a signature, schema, wire contract, or shared behaviour,
+it updates every consumer file in the SAME card and names them in `AFFECTS`; the
+staged gate at the tick - including the tests `targeted_tests` in
+`scripts/checks/gate.py` selects from staged module import paths - must pass. If
+the consumer update lives in a later card, declare it in `DEPENDS ON`; `PLN-011`
+rejects the forward edge and the author re-slices by contract, never by handing
+call-site edits to a later card.
 
 **Card size band.** A card's loaded working set - its own text plus the
 deduplicated union of every path named by its `READ SET` and `AFFECTS` - must stay
@@ -204,6 +222,7 @@ Cards cite the entries they need in LOCKED DECISIONS.>
 
 ## Tasks
 - [ ] TASK-1: <verb-noun title>
+      DEPENDS ON: <TASK-a, TASK-b | none>
       PRECONDITIONS: <verifiable file/command/prior task>
       ACTIONS: <concrete command or file edit>
       DONE WHEN: <binary, verifiable condition>
@@ -445,6 +464,7 @@ card carries only the supporting detail it needs; bulky transcripts stay out.
 
 ```
 TASK-<n>: <Short verb-noun title>
+DEPENDS ON: TASK-<m>, ... | none     # mandatory, earlier ids only (PLN-011)
 PRECONDITIONS:
   <verifiable file existence, command, or prior TASK done>
 ACTIONS:
@@ -495,6 +515,7 @@ start.
 | Rule | Standard |
 |---|---|
 | Backward-only dependencies | `TASK-N` depends only on `TASK-1..TASK-N-1`; never a later `TASK-M`. |
+| Explicit dependencies | Every card declares `DEPENDS ON:` with earlier existing ids or `none` (`PLN-011`). |
 | Isolated | Executable from the card + its `READ SET`; no "see another TASK" tails. |
 | Verifiable preconditions | File paths, commands, "TASK-n done" with n < N only. |
 | Executable actions | Concrete commands or edits, not prose. |
@@ -629,18 +650,19 @@ the authoring side of it and must reproduce the rule verbatim into the plan.
 
 ## 10. Validation
 
-The commit gate runs `scripts/checks/plans.py` (`PLN-001`-`PLN-010`) on the
+The commit gate runs `scripts/checks/plans.py` (`PLN-001`-`PLN-011`) on the
 staged plan documents. With no arguments the linter audits every active plan;
 archived plans are frozen history and are audited only when an archive path is
 passed explicitly (for example a staged edit). With paths it audits only those.
 It enforces the flat `<NNN>_<slug>.md` name, the required sections, checkbox
 cards with `DONE WHEN`, unique `TASK-N`, `[x]`-derived `status`/`current_task`,
-backward-only card dependencies (`PLN-010`: no card may reference or depend on
-a later `TASK-M`; `BLOCKS` and reverse notes are allowed), the 120-character
-cap, that a `status: completed` plan sits under `docs/plans/archive/`, and that
-every repo-relative path a plan cites still exists (a missing file in an
-unticked card's `AFFECTS` is an allowed future creation). The 100-120 band is an
-`ADVISORY`, never a failure.
+the mandatory `DEPENDS ON` field (`PLN-011`: present on every active-plan card,
+earlier existing ids only), backward-only card dependencies (`PLN-010`: no card
+may reference or depend on a later `TASK-M`; `BLOCKS` and reverse notes are
+allowed), the 120-character cap, that a `status: completed` plan sits under
+`docs/plans/archive/`, and that every repo-relative path a plan cites still
+exists (a missing file in an unticked card's `AFFECTS` is an allowed future
+creation). The 100-120 band is an `ADVISORY`, never a failure.
 
 - `make check` (staged) or `make check-all` passes for any staged change.
 - The pytest suites the plan's cards touch pass
@@ -684,6 +706,12 @@ body; a plan that needs one is not done.
   recorded against a tick is a defect (sec 2, sec 7.2, sec 9).
 - **NEVER** tick a card whose `DONE WHEN` failed because of a later card; fix the
   sequence or move the prerequisite work earlier instead of recording an excuse.
+- **NEVER** omit a card's `DEPENDS ON:` field, or list a later or unknown `TASK-M`
+  in it; state `none` when no earlier card is consumed (`PLN-011`, sec 0).
+- **NEVER** split a signature, schema, wire-contract or shared-behaviour change
+  from its consumer call-site updates across cards: the changing card then fails
+  the staged gate on its own and is a de facto forward dependency. Co-change the
+  contract and every consumer in one card, or re-slice by contract (sec 0).
 - **NEVER** author a card that needs other cards, the chat history, or a
   repo-wide sweep to be understood (sec 8).
 - **NEVER** leave a chat-settled decision out of the card that needs it - it
@@ -742,6 +770,9 @@ body; a plan that needs one is not done.
       (sec 8).
 - [ ] Dependencies point backward only: `TASK-N` never depends on or assumes a
       later `TASK-M` in any field or in its required tree/verification state.
+- [ ] Every card carries `DEPENDS ON: TASK-a, ...` or `none`; ids exist and are
+      earlier; a contract/schema/behaviour change co-changes every consumer in
+      the SAME card so the staged gate passes at the tick (sec 0, sec 7.2).
 
 **SSOT, evidence, format, git**
 

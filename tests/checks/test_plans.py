@@ -79,6 +79,32 @@ def test_backward_dependency_and_reverse_note_pass() -> None:
     assert "PLN-010" not in errors
 
 
+def test_missing_depends_on_fails() -> None:
+    errors, _ = _lint("bad_missing_depends_on.md")
+    assert "PLN-011" in errors
+
+
+def test_forward_depends_on_fails() -> None:
+    errors, _ = _lint("bad_forward_depends_on.md")
+    assert "PLN-011" in errors
+
+
+def test_unknown_depends_on_fails() -> None:
+    errors, _ = _lint("bad_unknown_depends_on.md")
+    assert "PLN-011" in errors
+
+
+def test_good_depends_on_passes() -> None:
+    for name in ("good_plan.md", "good_dependency_order.md", "pending_reference.md"):
+        errors, _ = _lint(name)
+        assert "PLN-011" not in errors
+
+
+def test_archived_plan_depends_on_is_frozen() -> None:
+    errors, _ = _lint("bad_missing_depends_on.md", "docs/plans/archive/024_sample.md")
+    assert "PLN-011" not in errors
+
+
 def test_pending_creation_is_not_stale() -> None:
     errors, _ = _lint("pending_reference.md")
     assert "PLN-009" not in errors

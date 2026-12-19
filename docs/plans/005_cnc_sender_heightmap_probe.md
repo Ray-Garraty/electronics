@@ -102,6 +102,7 @@ CNC3020 is connected, exactly like plan 004 TASK-8. The GUI, arcs, jog and MCP s
 ## Tasks
 
 - [x] TASK-1: Pin the `.map` and probe wire facts and commit compatibility fixtures
+      DEPENDS ON: none
       PRECONDITIONS: Discovery done; `make check-all` PASS; `/tmp/opencode/sender_005_recon/`.
       ACTIONS: read the pinned Candle files (save/load height map, interpolation, grid drawer)
         and the pinned Grbl probe/report/config files; write two 3x2 fixtures with one LF and
@@ -126,6 +127,7 @@ CNC3020 is connected, exactly like plan 004 TASK-8. The GUI, arcs, jog and MCP s
       VALIDATES: ADR 0007 roadmap 005; AGENTS evidence-over-invention.
 
 - [x] TASK-2: Add the strict Candle map reader, writer and bicubic model
+      DEPENDS ON: TASK-1
       PRECONDITIONS: TASK-1 done; `make check-all` PASS.
       ACTIONS: add `tools/cnc_sender/mapfile.py` with `CandleMap`, `parse_map`, `load_map`,
         `write_map` and `bicubic`; validate the exact signature, five header lines, field
@@ -153,6 +155,7 @@ CNC3020 is connected, exactly like plan 004 TASK-8. The GUI, arcs, jog and MCP s
       VALIDATES: ADR 0007 005; AGENTS DRY.
 
 - [x] TASK-3: Add the deterministic G0/G1 pre-warp transform
+      DEPENDS ON: TASK-2
       PRECONDITIONS: TASK-2 done; `make check-all` PASS.
       ACTIONS: add `tools/cnc_sender/heightmap.py` with `transform_plan(plan, heightmap)`:
         track G21/G90 and G0/G1; reject the modes in D-4; subdivide every XY move so one
@@ -181,6 +184,7 @@ CNC3020 is connected, exactly like plan 004 TASK-8. The GUI, arcs, jog and MCP s
       VALIDATES: ADR 0007 D-3/D-10; AGENTS evidence-over-invention.
 
 - [x] TASK-4: Add the probing profile schema and fail-closed loader
+      DEPENDS ON: TASK-1
       PRECONDITIONS: TASK-1 done; `make check-all` PASS.
       ACTIONS: add `harness/schemas/probing.schema.json` (required `schema_version`, `method`,
         `reference_x_mm`, `reference_y_mm`, `safe_z_mm`, `probe_depth_mm`,
@@ -217,6 +221,7 @@ CNC3020 is connected, exactly like plan 004 TASK-8. The GUI, arcs, jog and MCP s
       VALIDATES: AGENTS no-silent-assumptions; plan 005 D-5.
 
 - [x] TASK-5: Implement the probe planner and runner on the existing session
+      DEPENDS ON: TASK-4
       PRECONDITIONS: TASK-4 done; `make check-all` PASS.
       ACTIONS: add the `probe_start`, `probe_point`, `probe_end` and `probe_fail` types to
         `tools/cnc_sender/events.py`; add `tools/cnc_sender/probe.py` with `ProbePlan`,
@@ -251,6 +256,7 @@ CNC3020 is connected, exactly like plan 004 TASK-8. The GUI, arcs, jog and MCP s
       VALIDATES: ADR 0007 D-3/D-4; Grbl 1.1 probing source.
 
 - [x] TASK-6: Add `map check`, `probe run` and `job run --map` to the CLI
+      DEPENDS ON: TASK-3, TASK-5
       PRECONDITIONS: TASK-3 done; TASK-5 done; `make check-all` PASS.
       ACTIONS: extend `tools/cnc_sender/cli.py`: `map check MAP` parses and prints the map
         summary without opening a port; `probe run --probing FILE --map FILE` with a required
@@ -277,6 +283,7 @@ CNC3020 is connected, exactly like plan 004 TASK-8. The GUI, arcs, jog and MCP s
       VALIDATES: ADR 0007 D-6; README §5.
 
 - [x] TASK-7: Project probe, map and transform state into events and the snapshot
+      DEPENDS ON: TASK-5, TASK-6
       PRECONDITIONS: TASK-5 done; TASK-6 done; `make check-all` PASS.
       ACTIONS: add `probe_start`, `probe_point`, `probe_end`, `probe_fail` to the event types;
         add `ProbeState`, `MapState` and a last-transform record to `state.py`; project them
@@ -304,6 +311,7 @@ CNC3020 is connected, exactly like plan 004 TASK-8. The GUI, arcs, jog and MCP s
       VALIDATES: ADR 0007 D-4; AGENTS evidence-over-invention.
 
 - [x] TASK-8: Make the generated runbook and the machine decision log sender-neutral
+      DEPENDS ON: TASK-6
       PRECONDITIONS: TASK-6 done; `make check-all` PASS.
       ACTIONS: rewrite `_height_map` in `harness/render/handoff.py` to say that either Candle
         or `pcb-sender` creates a `candle map v3` `.map`, to re-zero Z at the map reference,
@@ -329,6 +337,7 @@ CNC3020 is connected, exactly like plan 004 TASK-8. The GUI, arcs, jog and MCP s
       VALIDATES: README §8 handoff; ADR 0007 005.
 
 - [x] TASK-9: Close the headless plan with adversarial and compatibility evidence
+      DEPENDS ON: TASK-1, TASK-2, TASK-3, TASK-4, TASK-5, TASK-6, TASK-7, TASK-8
       PRECONDITIONS: TASK-1 through TASK-8 done; `/tmp/opencode/sender_005_close/`.
       ACTIONS: on scratch, re-run: LF/CRLF map round-trip; a Candle-shaped map consumed by
         the transform; two transforms byte-identical after timestamp normalization; G2/G3,
@@ -354,6 +363,7 @@ CNC3020 is connected, exactly like plan 004 TASK-8. The GUI, arcs, jog and MCP s
       VALIDATES: README §7; AGENTS gates.
 
 - [ ] TASK-10: Run the live probe and map acceptance on the CNC3020
+      DEPENDS ON: TASK-1, TASK-2, TASK-3, TASK-4, TASK-5, TASK-6, TASK-7, TASK-8, TASK-9
       PRECONDITIONS: TASK-1 through TASK-9 done; operator fills
         `lib/machine/cnc3020/probing.yaml`; bit-as-probe wiring; `/dev/ttyUSB0` free; the
         board is secured; Z0 is set; scratch journal and map under

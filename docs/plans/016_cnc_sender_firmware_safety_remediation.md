@@ -114,6 +114,7 @@ plan 014 cards are absorbed here except the map-envelope guard (S2), which moves
 
 ## Tasks
 - [x] TASK-1: Prototype and contract the firmware probe no-XY lock
+      DEPENDS ON: none
       PRECONDITIONS: Discovery done; `/tmp/opencode/probe_lock_recon/` absent or empty;
         no serial port opened and no repository write.
       ACTIONS: build the current 5-patch firmware to `/tmp/opencode/probe_lock_recon/base`;
@@ -152,6 +153,7 @@ plan 014 cards are absorbed here except the map-envelope guard (S2), which moves
       VALIDATES: operator Z Probe no-XY requirement; D-1..D-4; plan 014 C-3.
 
 - [x] TASK-2: Implement firmware probe no-XY lock patch 0006 and host model
+      DEPENDS ON: TASK-1
       PRECONDITIONS: TASK-1 done; TASK-1 `RESULTS.md` records a FIT decision and the
         exact `$P` contract; no live port.
       ACTIONS: add `firmware/grbl_cnc3020/patches/0006-probe-lock.patch` on top of
@@ -192,6 +194,7 @@ plan 014 cards are absorbed here except the map-envelope guard (S2), which moves
       VALIDATES: operator Z Probe no-XY requirement; D-1..D-4; D-7; plan 014 C-3.
 
 - [x] TASK-3: Guard motion frame, clearance, work-zero and goto-work Alarm continuation
+      DEPENDS ON: none
       PRECONDITIONS: Discovery done; no live port; audit probe outputs are baseline
         evidence only, not a substitute for new RED tests.
       ACTIONS: in `tools/cnc_sender/motion.py` make `goto_work_xy` fail closed unless
@@ -227,6 +230,7 @@ plan 014 cards are absorbed here except the map-envelope guard (S2), which moves
       VALIDATES: audit F-01..F-04; D-8; plan 006 D-7; plan 014 C-4/C-7.
 
 - [x] TASK-4: Add position/WCO preflight and keep probe preconditions fail closed
+      DEPENDS ON: TASK-3
       PRECONDITIONS: TASK-3 done; no live port; existing preflight checks remain intact.
       ACTIONS: extend `tools/cnc_sender/preflight.py` with explicit finite position and
         known work-coordinate reference (WCO/G54) checks and expose details in the
@@ -251,6 +255,7 @@ plan 014 cards are absorbed here except the map-envelope guard (S2), which moves
       VALIDATES: audit F-06; plan 014 C-4; H-05.
 
 - [x] TASK-5: Make reset, connection loss and stale replies fail closed in session
+      DEPENDS ON: TASK-4
       PRECONDITIONS: TASK-4 done; no live port.
       ACTIONS: in `tools/cnc_sender/session.py` and `protocol.py` detect the Grbl reset
         banner as a gap event, clear tracker/queue/modal/offsets, invalidate cached
@@ -284,6 +289,7 @@ plan 014 cards are absorbed here except the map-envelope guard (S2), which moves
       VALIDATES: audit F-13..F-15; plan 004 D-3; ADR 0007.
 
 - [x] TASK-6: Make job check mode, pause/resume and line errors stop safely
+      DEPENDS ON: TASK-5
       PRECONDITIONS: TASK-5 done; no live port.
       ACTIONS: in `tools/cnc_sender/job.py` require `ok` from `$C` before streaming and
         fail with no job lines on rejection; exit check mode with soft reset/re-baseline
@@ -319,6 +325,7 @@ plan 014 cards are absorbed here except the map-envelope guard (S2), which moves
       VALIDATES: audit F-05/F-07..F-10; ADR 0007; ADR 0009; plan 014 C-7.
 
 - [x] TASK-7: Gate GUI motion/job/probe controls on valid state and preflight
+      DEPENDS ON: TASK-4, TASK-6
       PRECONDITIONS: TASK-4 done; TASK-6 done; GUI tests run with
         `QT_QPA_PLATFORM=offscreen`; no live port.
       ACTIONS: update `tools/cnc_sender/gui/controller.py` and the manual, job,
@@ -363,6 +370,7 @@ plan 014 cards are absorbed here except the map-envelope guard (S2), which moves
       VALIDATES: audit F-28; plan 007 D-9; plan 014 C-4/C-7.
 
 - [x] TASK-8: Cancel and await blocked probe workers on GUI close/disconnect
+      DEPENDS ON: TASK-7
       PRECONDITIONS: TASK-7 done; `QT_QPA_PLATFORM=offscreen`; no live port.
       ACTIONS: add a cancellation/reset path from `window.py:closeEvent` and controller
         shutdown/disconnect through `SerialWorker.stop` into the active session/probe
@@ -396,6 +404,7 @@ plan 014 cards are absorbed here except the map-envelope guard (S2), which moves
       VALIDATES: audit F-31; plan 007 D-9; H-12.
 
 - [x] TASK-9: Record probe-lock/guard events and persisted telemetry in the session
+      DEPENDS ON: TASK-2, TASK-5, TASK-6
       PRECONDITIONS: TASK-2 done; TASK-5 done; TASK-6 done; no live port.
       ACTIONS: add `probe_lock`, `probe_guard` and `probe_telemetry` handling to
         `session.py`/`events.py`; parse `ProbeGuardEvent` and probe-lock refusal events,
@@ -432,6 +441,7 @@ plan 014 cards are absorbed here except the map-envelope guard (S2), which moves
       VALIDATES: plan 014 C-4/C-5; operator Z Probe no-XY; ADR 0007; ADR 0009.
 
 - [x] TASK-10: Enforce probe no-XY and completion serialization in the probe executor
+      DEPENDS ON: TASK-2, TASK-9
       PRECONDITIONS: TASK-2 done; TASK-9 done; no live port; firmware probe lock contract
         `lib/sender/probe_lock.yaml` exists.
       ACTIONS: add one shared probe-motion executor in `tools/cnc_sender/probe.py`
@@ -477,6 +487,7 @@ plan 014 cards are absorbed here except the map-envelope guard (S2), which moves
       VALIDATES: operator Z Probe no-XY; plan 014 C-1/C-2/C-5/C-7; H-03.
 
 - [x] TASK-11: Wire validated probe limits/lock through CLI and GUI entry points
+      DEPENDS ON: TASK-10
       PRECONDITIONS: TASK-10 done; no live port; no UI-thread session call.
       ACTIONS: update `tools/cnc_sender/cli.py` and `tools/cnc_sender/gui/controller.py`
         so `machine probe-z`, `probe run`, GUI Z probe and GUI height-map build load
@@ -513,6 +524,7 @@ plan 014 cards are absorbed here except the map-envelope guard (S2), which moves
       VALIDATES: plan 014 C-1/C-2/C-4/C-6; audit F-22; operator Z Probe no-XY.
 
 - [ ] TASK-12: Run offline regression, deterministic firmware build and adversarial probes
+      DEPENDS ON: TASK-1, TASK-2, TASK-3, TASK-4, TASK-5, TASK-6, TASK-7, TASK-8, TASK-9, TASK-10, TASK-11
       PRECONDITIONS: TASK-1..TASK-11 done; `/tmp/opencode/probe_lock_close/` available;
         no live serial or motion.
       ACTIONS: run the full offline suite (`.venv/bin/pytest -q tests/tools tests/checks
@@ -546,6 +558,7 @@ plan 014 cards are absorbed here except the map-envelope guard (S2), which moves
       VALIDATES: operator Z Probe no-XY; plan 014 C-1..C-8; D-7.
 
 - [ ] TASK-13: Run supervised live firmware flash and probe/height-map acceptance
+      DEPENDS ON: TASK-12
       PRECONDITIONS: TASK-12 done; operator present with hand on e-stop; probe clips
         attached per D-1 and removed before spindle; shallow depth on scrap; one port
         owner; scratch evidence `/tmp/opencode/probe_safety_live/`; backup path from
