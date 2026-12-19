@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import os
+import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -50,6 +51,10 @@ class ConnectionLostError(SessionError):
 
 class MachineResetError(SessionError):
     """The machine reset (banner observed); the in-flight command is void."""
+
+
+class SessionCancelledError(SessionError):
+    """A caller cancelled the session while an operation was waiting."""
 
 
 @dataclass(frozen=True)
@@ -117,11 +122,43 @@ class Session:
         self._clearing_limit = False
         self._gap_open = False
         self._resetting = False
+        self._cancel_event = threading.Event()
         self.on_tx: Callable[[str], None] | None = None
         self.on_rx: Callable[[str], None] | None = None
         self.limits: LimitsConfig | None = None
 
+    def bind_cancel_event(self, event: threading.Event | None) -> None:
+        """Bind a caller-owned cancellation flag observed by active waits."""
+        self._cancel_event = event if event is not None else threading.Event()
+
+    def _ensure_not_cancelled(self) -> None:
+        if self._cancel_event.is_set():
+            raise SessionCancelledError("session is cancelled")
+
+    def _cancelled_error(
+        self,
+        *,
+        corr_id: str | None = None,
+        text: str | None = None,
+        actor: str | None = None,
+    ) -> SessionCancelledError:
+        if corr_id is not None:
+            self._protocol.abandon(corr_id)
+        if text is not None and self._log is not None and self._transport is not None:
+            with contextlib.suppress(SessionError):
+                self._record_event(
+                    "transport_error",
+                    subsystem="transport",
+                    actor=actor or self._actor,
+                    corr_id=corr_id,
+                    payload={"kind": "cancelled", "line": text},
+                )
+                self._flush()
+        suffix = "" if text is None else f" while waiting for a response to '{text}'"
+        return SessionCancelledError(f"session cancelled{suffix}")
+
     def open(self, port: str | None = None, baud: int = DEFAULT_BAUD) -> SessionProjection:
+        self._ensure_not_cancelled()
         if self._log is not None:
             raise SessionError("session is already open")
         resolved = port or resolve_port(None, os.environ.get(ENV_PORT))
@@ -169,6 +206,7 @@ class Session:
         on_poll: Callable[[], None] | None = None,
         timeout: float | None = None,
     ) -> tuple[str, ...]:
+        self._ensure_not_cancelled()
         _log, transport = self._require_open()
         resolved_actor = actor or self._actor
         status = text.strip() == "?"
@@ -232,9 +270,13 @@ class Session:
         resolved = self._timeout if timeout is None else timeout
         deadline = None if resolved is None else time.monotonic() + resolved
         while True:
+            if self._cancel_event.is_set():
+                raise self._cancelled_error(corr_id=corr_id, text=text, actor=actor)
             if on_poll is not None:
                 on_poll()
             chunk = self._transport_read(transport, 0.05)
+            if self._cancel_event.is_set():
+                raise self._cancelled_error(corr_id=corr_id, text=text, actor=actor)
             for line in framer.feed(chunk):
                 terminal = self._consume_read_line(
                     line,
@@ -341,6 +383,7 @@ class Session:
             return
         framer = SerialLineFramer()
         while True:
+            self._ensure_not_cancelled()
             chunk = self._transport_read(transport, 0.0)
             if not chunk:
                 return
@@ -551,6 +594,7 @@ class Session:
         return self.machine
 
     def realtime(self, byte: bytes, *, actor: str | None = None) -> None:
+        self._ensure_not_cancelled()
         _log, transport = self._require_open()
         if byte not in _REALTIME_BYTES:
             raise SessionError(f"unsupported realtime byte {byte!r}")
@@ -576,6 +620,7 @@ class Session:
         Used for ``M0``: the firmware holds the line and defers its ``ok`` until
         a later status query (plan 004 D-7).
         """
+        self._ensure_not_cancelled()
         _log, transport = self._require_open()
         resolved_actor = actor or self._actor
         self._corr += 1
@@ -602,6 +647,7 @@ class Session:
 
     def soft_reset(self, reason: str, *, actor: str | None = None) -> SessionProjection:
         """Send ``^X``, drain the reset banner, then re-baseline (plan 004 D-3)."""
+        self._ensure_not_cancelled()
         _log, _transport = self._require_open()
         resolved_actor = actor or self._actor
         self.realtime(b"\x18", actor=resolved_actor)
@@ -616,6 +662,7 @@ class Session:
         deadline = None if self._timeout is None else time.monotonic() + self._timeout
         idle_deadline = time.monotonic() + _RESET_DRAIN_SECONDS
         while True:
+            self._ensure_not_cancelled()
             chunk = self._transport_read(transport, 0.05)
             if chunk:
                 idle_deadline = time.monotonic() + _RESET_DRAIN_SECONDS
@@ -893,6 +940,7 @@ __all__ = [
     "ConnectionLostError",
     "MachineResetError",
     "Session",
+    "SessionCancelledError",
     "SessionError",
     "SessionProjection",
 ]

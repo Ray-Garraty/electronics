@@ -362,7 +362,7 @@ plan 014 cards are absorbed here except the map-envelope guard (S2), which moves
         `make check` on staged card files.
       VALIDATES: audit F-28; plan 007 D-9; plan 014 C-4/C-7.
 
-- [ ] TASK-8: Cancel and await blocked probe workers on GUI close/disconnect
+- [x] TASK-8: Cancel and await blocked probe workers on GUI close/disconnect
       PRECONDITIONS: TASK-7 done; `QT_QPA_PLATFORM=offscreen`; no live port.
       ACTIONS: add a cancellation/reset path from `window.py:closeEvent` and controller
         shutdown/disconnect through `SerialWorker.stop` into the active session/probe
@@ -604,5 +604,5 @@ plan 014 cards are absorbed here except the map-envelope guard (S2), which moves
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the
 same step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-8
+current_task: TASK-9
 last_updated: 2026-12-19

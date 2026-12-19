@@ -59,14 +59,34 @@ class SerialWorker:
             if not self._started:
                 raise RuntimeError("the serial worker is not running")
             self._pending += 1
-        self._queue.put(_Submission(task, on_done, on_error))
+            self._queue.put(_Submission(task, on_done, on_error))
 
-    def stop(self, timeout: float = 5.0) -> None:
+    def stop(
+        self,
+        timeout: float = 5.0,
+        *,
+        cancel: Callable[[], None] | None = None,
+        finalize: Callable[[], None] | None = None,
+    ) -> None:
         with self._lock:
             if not self._started:
                 return
             self._started = False
-        self._queue.put(None)
+            dropped = 0
+            while True:
+                try:
+                    item = self._queue.get_nowait()
+                except queue.Empty:
+                    break
+                if item is not None:
+                    dropped += 1
+            self._pending -= dropped
+            if finalize is not None:
+                self._pending += 1
+                self._queue.put(_Submission(finalize, None, None))
+            self._queue.put(None)
+        if cancel is not None:
+            cancel()
         self._thread.join(timeout)
 
     @property
@@ -77,6 +97,10 @@ class SerialWorker:
     @property
     def busy(self) -> bool:
         return self.pending > 0
+
+    @property
+    def alive(self) -> bool:
+        return self._thread.is_alive()
 
     def wait_idle(self, timeout: float = 5.0) -> bool:
         """Block until the queue is empty; return false on timeout. Tests only."""

@@ -71,6 +71,9 @@ CalibrationCallback = Callable[[CalibrationReference], None]
 CalibrationSavedCallback = Callable[[str, float], None]
 
 
+_JOB_LABEL = "запуск задания"
+
+
 class ControllerError(RuntimeError):
     """A GUI request cannot run against the current sender state."""
 
@@ -140,6 +143,9 @@ class SenderController:
         self._serial_config: SerialConfig | None = None
         self._jog_cancel_event = threading.Event()
         self._control_queue: queue.SimpleQueue[str] = queue.SimpleQueue()
+        self._cancel_lock = threading.Lock()
+        self._cancel_event = threading.Event()
+        self._active_label: str | None = None
         self._closing = False
         self._connection_lost = False
         self.on_status: StatusCallback | None = None
@@ -178,20 +184,44 @@ class SenderController:
         return self._map
 
     def shutdown(self) -> None:
-        if self._closing:
-            return
-        self._closing = True
+        with self._cancel_lock:
+            if self._closing:
+                return
+            self._closing = True
+        self._worker.stop(
+            timeout=5.0,
+            cancel=self._cancel_active_operation,
+            finalize=self._finalize_shutdown,
+        )
+
+    def _cancel_active_operation(self) -> None:
         self._jog_cancel_event.set()
         self._control_queue.put("stop")
-        if self._session is not None:
-            with contextlib.suppress(RuntimeError):
-                self._worker.submit(self._disconnect)
-        self._worker.stop(timeout=5.0)
+        if self._active_label == _JOB_LABEL:
+            return
+        with self._cancel_lock:
+            self._cancel_event.set()
+
+    def _finalize_shutdown(self) -> None:
+        session = self._session
+        self._session = None
+        self._connection_lost = False
+        self._plan = None
+        if session is not None:
+            with contextlib.suppress(Exception):
+                session.release()
+        self._control_queue = queue.SimpleQueue()
+        self._jog_cancel_event.clear()
+        self._state = MachineState()
+        self._emit_status(self._state)
+        self._emit_busy(False)
 
     def connect(self, port: str | None) -> None:
         self._submit("подключение", self._connect, port)
 
     def disconnect(self) -> None:
+        if self._worker.busy:
+            self._cancel_active_operation()
         self._submit("отключение", self._disconnect)
 
     def refresh(self) -> None:
@@ -242,9 +272,9 @@ class SenderController:
         self._submit("загрузка NC", self._load_job, path)
 
     def start_job(self, *, check_mode: bool = False, use_map: bool = False) -> None:
-        self._require_gate("запуск задания", "ready")
+        self._require_gate(_JOB_LABEL, "ready")
         self._control_queue = queue.SimpleQueue()
-        self._submit("запуск задания", self._start_job, check_mode, use_map, gate="ready")
+        self._submit(_JOB_LABEL, self._start_job, check_mode, use_map, gate="ready")
 
     def pause_job(self) -> None:
         self._control_queue.put("pause")
@@ -328,7 +358,11 @@ class SenderController:
             self._emit_busy(True)
 
         def task() -> object:
-            return func(*args)
+            self._active_label = label
+            try:
+                return func(*args)
+            finally:
+                self._active_label = None
 
         def done(_result: object) -> None:
             if announce_busy:
@@ -342,6 +376,8 @@ class SenderController:
         self._worker.submit(task, on_done=done, on_error=failed)
 
     def _report_failure(self, label: str, exc: Exception) -> None:
+        if self._closing or self._cancel_event.is_set():
+            return
         if isinstance(exc, ConnectionLostError):
             if self._handle_connection_loss(exc):
                 return
@@ -384,6 +420,10 @@ class SenderController:
         return self._machine_profile
 
     def _connect(self, port: str | None) -> None:
+        with self._cancel_lock:
+            if self._closing:
+                raise ControllerError("приложение закрывается")
+            self._cancel_event.clear()
         if self._session is not None:
             raise ControllerError("уже подключено")
         self._profile()
@@ -391,6 +431,7 @@ class SenderController:
         self._require_probe_config()
         baud = self._require_serial_config().serial_baud
         session = self._session_factory(self.journal_path)
+        session.bind_cancel_event(self._cancel_event)
         session.on_tx = self._log_tx
         session.on_rx = self._log_rx
         session.limits = self._require_limits()
@@ -419,6 +460,10 @@ class SenderController:
             with contextlib.suppress(Exception):
                 session.release()
         self._plan = None
+        self._control_queue = queue.SimpleQueue()
+        self._jog_cancel_event.clear()
+        with self._cancel_lock:
+            self._cancel_event.clear()
         self._emit_text(self.on_log, "отключено")
         self._emit_status(MachineState())
         self._emit_busy(False)
@@ -562,7 +607,7 @@ class SenderController:
 
     def _start_job(self, check_mode: bool, use_map: bool) -> None:
         session = self._require_session()
-        self._require_session_gate(session, "запуск задания", "ready")
+        self._require_session_gate(session, _JOB_LABEL, "ready")
         plan = self._require_plan()
         if use_map:
             if self._map is None:

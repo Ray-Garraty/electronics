@@ -408,6 +408,8 @@ class MainWindow(QMainWindow):
         self._timer.stop()
         self._save_settings()
         self.controller.shutdown()
+        self._apply_status(MachineState())
+        self._apply_busy(False)
         super().closeEvent(event)
 
 

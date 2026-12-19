@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator
+import threading
+import time
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -127,15 +129,41 @@ def _settings(tmp_path: Path) -> QSettings:
     return QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
 
 
-def _controller(tmp_path: Path) -> SenderController:
-    fake = FakeGrbl()
-    fake.set_wco((0.0, 0.0, 0.0))
+def _wait_until(predicate: Callable[[], bool], timeout: float = 3.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return
+        time.sleep(0.005)
+    raise AssertionError("condition was not reached before the timeout")
+
+
+class _BlockedProbeGrbl(FakeGrbl):
+    def __init__(self) -> None:
+        super().__init__()
+        self.armed = threading.Event()
+
+    def write(self, data: bytes) -> None:
+        super().write(data)
+        if b"G38.2" in data:
+            self.armed.set()
+
+    def read(self, timeout: float | None = None) -> bytes:
+        if self.armed.is_set():
+            time.sleep(0.02 if timeout is None else min(timeout, 0.02))
+            return b""
+        return super().read(timeout)
+
+
+def _controller(tmp_path: Path, fake: FakeGrbl | None = None) -> SenderController:
+    transport = fake if fake is not None else FakeGrbl()
+    transport.set_wco((0.0, 0.0, 0.0))
 
     def factory(journal: Path) -> Session:
         return Session(
             journal,
             repo_root=REPO_ROOT,
-            transport_factory=lambda port, baud: fake,
+            transport_factory=lambda port, baud: transport,
             clock=lambda: FIXED_TS,
             timeout=1.0,
         )
@@ -457,3 +485,37 @@ def test_calibration_tab_routes_defaults_actions_and_save(
         assert controller.calls[-1] == "save_calibration:Y:792.030:160.000"
     finally:
         window.close()
+
+
+def test_window_close_cancels_blocked_probe_worker(app: QApplication, tmp_path: Path) -> None:
+    fake = _BlockedProbeGrbl()
+    controller = _controller(tmp_path, fake)
+    window = MainWindow(controller)
+    map_path = tmp_path / "blocked.map"
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        controller.load_job(JOBS / "heightmap_linear.nc")
+        _wait_until(lambda: controller.current_plan is not None and not controller.worker.busy)
+        controller.build_heightmap(2, 2, map_path)
+        assert fake.armed.wait(3.0)
+        _wait_until(lambda: controller.worker.busy)
+        started = time.monotonic()
+        window.close()
+        elapsed = time.monotonic() - started
+        assert elapsed < 2.0
+        assert not controller.worker.alive
+        assert not controller.worker.busy
+        assert controller.connected is False
+        assert controller.current_plan is None
+        assert fake.closed
+        assert not map_path.exists()
+        assert window.status_panel.state_text == "—"
+        assert not window.manual_panel.macro_buttons["home"].isEnabled()
+        assert not window.job_panel.start_button.isEnabled()
+        written = list(fake.written)
+        time.sleep(0.05)
+        assert fake.written == written
+    finally:
+        window.close()
+        controller.shutdown()

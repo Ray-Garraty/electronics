@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from tools.cnc_sender.events import read_events
 from tools.cnc_sender.fake_grbl import FakeGrbl
 from tools.cnc_sender.gui.controller import (
     ControlGate,
@@ -601,3 +602,172 @@ def test_controller_goto_work_runs_with_a_valid_connection_scoped_z0(tmp_path: P
         assert not any(line.startswith("$J") for line in fake.written)
     finally:
         controller.shutdown()
+
+
+class _BlockingGrbl(FakeGrbl):
+    def __init__(self, marker: bytes) -> None:
+        super().__init__()
+        self._marker = marker
+        self.armed = threading.Event()
+
+    def write(self, data: bytes) -> None:
+        super().write(data)
+        if self._marker in data:
+            self.armed.set()
+
+    def read(self, timeout: float | None = None) -> bytes:
+        if self.armed.is_set():
+            time.sleep(0.02 if timeout is None else min(timeout, 0.02))
+            return b""
+        return super().read(timeout)
+
+
+def test_shutdown_cancels_blocked_probe_worker(tmp_path: Path) -> None:
+    fake = _BlockingGrbl(b"G38.2")
+    controller = _controller(tmp_path, fake)
+    statuses: list[MachineState] = []
+    busy: list[bool] = []
+    errors: list[str] = []
+    controller.on_status = statuses.append
+    controller.on_busy = busy.append
+    controller.on_error = errors.append
+    map_path = tmp_path / "blocked.map"
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        controller.load_job(JOBS / "heightmap_linear.nc")
+        _wait_until(lambda: controller.current_plan is not None and not controller.worker.busy)
+        controller.build_heightmap(2, 2, map_path)
+        assert fake.armed.wait(3.0)
+        _wait_until(lambda: controller.worker.busy)
+        started = time.monotonic()
+        controller.shutdown()
+        elapsed = time.monotonic() - started
+        assert elapsed < 2.0
+        assert not controller.worker.alive
+        assert not controller.worker.busy
+        assert controller.connected is False
+        assert controller.current_plan is None
+        assert fake.closed
+        assert statuses[-1].state == "Unknown"
+        assert busy[-1] is False
+        assert errors == []
+        assert not map_path.exists()
+        written = list(fake.written)
+        time.sleep(0.05)
+        assert fake.written == written
+    finally:
+        controller.shutdown()
+
+
+def test_shutdown_during_m0_paused_job_aborts_cleanly(tmp_path: Path) -> None:
+    fake = FakeGrbl()
+    controller = _controller(tmp_path, fake)
+    busy: list[bool] = []
+    controller.on_busy = busy.append
+    journal = tmp_path / "gui.jsonl"
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        controller.load_job(JOBS / "runner.nc")
+        _wait_until(lambda: controller.current_plan is not None and not controller.worker.busy)
+        controller.start_job()
+        _wait_until(lambda: fake.state == "Hold" and "M0" in fake.written, 3.0)
+        time.sleep(0.1)
+        started = time.monotonic()
+        controller.shutdown()
+        elapsed = time.monotonic() - started
+        assert elapsed < 2.0
+        assert not controller.worker.alive
+        assert not controller.worker.busy
+        assert controller.connected is False
+        assert fake.closed
+        assert not any("G1 X20 Y0" in line for line in fake.written)
+        events = list(read_events(journal))
+        ends = [event for event in events if event.type == "job_end"]
+        assert ends
+        assert ends[-1].payload.get("outcome") == "aborted"
+        assert ends[-1].payload.get("reason") == "operator_stop"
+        assert busy[-1] is False
+    finally:
+        controller.shutdown()
+
+
+def test_disconnect_during_blocked_move_cancels_and_resets(tmp_path: Path) -> None:
+    fake = _BlockingGrbl(b"$J=G91")
+    controller = _controller(tmp_path, fake)
+    statuses: list[MachineState] = []
+    busy: list[bool] = []
+    errors: list[str] = []
+    controller.on_status = statuses.append
+    controller.on_busy = busy.append
+    controller.on_error = errors.append
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        controller.jog("X", 1, 1.0)
+        assert fake.armed.wait(3.0)
+        _wait_until(lambda: controller.worker.busy)
+        started = time.monotonic()
+        controller.disconnect()
+        _wait_until(lambda: not controller.connected and not controller.worker.busy, 3.0)
+        elapsed = time.monotonic() - started
+        assert elapsed < 2.0
+        assert controller.worker.alive
+        assert controller.connected is False
+        assert controller.current_plan is None
+        assert fake.closed
+        assert statuses[-1].state == "Unknown"
+        assert busy[-1] is False
+        assert errors == []
+        written = list(fake.written)
+        time.sleep(0.05)
+        assert fake.written == written
+    finally:
+        controller.shutdown()
+
+
+def test_shutdown_while_idle_releases_session_and_resets_state(tmp_path: Path) -> None:
+    fake = FakeGrbl()
+    controller = _controller(tmp_path, fake)
+    statuses: list[MachineState] = []
+    busy: list[bool] = []
+    controller.on_status = statuses.append
+    controller.on_busy = busy.append
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        controller.shutdown()
+        assert not controller.worker.alive
+        assert not controller.worker.busy
+        assert controller.connected is False
+        assert fake.closed
+        assert statuses[-1].state == "Unknown"
+        assert busy[-1] is False
+    finally:
+        controller.shutdown()
+
+
+def test_serial_worker_stop_drops_queued_tasks_and_cancels_active() -> None:
+    worker = SerialWorker()
+    worker.start()
+    started = threading.Event()
+    release = threading.Event()
+    ran: list[str] = []
+
+    def active() -> None:
+        started.set()
+        assert release.wait(2.0)
+
+    try:
+        worker.submit(active)
+        assert started.wait(2.0)
+        worker.submit(lambda: ran.append("queued"))
+        worker.stop(timeout=2.0, cancel=release.set)
+        assert not worker.alive
+        assert not worker.busy
+        assert worker.pending == 0
+        assert ran == []
+    finally:
+        release.set()
+        worker.stop()
