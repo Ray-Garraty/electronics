@@ -43,10 +43,12 @@ may contradict or override the tick. Implementing a card and leaving it unticked
 is a process defect: the work is NOT accepted until the tick is set in the same
 atomic step. (Detail: sec 9.)
 
-**Card size band.** A card plus every path its `AFFECTS` names plus the spec
-sections its `READ SET` cites must stay under **~150 KB loaded** (measured, not
-eyeballed), with **~100 KB** as the target. Above ~150 KB the card MUST be split
-before authoring the plan - see sec 5.5.
+**Card size band.** A card's loaded working set - its own text plus the
+deduplicated union of every path named by its `READ SET` and `AFFECTS` - must stay
+under **~150 KiB** (153,600 B; measured, not eyeballed), with **<= ~100 KiB**
+(102,400 B) as the target. KB here means KiB (1024 bytes). A cited spec section
+is charged the whole owning file. Measure with the skill script (sec 5.5); above
+150 KiB the card MUST be split before authoring the plan.
 
 ## 1. Decide the shape before writing
 
@@ -284,19 +286,33 @@ Appending an unplanned "review-fix group" mid-plan is FORBIDDEN. Keep a running
 `## Re-baseline` entry when a `DONE WHEN` is re-based: name the OLD value, the
 NEW value, and the measurement that forced it.
 
-### 5.5 Per-card context budget (100-150 KB)
-A card, plus every path its `AFFECTS` names, plus the spec sections its
-`READ SET` cites, must total **< ~150 KB loaded**; the target is **<= ~100 KB**.
-Above ~150 KB the card is not one work unit - split it before authoring.
+### 5.5 Per-card context budget (100-150 KiB)
 
-Measure it, do not eyeball it:
+**The loaded working set of a card is:** the card text itself + the deduplicated
+union of every path named in its `READ SET` and `AFFECTS`. A file named by either
+field counts whether the card reads or edits it. Spec sections cited in `READ SET`
+are charged the whole owning file: the script does not guess line ranges. A
+`READ SET` directory expands to its files (cache files such as `__pycache__` are
+ignored); an `AFFECTS` directory is a write scope and is reported at 0 bytes.
+External `/tmp` evidence counts when the file exists. A missing `READ SET` path
+is a plan defect; a missing `AFFECTS` path is an allowed future creation (0 B).
+
+Must total **<= 150 KiB loaded** (153,600 B); the target is **<= 100 KiB**
+(102,400 B). Above 150 KiB the card is not one work unit - split it before
+authoring. Measure it mechanically with the script shipped beside this skill;
+never hand-count and never sum only `AFFECTS` (it misses `READ SET`):
 
 ```bash
-wc -c <each path in AFFECTS> <each spec section cited in READ SET>
+.venv/bin/python .opencode/skills/plan-authoring/scripts/card_context.py \
+    docs/plans/<NNN>_<slug>.md TASK-<n>
 ```
 
-Above ~150 KB => SPLIT. The headroom is real: the executing prompt and the
-card text are themselves inside the window.
+Exit codes: `0` for `FITS` (<=100 KiB) or `TIGHT` (100-150 KiB); `1` for `SPLIT`
+(>150 KiB), also `TIGHT` with `--strict`; `2` for a parse error or a missing
+`READ SET` path. The output lists every loaded file and the verdict. Record the
+command and measured bytes in the card `EVIDENCE` (or Discovery); an unmeasured
+"all cards fit" claim is evidence invention. A plan whose cards were not run
+through this script has not passed sec 5.5.
 
 **Two legitimate outs when a card is over budget:** (1) shrink the scope along
 the seam its `ACTIONS` reveal (the `AFFECTS` list is usually the seam list);
@@ -304,6 +320,56 @@ the seam its `ACTIONS` reveal (the `AFFECTS` list is usually the seam list);
 **Not an out:** offloading the card's prose to another document. A short card
 that still says "port the legacy driver" loads half the tree; it is split, not
 relocated.
+
+#### 5.5.1 Post-mortem: plan 012 TASK-7 (2026-12-19)
+
+**Symptom:** an executing agent spent >250 KB of context on `[ ] TASK-7` of
+`docs/plans/012_schematic_svg_generator_redesign.md` and could not finish. It
+left uncommitted partial edits: the renderer called `_pin_lines()` without its
+new `bounds`/`static_boxes` arguments, 18 tests failed, and the card stayed
+unticked.
+
+**Root causes (plan-authoring defects, not agent slowness):**
+
+1. **Under-counted footprint.** The card counted `AFFECTS` plus cited spec
+   sections and ignored other `READ SET` files and undeclared dependencies. The
+   original card measured by `card_context.py` on the post-attempt tree:
+   **222,409 B (217.2 KiB)**. At HEAD before the attempt it was ~214.7 KB; the
+   required shared module `tests/support/schematic_quality.py` (41,057 B at
+   HEAD) was in neither `AFFECTS` nor `READ SET`. Adding it gives **~250 KiB
+   before any tool output, diffs or test logs**.
+2. **Phase-sized card.** One card bundled the 83 KB renderer, visual rules,
+   reading two geometry/gate modules (36 KB), five test suites (53 KB), the
+   30 KB spec, two-board candidate acceptance, semantic round-trip and full
+   spec §12 metrics. That is several independent seams, not one logical step.
+3. **No seam split.** `AFFECTS` alone named 7 files / 136.9 KB. The author
+   sliced by subsystem label ("close fidelity gaps"), not by the write-scope
+   seam the script now exposes.
+4. **Undeclared support helper.** The agent had to modify
+   `tests/support/schematic_quality.py` mid-task to add the geometry audit; a
+   hidden dependency made the card grow while executing.
+5. **External baseline dependency.** The gap list lived only in `/tmp`:
+   `RESULTS.md` (15.8 KB) and `metrics.json` (26.4 KB); the card told the agent
+   to fix gaps measured there, forcing another hidden read and comparison.
+6. **RED-first sweep + full-board regeneration in one card.** Writing tests
+   before code across many suites, then regenerating both boards and measuring
+   every §12 metric, kept renderer, helper, spec and failure output in the
+   window at once and repeated reloads until the context was exhausted.
+7. **No checkpoint/recovery seam.** Incomplete edits were left in the tree as
+   hidden prerequisites for later cards.
+
+**Anti-pattern name:** `card-as-epic with an under-counted footprint`.
+
+**Skill rules added from this failure:**
+- Measure with `card_context.py`; the loaded union is card + `READ SET` +
+  `AFFECTS` (whole spec file), never only `AFFECTS` plus spec sections.
+- Split any card touching renderer/config/support helper + several test suites
+  + full-board acceptance; each seam is its own card (or a checkpoint).
+- Name every test-support/helper module and external evidence file the card
+  touches in `READ SET`/`AFFECTS`, or inline the bounded fact.
+- Do not put "fix every §12 metric on both boards" in the same card as a
+  large renderer rewrite; pair the smallest test scope with the renderer edit.
+- Never tick a measurement claim in Discovery that the script was not run on.
 
 ### 5.6 Post-move path audit (mandatory for moves)
 When a plan moves files between directory depths (for example
@@ -397,12 +463,15 @@ VALIDATES:
 ```
 
 **`AFFECTS` is a path list, not a vibe.** It names the exact files the card
-writes. It is the arithmetic input for the sec 5.5 budget and the write scope
-for the card. A category like "backend core" carries neither.
+writes. It is part of the arithmetic input for the sec 5.5 budget and the whole
+write scope for the card. A category like "backend core" carries neither. A
+directory here is a write scope only; exact file paths are preferred.
 
 **`READ SET` is the isolation guarantee.** It names the files and spec sections
-a fresh agent must load - and nothing more. If it grows an "also read X, then Y"
-tail, the card is not isolated; split or shrink it.
+a fresh agent must load - and nothing more. Include test-support/helper modules
+and any external evidence file the card depends on; `card_context.py` counts the
+deduplicated union of `READ SET` and `AFFECTS`. If it grows an "also read X, then
+Y" tail, the card is not isolated; split or shrink it.
 
 **`LOCKED DECISIONS` is mandatory when the card depends on a choice no spec
 owns** (a workflow wording, a scope boundary, a measured limit). It must match an
@@ -418,7 +487,7 @@ start.
 | Verifiable preconditions | File paths, commands, "TASK-n done". |
 | Executable actions | Concrete commands or edits, not prose. |
 | Binary DONE WHEN | `exit 0`, `rg 0 matches` with a positive control, a file exists. No "looks good". |
-| Working set | Card + `AFFECTS` + cited sections < ~150 KB (target <= ~100 KB), measured `wc -c`. |
+| Working set | `card_context.py` loaded union (card + `READ SET` + `AFFECTS`) <=150 KiB; target <=100 KiB. |
 | One card = one logical step | The tick rides the work (sec 9). |
 | Self-contained decisions | Every decision the card needs is inside it or in an owner it cites. |
 
@@ -517,8 +586,9 @@ isolated: split it along its `AFFECTS` seam, or pull the missing decision into
 The test has a bytes half that fails in practice: structure can be short while
 the card pulls 300 KB of files. A card is isolated only if BOTH hold:
 
-- the reading start is bounded (the card + `READ SET` + cited sections), and
-- the working set is `< ~150 KB` (target `<= ~100 KB`), measured `wc -c`.
+- the reading start is bounded (the card + `READ SET` + `AFFECTS`), and
+- the loaded union is `<= ~150 KiB` (target `<= ~100 KiB`), measured by
+  `card_context.py` (sec 5.5), never hand-counted.
 
 ## 9. Progress carrier: the [x] box is the SSOT
 
@@ -581,8 +651,19 @@ body; a plan that needs one is not done.
   (sec 7.6, sec 7.7).
 - **NEVER** relax `make check`, a `G*` gate stage, or an `INV-*` to make a card
   pass (sec 6.2).
-- **NEVER** ship a card whose `AFFECTS` + cited sections exceed ~150 KB; measure
-  `wc -c`, target <= ~100 KB, split - do not offload prose (sec 5.5, sec 8).
+- **NEVER** ship a card whose `card_context.py` loaded union (card + `READ SET` +
+  `AFFECTS`) exceeds 150 KiB (target <=100 KiB); split along a seam, do not
+  offload prose (sec 5.5, sec 8).
+- **NEVER** sum only `AFFECTS` + spec sections: `READ SET` files, test-support
+  helpers and directories are loaded bytes too (sec 5.5.1).
+- **NEVER** bundle renderer/config/helper plus several test suites plus
+  full-board acceptance in one card - that is the `card-as-epic` anti-pattern
+  that burned plan 012 TASK-7 (sec 5.5.1).
+- **NEVER** claim in Discovery or Evidence that a card was measured when
+  `card_context.py` was not run; record its command and bytes (sec 5.5).
+- **NEVER** leave a test-support/helper module or external evidence file outside
+  `READ SET`/`AFFECTS`; a hidden dependency inflates the card mid-execution
+  (sec 5.5.1, sec 8).
 - **NEVER** author a card that needs other cards, the chat history, or a
   repo-wide sweep to be understood (sec 8).
 - **NEVER** leave a chat-settled decision out of the card that needs it - it
@@ -629,8 +710,14 @@ body; a plan that needs one is not done.
       completes it from the card + `READ SET` + cited sections (sec 8).
 - [ ] Every card carries exact `AFFECTS` paths, a bounded `READ SET`, and the
       `LOCKED DECISIONS` it needs (sec 7.1).
-- [ ] Per-card working set measured, not eyeballed: `wc -c` under ~150 KB
-      (target <= ~100 KB); anything above is split, never relocated (sec 5.5).
+- [ ] Every card's loaded union measured with `card_context.py` (card + `READ SET`
+      + `AFFECTS`, whole spec files): <=150 KiB, target <=100 KiB; anything above is
+      split, never relocated (sec 5.5).
+- [ ] No card bundles renderer/config/helper + many test suites + full-board
+      acceptance, and every support/helper or external evidence file is named in
+      `READ SET`/`AFFECTS` (sec 5.5.1).
+- [ ] Discovery/Evidence records the script command and measured bytes, never an
+      unmeasured "fits" claim (sec 5.5).
 - [ ] No card requires other cards, the chat history, or a repo-wide sweep
       (sec 8).
 

@@ -1,8 +1,8 @@
 # Schematic SVG Generator Redesign: Deterministic Fast Layout
 
 Document type: implementation plan
-Status: pending
-Last updated: 2026-12-17
+Status: in_progress
+Last updated: 2026-12-19
 Normative sources: `README.md` (Stage 3, G3, §6.8.1, §11); `AGENTS.md`;
 `docs/specs/schematic_generation.md`; `docs/code_style.md`. On conflict, `README.md` wins.
 
@@ -15,10 +15,10 @@ contracts stay owned by `README.md`; drawing and fidelity rules by
 
 ## Estimate
 effort: M
-expected_sessions: 2
-task_count: 9
+expected_sessions: 3
+task_count: 11
 risk: high
-uncertainty: high
+uncertainty: med
 
 ## Overview
 Replace the schematic SVG generation path that currently depends on diagen's trial-based
@@ -51,12 +51,20 @@ measured before code is written. Existing approved board designs are never overw
   New deterministic floorplan/placement lives in harness; diagen `SymbolDef`/`Drawing`/
   orthogonal router/exporters are reused; the diagen layout search is not used by the schematic
   generation path.
+- D-5 Plan revision after the TASK-7 footprint post-mortem: every unticked card is measured by
+  `.opencode/skills/plan-authoring/scripts/card_context.py` (card + `READ SET` + `AFFECTS`
+  union) and stays `<=150 KiB` (target `<=100 KiB`). Existing uncommitted edits in the AFFECTS
+  files of the burned TASK-7 attempt are the audit subject of the corresponding new cards;
+  unrelated `tools/cnc_sender/gui/` edits are out of scope and untouched.
 
 ## Discovery
-- [x] Tree state verified 2026-12-17: `git status --short` clean at commit `2e87c39`.
+- [x] Tree state re-verified 2026-12-19 at HEAD `e7b6838`: working tree holds unfinished TASK-7
+      edits in `harness/render/schematic.py`, `tests/harness/test_diagen_svg.py`,
+      `tests/harness/test_schematic_quality.py`, `tests/support/schematic_quality.py` and
+      unrelated `tools/cnc_sender/gui/` edits; TASK-1..TASK-6 are committed and ticked.
 - [x] `README.md` §3 Stage 3, §6.8/§6.8.1, §7 gates, §8 rollback and §11 acceptance read.
 - [x] `AGENTS.md` non-negotiables and `docs/code_style.md` read; work order is spec -> tests -> code.
-- [x] `docs/specs/schematic_generation.md` §1-§11 read; fixed A3, one Drawing and G3 rules are binding.
+- [x] `docs/specs/schematic_generation.md` §1-§12 read; fixed A3, one Drawing and G3 rules are binding.
 - [x] `docs/adr/0002-diagen-layout-engine.md` and the archived schematic plans read for history.
 - [x] Both reference SVGs and `lib/components/visual_rules.yaml` read as style/metrics inputs.
 - [x] Existing schematic code read: `harness/stages/schematic.py`, `harness/stages/diagen_adapter.py`,
@@ -74,15 +82,20 @@ measured before code is written. Existing approved board designs are never overw
       start; `build_with_layout` tries multiple starts; `harness/stages/schematic.py` calls it.
       `measured: 136-153 s` per full `pcb circuit promote` on `ecotitr_main`.
 - [x] Unknowns listed: exact per-phase time split, router seam, golden-fidelity numeric thresholds,
-      and failure modes on scratch copies. TASK-1, TASK-2 and TASK-3 answer them before code.
-- [x] Each candidate mechanism has a kill-criterion and VERIFIED/HYPOTHESIS marking in tasks 1-3.
+      and failure modes on scratch copies are answered by completed TASK-1, TASK-2 and TASK-3.
+- [x] Each candidate mechanism has a kill-criterion and VERIFIED/HYPOTHESIS marking in TASK-1..3.
 - [x] Exit gates feasible: current tree `make check` PASS; the ecotitr generate blocker is the
       subject of this plan and is verified through targeted tests and candidate runs, not by
       lowering `CIRCUIT-001`/G3.
 - [x] Every zero-match gate names its scope and positive control; every figure carries a measured
       anchor or is marked "re-measure at dispatch".
-- [x] Per-card working set measured with `wc -c` during authoring; each card stays under 150 KB
-      (target <=100 KB) with a bounded `READ SET` and explicit `AFFECTS`.
+- [x] Post-mortem 2026-12-19: original TASK-7 measured 222,409 B (217.2 KiB) with
+      `card_context.py` on the post-attempt tree; adding the undeclared
+      `tests/support/schematic_quality.py` (41,057 B at HEAD) and execution tool output exceeded
+      250 KB. Root causes and anti-pattern are recorded in plan-authoring skill sec 5.5.1.
+- [x] Unticked cards TASK-7..TASK-11 re-sliced and measured with `card_context.py`; every card
+      is `<=150 KiB` loaded (target `<=100 KiB` where the file set allows); each card EVIDENCE
+      records the exact `measured:` bytes.
 
 ## Tasks
 
@@ -280,103 +293,172 @@ measured before code is written. Existing approved board designs are never overw
       VALIDATES: README §3 Stage 3; README §7 G3; schematic_generation.md §1, §7-§8, §11;
         D-2; D-4.
 
-- [ ] TASK-7: Close reference-fidelity gaps in the SVG renderer and semantic checks
-      PRECONDITIONS: TASK-6 done; spec §12 thresholds in the tree; baseline metrics from TASK-1.
-      ACTIONS: adjust `harness/render/schematic.py` and `lib/components/visual_rules.yaml` only
-        for the gaps measured in TASK-1 against the golden references: readability hierarchy,
-        block frames/headings, label placement/avoidance, symbol/pin-number visibility, palette,
-        semantic layer matches, no text/body/wire collisions, no rotated text and A3 containment;
-        use the spec §12 thresholds as the sole acceptance contract, not a golden pixel diff.
-        Update/extend `tests/harness/test_diagen_svg.py`, `test_schematic_render.py`,
-        `test_visual_audit.py`, `test_schematic_quality.py` and `test_schematic_geometry.py` to
-        assert the spec metrics and keep the SVG-to-netlist reconstruction equal to the canonical
-        netlist. Tests precede code edits within this card and must be RED before the renderer edit.
-      DONE WHEN: the listed tests pass; every spec §12 metric is asserted and no metric regresses
-        versus the TASK-1 baseline; `make check` passes; SVG readability and semantic round-trip
-        checks show zero new findings on both boards; no generated artifact is hand-edited.
+- [ ] TASK-7: Finish the spec §12 SVG geometry audit helper and unit tests
+      PRECONDITIONS: TASK-6 done; unfinished edits exist in
+        `tests/support/schematic_quality.py` and `tests/harness/test_schematic_quality.py`;
+        `docs/specs/schematic_generation.md` §12.2 and `lib/components/visual_rules.yaml` exist.
+      ACTIONS: audit the existing `audit_svg_geometry` against spec §12.2 and finish missing
+        canvas/text/collision/label/block/semantic checks using the existing visual-rules loader
+        and gate parsers; complete unit tests in `tests/harness/test_schematic_quality.py` for
+        clean zero defects, each defect class and label-sidecar mismatch; keep tests RED before
+        helper completion; do not add a second metrics implementation.
+      DONE WHEN: `.venv/bin/pytest tests/harness/test_schematic_quality.py -q` exits 0;
+        `rg -n 'audit_svg_geometry' tests/support/schematic_quality.py
+        tests/harness/test_schematic_quality.py` has positive hits in both files (control);
+        `ruff format --check` and `ruff check` and `make check` pass for staged changes;
+        `git status --short` shows no unintended tracked change beyond this card's AFFECTS.
+      AFFECTS: tests/support/schematic_quality.py; tests/harness/test_schematic_quality.py
+      READ SET: `docs/specs/schematic_generation.md` §7, §12.2;
+        `tests/support/schematic_quality.py`; `tests/harness/test_schematic_quality.py`;
+        `harness/gates/connectivity.py`; `harness/gates/sexpr.py`;
+        `harness/common/visual_rules.py`; `lib/components/visual_rules.yaml`.
+      LOCKED DECISIONS: D-1 golden SVGs are style targets only; D-2 one resolved Drawing feeds
+        SVG/KiCad/netlist; D-5 partial AFFECTS edits are the burned attempt to audit and finish
+        or replace; unrelated `tools/cnc_sender/gui/` edits are out of scope.
+      EVIDENCE: pytest output, helper/test diff, `make check` capture and `measured: 114,258 B`
+        from `card_context.py`.
+      NO-GO: do not add a second geometry metrics module; do not weaken a §12 threshold; do not
+        edit boards/ or generated SVGs; do not touch renderer or stage code.
+      ROLLBACK: re-edit the two files to the last green state; if a §12 metric cannot be
+        expressed, stop and escalate instead of relaxing the threshold.
+      SPEC IMPACT: none; implements the spec §12.2 measurement helper in tests.
+      VERIFICATION: `.venv/bin/pytest tests/harness/test_schematic_quality.py -q`; `make check`;
+        `.venv/bin/python .opencode/skills/plan-authoring/scripts/card_context.py
+        docs/plans/012_schematic_svg_generator_redesign.md TASK-7`.
+      VALIDATES: README §7 G3; schematic_generation.md §7, §12.2; D-1; D-2.
+
+- [ ] TASK-8: Repair renderer wiring and finish the renderer unit-test contract
+      PRECONDITIONS: TASK-7 done; partial renderer edits leave `_pin_lines()` called without its
+        `static_boxes` argument; TASK-9 depends on this card.
+      ACTIONS: fix `harness/render/schematic.py` `_pin_lines`/`_pin_number_line` call sites and
+        finish the partial value-map/pin-label changes; align renderer behavior with
+        `lib/components/visual_rules.yaml` rules and spec §2, §5-§6; add RED cases in
+        `tests/harness/test_schematic_render.py` for value replacement, pin-name clearance,
+        pin-number placement, A3 and no-rotation before the green edit; keep one Drawing.
+      DONE WHEN: `.venv/bin/pytest tests/harness/test_schematic_render.py -q` exits 0;
+        `rg -n '_pin_lines\(' harness/render/schematic.py` shows every call passes the
+        static-boxes argument (positive hits at each call site); `ruff format --check`,
+        `ruff check`, `make check` pass; `git status --short` shows no unintended tracked change
+        beyond this card's AFFECTS.
       AFFECTS: harness/render/schematic.py; lib/components/visual_rules.yaml;
-        tests/harness/test_diagen_svg.py; tests/harness/test_schematic_render.py;
-        tests/harness/test_visual_audit.py; tests/harness/test_schematic_quality.py;
-        tests/harness/test_schematic_geometry.py
-      READ SET: `docs/specs/schematic_generation.md` §2, §5-§7, §10-§12;
-        `lib/components/visual_rules.yaml`; `harness/common/visual_rules.py`;
-        `harness/render/schematic.py`; `harness/gates/schematic_geometry.py`;
-        `harness/gates/schematic_drawing.py`; `/tmp/opencode/schematic_012_recon/RESULTS.md`.
-      LOCKED DECISIONS: D-1; D-2; D-3.
-      EVIDENCE: test output, metrics table before/after and `make check` capture.
-      NO-GO: do not copy golden geometry/pixels verbatim; do not drop a net, pin, label or
-        connection to improve appearance; do not weaken geometry or round-trip checks; do not
-        edit generated SVG/sidecar by hand.
-      ROLLBACK: re-edit renderer/visual rules and tests to the previous values; stop and escalate
-        if a spec metric is unsatisfiable without changing design intent.
-      SPEC IMPACT: spec §12 already owns thresholds; only visual rules values change if needed.
-      VERIFICATION: listed pytest files; `make check`; semantic SVG-to-netlist round-trip tests.
-      VALIDATES: README §6.8.1; README §7 G3; schematic_generation.md §2, §5-§7, §10-§12; D-1.
+        tests/harness/test_schematic_render.py
+      READ SET: `docs/specs/schematic_generation.md` §2, §5-§6, §8, §12.2;
+        `harness/common/visual_rules.py`; `harness/render/schematic.py`;
+        `lib/components/visual_rules.yaml`; `tests/harness/test_schematic_render.py`.
+      LOCKED DECISIONS: D-1; D-2; D-5 partial renderer/rules edits in AFFECTS are the burned
+        attempt to audit and finish or replace; unrelated GUI edits stay out of scope.
+      EVIDENCE: pytest output, renderer/test diff, `make check` capture and `measured: 129,187 B`
+        from `card_context.py`.
+      NO-GO: do not introduce a second Drawing; do not touch boards/ or committed schematics; do
+        not weaken A3 or label checks; do not hand-edit generated SVG.
+      ROLLBACK: re-edit renderer/rules/tests to the last green state; escalate if a rules change
+        conflicts with spec §5-§6.
+      SPEC IMPACT: none; implementation follows spec §2, §5-§6, §8.
+      VERIFICATION: `.venv/bin/pytest tests/harness/test_schematic_render.py -q`; `make check`;
+        `.venv/bin/python .opencode/skills/plan-authoring/scripts/card_context.py
+        docs/plans/012_schematic_svg_generator_redesign.md TASK-8`.
+      VALIDATES: README §3 Stage 3; schematic_generation.md §2, §5-§6, §8; D-1; D-2.
 
-- [ ] TASK-8: Prove performance and board acceptance within the 600 s SVG-only cap
-      PRECONDITIONS: TASK-6 and TASK-7 done; clean tree; no approved artifact overwritten.
-      ACTIONS: add `tests/harness/test_schematic_generator_perf.py` with a bounded fixture timing
-        test and a reproducible measurement command; measure the SVG generation path (load
-        inputs through placement/route/render SVG + sidecar, excluding `kicad-cli`/export
-        timing) for `ph_orp_ise` and `ecotitr_main` on candidates under `output/`, recording
-        wall time per board and asserting <= 600 seconds (spec cap) in the acceptance evidence;
-        run the same candidates through `export_kicad` + `kicad-cli` netlist round-trip and
-        visual/label/A3 checks, keeping committed `design/schematic.kicad_sch` untouched.
-        Record the exact before/after per-phase timings and the two-board results under the
-        git-ignored board output and plan evidence path.
-      DONE WHEN: the new performance test passes; both boards' SVG-only wall time is recorded
-        <= 600 s each (measured: `perf_counter` around SVG generation path, command recorded);
-        both board candidates pass A3 fit, label collision checks, semantic SVG reconstruction
-        and KiCad netlist round-trip; `make check` passes; `git status --short` shows no
-        unintended tracked changes.
-      AFFECTS: tests/harness/test_schematic_generator_perf.py;
-        boards/ph_orp_ise/output/; boards/ecotitr_main/output/
-      READ SET: `docs/specs/schematic_generation.md` §7-§8, §12; ADR 0008;
+- [ ] TASK-9: Close remaining board SVG fidelity gaps through spec §12 acceptance tests
+      PRECONDITIONS: TASK-8 done (renderer unit tests green); renderer edits are allowed only
+        for gaps exposed by the two-board candidate tests.
+      ACTIONS: complete and repair the candidate tests in `tests/harness/test_diagen_svg.py` so
+        both boards assert every spec §12.2 zero threshold, the non-regression rule, drawing gate
+        metrics and semantic SVG-to-canonical-netlist reconstruction; keep tests RED before any
+        renderer edit; apply only the needed renderer/visual-rules fixes; never copy golden
+        geometry or pixels and never overwrite committed board schematics.
+      DONE WHEN: `.venv/bin/pytest tests/harness/test_diagen_svg.py -q` exits 0 for both board
+        parametrizations; generated candidates for `ph_orp_ise` and `ecotitr_main` pass A3 fit,
+        label/collision checks, drawing gates and canonical-netlist round-trip; `make check`
+        exits 0; `git status --short` shows no committed design artifact changed.
+      AFFECTS: harness/render/schematic.py; lib/components/visual_rules.yaml;
+        tests/harness/test_diagen_svg.py
+      READ SET: `docs/specs/schematic_generation.md` §1, §7-§8, §12;
+        `harness/render/schematic.py`; `lib/components/visual_rules.yaml`;
+        `tests/harness/test_diagen_svg.py`.
+      LOCKED DECISIONS: D-1 style targets only; D-2 one resolved Drawing and netlist
+        round-trip; D-5 partial candidate tests in AFFECTS are the burned attempt to audit.
+      EVIDENCE: pytest output, candidate metrics/failure log, `make check` capture and
+        `measured: 140,797 B` from `card_context.py`.
+      NO-GO: do not weaken G3/CIRCUIT-001/ERC; do not edit committed `design/schematic.kicad_sch`;
+        do not copy golden SVG geometry; if a helper metric is wrong, reopen TASK-7 instead of
+        editing `tests/support/schematic_quality.py` here.
+      ROLLBACK: restore renderer/visual-rules/test edits to last green state; reopen TASK-7 if
+        the audit helper is at fault; escalate if spec thresholds conflict.
+      SPEC IMPACT: none; verifies spec §1, §7-§8, §12.
+      VERIFICATION: `.venv/bin/pytest tests/harness/test_diagen_svg.py -q`; `make check`;
+        `.venv/bin/python .opencode/skills/plan-authoring/scripts/card_context.py
+        docs/plans/012_schematic_svg_generator_redesign.md TASK-9`.
+      VALIDATES: README §7 G3; schematic_generation.md §1, §7-§8, §12; D-1; D-2.
+
+- [ ] TASK-10: Prove the 600 s SVG-only budget and two-board acceptance evidence
+      PRECONDITIONS: TASK-9 done; both boards pass candidate fidelity tests; spec §12.1 owns
+        the 600 s cap.
+      ACTIONS: add `tests/harness/test_schematic_generator_perf.py` timing the SVG-only path
+        (input load, deterministic placement, route, Drawing/sidecar/SVG render; excluding
+        `export_kicad`, `kicad-cli` and netlist round-trip) for `ph_orp_ise` and
+        `ecotitr_main`; write per-board candidates and JSON timing evidence under ignored board
+        `output/` paths; assert each board <=600 s; extend `harness/stages/schematic.py` only if
+        a timing seam is needed; run A3/label/semantic/round-trip checks on the candidates without
+        touching committed `design/schematic.kicad_sch`.
+      DONE WHEN: `.venv/bin/pytest tests/harness/test_schematic_generator_perf.py -q` exits 0;
+        both boards' SVG-only wall time recorded <=600 s each with command and `perf_counter`
+        around the SVG path (cap owned by spec §12.1); both candidates pass A3 fit, label
+        collisions, semantic reconstruction and KiCad netlist round-trip; `make check` exits 0;
+        no committed design file changed.
+      AFFECTS: tests/harness/test_schematic_generator_perf.py; harness/stages/schematic.py;
+        boards/ph_orp_ise/output/schematic_generator_perf.json;
+        boards/ecotitr_main/output/schematic_generator_perf.json
+      READ SET: `docs/specs/schematic_generation.md` §7-§8, §12;
         `harness/stages/schematic.py`; `harness/stages/circuit_source.py`;
-        `harness/render/schematic.py`; `tests/harness/test_schematic_layout_deterministic.py`;
-        `/tmp/opencode/schematic_012_recon/RESULTS.md`.
-      LOCKED DECISIONS: D-1; D-2; D-3; D-4.
-      EVIDENCE: new test result; per-board timing table with command; round-trip/A3/label logs
-        in ignored `boards/<id>/output/` paths and `/tmp/opencode/schematic_012_recon/PERF.md`.
-      NO-GO: do not count KiCad export/round-trip toward the SVG-only timer; do not skip a board
-        because it is slow or failing; do not overwrite committed `schematic.kicad_sch`; do not
-        change timeouts or tests to hide an over-budget run.
-      ROLLBACK: delete the new performance test and scratch evidence; keep generator edits that
-        already pass validation, otherwise revert by re-editing per TASK-6 rollback.
-      SPEC IMPACT: none; executes spec §12 cap and §7-§8 checks.
-      VERIFICATION: perf test + `make check`; two-board timing and round-trip evidence files.
-      VALIDATES: README §3 Stage 3; README §7 G3; schematic_generation.md §7-§8, §12; D-3.
+        `harness/stages/schematic_layout.py`;
+        `tests/harness/test_schematic_layout_deterministic.py`.
+      LOCKED DECISIONS: D-1; D-2; D-3 timing scope is one board, SVG-only, 600 s; D-4 harness
+        placement with diagen router; existing `tools/cnc_sender/gui/` edits out of scope.
+      EVIDENCE: pytest/perf output, per-board timing JSON under ignored output and
+        `/tmp/opencode/schematic_012_recon/PERF.md`; `measured: 88,688 B` via `card_context.py`.
+      NO-GO: do not count KiCad export/round-trip in the SVG-only timer; do not skip a slow board;
+        do not overwrite committed `schematic.kicad_sch`; do not loosen timeouts.
+      ROLLBACK: delete the new performance test and scratch evidence; re-edit any timing seam in
+        `harness/stages/schematic.py` back to the last green state.
+      SPEC IMPACT: none; executes spec §7-§8 and §12.1 cap.
+      VERIFICATION: `.venv/bin/pytest tests/harness/test_schematic_generator_perf.py -q`;
+        `make check`; `.venv/bin/python .opencode/skills/plan-authoring/scripts/card_context.py
+        docs/plans/012_schematic_svg_generator_redesign.md TASK-10`.
+      VALIDATES: README §3 Stage 3; README §7 G3; schematic_generation.md §7-§8, §12.1; D-3.
 
-- [ ] TASK-9: Closing adversarial run and honest completion gate
-      PRECONDITIONS: TASK-1 through TASK-8 done; `/tmp/opencode/schematic_012_close/`.
-      ACTIONS: on fresh scratch copies under `/tmp/opencode/schematic_012_close/`, re-run all
-        five TASK-3 adversarial probes GREEN (determinism, fail-closed, stale generated state,
-        drift/SSOT, artifact class); re-run both-board SVG timing and round-trip evidence from
-        TASK-8; run `make check` on staged changes and the full affected pytest set; inspect
-        `git status --short` and `git diff --stat` to confirm no approved design or unrelated file
-        changed; for any live-only item (G3 human approval, committed regeneration) record
-        `owner`, `due` and closing recipe separately; record whether each result is scratch or live.
-      DONE WHEN: `/tmp/opencode/schematic_012_close/RESULTS_CLOSE.md` records all five probes GREEN
-        on scratch, both-board timing <= 600 s SVG-only, round-trip/A3/label PASS, `make check`
-        exit 0 and affected pytest exit 0; live-only items are explicit with owner/due/recipe;
-        `git status --short` has only intended tracked edits (or is clean when committed by the
-        operator); no unticked task remains when the plan status is set completed.
+- [ ] TASK-11: Closing adversarial run and honest completion gate
+      PRECONDITIONS: TASK-1..TASK-10 done; fresh scratch `/tmp/opencode/schematic_012_close/`.
+      ACTIONS: on fresh scratch copies reproduce and record all five adversarial probe classes
+        from TASK-3 (determinism, fail-closed, stale generated state, drift/SSOT, artifact class)
+        RED then GREEN with commands and positive controls; run `make check`, the affected pytest
+        set and the TASK-10 two-board timing evidence; inspect `git status --short`/`git diff
+        --stat` to confirm no approved design or unrelated file changed; record scratch vs live
+        separately and any live-only item with owner, due and closing recipe.
+      DONE WHEN: `/tmp/opencode/schematic_012_close/RESULTS_CLOSE.md` records all five probes
+        GREEN on scratch with RED reproductions, both boards SVG-only <=600 s, round-trip/A3/
+        label PASS, `make check` exit 0 and affected pytest exit 0; `git status --short` has only
+        intended tracked edits; every TASK-1..TASK-10 is `[x]` before status `completed`.
       AFFECTS: /tmp/opencode/schematic_012_close/RESULTS_CLOSE.md
-      READ SET: `docs/plans/012_schematic_svg_generator_redesign.md` §Tasks TASK-1 to TASK-8;
-        ADR 0008; `docs/specs/schematic_generation.md` §7-§8, §12;
-        `scripts/checks/gate.py`; `scripts/checks/plans.py`; `tests/checks`.
-      LOCKED DECISIONS: D-1; D-2; D-3; D-4.
-      EVIDENCE: `/tmp/opencode/schematic_012_close/RESULTS_CLOSE.md`, gate and pytest captures.
+      READ SET: `docs/plans/012_schematic_svg_generator_redesign.md` §Resolved decisions, §Tasks
+        TASK-1 to TASK-10; `docs/specs/schematic_generation.md` §7-§8, §12;
+        `scripts/checks/gate.py`; `scripts/checks/plans.py`;
+        `tests/checks/test_plans.py`; `tests/checks/test_gate.py`.
+      LOCKED DECISIONS: D-1; D-2; D-3; D-4; D-5.
+      EVIDENCE: `RESULTS_CLOSE.md`, gate/pytest captures, timing table and `measured: 101,326 B`
+        from `card_context.py`.
       NO-GO: do not declare completed from a scratch pass alone; do not self-approve G3; do not
-        overwrite an approved schematic; do not leave a failed probe or over-budget board hidden.
-      ROLLBACK: remove `/tmp/opencode/schematic_012_close`; reopen the failing task card and
+        overwrite an approved schematic; leave no failed probe or over-budget board hidden.
+      ROLLBACK: remove `/tmp/opencode/schematic_012_close`; reopen the failing ticked card and
         re-edit its implementation; escalate after repeated failure.
       SPEC IMPACT: none; closes the plan only when all cards are ticked and evidence exists.
-      VERIFICATION: five GREEN probes; `make check`; targeted pytest; timing table; git status.
-      VALIDATES: README §3 Stage 3; README §7-§8; AGENTS evidence-over-invention; D-1 to D-4.
+      VERIFICATION: five GREEN probes; `make check`; affected pytest; timing table; git status;
+        `.venv/bin/python .opencode/skills/plan-authoring/scripts/card_context.py
+        docs/plans/012_schematic_svg_generator_redesign.md TASK-11`.
+      VALIDATES: README §3 Stage 3; README §7-§8; AGENTS evidence-over-invention; D-1 to D-5.
 
 ## Acceptance
-- [ ] All TASK-1..TASK-9 are ticked in the same atomic step as their work and evidence.
+- [ ] All TASK-1..TASK-11 are ticked in the same atomic step as their work and evidence.
 - [ ] Both reference boards generate a candidate SVG with SVG-only wall time <=600 s each,
       measured by the recorded command; KiCad export/round-trip is PASS but excluded from timing.
 - [ ] One resolved Drawing feeds SVG, KiCad schematic and canonical netlist round-trip; G3, ERC,
@@ -385,13 +467,15 @@ measured before code is written. Existing approved board designs are never overw
       both golden references were used only as style targets, never as connectivity sources.
 - [ ] Five adversarial probes are GREEN on scratch; `make check` and affected pytest pass; no
       approved design or generated artifact was hand-edited or overwritten.
+- [ ] Every unticked card TASK-7..TASK-11 is measured `<=150 KiB` by `card_context.py` (target
+      `<=100 KiB` where the file set allows); measured bytes are recorded in its EVIDENCE.
 - [ ] Plan lints clean: `scripts/checks/plans.py docs/plans/012_schematic_svg_generator_redesign.md`
-      exits 0, every line <=120 characters, and every card is cold-start isolated under budget.
+      exits 0, every line is <=120 chars, and every card is cold-start isolated under budget.
 
 ## Progress
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same
 step as the work, and an unticked card is not done. `status` and `current_task` are derived from
-the boxes and never maintained independently. Do not mark the plan completed until TASK-9 is done.
+the boxes and never maintained independently. Do not mark the plan completed until TASK-11 is done.
 status: in_progress
 current_task: TASK-7
 last_updated: 2026-12-19
