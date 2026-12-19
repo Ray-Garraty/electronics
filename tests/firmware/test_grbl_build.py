@@ -260,3 +260,27 @@ def test_check_image_fits_rejects_a_bootloader_overlap(tmp_path: Path) -> None:
 
     with pytest.raises(BuildError):
         check_image_fits(image, bootloader_start=128)
+
+
+def test_flash_headroom_patch_matches_the_compile_config(tmp_path: Path) -> None:
+    vendor_config = REPO_ROOT / "vendor" / "grbl" / "grbl" / "config.h"
+    patch = REPO_ROOT / "firmware" / "grbl_cnc3020" / "patches" / "0004-flash-headroom.patch"
+    config_path = REPO_ROOT / "firmware" / "grbl_cnc3020" / "config" / "compile_config.json"
+    tree = tmp_path / "tree"
+    (tree / "grbl").mkdir(parents=True)
+    shutil.copyfile(vendor_config, tree / "grbl" / "config.h")
+
+    apply_patch(tree, patch, git=shutil.which("git") or "git")
+
+    config = load_config(config_path)
+    assert "#define N_STARTUP_LINE 0" in config.required_defines
+    assert check_source_definitions(tree, config) == []
+    patched = (tree / "grbl" / "config.h").read_text(encoding="utf-8")
+    for name in (
+        "REPORT_FIELD_PIN_STATE",
+        "REPORT_FIELD_WORK_COORD_OFFSET",
+        "MESSAGE_PROBE_COORDINATES",
+        "VARIABLE_SPINDLE",
+        "ADAPTIVE_MULTI_AXIS_STEP_SMOOTHING",
+    ):
+        assert f"#define {name}" in patched

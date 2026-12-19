@@ -1,0 +1,50 @@
+diff --git a/grbl/config.h b/grbl/config.h
+index 28dafa1..130eb29 100644
+--- a/grbl/config.h
++++ b/grbl/config.h
+@@ -132,7 +132,7 @@
+ // and addresses are defined in settings.h. With the current settings, up to 2 startup blocks may
+ // be stored and executed in order. These startup blocks would typically be used to set the g-code
+ // parser state depending on user preferences.
+-#define N_STARTUP_LINE 2 // Integer (1-2)
++#define N_STARTUP_LINE 0 // Integer (0-2)
+ 
+ // Number of floating decimal points printed by Grbl for certain value types. These settings are
+ // determined by realistic and commonly observed values in CNC machines. For example, position
+@@ -266,11 +266,11 @@
+ // be sent without potential performance issues.
+ // NOTE: The options below are here only provide a way to disable certain data fields if a unique
+ // situation demands it, but be aware GUIs may depend on this data. If disabled, it may not be compatible.
+-#define REPORT_FIELD_BUFFER_STATE // Default enabled. Comment to disable.
++// #define REPORT_FIELD_BUFFER_STATE // Default enabled. Comment to disable.
+ #define REPORT_FIELD_PIN_STATE // Default enabled. Comment to disable.
+-#define REPORT_FIELD_CURRENT_FEED_SPEED // Default enabled. Comment to disable.
++// #define REPORT_FIELD_CURRENT_FEED_SPEED // Default enabled. Comment to disable.
+ #define REPORT_FIELD_WORK_COORD_OFFSET // Default enabled. Comment to disable.
+-#define REPORT_FIELD_OVERRIDES // Default enabled. Comment to disable.
++// #define REPORT_FIELD_OVERRIDES // Default enabled. Comment to disable.
+ #define REPORT_FIELD_LINE_NUMBERS // Default enabled. Comment to disable.
+ 
+ // Some status report data isn't necessary for realtime, only intermittently, because the values don't
+@@ -498,9 +498,9 @@
+ // Enable the '$RST=*', '$RST=$', and '$RST=#' eeprom restore commands. There are cases where
+ // these commands may be undesirable. Simply comment the desired macro to disable it.
+ // NOTE: See SETTINGS_RESTORE_ALL macro for customizing the `$RST=*` command.
+-#define ENABLE_RESTORE_EEPROM_WIPE_ALL         // '$RST=*' Default enabled. Comment to disable.
+-#define ENABLE_RESTORE_EEPROM_DEFAULT_SETTINGS // '$RST=$' Default enabled. Comment to disable.
+-#define ENABLE_RESTORE_EEPROM_CLEAR_PARAMETERS // '$RST=#' Default enabled. Comment to disable.
++// #define ENABLE_RESTORE_EEPROM_WIPE_ALL         // '$RST=*' Default enabled. Comment to disable.
++// #define ENABLE_RESTORE_EEPROM_DEFAULT_SETTINGS // '$RST=$' Default enabled. Comment to disable.
++// #define ENABLE_RESTORE_EEPROM_CLEAR_PARAMETERS // '$RST=#' Default enabled. Comment to disable.
+ 
+ // Defines the EEPROM data restored upon a settings version change and `$RST=*` command. Whenever the
+ // the settings or other EEPROM data structure changes between Grbl versions, Grbl will automatically
+@@ -517,7 +517,7 @@
+ // NOTE: If disabled and to ensure Grbl can never alter the build info line, you'll also need to enable
+ // the SETTING_RESTORE_ALL macro above and remove SETTINGS_RESTORE_BUILD_INFO from the mask.
+ // NOTE: See the included grblWrite_BuildInfo.ino example file to write this string seperately.
+-#define ENABLE_BUILD_INFO_WRITE_COMMAND // '$I=' Default enabled. Comment to disable.
++// #define ENABLE_BUILD_INFO_WRITE_COMMAND // '$I=' Default enabled. Comment to disable.
+ 
+ // AVR processors require all interrupts to be disabled during an EEPROM write. This includes both
+ // the stepper ISRs and serial comm ISRs. In the event of a long EEPROM write, this ISR pause can

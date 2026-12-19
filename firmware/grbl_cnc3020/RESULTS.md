@@ -41,7 +41,7 @@ same config produced byte-identical images:
 `build.sh` does not transcribe `config.h`. On every build it asserts the pinned
 values against the fresh copy: required defines (`CPU_MAP_ATMEGA328P`,
 `DEFAULTS_GENERIC`, `BAUD_RATE 115200`, `VARIABLE_SPINDLE`, `HOMING_INIT_LOCK`,
-`CHECK_LIMITS_AT_INIT`, the `HOMING_CYCLE_*` masks, `N_STARTUP_LINE 2`),
+`CHECK_LIMITS_AT_INIT`, the `HOMING_CYCLE_*` masks, `N_STARTUP_LINE 0`),
 forbidden defines (`LIMITS_TWO_SWITCHES_ON_AXES`,
 `HARD_LIMIT_FORCE_STATE_CHECK`, `ENABLE_DUAL_AXIS`, `COREXY`,
 `USE_LINE_NUMBERS`, `ENABLE_M7`, `ENABLE_SAFETY_DOOR_INPUT_PIN`), and the
@@ -172,3 +172,36 @@ Probe result: `PROBES: 11/11 GREEN (RED-first)`, exit 0.
   determinism probe; the patches are never applied to `vendor/grbl` in place.
 - This is a scratch GREEN, not a hardware PASS: live bench acceptance is TASK-10
   and stays open. No flash, no EEPROM write, no sudo.
+
+## Flash-headroom patch build (plan 014 TASK-2)
+
+Plan 014 TASK-1 measured NO-FIT for the probe guard (30692-byte base, 28-byte
+margin, minimal guard needs 368 bytes). `patches/0004-flash-headroom.patch`
+(applied on top of 0001-0003 to the copied vendor tree, never `vendor/grbl`)
+drops measured unused features per plan 014 D-10: `N_STARTUP_LINE 0`, startup
+`$N` blocks off, `$RST=*`/`$RST=$`/`$RST=#` off, status fields `Bf`/`FS`/`Ov`
+off, `$I=` write off. `Pn`, `WCO`, `[PRB:]`, `VARIABLE_SPINDLE` and AMASS stay;
+no motion or spindle behaviour changes.
+
+```
+bash firmware/grbl_cnc3020/build.sh \
+  --out-dir /tmp/opencode/probe_guard_recon/headroom
+```
+
+```
+Grbl 1.1f.20170801
+BUILD: hex=/tmp/opencode/probe_guard_recon/headroom/build-a/grbl.hex sha256=56ba8eef360ac70a205be5d46545c112f68a83a0d5462bc702be3eb686a49830
+BUILD: bin=/tmp/opencode/probe_guard_recon/headroom/build-a/grbl.bin bytes=29858 sha256=895bdd26d1f8f193cec78da52eedfce9baaedb9f5d23cc1d777323bc0237c043
+BUILD: deterministic (two independent trees are byte-identical)
+BUILD: patched (4 patches), image=29858 limit=30720 margin=862
+FLASH: comparison skipped (no --flash-image)
+```
+
+- New image 29858 bytes, margin 862: 834 bytes smaller than the 30692-byte
+  three-patch image and 494 bytes spare after the measured 368-byte minimal
+  probe-guard prototype.
+- `compile_config.json` now requires `N_STARTUP_LINE 0` and forbids the seven
+  disabled feature defines; `tests/firmware/test_grbl_build.py` applies patch
+  0004 to a scratch copy of the vendor `config.h` and asserts the config
+  contract.
+- No flash, no EEPROM write, no sudo.

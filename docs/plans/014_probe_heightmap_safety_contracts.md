@@ -15,7 +15,7 @@ profiles, firmware and tests to one safety model.
 ## Estimate
 effort: M
 expected_sessions: 5
-task_count: 12
+task_count: 13
 risk: high
 uncertainty: med
 
@@ -58,6 +58,10 @@ card under the operator's e-stop.
   machine data in `lib/machine/cnc3020/limits.yaml`; probing paths fail closed above it.
 - D-9 Sender telemetry samples `?` at a fixed 20 Hz during probing and height-map motion. This
   is a sampling interval and diagnostics evidence, not an autonomous machine timeout (ADR 0009).
+- D-10 Flash headroom for the guard is freed only by dropping measured unused firmware features:
+  `N_STARTUP_LINE 0`, `$RST=*`/`$RST=$`/`$RST=#` off, status fields `Bf`/`FS`/`Ov` off (keep
+  `Pn` and `WCO`), `$I=` write off (834 bytes measured on the base image). `VARIABLE_SPINDLE`,
+  AMASS, `[PRB:]`, `Pn` and `WCO` stay; no motion or spindle behaviour changes.
 
 ## Contracts
 Every card implements and verifies one or more contracts; a card MUST NOT weaken a contract later.
@@ -191,13 +195,16 @@ Every card implements and verifies one or more contracts; a card MUST NOT weaken
       sec 2.3 adversarial block is not required; firmware build, firmware host model, sender
       tests and the plan linter are the exit gates.
 - [x] Card footprints measured with `.venv/bin/python .opencode/skills/plan-authoring/scripts/`
-      `card_context.py` on 2026-12-19: TASK-1 81,598 B; TASK-2 26,687 B; TASK-3 123,979 B;
-      TASK-4 37,676 B; TASK-5 45,711 B; TASK-6 81,474 B; TASK-7 84,679 B; TASK-8 68,445 B;
-      TASK-9 64,560 B; TASK-10 29,218 B; TASK-11 24,633 B; TASK-12 17,763 B; all FITS except
-      TASK-3 TIGHT, below the 153,600 B hard cap (target 102,400 B).
+      `card_context.py` on 2026-12-19: TASK-1 94,513 B; TASK-2 95,590 B; TASK-3 26,687 B;
+      TASK-4 123,992 B; TASK-5 37,676 B; TASK-6 45,711 B; TASK-7 81,474 B; TASK-8 84,679 B;
+      TASK-9 68,445 B; TASK-10 64,561 B; TASK-11 29,218 B; TASK-12 26,240 B; TASK-13 19,703 B;
+      all FITS except TASK-4 TIGHT, below the 153,600 B hard cap (target 102,400 B).
+- [x] Pre-existing full-gate blocker recorded 2026-12-19: `make check-all` fails `CIRCUIT-001`
+      because the non-active `ecotitr_main` board has no captured schematic; unrelated to plan 014;
+      the staged gate over the plan's files is the scoped static check.
 
 ## Tasks
-- [ ] TASK-1: Measure firmware probe-guard feasibility and flash-size headroom
+- [x] TASK-1: Measure firmware probe-guard feasibility and flash-size headroom
       PRECONDITIONS: Discovery done; `/tmp/opencode/probe_guard_recon/` is empty or absent.
       ACTIONS: build the current patched firmware to `/tmp/opencode/probe_guard_recon/base`
         with `bash firmware/grbl_cnc3020/build.sh --out-dir ...`; confirm the 30692-byte image
@@ -225,7 +232,55 @@ Every card implements and verifies one or more contracts; a card MUST NOT weaken
         `rg -n '30692|30720|margin|NO-FIT' /tmp/opencode/probe_guard_recon/RESULTS.md`
       VALIDATES: C-3; D-1; D-2; D-5
 
-- [ ] TASK-2: Commit the probe-event wire contract and sender parser
+- [x] TASK-2: Free flash headroom by dropping unused firmware features
+      PRECONDITIONS: TASK-1 done; `/tmp/opencode/probe_guard_recon/RESULTS.md` records NO-FIT and
+        `variants_more.log` records the 834-byte removal measurement.
+      ACTIONS: add `firmware/grbl_cnc3020/patches/0004-flash-headroom.patch` on top of 0001-0003
+        modifying the copied `grbl/config.h`: set `N_STARTUP_LINE 0`; comment out
+        `ENABLE_BUILD_INFO_WRITE_COMMAND`, `ENABLE_RESTORE_EEPROM_WIPE_ALL`,
+        `ENABLE_RESTORE_EEPROM_DEFAULT_SETTINGS`, `ENABLE_RESTORE_EEPROM_CLEAR_PARAMETERS`,
+        `REPORT_FIELD_BUFFER_STATE`, `REPORT_FIELD_CURRENT_FEED_SPEED`,
+        `REPORT_FIELD_OVERRIDES`; keep `REPORT_FIELD_PIN_STATE`,
+        `REPORT_FIELD_WORK_COORD_OFFSET`, `MESSAGE_PROBE_COORDINATES`, `VARIABLE_SPINDLE` and
+        `ADAPTIVE_MULTI_AXIS_STEP_SMOOTHING` unchanged; update
+        `firmware/grbl_cnc3020/config/compile_config.json` so `N_STARTUP_LINE 0` is required and
+        the seven disabled defines are forbidden; update `firmware/grbl_cnc3020/RESULTS.md` with
+        the new deterministic build bytes, margin and removed-feature list; update
+        `firmware/grbl_cnc3020/RESTORE.md` to drop the `$N` step and note that `$RST=` and
+        `$I=` are unavailable on the patched firmware; add a config regression test in
+        `tests/firmware/test_grbl_build.py` pinning `N_STARTUP_LINE 0` and the forbidden
+        feature defines; build to `/tmp/opencode/probe_guard_recon/headroom` and verify the
+        removed features are absent from the built tree's effective macros/config.
+      DONE WHEN: `bash firmware/grbl_cnc3020/build.sh --out-dir /tmp/opencode/probe_guard_recon/headroom`
+        exits 0, prints deterministic and `margin>=368` (measured baseline `margin=862` saved to
+        `RESULTS.md`); `.venv/bin/pytest tests/firmware -q` exits 0; the staged gate over this
+        card's files (`scripts/checks/run.sh --staged`) exits 0; any `make check-all` failure is
+        limited to the pre-existing unrelated `CIRCUIT-001` on `boards/ecotitr_main`;
+        `git diff --name-status` shows no `vendor/grbl` change and no change to
+        `REPORT_FIELD_PIN_STATE`, `REPORT_FIELD_WORK_COORD_OFFSET` or `MESSAGE_PROBE_COORDINATES`.
+      AFFECTS: firmware/grbl_cnc3020/patches/0004-flash-headroom.patch;
+        firmware/grbl_cnc3020/config/compile_config.json; firmware/grbl_cnc3020/RESULTS.md;
+        firmware/grbl_cnc3020/RESTORE.md; tests/firmware/test_grbl_build.py
+      READ SET: firmware/grbl_cnc3020/config/compile_config.json; firmware/grbl_cnc3020/grbl_build.py;
+        firmware/grbl_cnc3020/RESULTS.md; firmware/grbl_cnc3020/RESTORE.md;
+        vendor/grbl/grbl/config.h; tests/firmware/test_grbl_build.py
+      LOCKED DECISIONS: D-8; D-10
+      EVIDENCE: `/tmp/opencode/probe_guard_recon/variants_more.log`; build console capture
+        `/tmp/opencode/probe_guard_recon/headroom_build.log`; `RESULTS.md` new image bytes/hash;
+        `tests/firmware` output (46 passed); staged gate PASS over the card files; full
+        `make check-all` blocked only by pre-existing `CIRCUIT-001` on `boards/ecotitr_main`.
+      NO-GO: no `vendor/grbl` edit; no in-place patching; do not remove `Pn`, `WCO`, `[PRB:]`,
+        `VARIABLE_SPINDLE` or AMASS; no silent clamp or default; no flash; do not fix or touch
+        the unrelated `boards/ecotitr_main` `CIRCUIT-001` failure.
+      ROLLBACK: remove patch 0004, restore exceptions/config/docs/test; rebuild previous image.
+      SPEC IMPACT: firmware/grbl_cnc3020/config/compile_config.json;
+        firmware/grbl_cnc3020/RESULTS.md; firmware/grbl_cnc3020/RESTORE.md.
+      VERIFICATION: `bash firmware/grbl_cnc3020/build.sh --out-dir /tmp/opencode/probe_guard_recon/headroom`;
+        `.venv/bin/pytest tests/firmware -q`; `make check-all`;
+        `rg -n 'margin|29858|862' /tmp/opencode/probe_guard_recon/RESULTS.md`.
+      VALIDATES: C-3; D-5; D-10
+
+- [ ] TASK-3: Commit the probe-event wire contract and sender parser
       PRECONDITIONS: TASK-1 done.
       ACTIONS: add `lib/sender/probe_events.yaml` declaring `contract: probe_events`,
         `version: 1`, `prefix: PROBE_EVENT`, fields `axis`, `dir`, `state`, axis `Z`,
@@ -249,9 +304,9 @@ Every card implements and verifies one or more contracts; a card MUST NOT weaken
       VERIFICATION: `.venv/bin/pytest tests/tools/test_protocol.py -q`; `make check-all`.
       VALIDATES: C-4; D-3
 
-- [ ] TASK-3: Add the firmware Z-down probe guard patch and host model
-      PRECONDITIONS: TASK-1 done; TASK-2 done.
-      ACTIONS: add `firmware/grbl_cnc3020/patches/0004-probe-guard.patch` on top of 0001-0003;
+- [ ] TASK-4: Add the firmware Z-down probe guard patch and host model
+      PRECONDITIONS: TASK-1 done; TASK-2 done; TASK-3 done.
+      ACTIONS: add `firmware/grbl_cnc3020/patches/0005-probe-guard.patch` on top of 0001-0004;
         hook the stepper ISR for an active negative-Z block outside a `G38.x` probe cycle;
         share the decelerated stop/flush with the limit-event path; emit
         `[MSG:PROBE_EVENT axis=Z dir=-1 state=stopped|blocked]`; cover all states including
@@ -263,7 +318,7 @@ Every card implements and verifies one or more contracts; a card MUST NOT weaken
         `limit=30720` and `margin>=0`; `tests/firmware` exits 0; the host model covers stopped,
         blocked, Z-up allowed, XY unaffected, G38.x exemption, homing abort, no lock/no Alarm
         and exact event text; `git diff --name-status` shows no `vendor/grbl` change.
-      AFFECTS: firmware/grbl_cnc3020/patches/0004-probe-guard.patch;
+      AFFECTS: firmware/grbl_cnc3020/patches/0005-probe-guard.patch;
         `firmware/grbl_cnc3020/design.md`; tests/firmware/test_probe_guard.py
       READ SET: `vendor/grbl/grbl/probe.c`; `vendor/grbl/grbl/probe.h`;
         `vendor/grbl/grbl/stepper.c`; `vendor/grbl/grbl/limits.c`;
@@ -275,13 +330,13 @@ Every card implements and verifies one or more contracts; a card MUST NOT weaken
       EVIDENCE: patch diff; `tests/firmware/test_probe_guard.py` output; build summary.
       NO-GO: no `vendor/grbl` edit; no in-place patching; no lock/`$X`/Alarm/reset/pull-off
         on a probe-guard event; do not change G38.x PRB/ALARM behaviour.
-      ROLLBACK: remove patch 0004, its test and design section; rebuild previous image.
+      ROLLBACK: remove patch 0005, its test and design section; rebuild previous image.
       SPEC IMPACT: `firmware/grbl_cnc3020/design.md`.
       VERIFICATION: `bash firmware/grbl_cnc3020/build.sh --out-dir /tmp/opencode/probe_guard_build`;
         `.venv/bin/pytest tests/firmware -q`.
       VALIDATES: C-3; D-1; D-2; D-3; D-7
 
-- [ ] TASK-4: Enforce the machine probe feed cap in the limits and probing profiles
+- [ ] TASK-5: Enforce the machine probe feed cap in the limits and probing profiles
       PRECONDITIONS: TASK-1 done.
       ACTIONS: add `max_probe_feed_z_mm_min: 20` to `lib/machine/cnc3020/limits.yaml` and the
         example profile, require it in `harness/schemas/limits.schema.json`, expose it in
@@ -312,8 +367,8 @@ Every card implements and verifies one or more contracts; a card MUST NOT weaken
         `rg -n 'max_probe_feed_z_mm_min' lib harness tools`.
       VALIDATES: C-2; D-8
 
-- [ ] TASK-5: Add trusted-position preconditions to probing preflight
-      PRECONDITIONS: TASK-4 done.
+- [ ] TASK-6: Add trusted-position preconditions to probing preflight
+      PRECONDITIONS: TASK-5 done.
       ACTIONS: extend `tools/cnc_sender/preflight.py` with a fail-closed position-reference
         check that requires finite `MPos` and a known work-coordinate reference from the
         baseline/status/WCO in addition to the existing connection, baseline, Idle, homing,
@@ -334,8 +389,8 @@ Every card implements and verifies one or more contracts; a card MUST NOT weaken
       VERIFICATION: `.venv/bin/pytest tests/tools/test_preflight.py -q`; `make check-all`.
       VALIDATES: C-4; D-6
 
-- [ ] TASK-6: Record probe-guard events and persisted telemetry in the session journal
-      PRECONDITIONS: TASK-2 done.
+- [ ] TASK-7: Record probe-guard events and persisted telemetry in the session journal
+      PRECONDITIONS: TASK-3 done.
       ACTIONS: add `probe_guard` and `probe_telemetry` to the additive event types; handle
         the typed `ProbeGuardEvent` in `session.py` by recording one `probe_guard` event and
         one firmware-source `alert`, never sending `$X` for it; expose a pending accessor and
@@ -361,8 +416,8 @@ Every card implements and verifies one or more contracts; a card MUST NOT weaken
         `make check-all`.
       VALIDATES: C-4; C-5; D-3; D-4
 
-- [ ] TASK-7: Serialize probe motion by completion with telemetry and guard aborts
-      PRECONDITIONS: TASK-4 done; TASK-5 done; TASK-6 done.
+- [ ] TASK-8: Serialize probe motion by completion with telemetry and guard aborts
+      PRECONDITIONS: TASK-5 done; TASK-6 done; TASK-7 done.
       ACTIONS: add one shared probe-motion executor in `tools/cnc_sender/probe.py` that sends
         one motion line, polls `?` at 20 Hz until Idle or a terminal event/error, records
         `probe_telemetry` events, checks for pending guard events, and never sends the next
@@ -394,8 +449,8 @@ Every card implements and verifies one or more contracts; a card MUST NOT weaken
         on the new test expectations with a positive control.
       VALIDATES: C-1; C-2; C-5; C-7
 
-- [ ] TASK-8: Wire the validated limits and executor through the CLI probe entry points
-      PRECONDITIONS: TASK-7 done.
+- [ ] TASK-9: Wire the validated limits and executor through the CLI probe entry points
+      PRECONDITIONS: TASK-8 done.
       ACTIONS: update `tools/cnc_sender/cli.py` so `probe run` and `machine probe-z` require
         both `--limits` and `--probing`, call `validate_probe_limits` before opening or moving,
         pass the `LimitsConfig` into `probe_z`/`run_probe`, and surface guard/abort details in
@@ -416,8 +471,8 @@ Every card implements and verifies one or more contracts; a card MUST NOT weaken
       VERIFICATION: `.venv/bin/pytest tests/tools/test_cli.py -q`; `make check-all`.
       VALIDATES: C-1; C-2; C-4
 
-- [ ] TASK-9: Wire the validated limits and executor through the GUI probe and height-map path
-      PRECONDITIONS: TASK-8 done.
+- [ ] TASK-10: Wire the validated limits and executor through the GUI probe and height-map path
+      PRECONDITIONS: TASK-9 done.
       ACTIONS: update `tools/cnc_sender/gui/controller.py` so the Z probe and height-map
         actions load and validate the limits profile with the probing profile, pass the
         `LimitsConfig` into `probe_z`/`run_probe`, and report guard aborts and telemetry
@@ -439,8 +494,8 @@ Every card implements and verifies one or more contracts; a card MUST NOT weaken
       VERIFICATION: the pytest command; `make check-all`.
       VALIDATES: C-1; C-2; C-4; C-6
 
-- [ ] TASK-10: Enforce the map delta envelope in height-map application
-      PRECONDITIONS: TASK-7 done.
+- [ ] TASK-11: Enforce the map delta envelope in height-map application
+      PRECONDITIONS: TASK-8 done.
       ACTIONS: update `tools/cnc_sender/heightmap.py` so every stored map value and every
         interpolated bicubic correction must satisfy `heightmap.z_bottom <= delta <=
         heightmap.z_top`, failing closed with `TransformError` without clamping; keep the
@@ -466,8 +521,8 @@ Every card implements and verifies one or more contracts; a card MUST NOT weaken
         `make check-all`.
       VALIDATES: C-6; D-6
 
-- [ ] TASK-11: Close with offline regression, deterministic firmware build and adversarial checks
-      PRECONDITIONS: TASK-1 through TASK-10 done; `/tmp/opencode/probe_safety_close/` available.
+- [ ] TASK-12: Close with offline regression, deterministic firmware build and adversarial checks
+      PRECONDITIONS: TASK-1 through TASK-11 done; `/tmp/opencode/probe_safety_close/` available.
       ACTIONS: run the full offline suite (`pytest tests/tools tests/firmware tests/checks -q`),
         `make check-all`, the plan linter on this file, and `build.sh` twice to confirm the
         patched image is deterministic and within 30720 bytes; on scratch copies/scripts verify
@@ -489,12 +544,12 @@ Every card implements and verifies one or more contracts; a card MUST NOT weaken
         `make check-all`; `python -m scripts.checks.plans docs/plans/014_probe_heightmap_safety_contracts.md`.
       VALIDATES: C-1; C-2; C-3; C-4; C-5; C-6; C-7
 
-- [ ] TASK-12: Run supervised live firmware flash and probe/height-map acceptance
-      PRECONDITIONS: TASK-11 done; operator present with hand on the e-stop; probe clips
+- [ ] TASK-13: Run supervised live firmware flash and probe/height-map acceptance
+      PRECONDITIONS: TASK-12 done; operator present with hand on the e-stop; probe clips
         attached per D-1 and removed before any spindle use; shallow depth on scrap; one port
         owner; scratch evidence under `/tmp/opencode/probe_safety_live/`; firmware backup path
         from `firmware/grbl_cnc3020/RESTORE.md` available for rollback.
-      ACTIONS: flash the TASK-11 built image using the documented avrdude path, verify `$I`
+      ACTIONS: flash the TASK-12 built image using the documented avrdude path, verify `$I`
         and unchanged `$$`; run one shallow `machine probe-z` (safe_z=5, depth=-1, feed=20)
         with clips attached and 20 Hz telemetry; verify a Z-down attempt while contacting emits
         `PROBE_EVENT state=blocked` without motion and a retract Z-up succeeds; verify one
@@ -539,5 +594,5 @@ Every card implements and verifies one or more contracts; a card MUST NOT weaken
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the
 same step as the work, and an unticked card is not done.
 status: pending
-current_task: TASK-1
+current_task: TASK-3
 last_updated: 2026-12-19

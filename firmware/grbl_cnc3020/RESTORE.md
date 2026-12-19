@@ -158,11 +158,16 @@ disturbed). The flash image itself preserves EEPROM.
    `[VER:1.1f.20170801:]`.
 3. Send every `$n=v` line from the `$$` block above that differs from the live
    `$$` (for example `$0=10`, `$20=0`, `$130=200.000`).
-4. Send the `$N` block (`$N0=`, `$N1=`).
-5. Restore the work offsets with `G10 L2 P1 X-113.755 Y-93.575 Z-30.730` for
+4. Restore the work offsets with `G10 L2 P1 X-113.755 Y-93.575 Z-30.730` for
    G54; G55..G59, G28/G30/G92/TLO/PRB are zero as captured.
-6. Confirm `$#` matches the captured block byte-for-byte and `?` answers.
-7. Run a read-only smoke: `$I`, `$$`, `$#`, `?`; no motion and no `$H`.
+5. Confirm `$#` matches the captured block byte-for-byte and `?` answers.
+6. Run a read-only smoke: `$I`, `$$`, `$#`, `?`; no motion and no `$H`.
+
+Patched firmware built with `0004-flash-headroom.patch` (plan 014 D-10) has no
+startup blocks (`N_STARTUP_LINE 0`), so the `$N` restore step is not needed and
+`$N` returns no startup lines. The `$RST=*`, `$RST=$`, `$RST=#` and `$I=` write
+commands are disabled; settings are restored with the `$n=v` lines above. `$I`,
+`$$`, `$#`, `?` and work-offset writes are unchanged.
 
 ## Verification
 
