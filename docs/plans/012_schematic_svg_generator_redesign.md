@@ -113,7 +113,7 @@ measured before code is written. Existing approved board designs are never overw
       VERIFICATION: `git status --short` clean; `RESULTS.md` exists and contains every table above.
       VALIDATES: README §3 Stage 3; README §7 G3; schematic_generation.md §7-§8; D-3.
 
-- [ ] TASK-2: Spike deterministic placement feeding the diagen router on both boards
+- [x] TASK-2: Spike deterministic placement feeding the diagen router on both boards
       PRECONDITIONS: TASK-1 done; baseline time split and failure list recorded.
       ACTIONS: in `/tmp/opencode/schematic_012_recon/spike/` write a throwaway prototype that
         imports `SymbolTable`/`Circuit`/`SymbolDef` from the existing adapter and constructs a
@@ -393,5 +393,5 @@ Completion rule: the `[x]` checkbox is the single source of truth for a card; ti
 step as the work, and an unticked card is not done. `status` and `current_task` are derived from
 the boxes and never maintained independently. Do not mark the plan completed until TASK-9 is done.
 status: in_progress
-current_task: TASK-2
+current_task: TASK-3
 last_updated: 2026-12-19
