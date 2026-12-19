@@ -163,7 +163,7 @@ must add. No live machine move is part of this plan.
         `git -C /tmp/opencode/candle_ref rev-parse HEAD`; `git status --short`.
       VALIDATES: D-2; ADR 0007; AGENTS evidence-over-invention.
 
-- [ ] TASK-2: Derive the incident-grounded hazard catalog and audit scenario matrix
+- [x] TASK-2: Derive the incident-grounded hazard catalog and audit scenario matrix
       PRECONDITIONS: TASK-1 done; its report exists at
         `/tmp/opencode/cnc_sender_safety_audit/01_candle_matrix.md`; no serial port is opened.
       ACTIONS: read plan 013, ADR 0007, ADR 0009, `lib/machine/cnc3020/decisions.md`, plan 014
@@ -564,6 +564,6 @@ must add. No live machine move is part of this plan.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same
 step as the work, and an unticked card is not done.
 status: pending
-current_task: TASK-2
+current_task: TASK-3
 last_updated: 2026-12-19
 
