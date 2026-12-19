@@ -143,7 +143,7 @@ measured before code is written. Existing approved board designs are never overw
         per-board placement/route/SVG-only seconds and PASS/FAIL for unrouted, A3 fit, labels and
         round-trip; kill-criterion verdict is explicit; repository tree unchanged.
       AFFECTS: /tmp/opencode/schematic_012_recon/spike/RESULTS_SPIKE.md
-      READ SET: `docs/plans/012_schematic_svg_generator_redesign.md` §Overview and Resolved
+      READ SET: `docs/plans/archive/012_schematic_svg_generator_redesign.md` §Overview and Resolved
         decisions; `harness/stages/diagen_adapter.py`; `harness/stages/diagen_kicad.py`;
         `harness/render/schematic.py`; `vendor/diagen/diagen/router.py`;
         `vendor/diagen/diagen/geom.py`; `vendor/diagen/diagen/netlist.py`;
@@ -325,7 +325,7 @@ measured before code is written. Existing approved board designs are never overw
       SPEC IMPACT: none; implements the spec §12.2 measurement helper in tests.
       VERIFICATION: `.venv/bin/pytest tests/harness/test_schematic_quality.py -q`; `make check`;
         `.venv/bin/python .opencode/skills/plan-authoring/scripts/card_context.py
-        docs/plans/012_schematic_svg_generator_redesign.md TASK-7`.
+        docs/plans/archive/012_schematic_svg_generator_redesign.md TASK-7`.
       VALIDATES: README §7 G3; schematic_generation.md §7, §12.2; D-1; D-2.
 
 - [x] TASK-8: Repair renderer wiring and finish the renderer unit-test contract
@@ -357,7 +357,7 @@ measured before code is written. Existing approved board designs are never overw
       SPEC IMPACT: none; implementation follows spec §2, §5-§6, §8.
       VERIFICATION: `.venv/bin/pytest tests/harness/test_schematic_render.py -q`; `make check`;
         `.venv/bin/python .opencode/skills/plan-authoring/scripts/card_context.py
-        docs/plans/012_schematic_svg_generator_redesign.md TASK-8`.
+        docs/plans/archive/012_schematic_svg_generator_redesign.md TASK-8`.
       VALIDATES: README §3 Stage 3; schematic_generation.md §2, §5-§6, §8; D-1; D-2.
 
 - [x] TASK-9: Close remaining board SVG fidelity gaps through spec §12 acceptance tests
@@ -394,7 +394,7 @@ measured before code is written. Existing approved board designs are never overw
       SPEC IMPACT: none; verifies spec §1, §7-§8, §12.
       VERIFICATION: `.venv/bin/pytest tests/harness/test_diagen_svg.py -q`; `make check`;
         `.venv/bin/python .opencode/skills/plan-authoring/scripts/card_context.py
-        docs/plans/012_schematic_svg_generator_redesign.md TASK-9`.
+        docs/plans/archive/012_schematic_svg_generator_redesign.md TASK-9`.
       VALIDATES: README §7 G3; schematic_generation.md §1, §7-§8, §12; D-1; D-2.
 
 - [x] TASK-10: Prove the 600 s SVG-only budget and two-board acceptance evidence
@@ -431,10 +431,10 @@ measured before code is written. Existing approved board designs are never overw
       SPEC IMPACT: none; executes spec §7-§8 and §12.1 cap.
       VERIFICATION: `.venv/bin/pytest tests/harness/test_schematic_generator_perf.py -q`;
         `make check`; `.venv/bin/python .opencode/skills/plan-authoring/scripts/card_context.py
-        docs/plans/012_schematic_svg_generator_redesign.md TASK-10`.
+        docs/plans/archive/012_schematic_svg_generator_redesign.md TASK-10`.
       VALIDATES: README §3 Stage 3; README §7 G3; schematic_generation.md §7-§8, §12.1; D-3.
 
-- [ ] TASK-11: Closing adversarial run and honest completion gate
+- [x] TASK-11: Closing adversarial run and honest completion gate
       PRECONDITIONS: TASK-1..TASK-10 done; fresh scratch `/tmp/opencode/schematic_012_close/`.
       ACTIONS: on fresh scratch copies reproduce and record all five adversarial probe classes
         from TASK-3 (determinism, fail-closed, stale generated state, drift/SSOT, artifact class)
@@ -447,13 +447,14 @@ measured before code is written. Existing approved board designs are never overw
         label PASS, `make check` exit 0 and affected pytest exit 0; `git status --short` has only
         intended tracked edits; every TASK-1..TASK-10 is `[x]` before status `completed`.
       AFFECTS: /tmp/opencode/schematic_012_close/RESULTS_CLOSE.md
-      READ SET: `docs/plans/012_schematic_svg_generator_redesign.md` §Resolved decisions, §Tasks
+      READ SET: `docs/plans/archive/012_schematic_svg_generator_redesign.md` §Resolved decisions, §Tasks
         TASK-1 to TASK-10; `docs/specs/schematic_generation.md` §7-§8, §12;
         `scripts/checks/gate.py`; `scripts/checks/plans.py`;
         `tests/checks/test_plans.py`; `tests/checks/test_gate.py`.
       LOCKED DECISIONS: D-1; D-2; D-3; D-4; D-5.
-      EVIDENCE: `RESULTS_CLOSE.md`, gate/pytest captures, timing table and `measured: 101,326 B`
-        from `card_context.py`.
+      EVIDENCE: `/tmp/opencode/schematic_012_close/RESULTS_CLOSE.md` (5 probes GREEN,
+        256 affected tests passed, `make check` PASS), gate/pytest captures, timing table and
+        `measured: 119,655 B` from `card_context.py`.
       NO-GO: do not declare completed from a scratch pass alone; do not self-approve G3; do not
         overwrite an approved schematic; leave no failed probe or over-budget board hidden.
       ROLLBACK: remove `/tmp/opencode/schematic_012_close`; reopen the failing ticked card and
@@ -461,7 +462,7 @@ measured before code is written. Existing approved board designs are never overw
       SPEC IMPACT: none; closes the plan only when all cards are ticked and evidence exists.
       VERIFICATION: five GREEN probes; `make check`; affected pytest; timing table; git status;
         `.venv/bin/python .opencode/skills/plan-authoring/scripts/card_context.py
-        docs/plans/012_schematic_svg_generator_redesign.md TASK-11`.
+        docs/plans/archive/012_schematic_svg_generator_redesign.md TASK-11`.
       VALIDATES: README §3 Stage 3; README §7-§8; AGENTS evidence-over-invention; D-1 to D-5.
 
 ## Acceptance
@@ -476,13 +477,13 @@ measured before code is written. Existing approved board designs are never overw
       approved design or generated artifact was hand-edited or overwritten.
 - [ ] Every unticked card TASK-7..TASK-11 is measured `<=150 KiB` by `card_context.py` (target
       `<=100 KiB` where the file set allows); measured bytes are recorded in its EVIDENCE.
-- [ ] Plan lints clean: `scripts/checks/plans.py docs/plans/012_schematic_svg_generator_redesign.md`
+- [ ] Plan lints clean: `scripts/checks/plans.py docs/plans/archive/012_schematic_svg_generator_redesign.md`
       exits 0, every line is <=120 chars, and every card is cold-start isolated under budget.
 
 ## Progress
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same
 step as the work, and an unticked card is not done. `status` and `current_task` are derived from
 the boxes and never maintained independently. Do not mark the plan completed until TASK-11 is done.
-status: in_progress
-current_task: TASK-11
+status: completed
+current_task: none
 last_updated: 2026-12-19
