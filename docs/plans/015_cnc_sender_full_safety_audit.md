@@ -206,7 +206,7 @@ must add. No live machine move is part of this plan.
         `git status --short`.
       VALIDATES: D-3; D-4; D-5; incident plan 013.
 
-- [ ] TASK-3: Audit manual motion, work frames and limit handling against Candle
+- [x] TASK-3: Audit manual motion, work frames and limit handling against Candle
       PRECONDITIONS: TASK-1 and TASK-2 done; reports `01_candle_matrix.md` and
         `02_hazard_catalog.md` exist; no serial port is opened.
       ACTIONS: read `motion.py`, `limits_config.py`, `fake_grbl.py`, `tests/tools/test_motion.py`
@@ -564,6 +564,6 @@ must add. No live machine move is part of this plan.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same
 step as the work, and an unticked card is not done.
 status: pending
-current_task: TASK-3
+current_task: TASK-4
 last_updated: 2026-12-19
 
