@@ -23,6 +23,7 @@ pytest.importorskip("PySide6")
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
 
+from tools.cnc_sender.calibration import CalibrationReference
 from tools.cnc_sender.gui.controller import SenderController
 from tools.cnc_sender.gui.window import MainWindow
 from tools.cnc_sender.job import JobPlan
@@ -53,6 +54,11 @@ def gui(app: QApplication, tmp_path: Path) -> Iterator[Gui]:
     controller = create_autospec(SenderController, instance=True)
     controller.connected = False
     controller.jog_feed_limits.return_value = (200.0, 200.0)
+    controller.calibration_defaults.return_value = {
+        "X": 284.869,
+        "Y": 158.406,
+        "Z": 39.491,
+    }
     window = MainWindow(controller, settings=_settings(tmp_path))
     try:
         yield controller, window
@@ -219,3 +225,23 @@ def test_heightmap_save_probe_and_load_buttons(gui: Gui, tmp_path: Path) -> None
     panel.open_dialog = lambda: str(MAP_FIXTURE)
     panel.load_button.click()
     assert controller.load_map_file.call_args == call(MAP_FIXTURE)
+
+
+def test_calibration_start_and_save_buttons_call_the_controller(gui: Gui) -> None:
+    controller, window = gui
+    _activate(controller, window)
+    panel = window.calibration_panel
+    panel.confirm = lambda _question: True
+    panel.axis_buttons["Z"].setChecked(True)
+    panel.start_button.click()
+    assert controller.calibrate.call_args == call("Z")
+
+    reference = CalibrationReference(axis="Z", commanded_mm=39.491, old_steps_per_mm=800.0)
+    window.calibration_ready.emit(reference)
+    QApplication.processEvents()
+    panel.actual.setValue(40.0)
+    QApplication.processEvents()
+    panel.save_button.click()
+    assert controller.save_calibration.call_args == call(
+        "Z", pytest.approx(800.0 * 39.491 / 40.0), 40.0
+    )

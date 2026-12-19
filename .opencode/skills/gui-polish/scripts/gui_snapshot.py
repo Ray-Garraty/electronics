@@ -7,6 +7,7 @@ boxes). The PNG is for eyeballing; the JSON is for quick regression checks.
 
 Usage
     gui_snapshot.py capture [-o OUT.png] [--json OUT.json] [--size 1000x720] [--live]
+                           [--tab TITLE]
     gui_snapshot.py diff BEFORE.json AFTER.json
 
 Exit codes: 0 = ok / no differences, 1 = differences found, 2 = usage error.
@@ -41,6 +42,9 @@ class _IdleController:
 
     def jog_feed_limits(self) -> tuple[float, float]:
         return (200.0, 200.0)
+
+    def calibration_defaults(self) -> dict[str, float]:
+        return {"X": 284.869, "Y": 158.406, "Z": 39.491}
 
     def shutdown(self) -> None:
         return None
@@ -103,7 +107,13 @@ def _summary(data: dict[str, Any]) -> str:
     )
 
 
-def capture(png: Path, json_path: Path, size: tuple[int, int], live: bool) -> int:
+def capture(
+    png: Path,
+    json_path: Path,
+    size: tuple[int, int],
+    live: bool,
+    tab: str = "",
+) -> int:
     _prepare_env(live)
     from PySide6.QtCore import QSettings, Qt
     from PySide6.QtWidgets import QApplication, QGroupBox
@@ -124,6 +134,14 @@ def capture(png: Path, json_path: Path, size: tuple[int, int], live: bool) -> in
         window.show()
         for _ in range(8):
             application.processEvents()
+        if tab:
+            bar = window.tabs._bar
+            for index in range(bar.count()):
+                if bar.tabText(index) == tab:
+                    bar.setCurrentIndex(index)
+                    break
+            for _ in range(4):
+                application.processEvents()
         png.parent.mkdir(parents=True, exist_ok=True)
         window.grab().save(str(png))
         data = _collect(window, Qt, QGroupBox)
@@ -182,6 +200,7 @@ def main(argv: list[str] | None = None) -> int:
     cap.add_argument("--json", default=None)
     cap.add_argument("--size", default="1000x720")
     cap.add_argument("--live", action="store_true", help="use the real display (xcb) style")
+    cap.add_argument("--tab", default="", help="select a tab by title before capturing")
 
     dif = subparsers.add_parser("diff", help="compare two JSON sidecars")
     dif.add_argument("before", type=Path)
@@ -193,7 +212,13 @@ def main(argv: list[str] | None = None) -> int:
     png = Path(getattr(args, "png", DEFAULT_PNG))
     json_path = Path(args.json) if getattr(args, "json", None) else png.with_suffix(".json")
     size = _parse_size(getattr(args, "size", "1000x720"))
-    return capture(png, json_path, size, getattr(args, "live", False))
+    return capture(
+        png,
+        json_path,
+        size,
+        getattr(args, "live", False),
+        getattr(args, "tab", ""),
+    )
 
 
 if __name__ == "__main__":

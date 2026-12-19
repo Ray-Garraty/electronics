@@ -1,14 +1,18 @@
 from __future__ import annotations
 
+import shutil
 import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
 
+import pytest
+
 from tools.cnc_sender.fake_grbl import FakeGrbl
 from tools.cnc_sender.gui.controller import SenderController
 from tools.cnc_sender.gui.tasks import SerialWorker
 from tools.cnc_sender.job import JobResult
+from tools.cnc_sender.limits_config import load_limits_config
 from tools.cnc_sender.mapfile import CandleMap
 from tools.cnc_sender.session import Session
 from tools.cnc_sender.state import MachineState
@@ -44,6 +48,33 @@ def _controller(tmp_path: Path, fake: FakeGrbl | None = None) -> SenderControlle
         tmp_path / "gui.jsonl",
         session_factory=factory,
     )
+
+
+def _profile_repo(tmp_path: Path) -> Path:
+    root = tmp_path / "profile_repo"
+    machine_dir = root / "lib" / "machine" / "cnc3020"
+    (root / "boards" / "test_board").mkdir(parents=True)
+    machine_dir.mkdir(parents=True)
+    (root / "workspace.yaml").write_text("active_board: test_board\n", encoding="utf-8")
+    (root / "boards" / "test_board" / "board.yaml").write_text(
+        "machine: cnc3020\n", encoding="utf-8"
+    )
+    for name in ("limits.yaml", "probing.yaml", "serial.yaml"):
+        shutil.copy2(REPO_ROOT / "lib" / "machine" / "cnc3020" / name, machine_dir / name)
+    return root
+
+
+def _controller_in(root: Path, tmp_path: Path, fake: FakeGrbl) -> SenderController:
+    def factory(journal: Path) -> Session:
+        return Session(
+            journal,
+            repo_root=REPO_ROOT,
+            transport_factory=lambda port, baud: fake,
+            clock=lambda: FIXED_TS,
+            timeout=1.0,
+        )
+
+    return SenderController(root, tmp_path / "gui.jsonl", session_factory=factory)
 
 
 def test_connect_and_disconnect_publish_the_machine_state(tmp_path: Path) -> None:
@@ -130,6 +161,8 @@ def test_jog_to_limit_sends_the_profile_travel_line_to_the_log_and_machine(
     fake = FakeGrbl()
     fake.limit_event_next("X", 1, "cancelled")
     controller = _controller(tmp_path, fake)
+    travel = controller.calibration_defaults()["X"]
+    assert travel is not None
     logs: list[str] = []
     statuses: list[MachineState] = []
     controller.on_log = logs.append
@@ -138,8 +171,8 @@ def test_jog_to_limit_sends_the_profile_travel_line_to_the_log_and_machine(
         controller.connect("fake")
         _wait_until(lambda: controller.connected)
         controller.jog_to_limit("X", 1, 200.0)
-        _wait_until(lambda: "> $J=G91 X+284.869 F200" in logs)
-        _wait_until(lambda: "$J=G91 X+284.869 F200" in fake.written)
+        _wait_until(lambda: f"> $J=G91 X+{travel:.3f} F200" in logs)
+        _wait_until(lambda: f"$J=G91 X+{travel:.3f} F200" in fake.written)
         _wait_until(
             lambda: (
                 bool(statuses)
@@ -277,5 +310,51 @@ def test_status_refresh_does_not_toggle_the_busy_indicator(tmp_path: Path) -> No
         _wait_until(lambda: not controller.worker.busy)
         time.sleep(0.05)
         assert busy == []
+    finally:
+        controller.shutdown()
+
+
+def test_calibrate_homes_then_jogs_negative_to_the_limit_without_writing(
+    tmp_path: Path,
+) -> None:
+    fake = FakeGrbl()
+    fake.limit_event_next("X", -1, "cancelled")
+    controller = _controller(tmp_path, fake)
+    travel = controller.calibration_defaults()["X"]
+    assert travel is not None
+    references = []
+    controller.on_calibration = references.append
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected)
+        controller.calibrate("X")
+        _wait_until(lambda: bool(references))
+        reference = references[-1]
+        assert reference.axis == "X"
+        assert reference.commanded_mm == pytest.approx(travel)
+        assert reference.old_steps_per_mm == pytest.approx(800.0)
+        assert "$H" in fake.written
+        assert f"$J=G91 X-{travel:.3f} F200" in fake.written
+        assert "$100=" not in "\n".join(fake.written)
+    finally:
+        controller.shutdown()
+
+
+def test_save_calibration_writes_the_setting_and_updates_the_profile(tmp_path: Path) -> None:
+    root = _profile_repo(tmp_path)
+    limits_path = root / "lib" / "machine" / "cnc3020" / "limits.yaml"
+    before = load_limits_config(limits_path)
+    fake = FakeGrbl()
+    controller = _controller_in(root, tmp_path, fake)
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected)
+        controller.save_calibration("X", 792.03, 280.0)
+        _wait_until(lambda: "$100=792.030" in fake.written)
+        controller.worker.wait_idle(3.0)
+        profile = load_limits_config(limits_path)
+        assert profile.travel_x_mm == pytest.approx(280.0)
+        assert profile.travel_y_mm == before.travel_y_mm
+        assert controller.calibration_defaults()["X"] == pytest.approx(280.0)
     finally:
         controller.shutdown()

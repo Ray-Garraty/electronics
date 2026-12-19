@@ -16,6 +16,14 @@ from dataclasses import replace
 from pathlib import Path
 
 from tools.cnc_sender import preflight as preflight_checks
+from tools.cnc_sender.calibration import (
+    STEPS_SETTING_KEYS,
+    CalibrationReference,
+    axis_letter,
+    update_travel_profile,
+    validate_steps_per_mm,
+    validate_travel_mm,
+)
 from tools.cnc_sender.gui.profiles import MachineProfile, locate
 from tools.cnc_sender.gui.tasks import SerialWorker
 from tools.cnc_sender.heightmap import transform_payload, transform_plan
@@ -27,8 +35,10 @@ from tools.cnc_sender.motion import (
     home,
     jog,
     jog_to_limit,
+    profile_travel,
     raise_z,
     set_work_xy_zero,
+    travel_for_axis,
 )
 from tools.cnc_sender.preflight import PreflightReport
 from tools.cnc_sender.probe import (
@@ -39,6 +49,7 @@ from tools.cnc_sender.probe import (
     run_probe,
 )
 from tools.cnc_sender.probe_config import load_probe_config
+from tools.cnc_sender.protocol import GrblSettings
 from tools.cnc_sender.serial_config import SerialConfig, load_serial_config
 from tools.cnc_sender.session import Session, SessionError
 from tools.cnc_sender.state import MachineState
@@ -52,6 +63,8 @@ JobResultCallback = Callable[[JobResult], None]
 MapCallback = Callable[[CandleMap], None]
 PreflightCallback = Callable[[PreflightReport], None]
 BusyCallback = Callable[[bool], None]
+CalibrationCallback = Callable[[CalibrationReference], None]
+CalibrationSavedCallback = Callable[[str, float], None]
 
 
 class ControllerError(RuntimeError):
@@ -92,6 +105,8 @@ class SenderController:
         self.on_map_ready: MapCallback | None = None
         self.on_preflight: PreflightCallback | None = None
         self.on_busy: BusyCallback | None = None
+        self.on_calibration: CalibrationCallback | None = None
+        self.on_calibration_saved: CalibrationSavedCallback | None = None
         self._worker.start()
 
     @property
@@ -192,6 +207,22 @@ class SenderController:
 
     def load_map_file(self, path: Path) -> None:
         self._submit("загрузка карты", self._load_map_file, path)
+
+    def calibration_defaults(self) -> dict[str, float | None]:
+        limits = self._require_limits()
+        return {axis: profile_travel(limits, axis) for axis in ("X", "Y", "Z")}
+
+    def calibrate(self, axis: str) -> None:
+        self._submit("калибровка", self._calibrate, axis_letter(axis))
+
+    def save_calibration(self, axis: str, steps_per_mm: float, actual_mm: float) -> None:
+        self._submit(
+            "сохранение калибровки",
+            self._save_calibration,
+            axis_letter(axis),
+            steps_per_mm,
+            actual_mm,
+        )
 
     def _default_session(self, journal: Path) -> Session:
         return Session(journal, repo_root=self.repo_root)
@@ -448,6 +479,55 @@ class SenderController:
         )
         if self.on_map_ready is not None:
             self.on_map_ready(heightmap)
+
+    def _calibrate(self, axis: str) -> None:
+        session = self._require_session()
+        limits = self._require_limits()
+        commanded = travel_for_axis(limits, axis)
+        home(session, actor="gui")
+        feed = limits.max_feed_z if axis == "Z" else limits.max_feed_xy
+        jog_to_limit(session, axis, -1, feed, limits, actor="gui")
+        settings = GrblSettings.from_lines(session.command("$$", actor="gui", subsystem="motion"))
+        key = STEPS_SETTING_KEYS[axis]
+        old = settings.get_float(key)
+        if old is None or old <= 0:
+            raise ControllerError(f"$$ did not report a positive ${key} steps/mm")
+        reference = CalibrationReference(
+            axis=axis,
+            commanded_mm=commanded,
+            old_steps_per_mm=old,
+        )
+        self._emit_text(
+            self.on_log,
+            f"калибровка {axis}: ход до концевика {commanded:g} мм, ${key}={old:g}",
+        )
+        if self.on_calibration is not None:
+            self.on_calibration(reference)
+        self._emit_status(session.machine)
+
+    def _save_calibration(self, axis: str, steps_per_mm: float, actual_mm: float) -> None:
+        steps = validate_steps_per_mm(steps_per_mm)
+        actual = validate_travel_mm(actual_mm)
+        session = self._require_session()
+        key = STEPS_SETTING_KEYS[axis]
+        responses = session.command(f"${key}={steps:.3f}", actor="gui", subsystem="motion")
+        for response in responses:
+            if response.startswith(("error:", "ALARM:")):
+                raise ControllerError(response)
+        stored = GrblSettings.from_lines(
+            session.command("$$", actor="gui", subsystem="motion")
+        ).get_float(key)
+        if stored is None or abs(stored - steps) > 0.0005:
+            raise ControllerError(f"${key} readback mismatch: expected {steps:.3f}, got {stored}")
+        update_travel_profile(self._profile().limits_path, axis, actual)
+        self._limits = None
+        self._emit_text(
+            self.on_log,
+            f"калибровка {axis}: ${key}={steps:.3f}, travel_{axis.lower()}_mm={actual:.3f}",
+        )
+        if self.on_calibration_saved is not None:
+            self.on_calibration_saved(axis, actual)
+        self._emit_status(session.machine)
 
     def _emit_status(self, state: MachineState) -> None:
         if self.on_status is not None:

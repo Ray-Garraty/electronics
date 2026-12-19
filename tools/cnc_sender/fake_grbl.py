@@ -43,6 +43,7 @@ _SUPPORTED = frozenset(
     }
 )
 _CODE = re.compile(r"^([GM])([0-9]+(?:\.[0-9]+)?)$")
+_SETTING_WRITE = re.compile(r"^\$([0-9]+)=([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))$")
 
 _DEFAULT_SETTINGS: dict[int, float] = {
     0: 10,
@@ -52,6 +53,9 @@ _DEFAULT_SETTINGS: dict[int, float] = {
     20: 0,
     22: 1,
     32: 0,
+    100: 800,
+    101: 800,
+    102: 800,
     130: 200,
     131: 200,
     132: 200,
@@ -309,6 +313,11 @@ class FakeGrbl:
             return True
         if line in {"$H", "$HZ"}:
             self._homing(line)
+            return True
+        setting = _SETTING_WRITE.fullmatch(line)
+        if setting is not None:
+            self._settings[int(setting.group(1))] = float(setting.group(2))
+            self._send("ok")
             return True
         if line.startswith("$"):
             self._send("error:3")

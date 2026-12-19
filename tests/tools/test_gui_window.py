@@ -13,11 +13,13 @@ pytest.importorskip("PySide6")
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication, QPushButton
 
+from tools.cnc_sender.calibration import CalibrationReference
 from tools.cnc_sender.fake_grbl import FakeGrbl
 from tools.cnc_sender.gui.controller import SenderController
 from tools.cnc_sender.gui.window import MainWindow
 from tools.cnc_sender.job import JobPlan
 from tools.cnc_sender.mapfile import load_map
+from tools.cnc_sender.protocol import GrblSettings
 from tools.cnc_sender.session import Session
 from tools.cnc_sender.state import (
     Alert,
@@ -107,6 +109,15 @@ class FakeController:
 
     def load_map_file(self, path: Path) -> None:
         self.calls.append(f"map:{path}")
+
+    def calibrate(self, axis: str) -> None:
+        self.calls.append(f"calibrate:{axis}")
+
+    def save_calibration(self, axis: str, steps_per_mm: float, actual_mm: float) -> None:
+        self.calls.append(f"save_calibration:{axis}:{steps_per_mm:.3f}:{actual_mm:.3f}")
+
+    def calibration_defaults(self) -> dict[str, float | None]:
+        return {"X": 284.869, "Y": 158.406, "Z": 39.491}
 
 
 def _settings(tmp_path: Path) -> QSettings:
@@ -343,3 +354,39 @@ def test_connection_panel_shows_an_empty_field_when_no_usb_port(
     panel = panel_module.ConnectionPanel()
     assert panel.selected_port() == ""
     assert panel._port.count() == 0
+
+
+def test_calibration_tab_routes_defaults_actions_and_save(
+    app: QApplication, tmp_path: Path
+) -> None:
+    controller = FakeController()
+    controller.connected = True
+    window = MainWindow(controller, settings=_settings(tmp_path))
+    try:
+        window.status_received.emit(
+            MachineState(
+                state="Idle",
+                settings=GrblSettings.from_lines(("$100=800.000", "$101=790.000", "$102=780.000")),
+            )
+        )
+        app.processEvents()
+        panel = window.calibration_panel
+        assert panel.selected_axis() == "X"
+        assert panel.current_label.text() == "800.000"
+        assert panel.actual.value() == pytest.approx(284.869)
+        panel.axis_buttons["Y"].setChecked(True)
+        assert panel.current_label.text() == "790.000"
+        assert panel.actual.value() == pytest.approx(158.406)
+        panel.confirm = lambda _question: True
+        panel.start_button.click()
+        assert controller.calls[-1] == "calibrate:Y"
+        reference = CalibrationReference(axis="Y", commanded_mm=158.406, old_steps_per_mm=800.0)
+        window.calibration_ready.emit(reference)
+        app.processEvents()
+        panel.actual.setValue(160.0)
+        app.processEvents()
+        assert panel.result_label.text() == "792.030"
+        panel.save_button.click()
+        assert controller.calls[-1] == "save_calibration:Y:792.030:160.000"
+    finally:
+        window.close()

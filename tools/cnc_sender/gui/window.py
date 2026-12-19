@@ -18,6 +18,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from tools.cnc_sender.calibration import STEPS_SETTING_KEYS, CalibrationReference
+from tools.cnc_sender.gui.calibration_panel import CalibrationPanel
 from tools.cnc_sender.gui.connection_panel import ConnectionPanel
 from tools.cnc_sender.gui.controller import SenderController
 from tools.cnc_sender.gui.heightmap_panel import HeightmapPanel
@@ -31,7 +33,7 @@ from tools.cnc_sender.state import MachineState, MotionLimit
 
 
 class _TabView(QWidget):
-    """Tab pages over a full-width tab bar so the three tabs share it evenly."""
+    """Tab pages over a full-width tab bar so the four tabs share it evenly."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -63,6 +65,8 @@ class MainWindow(QMainWindow):
     map_ready = Signal(object)
     busy_changed = Signal(bool)
     heightmap_requested = Signal()
+    calibration_ready = Signal(object)
+    calibration_saved = Signal(str, float)
 
     def __init__(
         self,
@@ -88,10 +92,12 @@ class MainWindow(QMainWindow):
         self.manual_panel = ManualPanel()
         self.job_panel = JobPanel()
         self.heightmap_panel = HeightmapPanel()
+        self.calibration_panel = CalibrationPanel()
         self.tabs = _TabView()
         self.tabs.add_tab(self.manual_panel, "Ручное управление")
         self.tabs.add_tab(self.job_panel, "Задание")
         self.tabs.add_tab(self.heightmap_panel, "Карта высот")
+        self.tabs.add_tab(self.calibration_panel, "Калибровка")
         top = QHBoxLayout()
         top.addWidget(self.connection_panel)
         top.addWidget(self.status_panel, 1)
@@ -107,6 +113,7 @@ class MainWindow(QMainWindow):
         self._wire_panels()
         self._restore_settings()
         self._configure_jog_feed()
+        self._configure_calibration()
         self._timer = QTimer(self)
         self._timer.setInterval(1000)
         self._timer.timeout.connect(self._refresh_status)
@@ -122,6 +129,8 @@ class MainWindow(QMainWindow):
         self.controller.on_job_finished = self._post_job_finished
         self.controller.on_map_ready = self._post_map_ready
         self.controller.on_busy = self._post_busy
+        self.controller.on_calibration = self._post_calibration
+        self.controller.on_calibration_saved = self._post_calibration_saved
 
     def _wire_panels(self) -> None:
         self.status_received.connect(self._apply_status)
@@ -153,6 +162,10 @@ class MainWindow(QMainWindow):
             lambda path: self.controller.load_map_file(Path(path))
         )
         self.heightmap_requested.connect(self.heightmap_panel.request_probe)
+        self.calibration_ready.connect(self.calibration_panel.set_reference)
+        self.calibration_saved.connect(self.calibration_panel.set_saved_travel)
+        self.calibration_panel.calibrate_requested.connect(self.controller.calibrate)
+        self.calibration_panel.save_requested.connect(self.controller.save_calibration)
 
     def _refresh_status(self) -> None:
         if self.controller.connected:
@@ -219,9 +232,18 @@ class MainWindow(QMainWindow):
     def _post_busy(self, busy: bool) -> None:
         self.busy_changed.emit(busy)
 
+    def _post_calibration(self, reference: CalibrationReference) -> None:
+        self.calibration_ready.emit(reference)
+
+    def _post_calibration_saved(self, axis: str, actual_mm: float) -> None:
+        self.calibration_saved.emit(axis, actual_mm)
+
     def _configure_jog_feed(self) -> None:
         max_xy, max_z = self.controller.jog_feed_limits()
         self.manual_panel.set_jog_speed_max(max(max_xy, max_z))
+
+    def _configure_calibration(self) -> None:
+        self.calibration_panel.set_travel_defaults(self.controller.calibration_defaults())
 
     def _on_jog(self, axis: str, direction: int, step: float) -> None:
         max_xy, max_z = self.controller.jog_feed_limits()
@@ -259,6 +281,13 @@ class MainWindow(QMainWindow):
         self.log_panel.set_connected(self.controller.connected)
         self.job_panel.update_job(state.job)
         self.heightmap_panel.set_connected(self.controller.connected)
+        self.calibration_panel.set_connected(self.controller.connected)
+        self.calibration_panel.set_current_steps(
+            {
+                axis: state.settings.get_float(STEPS_SETTING_KEYS[axis])
+                for axis in STEPS_SETTING_KEYS
+            }
+        )
         self.status_panel.update_state(state)
         self._apply_firmware_alerts(state)
         self._maybe_show_limit(state)
@@ -310,6 +339,7 @@ class MainWindow(QMainWindow):
         self.manual_panel.set_busy(busy)
         self.job_panel.set_busy(busy)
         self.heightmap_panel.set_busy(busy)
+        self.calibration_panel.set_busy(busy)
         self.status_panel.set_busy(busy)
         self.log_panel.set_busy(busy)
 

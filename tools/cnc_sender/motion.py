@@ -204,14 +204,22 @@ def _record_end(
     session.record("jog_end", subsystem="motion", actor=actor, payload=end)
 
 
-def _travel(limits: LimitsConfig, axis: str) -> float:
-    travel = {
+def profile_travel(limits: LimitsConfig, axis: str) -> float | None:
+    """Return the measured profile travel for ``axis``, or None when unset."""
+    resolved = _axis(axis)
+    return {
         "X": limits.travel_x_mm,
         "Y": limits.travel_y_mm,
         "Z": limits.travel_z_mm,
-    }[axis]
+    }[resolved]
+
+
+def travel_for_axis(limits: LimitsConfig, axis: str) -> float:
+    """Return the measured profile travel, requiring a positive value."""
+    resolved = _axis(axis)
+    travel = profile_travel(limits, resolved)
     if travel is None or travel <= 0:
-        raise MotionError(f"jog-to-limit needs travel_{axis.lower()}_mm in the limits profile")
+        raise MotionError(f"jog-to-limit needs travel_{resolved.lower()}_mm in the limits profile")
     return travel
 
 
@@ -319,7 +327,7 @@ def jog_to_limit(
     resolved_axis = _axis(axis)
     resolved_direction = _direction(direction)
     resolved_feed = _feed(resolved_axis, feed, limits)
-    travel = _travel(limits, resolved_axis)
+    travel = travel_for_axis(limits, resolved_axis)
     _prepare(session, resolved_axis, resolved_direction, "jog-to-limit", actor)
     line = f"$J=G91 {resolved_axis}{resolved_direction * travel:+.3f} F{resolved_feed:g}"
     payload: dict[str, object] = {
@@ -574,7 +582,9 @@ __all__ = [
     "handle_limit",
     "home",
     "jog",
+    "profile_travel",
     "raise_z",
     "set_work_xy_zero",
+    "travel_for_axis",
     "wait_idle",
 ]

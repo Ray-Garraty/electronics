@@ -177,13 +177,15 @@ class _StuckFake(FakeGrbl):
 
 
 def test_jog_to_limit_sends_one_travel_jog_and_stops_on_the_limit(tmp_path: Path) -> None:
+    travel = LIMITS.travel_x_mm
+    assert travel is not None
     session, journal, fake = _session(tmp_path)
     fake.limit_event_next("X", 1, "cancelled")
     result = jog_to_limit(session, "X", 1, 50.0, LIMITS)
     session.release()
     assert result == "limit"
     jogs = [line for line in fake.written if line.startswith("$J=G91 X")]
-    assert jogs == ["$J=G91 X+284.869 F50"]
+    assert jogs == [f"$J=G91 X+{travel:.3f} F50"]
     events = list(read_events(journal))
     hits = [event for event in events if event.type == "limit_hit"]
     assert len(hits) == 1
@@ -195,12 +197,14 @@ def test_jog_to_limit_sends_one_travel_jog_and_stops_on_the_limit(tmp_path: Path
 
 
 def test_jog_to_limit_uses_the_axis_travel_and_direction(tmp_path: Path) -> None:
+    travel = LIMITS.travel_z_mm
+    assert travel is not None
     session, _journal, fake = _session(tmp_path)
     fake.limit_event_next("Z", -1, "cancelled")
     result = jog_to_limit(session, "Z", -1, None, LIMITS)
     session.release()
     assert result == "limit"
-    assert "$J=G91 Z-39.491 F200" in fake.written
+    assert f"$J=G91 Z-{travel:.3f} F200" in fake.written
 
 
 def test_jog_to_limit_requires_the_axis_travel(tmp_path: Path) -> None:

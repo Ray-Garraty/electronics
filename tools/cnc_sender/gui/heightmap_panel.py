@@ -12,7 +12,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QMessageBox,
     QProgressBar,
     QPushButton,
     QSpinBox,
@@ -22,6 +21,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from tools.cnc_sender.gui.dialogs import ask_confirmation
 from tools.cnc_sender.mapfile import CandleMap
 
 _CONFIRM = "Запустить построение карты высот по загруженному NC-файлу?"
@@ -167,8 +167,7 @@ class HeightmapPanel(QWidget):
     def _ask(self, question: str) -> bool:
         if self.confirm is not None:
             return self.confirm(question)
-        answer = QMessageBox.question(self, "Подтверждение", question)
-        return answer == QMessageBox.StandardButton.Yes
+        return ask_confirmation(self, question)
 
     def _apply_state(self) -> None:
         enabled = self._connected and not self._busy

@@ -267,6 +267,9 @@ class GrblSettings:
         value = self.values.get(key)
         return None if value is None else int(value)
 
+    def get_float(self, key: int) -> float | None:
+        return self.values.get(key)
+
     @property
     def status_report_mask(self) -> int:
         return self.get_int(10) or 0

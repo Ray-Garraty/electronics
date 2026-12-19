@@ -33,6 +33,6 @@ limit_pulloff_feed: 50
 # Measured real working travel, switch to switch, at the homing locate rate $24.
 # Bench evidence (2026-12-15): /tmp/opencode/sender_008_live/{XY_TRAVEL,Z_TRAVEL}.md.
 # The Grbl settings $130-$132 still read 200 mm and are not the physical travel.
-travel_x_mm: 284.869
-travel_y_mm: 158.406
-travel_z_mm: 39.491
+travel_x_mm: 290.000
+travel_y_mm: 154.000
+travel_z_mm: 37.000

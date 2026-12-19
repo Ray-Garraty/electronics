@@ -11,13 +11,13 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QLabel,
-    QMessageBox,
     QPushButton,
     QSlider,
     QVBoxLayout,
     QWidget,
 )
 
+from tools.cnc_sender.gui.dialogs import ask_confirmation
 from tools.cnc_sender.motion import JOG_STEPS
 
 _CONFIRM = {
@@ -211,8 +211,7 @@ class ManualPanel(QWidget):
     def _ask(self, question: str) -> bool:
         if self.confirm is not None:
             return self.confirm(question)
-        answer = QMessageBox.question(self, "Подтверждение", question)
-        return answer == QMessageBox.StandardButton.Yes
+        return ask_confirmation(self, question)
 
 
 __all__ = ["ManualPanel"]
