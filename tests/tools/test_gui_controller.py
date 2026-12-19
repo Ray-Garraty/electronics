@@ -771,3 +771,182 @@ def test_serial_worker_stop_drops_queued_tasks_and_cancels_active() -> None:
     finally:
         release.set()
         worker.stop()
+
+
+def _wire_has_xy(line: str) -> bool:
+    return any(token[:1].upper() in {"X", "Y"} for token in line.split() if token[:1].isalpha())
+
+
+def test_connect_rejects_over_cap_probe_profile_before_opening_a_port(tmp_path: Path) -> None:
+    root = _profile_repo(tmp_path)
+    probing = root / "lib" / "machine" / "cnc3020" / "probing.yaml"
+    text = probing.read_text(encoding="utf-8")
+    assert "probe_feed_mm_min: 20" in text
+    probing.write_text(
+        text.replace("probe_feed_mm_min: 20", "probe_feed_mm_min: 21"), encoding="utf-8"
+    )
+    opened: list[Path] = []
+    errors: list[str] = []
+
+    def factory(journal: Path) -> Session:
+        opened.append(journal)
+        raise AssertionError("over-cap probing profile must not open a session")
+
+    controller = SenderController(root, tmp_path / "gui.jsonl", session_factory=factory)
+    controller.on_error = errors.append
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: bool(errors) and not controller.worker.busy)
+        assert not controller.connected
+        assert opened == []
+        assert "max_probe_feed_z_mm_min" in errors[-1]
+    finally:
+        controller.shutdown()
+
+
+def test_connect_rejects_a_missing_unbound_probe_profile_before_opening_a_port(
+    tmp_path: Path,
+) -> None:
+    root = _profile_repo(tmp_path)
+    (root / "lib" / "machine" / "cnc3020" / "probing.yaml").unlink()
+    opened: list[Path] = []
+    errors: list[str] = []
+
+    def factory(journal: Path) -> Session:
+        opened.append(journal)
+        raise AssertionError("missing probing profile must not open a session")
+
+    controller = SenderController(root, tmp_path / "gui.jsonl", session_factory=factory)
+    controller.on_error = errors.append
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: bool(errors) and not controller.worker.busy)
+        assert not controller.connected
+        assert opened == []
+        assert "probing profile not found" in errors[-1]
+    finally:
+        controller.shutdown()
+
+
+def test_probe_z_guard_abort_alerts_and_keeps_zero_xy(tmp_path: Path) -> None:
+    fake = FakeGrbl()
+    fake.set_probe_surface(lambda x, y: 2.0)
+    fake.emit_probe_guard_next("blocked", on="G38.2")
+    controller = _controller(tmp_path, fake)
+    alerts: list[str] = []
+    errors: list[str] = []
+    controller.on_alert = alerts.append
+    controller.on_error = errors.append
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        controller.probe_z()
+        _wait_until(lambda: bool(alerts) and not controller.worker.busy)
+        assert any(
+            "проба прервана" in alert and "guard" in alert and "telemetry_count" in alert
+            for alert in alerts
+        )
+        assert errors
+        assert fake.probe_lock is False
+        assert "G92 Z0" not in fake.written
+        assert not [line for line in fake.written if _wire_has_xy(line)]
+    finally:
+        controller.shutdown()
+
+
+def test_probe_z_reports_telemetry_and_zero_xy(tmp_path: Path) -> None:
+    fake = FakeGrbl()
+    fake.set_probe_surface(lambda x, y: 2.0)
+    controller = _controller(tmp_path, fake)
+    logs: list[str] = []
+    errors: list[str] = []
+    controller.on_log = logs.append
+    controller.on_error = errors.append
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        controller.probe_z()
+        _wait_until(
+            lambda: any("телеметрия" in line for line in logs) and not controller.worker.busy
+        )
+        assert any(
+            "Z0 на контакте: 2.000 мм" in line and "'telemetry_count': 3" in line for line in logs
+        )
+        assert errors == []
+        assert "$P=1" in fake.written
+        assert "$P=0" in fake.written
+        assert not [line for line in fake.written if _wire_has_xy(line)]
+        assert "G92 Z0" in fake.written
+    finally:
+        controller.shutdown()
+
+
+def test_heightmap_guard_abort_alerts_and_leaves_no_map(tmp_path: Path) -> None:
+    fake = FakeGrbl()
+    fake.set_probe_surface(lambda x, y: 0.3)
+    fake.emit_probe_guard_next("blocked", on="G38.2")
+    controller = _controller(tmp_path, fake)
+    alerts: list[str] = []
+    errors: list[str] = []
+    maps: list[CandleMap] = []
+    controller.on_alert = alerts.append
+    controller.on_error = errors.append
+    controller.on_map_ready = maps.append
+    map_path = tmp_path / "blocked.map"
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        controller.load_job(JOBS / "heightmap_linear.nc")
+        _wait_until(lambda: controller.current_plan is not None and not controller.worker.busy)
+        controller.build_heightmap(2, 2, map_path)
+        _wait_until(lambda: bool(alerts) and not controller.worker.busy)
+        assert any(
+            "проба прервана" in alert and "guard" in alert and "telemetry_count" in alert
+            for alert in alerts
+        )
+        assert not map_path.exists()
+        assert not map_path.with_name(map_path.name + ".tmp").exists()
+        assert maps == []
+        assert "G92 Z0" not in fake.written
+        assert "$X" not in fake.written
+        locked = False
+        for line in fake.written:
+            if line == "$P=1":
+                locked = True
+            elif line == "$P=0":
+                locked = False
+            elif locked and line != "?":
+                assert not _wire_has_xy(line)
+    finally:
+        controller.shutdown()
+
+
+def test_heightmap_build_reports_telemetry_and_lock_serialized_xy(tmp_path: Path) -> None:
+    fake = FakeGrbl()
+    fake.set_probe_surface(lambda x, y: 0.3)
+    controller = _controller(tmp_path, fake)
+    logs: list[str] = []
+    maps: list[CandleMap] = []
+    controller.on_log = logs.append
+    controller.on_map_ready = maps.append
+    map_path = tmp_path / "surface.map"
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        controller.load_job(JOBS / "heightmap_linear.nc")
+        _wait_until(lambda: controller.current_plan is not None and not controller.worker.busy)
+        controller.build_heightmap(2, 2, map_path)
+        _wait_until(lambda: bool(maps) and not controller.worker.busy)
+        assert any("телеметрия" in line and "'telemetry_count': 0" not in line for line in logs)
+        locked = False
+        for line in fake.written:
+            if line == "$P=1":
+                locked = True
+            elif line == "$P=0":
+                locked = False
+            elif locked and line != "?":
+                assert not _wire_has_xy(line)
+        assert fake.written.count("$P=1") >= 1
+        assert fake.written.count("$P=0") >= 1
+    finally:
+        controller.shutdown()

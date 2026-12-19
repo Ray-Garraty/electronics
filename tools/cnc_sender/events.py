@@ -187,6 +187,33 @@ def read_events(path: Path) -> Iterator[Event]:
             yield Event.from_json(text, lineno=lineno)
 
 
+_PROBE_TERMINAL_TYPES = frozenset({"probe_end", "probe_fail", "z_probe_end", "z_probe_fail"})
+_PROBE_TELEMETRY_KEYS = (
+    "telemetry_count",
+    "first_activated_seq",
+    "last_inactive_seq",
+    "stop_seq",
+)
+
+
+def probe_telemetry_summary(path: Path) -> dict[str, object]:
+    """Return the latest recorded probe telemetry summary from a journal."""
+    summary: dict[str, object] = {}
+    for key in _PROBE_TELEMETRY_KEYS:
+        summary[key] = None
+    summary["telemetry_count"] = 0
+    if not path.is_file():
+        return summary
+    for event in read_events(path):
+        if event.type not in _PROBE_TERMINAL_TYPES:
+            continue
+        for key in _PROBE_TELEMETRY_KEYS:
+            value = event.payload.get(key)
+            if value is None or (isinstance(value, int) and not isinstance(value, bool)):
+                summary[key] = value
+    return summary
+
+
 def _last_seq(path: Path) -> int:
     if not path.is_file():
         return 0

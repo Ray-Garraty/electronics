@@ -25,6 +25,7 @@ from tools.cnc_sender.calibration import (
     validate_steps_per_mm,
     validate_travel_mm,
 )
+from tools.cnc_sender.events import probe_telemetry_summary
 from tools.cnc_sender.gui.profiles import MachineProfile, locate
 from tools.cnc_sender.gui.tasks import SerialWorker
 from tools.cnc_sender.heightmap import transform_payload, transform_plan
@@ -46,12 +47,13 @@ from tools.cnc_sender.motion import (
 from tools.cnc_sender.preflight import PreflightReport
 from tools.cnc_sender.probe import (
     ProbeConfig,
+    ProbeError,
     border_from_job,
     build_probe_plan,
     probe_z,
     run_probe,
 )
-from tools.cnc_sender.probe_config import load_probe_config
+from tools.cnc_sender.probe_config import load_probe_config, validate_probe_limits
 from tools.cnc_sender.protocol import GrblSettings
 from tools.cnc_sender.serial_config import SerialConfig, load_serial_config
 from tools.cnc_sender.session import ConnectionLostError, Session, SessionError
@@ -387,12 +389,21 @@ class SenderController:
         elif self._connection_lost and self._session is None:
             self._emit_text(self.on_log, f"{label}: {exc}")
             return
+        if isinstance(exc, ProbeError):
+            telemetry = self._probe_telemetry_summary()
+            self._emit_alert(f"проба прервана: {exc}; телеметрия: {telemetry}")
         self._emit_text(self.on_error, f"{label}: {exc}")
 
     def _require_session(self) -> Session:
         if self._session is None:
             raise ControllerError("нет подключения к станку")
         return self._session
+
+    def _probe_telemetry_summary(self) -> dict[str, object]:
+        if self._session is not None:
+            with contextlib.suppress(SessionError, OSError):
+                self._session.flush()
+        return probe_telemetry_summary(self.journal_path)
 
     def _require_plan(self) -> JobPlan:
         if self._plan is None:
@@ -427,14 +438,15 @@ class SenderController:
         if self._session is not None:
             raise ControllerError("уже подключено")
         self._profile()
-        self._require_limits()
-        self._require_probe_config()
+        limits = self._require_limits()
+        probing = self._require_probe_config()
+        validate_probe_limits(probing, limits)
         baud = self._require_serial_config().serial_baud
         session = self._session_factory(self.journal_path)
         session.bind_cancel_event(self._cancel_event)
         session.on_tx = self._log_tx
         session.on_rx = self._log_rx
-        session.limits = self._require_limits()
+        session.limits = limits
         try:
             projection = session.open(port, baud)
         except ConnectionLostError as exc:
@@ -531,8 +543,15 @@ class SenderController:
     def _probe_z(self) -> None:
         session = self._require_session()
         self._require_session_gate(session, "проба Z", "ready")
-        contact = probe_z(session, self._require_probe_config(), actor="gui")
-        self._emit_text(self.on_log, f"Z0 на контакте: {contact:.3f} мм")
+        limits = self._require_limits()
+        config = self._require_probe_config()
+        validate_probe_limits(config, limits)
+        contact = probe_z(session, config, limits=limits, actor="gui")
+        telemetry = self._probe_telemetry_summary()
+        self._emit_text(
+            self.on_log,
+            f"Z0 на контакте: {contact:.3f} мм; телеметрия: {telemetry}",
+        )
         self._emit_status(session.machine)
 
     def _set_work_zero(self) -> None:
@@ -647,17 +666,20 @@ class SenderController:
         session = self._require_session()
         self._require_session_gate(session, "карта высот", "ready")
         job = self._require_plan()
+        limits = self._require_limits()
         config = replace(
             self._require_probe_config(),
             grid_points_x=grid_x,
             grid_points_y=grid_y,
         )
+        validate_probe_limits(config, limits)
         border = border_from_job(job, config.border_margin_mm)
         plan = build_probe_plan(config, border)
         try:
             result = run_probe(
                 session,
                 plan,
+                limits=limits,
                 map_path=Path(map_path),
                 actor="gui",
                 progress=lambda done, total: self._emit_progress("map", done, total),
@@ -667,9 +689,11 @@ class SenderController:
             self._emit_alert("карта высот прервана: потеря связи")
             raise
         self._map = result.map
+        telemetry = self._probe_telemetry_summary()
         self._emit_text(
             self.on_log,
-            f"карта: {result.path.name}, точек {result.points_done}, sha256 {result.sha256[:12]}",
+            f"карта: {result.path.name}, точек {result.points_done}, "
+            f"sha256 {result.sha256[:12]}; телеметрия: {telemetry}",
         )
         if self.on_map_ready is not None:
             self.on_map_ready(result.map)

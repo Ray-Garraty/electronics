@@ -44,6 +44,17 @@ _SUPPORTED = frozenset(
 )
 _CODE = re.compile(r"^([GM])([0-9]+(?:\.[0-9]+)?)$")
 _SETTING_WRITE = re.compile(r"^\$([0-9]+)=([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))$")
+_XY_WORD = re.compile(r"(?<![A-Za-z])[XY]\s*[+-]?(?:[0-9]|\.)", re.IGNORECASE)
+_MOTION_LINE = re.compile(r"^(?:G(?:0|1|2|3|38(?:\.\d+)?)\b|\$J|\$H)", re.IGNORECASE)
+
+
+def _has_xy_words(line: str) -> bool:
+    return _XY_WORD.search(line) is not None
+
+
+def _is_motion_line(line: str) -> bool:
+    return _MOTION_LINE.match(line.strip()) is not None
+
 
 _DEFAULT_SETTINGS: dict[int, float] = {
     0: 10,
@@ -98,6 +109,13 @@ class FakeGrbl:
         self._probe_surface: Callable[[float, float], float] = lambda x, y: 0.0
         self._probe_initial_trigger = False
         self._suppress_probe_replies = False
+        self._probe_lock = False
+        self._probe_pin_active = False
+        self._delayed_polls = 0
+        self._remaining_polls = 0
+        self._probe_guard_next: tuple[str, str | None] | None = None
+        self.xy_steps: list[tuple[str, float]] = []
+        self.refused_xy_lines: list[str] = []
         self.written: list[str] = []
         self.closed = False
 
@@ -113,8 +131,35 @@ class FakeGrbl:
     def pins(self) -> str:
         return self._pins
 
+    @property
+    def probe_lock(self) -> bool:
+        return self._probe_lock
+
     def set_pins(self, pins: str) -> None:
         self._pins = pins
+
+    def set_delayed_completion(self, polls: int) -> None:
+        """Keep a motion command in Run for ``polls`` status queries after ``ok``."""
+        if polls < 0:
+            raise ValueError("delayed completion polls must be non-negative")
+        self._delayed_polls = polls
+        self._remaining_polls = 0
+
+    def emit_probe_guard_next(self, state: str = "blocked", *, on: str | None = None) -> None:
+        """Emit one firmware PROBE_EVENT on the next matching motion line."""
+        if state not in {"blocked", "stopped"}:
+            raise ValueError("probe guard state must be blocked or stopped")
+        self._probe_guard_next = (state, on)
+
+    def inject_xy_bug(self, line: str = "G0 X1 Y1") -> str:
+        """Drive an injected X/Y motion line into the fake trap and return the reply."""
+        self.write((line + "\n").encode("utf-8"))
+        return self.read().decode("utf-8")
+
+    def _begin_delayed_completion(self) -> None:
+        if self._delayed_polls > 0:
+            self._state = "Run"
+            self._remaining_polls = self._delayed_polls
 
     def set_wco(self, wco: tuple[float, float, float] | None) -> None:
         self._wco = wco
@@ -199,6 +244,10 @@ class FakeGrbl:
         self._g92 = (0.0, 0.0, 0.0)
         self._jog_target = None
         self._jog_polls = 0
+        self._probe_lock = False
+        self._probe_pin_active = False
+        self._remaining_polls = 0
+        self._probe_guard_next = None
         self._send("Grbl 1.1h ['$' for help]")
         if active:
             self._state = "Alarm"
@@ -212,6 +261,10 @@ class FakeGrbl:
         if self._jog_target is not None:
             old = (self._x, self._y, self._z)
             self._x, self._y, self._z = self._jog_target
+            if self._x != old[0]:
+                self.xy_steps.append(("X", self._x - old[0]))
+            if self._y != old[1]:
+                self.xy_steps.append(("Y", self._y - old[1]))
             self._jog_target = None
             self._jog_polls = 1
             pending = self._limit_event_next
@@ -232,13 +285,20 @@ class FakeGrbl:
         if self._m0_resumed:
             self._m0_resumed = False
             self._send("ok")
+        if self._state == "Run" and self._remaining_polls > 0:
+            self._remaining_polls -= 1
+            if self._remaining_polls == 0:
+                self._state = "Idle"
         self._advance_jog()
         line = f"<{self._state}|MPos:{self._x:.3f},{self._y:.3f},{self._z:.3f}|FS:0,0"
         if self._wco is not None:
             wco = self._wco
             line += f"|WCO:{wco[0]:.3f},{wco[1]:.3f},{wco[2]:.3f}"
-        if self._pins:
-            line += f"|Pn:{self._pins}"
+        pins = self._pins
+        if self._probe_pin_active and "P" not in pins:
+            pins += "P"
+        if pins:
+            line += f"|Pn:{pins}"
         self._send(line + ">")
 
     def _respond(self, line: str) -> None:
@@ -251,6 +311,10 @@ class FakeGrbl:
         if not line or line.startswith(("(", ";")):
             self._send("ok")
             return
+        if self._handle_probe_guard(line):
+            return
+        if self._refuse_locked_xy(line):
+            return
         if self._special(line):
             return
         if self._command(line):
@@ -261,6 +325,28 @@ class FakeGrbl:
         if self._handle_pause(line):
             return
         self._send("ok")
+
+    def _handle_probe_guard(self, line: str) -> bool:
+        pending = self._probe_guard_next
+        if pending is None or not _is_motion_line(line):
+            return False
+        guard_state, guard_on = pending
+        if guard_on is not None and not line.strip().startswith(guard_on):
+            return False
+        self._probe_guard_next = None
+        self._state = "Idle"
+        self._send(f"[MSG:PROBE_EVENT axis=Z dir=-1 state={guard_state}]")
+        self._send("ok")
+        return True
+
+    def _refuse_locked_xy(self, line: str) -> bool:
+        if not (self._probe_lock or self._probe_pin_active or "P" in self._pins):
+            return False
+        if not _has_xy_words(line):
+            return False
+        self.refused_xy_lines.append(line)
+        self._send("error:9")
+        return True
 
     def _special(self, line: str) -> bool:
         response = _SIMPLE_RESPONSES.get(line)
@@ -300,7 +386,20 @@ class FakeGrbl:
         self._m0_resumed = False
         return True
 
+    def _handle_probe_lock(self, line: str) -> bool:
+        if line in {"$P=1", "$P=0"}:
+            if self._state != "Idle":
+                self._send("error:9")
+            else:
+                self._probe_lock = line == "$P=1"
+                self._send("ok")
+        else:
+            self._send("error:3")
+        return True
+
     def _command(self, line: str) -> bool:
+        if line.startswith("$P"):
+            return self._handle_probe_lock(line)
         if line == "$C":
             if self._check_mode:
                 self._check_mode = False
@@ -319,6 +418,9 @@ class FakeGrbl:
             self._send("ok")
             return True
         if line in {"$H", "$HZ"}:
+            if self._probe_lock:
+                self._send("error:9")
+                return True
             self._homing(line)
             return True
         setting = _SETTING_WRITE.fullmatch(line)
@@ -411,6 +513,8 @@ class FakeGrbl:
             self._send("error:3")
             return
         self._pins = ""
+        self._probe_pin_active = False
+        self._remaining_polls = 0
         self._jog_target = None
         self._jog_polls = 0
         if line == "$H":
@@ -424,6 +528,7 @@ class FakeGrbl:
         return any(token in {"M0", "M00"} for token in line.split())
 
     def _update_position(self, line: str) -> None:
+        old = (self._x, self._y, self._z)
         for token in line.split():
             if token[:1].upper() == "X":
                 self._x = float(token[1:])
@@ -431,6 +536,13 @@ class FakeGrbl:
                 self._y = float(token[1:])
             elif token[:1].upper() == "Z":
                 self._z = float(token[1:])
+        if self._x != old[0]:
+            self.xy_steps.append(("X", self._x - old[0]))
+        if self._y != old[1]:
+            self.xy_steps.append(("Y", self._y - old[1]))
+        if self._probe_pin_active and self._z > self._probe_surface(self._x, self._y):
+            self._probe_pin_active = False
+        self._begin_delayed_completion()
 
     def _parameters(self) -> None:
         for index, name in enumerate(("G54", "G55", "G56", "G57", "G58", "G59")):
@@ -449,6 +561,7 @@ class FakeGrbl:
         return f"[PRB:{_mm(x)},{_mm(y)},{_mm(z)}:{success}]"
 
     def _probe(self, line: str) -> None:
+        self._probe_pin_active = False
         if self._probe_initial_trigger:
             self._state = "Alarm"
             self._send("ALARM:4")
@@ -467,6 +580,8 @@ class FakeGrbl:
             return
         self._z = surface
         self._last_prb = (self._x, self._y, surface, 1)
+        self._probe_pin_active = True
+        self._begin_delayed_completion()
         if not self._suppress_probe_replies:
             self._send(self._prb_line())
         self._send("ok")

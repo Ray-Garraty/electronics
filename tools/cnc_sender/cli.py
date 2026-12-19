@@ -20,7 +20,7 @@ from tools.cnc_sender.diagnostics.digest import (
     digest_json,
     digest_markdown,
 )
-from tools.cnc_sender.events import EventError, read_events
+from tools.cnc_sender.events import EventError, probe_telemetry_summary, read_events
 from tools.cnc_sender.heightmap import TransformResult, transform_payload, transform_plan
 from tools.cnc_sender.job import Control, JobPlan, JobPlanError, JobResult, run_job
 from tools.cnc_sender.limits_config import LimitsConfig, load_limits_config
@@ -29,13 +29,18 @@ from tools.cnc_sender.motion import goto_work_xy, home, jog, raise_z, set_work_x
 from tools.cnc_sender.preflight import PreflightReport
 from tools.cnc_sender.probe import (
     Border,
+    ProbeError,
     ProbeResult,
     border_from_job,
     build_probe_plan,
     probe_z,
     run_probe,
 )
-from tools.cnc_sender.probe_config import ProbeConfig, load_probe_config
+from tools.cnc_sender.probe_config import (
+    ProbeConfig,
+    load_probe_config,
+    validate_probe_limits,
+)
 from tools.cnc_sender.runtime import default_journal_path, find_repo_root, open_session
 from tools.cnc_sender.serial_io import DEFAULT_BAUD
 from tools.cnc_sender.session import Session, SessionError
@@ -172,7 +177,12 @@ def _probe_border(args: argparse.Namespace, config: ProbeConfig) -> Border:
     return border_from_job(plan, config.border_margin_mm)
 
 
-def _probe_payload(result: ProbeResult, border: Border, config: ProbeConfig) -> dict[str, object]:
+def _probe_payload(
+    result: ProbeResult,
+    border: Border,
+    config: ProbeConfig,
+    telemetry: dict[str, object],
+) -> dict[str, object]:
     return {
         "map_path": str(result.path),
         "map_sha256": result.sha256,
@@ -181,12 +191,15 @@ def _probe_payload(result: ProbeResult, border: Border, config: ProbeConfig) -> 
         "grid": [config.grid_points_x, config.grid_points_y],
         "border": [border.x, border.y, border.width, border.height],
         "reference": [config.reference_x_mm, config.reference_y_mm],
+        "telemetry": telemetry,
     }
 
 
 def _run_probe(args: argparse.Namespace) -> int:
     if args.probe_command != "run":
         return _fail("a probe command is required")
+    if args.limits is None:
+        return _fail("probe run requires --limits")
     if args.probing is None:
         return _fail("probe run requires --probing")
     if args.map is None:
@@ -196,6 +209,8 @@ def _run_probe(args: argparse.Namespace) -> int:
     journal = _journal(args)
     try:
         config = load_probe_config(Path(args.probing))
+        limits = load_limits_config(Path(args.limits))
+        validate_probe_limits(config, limits)
         border = _probe_border(args, config)
         with open_session(journal, port=args.port, baud=args.baud) as session:
             report = preflight.run(session, actor=args.actor)
@@ -203,10 +218,20 @@ def _run_probe(args: argparse.Namespace) -> int:
                 print(canonical_json(_preflight_payload(report)))
                 return EXIT_REJECT
             plan = build_probe_plan(config, border)
-            result = run_probe(session, plan, map_path=Path(args.map), actor=args.actor)
+            result = run_probe(
+                session,
+                plan,
+                limits=limits,
+                map_path=Path(args.map),
+                actor=args.actor,
+            )
+    except ProbeError as exc:
+        telemetry = probe_telemetry_summary(journal)
+        _print_alert(f"probe aborted: {exc}; telemetry {telemetry}")
+        return _fail(f"{exc}; telemetry {telemetry}")
     except (OSError, EventError, SessionError, GcodeError, ValueError) as exc:
         return _fail(exc)
-    print(canonical_json(_probe_payload(result, border, config)))
+    print(canonical_json(_probe_payload(result, border, config, probe_telemetry_summary(journal))))
     return EXIT_OK
 
 
@@ -229,7 +254,7 @@ def _machine_request_error(
     axis: str | None,
     step: float | None,
 ) -> str | None:
-    if command in {"jog", "goto-work", "raise-z"} and limits_path is None:
+    if command in {"jog", "goto-work", "raise-z", "probe-z"} and limits_path is None:
         return f"machine {command} requires --limits"
     if command == "probe-z" and probing_path is None:
         return "machine probe-z requires --probing"
@@ -264,11 +289,16 @@ def _machine_goto_work(
 
 
 def _machine_probe_z(
-    args: argparse.Namespace, session: Session, probing: ProbeConfig | None
+    args: argparse.Namespace,
+    session: Session,
+    limits: LimitsConfig | None,
+    probing: ProbeConfig | None,
 ) -> dict[str, object]:
+    if limits is None:
+        raise ValueError("machine probe-z requires --limits")
     if probing is None:
         raise ValueError("machine probe-z requires --probing")
-    return {"contact": probe_z(session, probing, actor=args.actor)}
+    return {"contact": probe_z(session, probing, limits=limits, actor=args.actor)}
 
 
 def _machine_raise_z(
@@ -303,7 +333,7 @@ def _run_machine_action(
         _machine_goto_work(args, session, limits)
         return "completed", {}
     if command == "probe-z":
-        return "completed", _machine_probe_z(args, session, probing)
+        return "completed", _machine_probe_z(args, session, limits, probing)
     if command == "raise-z":
         _machine_raise_z(args, session, limits)
         return "completed", {}
@@ -331,9 +361,21 @@ def _run_machine(args: argparse.Namespace) -> int:
     try:
         limits = load_limits_config(Path(limits_path)) if limits_path is not None else None
         probing = load_probe_config(Path(probing_path)) if probing_path is not None else None
+        if command == "probe-z":
+            if limits is None:
+                raise ValueError("machine probe-z requires --limits")
+            if probing is None:
+                raise ValueError("machine probe-z requires --probing")
+            validate_probe_limits(probing, limits)
         with open_session(journal, port=args.port, baud=args.baud) as session:
             session.limits = limits
             outcome, fields = _run_machine_action(args, session, command, limits, probing)
+        if command == "probe-z":
+            fields["telemetry"] = probe_telemetry_summary(journal)
+    except ProbeError as exc:
+        telemetry = probe_telemetry_summary(journal)
+        _print_alert(f"probe aborted: {exc}; telemetry {telemetry}")
+        return _fail(f"{exc}; telemetry {telemetry}")
     except (OSError, EventError, SessionError, GcodeError, ValueError) as exc:
         return _fail(exc)
     print(canonical_json(_machine_payload(journal, command, outcome, **fields)))
@@ -495,6 +537,7 @@ def _parser() -> argparse.ArgumentParser:
     probe = commands.add_parser("probe", help="probe the work surface")
     probe_commands = probe.add_subparsers(dest="probe_command")
     probe_run = probe_commands.add_parser("run", help="probe a grid and write a height map")
+    probe_run.add_argument("--limits", default=None, help="machine limits YAML")
     probe_run.add_argument("--probing", default=None, help="probing profile YAML")
     probe_run.add_argument("--map", default=None, help="output candle map v3 file")
     probe_run.add_argument("--job", default=None, help="job file that sets the border")
@@ -534,6 +577,7 @@ def _parser() -> argparse.ArgumentParser:
     probe_z_parser = machine_commands.add_parser(
         "probe-z", help="probe one Z contact and set a temporary Z0"
     )
+    probe_z_parser.add_argument("--limits", default=None, help="machine limits YAML")
     probe_z_parser.add_argument("--probing", default=None, help="probing profile YAML")
     _add_connection_options(probe_z_parser, actor="motion")
     raise_z_parser = machine_commands.add_parser(

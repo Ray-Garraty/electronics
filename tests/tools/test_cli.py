@@ -299,6 +299,8 @@ def test_probe_run_writes_a_map(
             [
                 "probe",
                 "run",
+                "--limits",
+                str(LIMITS),
                 "--probing",
                 str(PROBING),
                 "--map",
@@ -320,6 +322,10 @@ def test_probe_run_writes_a_map(
     assert payload["points_total"] == 7
     assert payload["grid"] == [3, 2]
     assert payload["map_sha256"] == hashlib.sha256(out.read_bytes()).hexdigest()
+    assert payload["telemetry"]["telemetry_count"] > 0
+    assert payload["telemetry"]["first_activated_seq"] is not None
+    assert "last_inactive_seq" in payload["telemetry"]
+    assert "stop_seq" in payload["telemetry"]
     types = [event.type for event in read_events(journal)]
     assert "probe_start" in types
     assert "probe_end" in types
@@ -328,7 +334,16 @@ def test_probe_run_writes_a_map(
 def test_probe_run_requires_exactly_one_border_source(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    base = ["probe", "run", "--probing", str(PROBING), "--map", str(tmp_path / "h.map")]
+    base = [
+        "probe",
+        "run",
+        "--limits",
+        str(LIMITS),
+        "--probing",
+        str(PROBING),
+        "--map",
+        str(tmp_path / "h.map"),
+    ]
     assert cli.main(base) == 1
     both = [
         *base,
@@ -434,6 +449,8 @@ def test_probe_run_borders_the_job_with_the_profile_margin(
             [
                 "probe",
                 "run",
+                "--limits",
+                str(LIMITS),
                 "--probing",
                 str(PROBING),
                 "--map",
@@ -562,6 +579,8 @@ def test_machine_probe_z_runs_and_prints_contact(
     argv = [
         "machine",
         "probe-z",
+        "--limits",
+        str(LIMITS),
         "--probing",
         str(PROBING),
         "--journal",
@@ -574,7 +593,224 @@ def test_machine_probe_z_runs_and_prints_contact(
     assert payload["command"] == "probe-z"
     assert payload["contact"] == 2.0
     assert payload["motion"]["probes"] == 1
+    assert payload["telemetry"]["telemetry_count"] > 0
+    assert "first_activated_seq" in payload["telemetry"]
     assert "G92 Z0" in fake.written
+    assert "$P=1" in fake.written
+    assert "$P=0" in fake.written
+    assert not [line for line in fake.written if "X" in line or "Y" in line]
+
+
+def _over_cap_probing(tmp_path: Path) -> Path:
+    path = tmp_path / "probing_over_cap.yaml"
+    text = PROBING.read_text(encoding="utf-8")
+    assert "probe_feed_mm_min: 20" in text
+    path.write_text(
+        text.replace("probe_feed_mm_min: 20", "probe_feed_mm_min: 21"), encoding="utf-8"
+    )
+    return path
+
+
+def _no_bus(*_args: object, **_kwargs: object) -> object:
+    raise AssertionError("validation failed open the serial bus")
+
+
+def test_probe_commands_require_both_profiles_before_opening_the_port(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(session_module, "_default_transport", _no_bus)
+    journal = tmp_path / "journal.jsonl"
+    out = tmp_path / "heightmap.map"
+    assert (
+        cli.main(
+            [
+                "probe",
+                "run",
+                "--probing",
+                str(PROBING),
+                "--map",
+                str(out),
+                "--border",
+                "0",
+                "0",
+                "20",
+                "10",
+                "--journal",
+                str(journal),
+                "--port",
+                "fake",
+            ]
+        )
+        == 1
+    )
+    assert "requires --limits" in capsys.readouterr().err
+    assert not out.exists()
+    assert (
+        cli.main(
+            [
+                "machine",
+                "probe-z",
+                "--probing",
+                str(PROBING),
+                "--journal",
+                str(journal),
+                "--port",
+                "fake",
+            ]
+        )
+        == 1
+    )
+    assert "requires --limits" in capsys.readouterr().err
+    assert (
+        cli.main(
+            [
+                "machine",
+                "probe-z",
+                "--limits",
+                str(LIMITS),
+                "--journal",
+                str(journal),
+                "--port",
+                "fake",
+            ]
+        )
+        == 1
+    )
+    assert "requires --probing" in capsys.readouterr().err
+    assert not journal.exists()
+
+
+def test_probe_commands_reject_over_cap_feed_before_opening_the_port(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(session_module, "_default_transport", _no_bus)
+    bad = _over_cap_probing(tmp_path)
+    journal = tmp_path / "journal.jsonl"
+    out = tmp_path / "heightmap.map"
+    assert (
+        cli.main(
+            [
+                "probe",
+                "run",
+                "--limits",
+                str(LIMITS),
+                "--probing",
+                str(bad),
+                "--map",
+                str(out),
+                "--border",
+                "0",
+                "0",
+                "20",
+                "10",
+                "--journal",
+                str(journal),
+                "--port",
+                "fake",
+            ]
+        )
+        == 1
+    )
+    assert "max_probe_feed_z_mm_min" in capsys.readouterr().err
+    assert not out.exists()
+    assert (
+        cli.main(
+            [
+                "machine",
+                "probe-z",
+                "--limits",
+                str(LIMITS),
+                "--probing",
+                str(bad),
+                "--journal",
+                str(journal),
+                "--port",
+                "fake",
+            ]
+        )
+        == 1
+    )
+    assert "max_probe_feed_z_mm_min" in capsys.readouterr().err
+    assert not journal.exists()
+
+
+def test_probe_run_guard_abort_alerts_and_leaves_no_map(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = _fake()
+    fake.set_probe_surface(lambda x, y: 0.0)
+    fake.emit_probe_guard_next("blocked", on="G38.2")
+    monkeypatch.setattr(session_module, "_default_transport", lambda port, baud: fake)
+    journal = tmp_path / "journal.jsonl"
+    out = tmp_path / "heightmap.map"
+    assert (
+        cli.main(
+            [
+                "probe",
+                "run",
+                "--limits",
+                str(LIMITS),
+                "--probing",
+                str(PROBING),
+                "--map",
+                str(out),
+                "--border",
+                "0",
+                "0",
+                "20",
+                "10",
+                "--journal",
+                str(journal),
+                "--port",
+                "fake",
+            ]
+        )
+        == 1
+    )
+    err = capsys.readouterr().err
+    assert "ALERT: probe aborted" in err
+    assert "guard" in err
+    assert "telemetry_count" in err
+    assert not out.exists()
+    assert "G92 Z0" not in fake.written
+    assert "$X" not in fake.written
+
+
+class _LockRefusingGrbl(FakeGrbl):
+    def _handle_probe_lock(self, line: str) -> bool:
+        self._send("error:9")
+        return True
+
+
+def test_machine_probe_z_lock_refusal_returns_nonzero_and_alerts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = _LockRefusingGrbl()
+    fake.set_probe_surface(lambda x, y: 2.0)
+    monkeypatch.setattr(session_module, "_default_transport", lambda port, baud: fake)
+    journal = tmp_path / "journal.jsonl"
+    assert (
+        cli.main(
+            [
+                "machine",
+                "probe-z",
+                "--limits",
+                str(LIMITS),
+                "--probing",
+                str(PROBING),
+                "--journal",
+                str(journal),
+                "--port",
+                "fake",
+            ]
+        )
+        == 1
+    )
+    err = capsys.readouterr().err
+    assert "ALERT: probe aborted" in err
+    assert "probe lock" in err
+    assert "G92 Z0" not in fake.written
+    assert not any(line.startswith(("G0", "G1", "G38.2")) for line in fake.written)
 
 
 def test_machine_raise_z_runs_and_records_the_limit(

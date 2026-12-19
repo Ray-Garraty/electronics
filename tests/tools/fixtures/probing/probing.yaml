@@ -4,7 +4,7 @@ reference_x_mm: 0
 reference_y_mm: 0
 safe_z_mm: 5
 probe_depth_mm: -1
-probe_feed_mm_min: 50
+probe_feed_mm_min: 20
 grid_points_x: 3
 grid_points_y: 2
 border_margin_mm: 2

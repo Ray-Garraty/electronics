@@ -431,7 +431,7 @@ plan 014 cards are absorbed here except the map-envelope guard (S2), which moves
         tests/tools/test_events.py`; `make check` on staged card files.
       VALIDATES: plan 014 C-4/C-5; operator Z Probe no-XY; ADR 0007; ADR 0009.
 
-- [ ] TASK-10: Enforce probe no-XY and completion serialization in the probe executor
+- [x] TASK-10: Enforce probe no-XY and completion serialization in the probe executor
       PRECONDITIONS: TASK-2 done; TASK-9 done; no live port; firmware probe lock contract
         `lib/sender/probe_lock.yaml` exists.
       ACTIONS: add one shared probe-motion executor in `tools/cnc_sender/probe.py`
@@ -476,7 +476,7 @@ plan 014 cards are absorbed here except the map-envelope guard (S2), which moves
         `make check` on staged card files.
       VALIDATES: operator Z Probe no-XY; plan 014 C-1/C-2/C-5/C-7; H-03.
 
-- [ ] TASK-11: Wire validated probe limits/lock through CLI and GUI entry points
+- [x] TASK-11: Wire validated probe limits/lock through CLI and GUI entry points
       PRECONDITIONS: TASK-10 done; no live port; no UI-thread session call.
       ACTIONS: update `tools/cnc_sender/cli.py` and `tools/cnc_sender/gui/controller.py`
         so `machine probe-z`, `probe run`, GUI Z probe and GUI height-map build load
@@ -604,5 +604,5 @@ plan 014 cards are absorbed here except the map-envelope guard (S2), which moves
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the
 same step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-10
+current_task: TASK-12
 last_updated: 2026-12-19
