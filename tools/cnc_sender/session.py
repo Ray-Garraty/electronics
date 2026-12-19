@@ -10,7 +10,7 @@ from pathlib import Path
 from types import TracebackType
 
 from harness.common.gcode_contract import GrblResponses, load_grbl_responses
-from tools.cnc_sender.events import EventLog, read_events
+from tools.cnc_sender.events import Event, EventLog, read_events
 from tools.cnc_sender.limits_config import LimitsConfig
 from tools.cnc_sender.protocol import (
     ErrorResponse,
@@ -93,6 +93,10 @@ class Session:
         self._log: EventLog | None = None
         self._transport: Transport | None = None
         self._lock_fd: int | None = None
+        self._persisted_events: list[Event] = []
+        self._live_events: list[Event] = []
+        self._status_event: Event | None = None
+        self._probe_active = False
         self._corr = 0
         self._auto_unlocking = False
         self._limit_pending: LimitEvent | None = None
@@ -115,6 +119,11 @@ class Session:
                 max_queue=self._max_queue,
                 clock=self._clock,
             )
+            existing = list(read_events(self._journal_path)) if self._journal_path.is_file() else []
+            self._persisted_events = existing
+            self._live_events = list(existing)
+            self._status_event = None
+            self._probe_active = False
             self._emit(
                 "session_start",
                 subsystem="session",
@@ -141,9 +150,10 @@ class Session:
         on_poll: Callable[[], None] | None = None,
         timeout: float | None = None,
     ) -> tuple[str, ...]:
-        log, transport = self._require_open()
+        _log, transport = self._require_open()
         resolved_actor = actor or self._actor
         status = text.strip() == "?"
+        poll = self._is_poll_status(text, subsystem)
         self._corr += 1
         corr_id = f"c{self._corr}"
         wire = "?" if status else text + "\n"
@@ -151,14 +161,14 @@ class Session:
         sent_payload: dict[str, object] = {"line": text, "bytes": len(wire_bytes)}
         if metadata is not None:
             sent_payload.update(metadata)
-        log.append(
-            "line_sent",
-            subsystem=subsystem,
-            actor=resolved_actor,
-            corr_id=corr_id,
-            payload=sent_payload,
-        )
-        if not (status and subsystem == "session"):
+        if not poll:
+            self._record_event(
+                "line_sent",
+                subsystem=subsystem,
+                actor=resolved_actor,
+                corr_id=corr_id,
+                payload=sent_payload,
+            )
             self._notify(self.on_tx, text)
         if not status:
             self._protocol.push_sent(corr_id, text)
@@ -196,7 +206,8 @@ class Session:
         on_poll: Callable[[], None] | None,
         timeout: float | None = None,
     ) -> tuple[str, ...]:
-        log, transport = self._require_open()
+        _log, transport = self._require_open()
+        poll = self._is_poll_status(text, subsystem)
         framer = SerialLineFramer()
         responses: list[str] = []
         parsed: list[ParsedLine | None] = []
@@ -206,32 +217,44 @@ class Session:
                 on_poll()
             chunk = self._transport_read(transport, 0.05)
             for line in framer.feed(chunk):
-                if not (status and subsystem == "session"):
+                if not poll:
                     self._notify(self.on_rx, line)
                 responses.append(line)
                 response = self._protocol.consume(line)
                 parsed.append(response)
-                if isinstance(response, LimitEvent):
-                    self._record_limit_event(response, actor)
+                self._handle_response(response, actor, poll, corr_id)
                 if _is_terminal(line, status):
                     self._emit_terminal(tuple(responses), parsed, text, corr_id, actor, subsystem)
-                    self._emit_buffer(parsed, corr_id, actor)
+                    if not poll:
+                        self._emit_buffer(parsed, corr_id, actor)
                     return tuple(responses)
-                if isinstance(response, StatusReport) and response.buffer is not None:
-                    self._emit_buffer((response,), corr_id, actor)
             if time.monotonic() >= deadline:
                 self._protocol.abandon(corr_id)
-                log.append(
+                self._record_event(
                     "transport_error",
                     subsystem="transport",
                     actor=actor,
                     corr_id=corr_id,
                     payload={"kind": "timeout", "line": text},
                 )
-                log.flush()
+                self._flush()
                 raise SessionError(f"timeout waiting for a response to '{text}'")
             if not chunk:
                 time.sleep(0.01)
+
+    def _handle_response(
+        self,
+        response: ParsedLine | None,
+        actor: str,
+        poll: bool,
+        corr_id: str,
+    ) -> None:
+        if isinstance(response, LimitEvent):
+            self._record_limit_event(response, actor)
+        elif isinstance(response, StatusReport):
+            self._observe_probe(response, actor)
+            if not poll and response.buffer is not None:
+                self._emit_buffer((response,), corr_id, actor)
 
     def _emit_terminal(
         self,
@@ -242,18 +265,19 @@ class Session:
         actor: str,
         subsystem: str,
     ) -> None:
-        log, _ = self._require_open()
+        poll = self._is_poll_status(text, subsystem)
         error = next(
             (item for item in parsed if isinstance(item, ErrorResponse)),
             None,
         )
         if error is None:
-            log.append(
+            self._record_event(
                 "ack",
                 subsystem=subsystem,
                 actor=actor,
                 corr_id=corr_id,
                 payload={"line": text, "response": list(responses)},
+                persist=not poll,
             )
             return
         diagnostic = error.diagnostic
@@ -264,12 +288,13 @@ class Session:
             "cause": "unknown" if diagnostic is None else diagnostic.cause,
             "checks": [] if diagnostic is None else list(diagnostic.checks),
         }
-        log.append(
+        self._record_event(
             "line_error",
             subsystem=subsystem,
             actor=actor,
             corr_id=corr_id,
             payload=payload,
+            persist=not poll,
         )
 
     def _emit_buffer(
@@ -373,10 +398,10 @@ class Session:
         return self.machine
 
     def realtime(self, byte: bytes, *, actor: str | None = None) -> None:
-        log, transport = self._require_open()
+        _log, transport = self._require_open()
         if byte not in _REALTIME_BYTES:
             raise SessionError(f"unsupported realtime byte {byte!r}")
-        log.append(
+        self._record_event(
             "realtime_cmd",
             subsystem="realtime",
             actor=actor or self._actor,
@@ -398,7 +423,7 @@ class Session:
         Used for ``M0``: the firmware holds the line and defers its ``ok`` until
         a later status query (plan 004 D-7).
         """
-        log, transport = self._require_open()
+        _log, transport = self._require_open()
         resolved_actor = actor or self._actor
         self._corr += 1
         corr_id = f"c{self._corr}"
@@ -406,7 +431,7 @@ class Session:
         sent_payload: dict[str, object] = {"line": text, "bytes": len(wire_bytes)}
         if metadata is not None:
             sent_payload.update(metadata)
-        log.append(
+        self._record_event(
             "line_sent",
             subsystem=subsystem,
             actor=resolved_actor,
@@ -424,17 +449,17 @@ class Session:
 
     def soft_reset(self, reason: str, *, actor: str | None = None) -> SessionProjection:
         """Send ``^X``, drain the reset banner, then re-baseline (plan 004 D-3)."""
-        log, _transport = self._require_open()
+        _log, _transport = self._require_open()
         resolved_actor = actor or self._actor
         self.realtime(b"\x18", actor=resolved_actor)
-        log.append(
+        self._record_event(
             "gap",
             subsystem="session",
             actor=resolved_actor,
             payload={"reason": reason},
         )
         self._protocol.tracker.clear()
-        log.flush()
+        self._flush()
         self._drain_reset(resolved_actor)
         self._baseline()
         return self.projection
@@ -462,6 +487,9 @@ class Session:
         if isinstance(parsed, LimitEvent):
             self._record_limit_event(parsed, actor)
             return
+        if isinstance(parsed, StatusReport):
+            self._observe_probe(parsed, actor)
+            return
         if isinstance(parsed, Message):
             self._emit(
                 "alert",
@@ -486,15 +514,15 @@ class Session:
             )
 
     def reconnect(self, port: str | None = None, baud: int = DEFAULT_BAUD) -> SessionProjection:
-        log, transport = self._require_open()
+        _log, transport = self._require_open()
         resolved = port or resolve_port(None, os.environ.get(ENV_PORT))
-        log.append(
+        self._record_event(
             "gap",
             subsystem="session",
             actor=self._actor,
             payload={"reason": "reconnect"},
         )
-        log.flush()
+        self._flush()
         with contextlib.suppress(TransportError, OSError):
             transport.close()
         try:
@@ -510,6 +538,7 @@ class Session:
     def machine(self) -> MachineState:
         if self._log is not None:
             self._log.flush()
+            return project_events(self._live_events, responses=self._responses, limits=self.limits)
         if not self._journal_path.is_file():
             return MachineState()
         return project_events(
@@ -520,10 +549,15 @@ class Session:
     def projection(self) -> SessionProjection:
         if self._log is not None:
             self._log.flush()
-        if not self._journal_path.is_file():
-            return SessionProjection(0, 0, "Unknown", {}, None)
-        events = list(read_events(self._journal_path))
-        machine = project_events(events, responses=self._responses, limits=self.limits)
+            machine = project_events(
+                self._live_events, responses=self._responses, limits=self.limits
+            )
+            events = self._persisted_events
+        else:
+            if not self._journal_path.is_file():
+                return SessionProjection(0, 0, "Unknown", {}, None)
+            events = list(read_events(self._journal_path))
+            machine = project_events(events, responses=self._responses, limits=self.limits)
         return SessionProjection(
             event_count=len(events),
             last_seq=events[-1].seq if events else 0,
@@ -547,7 +581,7 @@ class Session:
         self._auto_unlocking = True
         try:
             self.command("$X", actor=self._actor, subsystem="session", metadata=metadata)
-            self.command("?", actor=self._actor, subsystem="session")
+            self.command("?", actor=self._actor, subsystem="unlock")
         except ConnectionLostError:
             raise
         except SessionError:
@@ -558,13 +592,13 @@ class Session:
     def release(self) -> None:
         if self._transport is not None:
             if self._log is not None:
-                self._log.append(
+                self._record_event(
                     "transport_error",
                     subsystem="transport",
                     actor=self._actor,
                     payload={"kind": "close"},
                 )
-                self._log.flush()
+                self._flush()
             with contextlib.suppress(TransportError, OSError):
                 self._transport.close()
             self._transport = None
@@ -594,6 +628,67 @@ class Session:
             corr_id=corr_id,
         )
 
+    @staticmethod
+    def _is_poll_status(text: str, subsystem: str) -> bool:
+        return text.strip() == "?" and subsystem in {"session", "preflight"}
+
+    def _record_event(
+        self,
+        event_type: str,
+        *,
+        subsystem: str,
+        payload: Mapping[str, object] | None = None,
+        actor: str | None = None,
+        corr_id: str | None = None,
+        persist: bool = True,
+    ) -> Event:
+        log, _ = self._require_open()
+        if persist:
+            event = log.append(
+                event_type,
+                subsystem=subsystem,
+                actor=actor or self._actor,
+                corr_id=corr_id,
+                payload=payload,
+            )
+            self._persisted_events.append(event)
+            self._live_events.append(event)
+            return event
+        seq = self._persisted_events[-1].seq if self._persisted_events else 1
+        event = log.ephemeral(
+            event_type,
+            subsystem=subsystem,
+            actor=actor or self._actor,
+            corr_id=corr_id,
+            payload=payload,
+            seq=seq,
+        )
+        if self._status_event is not None:
+            for index in range(len(self._live_events) - 1, -1, -1):
+                if self._live_events[index] is self._status_event:
+                    del self._live_events[index]
+                    break
+        self._live_events.append(event)
+        self._status_event = event
+        return event
+
+    def _observe_probe(self, report: StatusReport, actor: str) -> None:
+        active = report.probe_triggered
+        was_active = self._probe_active
+        self._probe_active = active
+        if active and not was_active:
+            position = None if report.position is None else list(report.position)
+            self._emit(
+                "probe_trigger",
+                subsystem="probe",
+                actor=actor,
+                payload={
+                    "state": report.state,
+                    "position": position,
+                    "pins": sorted(report.pins),
+                },
+            )
+
     def _emit(
         self,
         event_type: str,
@@ -603,8 +698,7 @@ class Session:
         actor: str | None = None,
         corr_id: str | None = None,
     ) -> None:
-        log, _ = self._require_open()
-        log.append(
+        self._record_event(
             event_type,
             subsystem=subsystem,
             actor=actor or self._actor,

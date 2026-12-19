@@ -6,6 +6,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QFormLayout,
     QGroupBox,
+    QHBoxLayout,
     QLabel,
     QProgressBar,
     QWidget,
@@ -13,10 +14,12 @@ from PySide6.QtWidgets import (
 
 from tools.cnc_sender.state import MachineState
 
+_LIMIT_PINS = frozenset({"X", "Y", "Z"})
+
 
 class StatusPanel(QGroupBox):
     def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__("Станок", parent)
+        super().__init__(parent)
         self.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         self._state = QLabel("—")
         self._busy = QLabel("—")
@@ -34,15 +37,22 @@ class StatusPanel(QGroupBox):
         self._map_bar.setRange(0, 1)
         self._map_bar.setValue(0)
         self._map_bar.setVisible(False)
-        form = QFormLayout(self)
-        form.addRow("Состояние", self._state)
-        form.addRow("Статус", self._busy)
-        form.addRow("Позиция, мм", self._position)
-        form.addRow("Концевики", self._pins)
-        form.addRow("Задание", self._job)
-        form.addRow(self._job_bar)
-        form.addRow("Карта высот", self._map)
-        form.addRow(self._map_bar)
+        self._z_probe = QLabel("—")
+        left = QFormLayout()
+        left.addRow("Состояние", self._state)
+        left.addRow("Статус", self._busy)
+        left.addRow("Позиция, мм", self._position)
+        left.addRow("Концевики", self._pins)
+        right = QFormLayout()
+        right.addRow("Z щуп", self._z_probe)
+        right.addRow("Задание", self._job)
+        right.addRow(self._job_bar)
+        right.addRow("Карта высот", self._map)
+        right.addRow(self._map_bar)
+        columns = QHBoxLayout(self)
+        columns.addLayout(left, 1)
+        columns.addSpacing(24)
+        columns.addLayout(right, 1)
 
     @property
     def state_text(self) -> str:
@@ -53,7 +63,14 @@ class StatusPanel(QGroupBox):
         self._state.setText("—" if not self._connected else state.state)
         self._render_busy()
         self._position.setText(_position_text(state))
-        self._pins.setText(", ".join(sorted(state.pins)) or "—")
+        limit_pins = sorted(pin for pin in state.pins if pin in _LIMIT_PINS)
+        self._pins.setText(", ".join(limit_pins) or "—")
+        if state.probe_triggered:
+            self._z_probe.setText("✓")
+            self._z_probe.setStyleSheet("color: #2e9e44;")
+        else:
+            self._z_probe.setText("—")
+            self._z_probe.setStyleSheet("")
         job = state.job
         has_job = job.status != "idle"
         self._job_bar.setVisible(has_job)

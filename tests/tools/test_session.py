@@ -355,6 +355,41 @@ def test_unacked_m0_defers_its_ack_to_the_next_status(tmp_path: Path) -> None:
     session.release()
 
 
+def test_polling_is_not_recorded_but_a_probe_trigger_is(tmp_path: Path) -> None:
+    session, journal, fake = _session(tmp_path)
+    session.open("fake")
+    baseline = list(read_events(journal))
+    baseline_queries = [
+        event
+        for event in baseline
+        if event.type in {"line_sent", "ack"} and event.payload.get("line") == "?"
+    ]
+    assert len(baseline_queries) == 2
+
+    assert session.poll_status(actor="gui").probe_triggered is False
+    fake.set_pins("P")
+    state = session.poll_status(actor="gui")
+    assert state.probe_triggered is True
+    session.poll_status(actor="gui")
+    fake.set_pins("")
+    session.poll_status(actor="gui")
+    fake.set_pins("P")
+    session.poll_status(actor="gui")
+    session.release()
+
+    events = list(read_events(journal))
+    queries = [
+        event
+        for event in events
+        if event.type in {"line_sent", "ack"} and event.payload.get("line") == "?"
+    ]
+    assert queries == baseline_queries
+    triggers = [event for event in events if event.type == "probe_trigger"]
+    assert len(triggers) == 2
+    assert triggers[0].subsystem == "probe"
+    assert triggers[0].payload.get("pins") == ["P"]
+
+
 def test_send_unacked_is_durable_after_flush(tmp_path: Path) -> None:
     session, journal, _fake = _session(tmp_path)
     session.open("fake")

@@ -121,7 +121,7 @@ class MainWindow(QMainWindow):
         self._configure_jog_feed()
         self._configure_calibration()
         self._timer = QTimer(self)
-        self._timer.setInterval(1000)
+        self._timer.setInterval(200)
         self._timer.timeout.connect(self._refresh_status)
         self._timer.start()
 

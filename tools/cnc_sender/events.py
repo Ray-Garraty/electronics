@@ -41,6 +41,7 @@ PROBE_EVENT_TYPES: frozenset[str] = frozenset(
         "probe_point",
         "probe_end",
         "probe_fail",
+        "probe_trigger",
     }
 )
 MOTION_EVENT_TYPES: frozenset[str] = frozenset(
@@ -232,6 +233,27 @@ class EventLog:
         self._seq += 1
         return Event(
             seq=self._seq,
+            ts=self._clock(),
+            actor=actor or self._actor,
+            type=event_type,
+            subsystem=subsystem,
+            payload=payload or {},
+            corr_id=corr_id,
+        )
+
+    def ephemeral(
+        self,
+        event_type: str,
+        *,
+        subsystem: str,
+        payload: Mapping[str, object] | None = None,
+        actor: str | None = None,
+        corr_id: str | None = None,
+        seq: int = 1,
+    ) -> Event:
+        """Build an unjournaled event for the live in-memory projection."""
+        return Event(
+            seq=max(1, seq),
             ts=self._clock(),
             actor=actor or self._actor,
             type=event_type,

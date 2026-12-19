@@ -27,7 +27,7 @@ class ConnectionPanel(QGroupBox):
     disconnect_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__("Подключение", parent)
+        super().__init__(parent)
         self.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         self._connected = False
         self._busy = False

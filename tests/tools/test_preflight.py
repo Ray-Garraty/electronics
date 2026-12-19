@@ -150,7 +150,7 @@ def _session(tmp_path: Path) -> tuple[Session, Path]:
     return session, journal
 
 
-def test_refresh_query_is_recorded(tmp_path: Path) -> None:
+def test_refresh_query_is_not_recorded(tmp_path: Path) -> None:
     session, journal = _session(tmp_path)
     session.open("fake")
     machine = refresh(session, actor="preflight")
@@ -160,8 +160,8 @@ def test_refresh_query_is_recorded(tmp_path: Path) -> None:
     queries = [
         event for event in events if event.type == "line_sent" and event.payload.get("line") == "?"
     ]
-    assert any(event.actor == "preflight" for event in queries)
-    assert any(event.subsystem == "preflight" for event in queries)
+    assert all(event.actor != "preflight" for event in queries)
+    assert all(event.subsystem != "preflight" for event in queries)
 
 
 def test_run_passes_on_a_healthy_session(tmp_path: Path) -> None:
