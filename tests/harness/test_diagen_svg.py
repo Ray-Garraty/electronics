@@ -29,9 +29,10 @@ from harness.render.schematic import (
 )
 from harness.render.schematic_metrics import measure_drawing
 from harness.render.values import format_value
+from harness.stages.circuit_source import build_circuit
 from harness.stages.diagen_adapter import SymbolTable, build_diagen_circuit
 from harness.stages.schematic import resolve_drawing
-from tests.support.schematic_quality import VisualAudit, audit_svg
+from tests.support.schematic_quality import VisualAudit, audit_svg, audit_svg_geometry
 
 REPO = Path(__file__).parents[2]
 DESIGN = REPO / "boards" / "ph_orp_ise" / "design"
@@ -570,3 +571,70 @@ def _svg_connection_problems(
     )
     problems.extend(_unwired_problems(unwired, pin_net, rail_nets, port_set))
     return problems
+
+
+_BOARDS = ("ph_orp_ise", "ecotitr_main")
+
+
+@lru_cache(maxsize=1)
+def _built(board: str):
+    return build_circuit(REPO, REPO / "boards" / board)
+
+
+@pytest.mark.parametrize("board", _BOARDS)
+def test_generated_candidate_meets_spec_12_zero_thresholds(board: str) -> None:
+    build = _built(board)
+    nets = [record["name"] for record in build.sidecar["nets"]]  # type: ignore[index]
+    metrics = audit_svg_geometry(build.svg, nets)
+    assert metrics.viewbox == (0.0, 0.0, 420.0, 297.0)
+    assert metrics.physical_mm == (420.0, 297.0)
+    assert metrics.overflow_items == 0
+    assert metrics.text_length_attributes == 0
+    assert metrics.length_adjust_attributes == 0
+    assert metrics.hidden_text == 0
+    assert metrics.stroked_text_groups == 0
+    assert metrics.rotated_text == 0
+    assert metrics.text_below_minimum == 0
+    assert metrics.duplicate_text == 0
+    assert metrics.duplicate_paths == 0
+    assert metrics.zero_length_paths == 0
+    assert metrics.text_text_overlaps == 0
+    assert metrics.text_body_collisions == 0
+    assert metrics.text_wire_collisions == 0
+    assert metrics.wire_body_collisions == 0
+    assert metrics.label_count > 0
+    assert metrics.label_label_overlaps == 0
+    assert metrics.label_wire_collisions == 0
+    assert metrics.labels_off_sheet == 0
+    assert metrics.labels_missing_from_sidecar == 0
+    assert metrics.label_texts_not_in_sidecar == 0
+    assert metrics.block_frames > 0
+    assert metrics.block_frame_overlaps == 0
+    assert metrics.block_frames_outside_inner == 0
+    assert metrics.block_heading_count == metrics.block_frames
+    assert metrics.block_headings_outside_frames == 0
+    assert dict(metrics.semantic_counts)["body"] > 0
+    assert dict(metrics.semantic_counts)["pin"] > 0
+    assert dict(metrics.semantic_counts)["port"] > 0
+    assert dict(metrics.semantic_counts)["wire"] > 0
+    assert dict(metrics.semantic_counts)["sym"] > 0
+    assert metrics.semantic_data_keys == ("data-kind", "data-net", "data-pin", "data-ref")
+    assert metrics.has_title and metrics.has_desc and metrics.has_metadata
+
+
+@pytest.mark.parametrize("board", _BOARDS)
+def test_generated_candidate_meets_the_drawing_gates(board: str) -> None:
+    build = _built(board)
+    assert "OK:" in build.report_text
+    assert build.metrics.avoidable_short_segments == 0
+    assert build.metrics.jogs == 0
+    assert build.metrics.u_turns == 0
+    assert build.metrics.parallel_overlaps == 0
+    assert build.metrics.align_offsets == 0
+    assert build.metrics.collinear_pairs == 0
+
+
+@pytest.mark.parametrize("board", _BOARDS)
+def test_generated_candidate_svg_reconstructs_the_canonical_netlist(board: str) -> None:
+    build = _built(board)
+    assert _svg_connection_problems(build.svg, build.netlist, build.circuit.rail_kind) == []

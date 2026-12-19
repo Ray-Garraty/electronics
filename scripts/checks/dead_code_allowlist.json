@@ -18,12 +18,6 @@
     "reason": "Existing unused test helper accepted at gate rollout; remove with the acceptance-report refactor."
   },
   {
-    "file": "tests/harness/test_diagen_svg.py",
-    "symbol": "_svg_connection_problems",
-    "rule": "STY-009",
-    "reason": "Existing unused test helper accepted at gate rollout; remove with the SVG diagnostics refactor."
-  },
-  {
     "file": "harness/stages/schematic_layout.py",
     "symbol": "_place",
     "rule": "STY-009",

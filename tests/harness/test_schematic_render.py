@@ -6,11 +6,17 @@ from pathlib import Path
 from xml.sax.saxutils import unescape
 
 import pytest
+from diagen import geom as dgeom
 
 from harness.render.schematic import (
     BODY_FONT_MM,
     SchematicRenderError,
+    SemanticPin,
+    SemanticPort,
+    _overlaps,
+    _text_box_mm,
     build_sidecar,
+    render_diagen_svg,
     render_readable_svg,
     validate_readable_svg,
 )
@@ -305,3 +311,249 @@ def test_visual_rules_loader_is_shared(tmp_path: Path, monkeypatch: pytest.Monke
         common_visual_rules.load_visual_rules.cache_clear()
         schematic._canvas_rule.cache_clear()
         schematic._pin_number_rules.cache_clear()
+
+
+_ATTR_PATTERN = re.compile(r'([\w:-]+)="([^"]*)"')
+_TOL_MM = 0.01
+
+
+def _diagen_sidecar(*components: tuple[str, str]) -> dict[str, object]:
+    return {
+        "schema_version": 1,
+        "title": "demo",
+        "components": [
+            {
+                "ref": ref,
+                "value": value,
+                "footprint": "",
+                "lib_id": "local:PART",
+                "pins": [],
+            }
+            for ref, value in components
+        ],
+        "nets": [],
+    }
+
+
+def _diagen_drawing(prims: list[object]) -> dgeom.Drawing:
+    return dgeom.Drawing(
+        prims=prims,
+        bbox=(0.0, 0.0, 20.0, 15.0),
+        title="demo",
+        wires={},
+        junctions=[],
+    )
+
+
+def _diagen_text_boxes(
+    svg: str, css_class: str
+) -> list[tuple[str, tuple[float, float, float, float]]]:
+    boxes: list[tuple[str, tuple[float, float, float, float]]] = []
+    for match in re.finditer(r"<text\b([^>]*)>(.*?)</text>", svg, re.DOTALL):
+        attrs = dict(_ATTR_PATTERN.findall(match.group(1)))
+        if attrs.get("class") != css_class:
+            continue
+        content = unescape(re.sub(r"<[^>]+>", "", match.group(2))).strip()
+        box = _text_box_mm(
+            float(attrs["x"]),
+            float(attrs["y"]),
+            float(attrs["font-size"]),
+            attrs.get("text-anchor", "start"),
+            content,
+            bold=attrs.get("font-weight") == "bold",
+        )
+        boxes.append((content, box))
+    return boxes
+
+
+def _diagen_body_box(svg: str, ref: str) -> tuple[float, float, float, float]:
+    for match in re.finditer(r"<rect\b([^>]*)/>", svg):
+        attrs = dict(_ATTR_PATTERN.findall(match.group(1)))
+        if attrs.get("class") == "body" and attrs.get("data-ref") == ref:
+            x = float(attrs["x"])
+            y = float(attrs["y"])
+            return (x, y, x + float(attrs["width"]), y + float(attrs["height"]))
+    raise AssertionError(f"no body rect for {ref}")
+
+
+def _diagen_pin_center(svg: str, ref: str, pin: str) -> tuple[float, float]:
+    for match in re.finditer(r"<circle\b([^>]*)/>", svg):
+        attrs = dict(_ATTR_PATTERN.findall(match.group(1)))
+        if (
+            attrs.get("class") == "pin"
+            and attrs.get("data-ref") == ref
+            and attrs.get("data-pin") == pin
+        ):
+            return float(attrs["cx"]), float(attrs["cy"])
+    raise AssertionError(f"no pin circle for {ref}.{pin}")
+
+
+def _diagen_fixture_svg() -> str:
+    drawing = _diagen_drawing(
+        [
+            dgeom.Text(pos=(3.0, 2.0), s="R1", anchor="c", size=1.0),
+            dgeom.Text(pos=(3.0, 4.0), s="10k", anchor="c", size=1.0),
+        ]
+    )
+    return render_diagen_svg(
+        drawing,
+        _diagen_sidecar(("R1", "10k")),
+        "demo",
+        pins=[SemanticPin("R1", "1", "1", "resistor", (1.0, 6.0))],
+        bodies=[("R1", (2.0, 6.0, 4.0, 8.0))],
+        ports=[SemanticPort("N1", "net", (1.0, 6.0))],
+    )
+
+
+def test_render_diagen_svg_applies_value_formatting_before_layout() -> None:
+    drawing = _diagen_drawing(
+        [
+            dgeom.Text(pos=(3.0, 2.0), s="R1", anchor="c", size=1.0),
+            dgeom.Text(pos=(8.0, 2.0), s="C1", anchor="c", size=1.0),
+            dgeom.Text(pos=(8.0, 4.0), s="100n", anchor="c", size=1.0),
+        ]
+    )
+    svg = render_diagen_svg(
+        drawing,
+        _diagen_sidecar(("R1", "4k7"), ("C1", "100n")),
+        "demo",
+        pins=[
+            SemanticPin("R1", "1", "1", "resistor", (1.0, 7.0)),
+            SemanticPin("C1", "1", "1", "capacitor", (6.0, 7.0)),
+        ],
+        bodies=[("R1", (0.0, 7.0, 2.0, 9.0)), ("C1", (5.0, 7.0, 7.0, 9.0))],
+        ports=[SemanticPort("N1", "net", (1.0, 7.0))],
+        value_map={"R1": "4.7k", "C1": "100 nF"},
+    )
+    assert ">4.7k</text>" in svg
+    assert ">100 nF</text>" in svg
+    assert ">4k7</text>" not in svg
+    assert ">100n</text>" not in svg
+
+
+def test_render_diagen_svg_clears_opposing_pin_names_inside_the_body() -> None:
+    drawing = _diagen_drawing([dgeom.Text(pos=(8.0, 2.0), s="U1", anchor="c", size=1.0)])
+    svg = render_diagen_svg(
+        drawing,
+        _diagen_sidecar(("U1", "")),
+        "demo",
+        pins=[
+            SemanticPin("U1", "1", "1", "ic", (3.0, 5.0), "AIN0", "U1"),
+            SemanticPin("U1", "2", "2", "ic", (13.0, 5.0), "AIN1", "U1"),
+        ],
+        bodies=[("U1", (4.0, 4.0, 12.0, 8.0))],
+        ports=[SemanticPort("N1", "net", (3.0, 5.0))],
+    )
+    body = _diagen_body_box(svg, "U1")
+    names = dict(_diagen_text_boxes(svg, "pin-name"))
+    assert {"AIN0", "AIN1"} <= set(names)
+    for name in ("AIN0", "AIN1"):
+        box = names[name]
+        assert box[0] >= body[0] and box[1] >= body[1]
+        assert box[2] <= body[2] and box[3] <= body[3]
+    assert not _overlaps(names["AIN0"], names["AIN1"])
+
+
+def test_render_diagen_svg_places_pin_numbers_outside_above_the_stub() -> None:
+    drawing = _diagen_drawing([dgeom.Text(pos=(7.0, 2.0), s="U1", anchor="c", size=1.0)])
+    svg = render_diagen_svg(
+        drawing,
+        _diagen_sidecar(("U1", "")),
+        "demo",
+        pins=[SemanticPin("U1", "1", "1", "ic", (1.0, 5.0), "IN", "U1")],
+        bodies=[("U1", (5.0, 4.0, 9.0, 8.0))],
+        ports=[SemanticPort("N1", "net", (1.0, 5.0))],
+    )
+    body = _diagen_body_box(svg, "U1")
+    pin_x, pin_y = _diagen_pin_center(svg, "U1", "1")
+    numbers = dict(_diagen_text_boxes(svg, "pin-number"))
+    assert "1" in numbers
+    box = numbers["1"]
+    assert box[2] <= body[0] + _TOL_MM
+    assert box[3] <= pin_y + _TOL_MM
+    assert pin_x < box[0]
+
+
+def test_render_diagen_svg_hides_resistor_pin_numbers_from_visual_rules() -> None:
+    drawing = _diagen_drawing(
+        [
+            dgeom.Text(pos=(3.0, 2.0), s="R1", anchor="c", size=1.0),
+            dgeom.Text(pos=(3.0, 8.0), s="10k", anchor="c", size=1.0),
+        ]
+    )
+    svg = render_diagen_svg(
+        drawing,
+        _diagen_sidecar(("R1", "10k")),
+        "demo",
+        pins=[SemanticPin("R1", "1", "1", "resistor", (1.0, 5.0))],
+        bodies=[("R1", (2.0, 4.0, 4.0, 6.0))],
+        ports=[SemanticPort("N1", "net", (1.0, 5.0))],
+    )
+    assert 'class="pin-number"' not in svg
+
+
+def test_render_diagen_svg_uses_fixed_a3_canvas_and_rejects_overflow() -> None:
+    svg = _diagen_fixture_svg()
+    assert 'width="420mm"' in svg
+    assert 'height="297mm"' in svg
+    assert 'viewBox="0 0 420 297"' in svg
+    assert 'class="frame"' in svg
+    assert 'class="title"' in svg
+    far = dgeom.Drawing(
+        prims=[],
+        bbox=(0.0, 0.0, 1000.0, 10.0),
+        title="demo",
+        wires={},
+        junctions=[],
+    )
+    with pytest.raises(SchematicRenderError, match="A3"):
+        render_diagen_svg(far, _diagen_sidecar(("R1", "10k")), "demo")
+
+
+def test_render_diagen_svg_never_rotates_text() -> None:
+    svg = _diagen_fixture_svg()
+    assert "rotate(" not in svg
+    assert 'transform="rotate' not in svg
+
+
+def test_render_diagen_svg_keeps_bottom_pin_name_outside_the_body() -> None:
+    drawing = _diagen_drawing([dgeom.Text(pos=(8.0, 2.0), s="U1", anchor="c", size=1.0)])
+    svg = render_diagen_svg(
+        drawing,
+        _diagen_sidecar(("U1", "")),
+        "demo",
+        pins=[SemanticPin("U1", "1", "1", "ic", (8.0, 8.0), "LONG_PIN_NAME", "U1")],
+        bodies=[("U1", (4.0, 4.0, 12.0, 8.0))],
+        ports=[SemanticPort("N1", "net", (8.0, 12.0))],
+    )
+    body = _diagen_body_box(svg, "U1")
+    names = dict(_diagen_text_boxes(svg, "pin-name"))
+    assert "LONG_PIN_NAME" in names
+    assert names["LONG_PIN_NAME"][1] >= body[3] - _TOL_MM
+
+
+def test_render_diagen_svg_frames_the_notes_block() -> None:
+    drawing = _diagen_drawing([dgeom.Text(pos=(3.0, 2.0), s="R1", anchor="c", size=1.0)])
+    svg = render_diagen_svg(
+        drawing,
+        _diagen_sidecar(("R1", "10k")),
+        "demo",
+        pins=[SemanticPin("R1", "1", "1", "resistor", (1.0, 4.0))],
+        bodies=[("R1", (2.0, 4.0, 4.0, 6.0))],
+        ports=[SemanticPort("N1", "net", (1.0, 4.0))],
+        notes=["Check the board before fabrication."],
+    )
+    frames: list[tuple[float, float, float, float]] = []
+    for match in re.finditer(r"<rect\b([^>]*)/>", svg):
+        attrs = dict(_ATTR_PATTERN.findall(match.group(1)))
+        if attrs.get("class") != "region":
+            continue
+        x, y = float(attrs["x"]), float(attrs["y"])
+        frames.append((x, y, x + float(attrs["width"]), y + float(attrs["height"])))
+    headings = _diagen_text_boxes(svg, "head")
+    assert len(frames) == 1
+    assert len(headings) == 1 and headings[0][0] == "NOTES"
+    heading = headings[0][1]
+    frame = frames[0]
+    assert frame[0] <= heading[0] and frame[1] <= heading[1]
+    assert heading[2] <= frame[2] and heading[3] <= frame[3]

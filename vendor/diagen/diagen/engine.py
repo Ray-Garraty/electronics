@@ -665,26 +665,40 @@ def _clean_paths(paths, pins, blocked, stubs):
     pin_by_net = defaultdict(set)
     for point, (net, _d) in pins.items():
         pin_by_net[net].add(point)
-    foreign = set()
+    foreign_h = set()
+    foreign_v = set()
     for edges in paths.values():
         for a, b in edges:
-            for q in _span(a, b):
-                foreign.add(q)
+            target = foreign_h if a[1] == b[1] else foreign_v
+            target.update(_span(a, b))
     out = {}
     for net, edges in paths.items():
-        own = {q for a, b in edges for q in _span(a, b)}
+        own_h = set()
+        own_v = set()
+        for a, b in edges:
+            target = own_h if a[1] == b[1] else own_v
+            target.update(_span(a, b))
         cleaned = _clean_net(
-            net, edges, pin_by_net.get(net, set()), blocked, pins, stubs, foreign - own
+            net,
+            edges,
+            pin_by_net.get(net, set()),
+            blocked,
+            pins,
+            stubs,
+            foreign_h - own_h,
+            foreign_v - own_v,
         )
         out[net] = cleaned if cleaned is not None else edges
     return out
 
 
-def _clean_net(net, edges, net_pins, blocked, pins, stubs, foreign):
+def _clean_net(net, edges, net_pins, blocked, pins, stubs, foreign_h, foreign_v):
     segments = _segments(edges)
     segments = _merge_runs(segments)
-    segments = _straighten_steps(net, segments, net_pins, blocked, pins, stubs, foreign)
-    segments = _merge_runs(segments)
+    segments = _straighten_steps(
+        net, segments, net_pins, blocked, pins, stubs, foreign_h, foreign_v
+    )
+    segments = _merge_runs(_prune_dangling(segments, net_pins))
     cleaned = _segments_to_edges(segments)
     if not _pins_connected(cleaned, net_pins):
         return None
@@ -745,10 +759,60 @@ def _union(spans):
     return [(lo, hi) for lo, hi in runs]
 
 
-def _straighten_steps(net, segments, net_pins, blocked, pins, stubs, foreign):
-    """Replace a one-grid H(1)V(1)H(1) step with a single bend when clear."""
-    for _ in range(len(segments) + 1):
+def _avoidable_short(segments, net_pins):
+    return sum(
+        1
+        for a, b in segments
+        if abs(a[0] - b[0]) + abs(a[1] - b[1]) < 2 and a not in net_pins and b not in net_pins
+    )
+
+
+def _prune_dangling(segments, net_pins):
+    """Drop dead-end branches that touch neither a pin nor another wire."""
+    changed = True
+    while changed:
         changed = False
+        coverage = defaultdict(int)
+        for a, b in segments:
+            for q in _span(a, b):
+                coverage[q] += 1
+        kept = []
+        for a, b in segments:
+            dangling = (
+                a not in net_pins and b not in net_pins and (coverage[a] == 1 or coverage[b] == 1)
+            )
+            if dangling:
+                changed = True
+                continue
+            kept.append((a, b))
+        segments = kept
+    return segments
+
+
+def _jog_rewrites(a, b, oa, ob):
+    if a[0] == b[0]:
+        bends = [(ob[0], a[1]), (oa[0], b[1])]
+        for bend in bends:
+            yield [(oa, bend), (bend, ob)]
+        for row in range(min(a[1], b[1]) - 4, max(a[1], b[1]) + 5):
+            if row in (a[1], b[1]):
+                continue
+            yield [(oa, (oa[0], row)), ((oa[0], row), (ob[0], row)), ((ob[0], row), ob)]
+    else:
+        bends = [(a[0], ob[1]), (b[0], oa[1])]
+        for bend in bends:
+            yield [(oa, bend), (bend, ob)]
+        for col in range(min(a[0], b[0]) - 4, max(a[0], b[0]) + 5):
+            if col in (a[0], b[0]):
+                continue
+            yield [(oa, (col, oa[1])), ((col, oa[1]), (col, ob[1])), ((col, ob[1]), ob)]
+
+
+def _straighten_steps(net, segments, net_pins, blocked, pins, stubs, foreign_h, foreign_v):
+    """Replace a one-grid H(1)V(1)H(1) step with a clear single-bend or detour."""
+    for _ in range(len(segments) + 1):
+        current = (_avoidable_short(segments, net_pins), len(segments))
+        best = None
         for index, (a, b) in enumerate(segments):
             if abs(a[0] - b[0]) + abs(a[1] - b[1]) != 1:
                 continue
@@ -760,20 +824,23 @@ def _straighten_steps(net, segments, net_pins, blocked, pins, stubs, foreign):
             ha, hb = ja[0], jb[0]
             oa = ha[1] if ha[0] == a else ha[0]
             ob = hb[1] if hb[0] == b else hb[0]
-            bend = (ob[0], a[1]) if a[0] == b[0] else (a[0], ob[1])
-            first = (oa, bend)
-            second = (bend, ob)
-            if _degenerate(first) or _degenerate(second):
-                continue
-            if not _clear_rewrite(first, second, a, b, oa, ob, net, blocked, pins, stubs, foreign):
-                continue
-            segments = [seg for seg in segments if seg not in (ha, hb, (a, b))]
-            segments += [first, second]
-            changed = True
+            base = [seg for seg in segments if seg not in (ha, hb, (a, b))]
+            for spans in _jog_rewrites(a, b, oa, ob):
+                if any(_degenerate(span) for span in spans):
+                    continue
+                if not _clear_spans(
+                    spans, {a, b, oa, ob}, net, blocked, pins, stubs, foreign_h, foreign_v
+                ):
+                    continue
+                candidate = _merge_runs(_prune_dangling(_merge_runs(base + spans), net_pins))
+                if not _pins_connected(_segments_to_edges(candidate), net_pins):
+                    continue
+                key = (_avoidable_short(candidate, net_pins), len(candidate))
+                if key < current and (best is None or key < best[0]):
+                    best = (key, candidate)
+        if best is None:
             break
-        if not changed:
-            break
-        segments = _merge_runs(segments)
+        segments = best[1]
     return segments
 
 
@@ -785,15 +852,22 @@ def _degenerate(seg):
     return seg[0] == seg[1]
 
 
-def _clear_rewrite(first, second, a, b, oa, ob, net, blocked, pins, stubs, foreign):
-    """The new spans are clear of bodies, pins, foreign stubs and foreign wires.
-    Endpoints that already carried the net stay allowed."""
-    ends = {a, b, oa, ob}
-    for seg in (first, second):
+def _clear_spans(spans, ends, net, blocked, pins, stubs, foreign_h, foreign_v):
+    """The new spans are clear of bodies, foreign pins, stubs and parallel
+    foreign wires. Endpoints that already carried the net stay allowed, and
+    crossing another pin of the same net keeps that net's connectivity intact;
+    a perpendicular wire crossing stays a plain crossing (no junction)."""
+    for seg in spans:
+        horizontal = seg[0][1] == seg[1][1]
+        blocked_parallel = foreign_h if horizontal else foreign_v
         for q in _span(*seg):
             if q in ends:
                 continue
-            if q in blocked or q in pins or q in foreign:
+            if q in pins:
+                if pins[q][0] != net:
+                    return False
+                continue
+            if q in blocked or q in blocked_parallel:
                 return False
             if stubs.get(q) not in (None, net):
                 return False

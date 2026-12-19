@@ -10,10 +10,11 @@ from __future__ import annotations
 import itertools
 import math
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import TypeAlias
 
+from harness.common.visual_rules import load_visual_rules
 from harness.gates.connectivity import (
     _close,
     _lib_pins,
@@ -1185,17 +1186,486 @@ def _schematic_overlaps(text: str) -> dict[str, float]:
     }
 
 
+@dataclass(frozen=True)
+class SvgGeometryMetrics:
+    """Spec §12.2 canvas, collision, label, block and semantic measurements."""
+
+    viewbox: tuple[float, float, float, float] | None
+    physical_mm: tuple[float, float] | None
+    overflow_items: int
+    text_length_attributes: int
+    length_adjust_attributes: int
+    hidden_text: int
+    stroked_text_groups: int
+    rotated_text: int
+    text_below_minimum: int
+    duplicate_text: int
+    duplicate_paths: int
+    zero_length_paths: int
+    text_text_overlaps: int
+    text_body_collisions: int
+    text_wire_collisions: int
+    wire_body_collisions: int
+    label_count: int
+    label_label_overlaps: int
+    label_wire_collisions: int
+    labels_off_sheet: int
+    labels_missing_from_sidecar: int
+    label_texts_not_in_sidecar: int
+    block_frames: int
+    block_frame_overlaps: int
+    block_frames_outside_inner: int
+    block_heading_count: int
+    block_headings_outside_frames: int
+    semantic_counts: tuple[tuple[str, int], ...]
+    semantic_data_keys: tuple[str, ...]
+    semantic_missing_data: int
+    has_title: bool
+    has_desc: bool
+    has_metadata: bool
+
+
+_GEOM_INNER = (20.0, 10.0, 410.0, 287.0)
+_GEOM_TOL = 0.001
+_GEOM_SHRINK = 0.002
+_GEOM_TEXT_PAD = 0.15
+_SEMANTIC_NAMES = ("body", "pin", "port", "dot", "wire", "sym")
+_SEMANTIC_REQUIRED = {
+    "body": ("data-ref",),
+    "pin": ("data-ref", "data-pin"),
+    "port": ("data-net", "data-kind"),
+    "dot": (),
+    "wire": ("data-net",),
+    "sym": (),
+}
+_LABEL_CLASSES = frozenset({"net", "power", "pwr", "s"})
+_FRAME_TEXT_CLASSES = frozenset({"frt", "title"})
+_BLOCK_FRAME_CLASSES = frozenset({"region", "z"})
+_BODY_CLASS = "body"
+_DATA_KEYS = ("data-ref", "data-pin", "data-net", "data-kind")
+_BOLD_WEIGHTS = frozenset({"bold", "600", "700", "800", "900"})
+
+
+def _geom_rule_number(section: str, key: str, default: float) -> float:
+    table = load_visual_rules().get(section)
+    if not isinstance(table, dict):
+        return default
+    raw = table.get(key)
+    return float(raw) if isinstance(raw, (int, float)) and not isinstance(raw, bool) else default
+
+
+def _geom_overlap(left: Box, right: Box, tol: float = _GEOM_TOL) -> bool:
+    return (
+        left[0] < right[2] - tol
+        and right[0] < left[2] - tol
+        and left[1] < right[3] - tol
+        and right[1] < left[3] - tol
+    )
+
+
+def _geom_contained(inner: Box, outer: Box, tol: float = _GEOM_TOL) -> bool:
+    return (
+        inner[0] >= outer[0] - tol
+        and inner[1] >= outer[1] - tol
+        and inner[2] <= outer[2] + tol
+        and inner[3] <= outer[3] + tol
+    )
+
+
+def _geom_inside(box: Box, outer: Box) -> bool:
+    return _geom_contained(box, outer, tol=0.01)
+
+
+def _geom_segment_enters_box(start: Point, end: Point, box: Box, shrink: float) -> bool:
+    x0, y0, x1, y1 = box
+    x0, y0, x1, y1 = x0 + shrink, y0 + shrink, x1 - shrink, y1 - shrink
+    if x1 <= x0 or y1 <= y0:
+        return False
+    sx, sy = start
+    ex, ey = end
+    if abs(sy - ey) <= 1e-9:
+        return y0 < sy < y1 and max(min(sx, ex), x0) < min(max(sx, ex), x1)
+    if abs(sx - ex) <= 1e-9:
+        return x0 < sx < x1 and max(min(sy, ey), y0) < min(max(sy, ey), y1)
+    delta_x, delta_y = ex - sx, ey - sy
+    lower, upper = 0.0, 1.0
+    for denom, numer in (
+        (-delta_x, sx - x0),
+        (delta_x, x1 - sx),
+        (-delta_y, sy - y0),
+        (delta_y, y1 - sy),
+    ):
+        if denom == 0:
+            if numer < 0:
+                return False
+            continue
+        ratio = numer / denom
+        if denom < 0:
+            if ratio > upper:
+                return False
+            lower = max(lower, ratio)
+        else:
+            if ratio < lower:
+                return False
+            upper = min(upper, ratio)
+    return lower < upper
+
+
+def _geom_box(x: float, y: float, width: float, height: float) -> Box:
+    return (x, y, x + width, y + height)
+
+
+def _geom_text_box(
+    x: float, y: float, size: float, anchor: str, content: str, *, bold: bool = False
+) -> Box:
+    section, key = ("text_metrics", "bold_char_width") if bold else ("text_metrics", "char_width")
+    char_width = _geom_rule_number(section, key, 0.66 if bold else 0.60)
+    ascent = _geom_rule_number("text_metrics", "ascent", 0.78)
+    descent = _geom_rule_number("text_metrics", "descent", 0.22)
+    width = max(size, max(len(content), 1) * char_width * size + _GEOM_TEXT_PAD)
+    if anchor == "middle":
+        x0, x1 = x - width / 2, x + width / 2
+    elif anchor == "end":
+        x0, x1 = x - width, x
+    else:
+        x0, x1 = x, x + width
+    return (x0, y - ascent * size, x1, y + descent * size)
+
+
+def _geom_path_segments(data: str) -> list[tuple[Point, Point]]:
+    tokens = re.findall(r"-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|[A-Za-z]", data)
+    segments: list[tuple[Point, Point]] = []
+    index = 0
+    cursor = (0.0, 0.0)
+    command = ""
+    while index < len(tokens):
+        token = tokens[index]
+        if token.isalpha():
+            command = token
+            index += 1
+            continue
+        kind = command.upper()
+        relative = command.islower()
+        if kind in ("M", "L") and index + 1 < len(tokens):
+            x, y = float(tokens[index]), float(tokens[index + 1])
+            index += 2
+            new = (cursor[0] + x, cursor[1] + y) if relative else (x, y)
+            if kind == "L":
+                segments.append((cursor, new))
+            cursor = new
+        elif kind == "H" and index < len(tokens):
+            x = float(tokens[index])
+            index += 1
+            new = (cursor[0] + x if relative else x, cursor[1])
+            segments.append((cursor, new))
+            cursor = new
+        elif kind == "V" and index < len(tokens):
+            y = float(tokens[index])
+            index += 1
+            new = (cursor[0], cursor[1] + y if relative else y)
+            segments.append((cursor, new))
+            cursor = new
+        else:
+            index += 1
+    return segments
+
+
+def _geom_number(attrs: dict[str, str], key: str) -> float:
+    try:
+        return float(attrs.get(key, "0"))
+    except ValueError:
+        return 0.0
+
+
+def _geom_physical_mm(text: str) -> tuple[float, float] | None:
+    match = re.search(r"<svg\b([^>]*)>", text, re.DOTALL)
+    if match is None:
+        return None
+    attrs = dict(_ATTR_RE.findall(match.group(1)))
+    width, height = attrs.get("width", ""), attrs.get("height", "")
+    if not (width.endswith("mm") and height.endswith("mm")):
+        return None
+    try:
+        return (float(width[:-2]), float(height[:-2]))
+    except ValueError:
+        return None
+
+
+def _geom_missing_semantic_data(attrs: dict[str, str], classes: set[str]) -> bool:
+    for name, required in _SEMANTIC_REQUIRED.items():
+        if name not in classes:
+            continue
+        if any(not (attrs.get(key) or "").strip() for key in required):
+            return True
+    return False
+
+
+def _geom_semantic_scan(text: str) -> tuple[dict[str, int], set[str], int]:
+    class_counts: dict[str, int] = {}
+    data_keys: set[str] = set()
+    missing = 0
+    for match in re.finditer(r"<[A-Za-z][\w:-]*\b([^>]*)>", text):
+        attrs = dict(_ATTR_RE.findall(match.group(1)))
+        classes = set((attrs.get("class") or "").split())
+        for name in classes:
+            class_counts[name] = class_counts.get(name, 0) + 1
+        data_keys.update(key for key in _DATA_KEYS if (attrs.get(key) or "").strip())
+        if _geom_missing_semantic_data(attrs, classes):
+            missing += 1
+    return class_counts, data_keys, missing
+
+
+def _geom_texts(text: str) -> list[tuple[str, str, float, str, Box]]:
+    texts: list[tuple[str, str, float, str, Box]] = []
+    for match in re.finditer(r"<text\b([^>]*)>(.*?)</text>", text, re.DOTALL):
+        attrs = dict(_ATTR_RE.findall(match.group(1)))
+        content = re.sub(r"<[^>]+>", "", match.group(2)).strip()
+        if not content:
+            continue
+        size = _geom_number(attrs, "font-size") or 1.27
+        anchor = attrs.get("text-anchor") or "start"
+        point = (_geom_number(attrs, "x"), _geom_number(attrs, "y"))
+        bold = (attrs.get("font-weight") or "").strip().lower() in _BOLD_WEIGHTS
+        box = _geom_text_box(point[0], point[1], size, anchor, content, bold=bold)
+        texts.append((content, attrs.get("class") or "", size, anchor, box))
+    return texts
+
+
+def _geom_rect_parts(text: str) -> tuple[list[Box], list[Box], list[Box]]:
+    bodies: list[Box] = []
+    block_frames: list[Box] = []
+    content: list[Box] = []
+    for match in re.finditer(r"<rect\b([^>]*?)/?>", text, re.DOTALL):
+        attrs = dict(_ATTR_RE.findall(match.group(1)))
+        classes = set((attrs.get("class") or "").split())
+        box = _geom_box(
+            _geom_number(attrs, "x"),
+            _geom_number(attrs, "y"),
+            _geom_number(attrs, "width"),
+            _geom_number(attrs, "height"),
+        )
+        if _BODY_CLASS in classes:
+            bodies.append(box)
+        if classes & _BLOCK_FRAME_CLASSES:
+            block_frames.append(box)
+            content.append(box)
+        elif not (classes & {"frame", "fr"}):
+            content.append(box)
+    return bodies, block_frames, content
+
+
+def _geom_line_parts(text: str) -> tuple[list[tuple[Point, Point]], list[Box]]:
+    wires: list[tuple[Point, Point]] = []
+    content: list[Box] = []
+    for match in re.finditer(r"<line\b([^>]*?)/?>", text, re.DOTALL):
+        attrs = dict(_ATTR_RE.findall(match.group(1)))
+        classes = set((attrs.get("class") or "").split())
+        if classes & {"frame", "fr"}:
+            continue
+        start = (_geom_number(attrs, "x1"), _geom_number(attrs, "y1"))
+        end = (_geom_number(attrs, "x2"), _geom_number(attrs, "y2"))
+        if "wire" in classes:
+            wires.append((start, end))
+        content.extend([(start[0], start[1], start[0], start[1]), (end[0], end[1], end[0], end[1])])
+    return wires, content
+
+
+def _geom_path_parts(text: str) -> tuple[list[tuple[Point, Point]], list[Box]]:
+    wires: list[tuple[Point, Point]] = []
+    content: list[Box] = []
+    for match in re.finditer(r"<path\b([^>]*?)/?>", text, re.DOTALL):
+        attrs = dict(_ATTR_RE.findall(match.group(1)))
+        classes = set((attrs.get("class") or "").split())
+        segments = _geom_path_segments(attrs.get("d", ""))
+        if classes & {"wire", "w"}:
+            wires.extend(segments)
+        for start, end in segments:
+            content.extend(
+                [(start[0], start[1], start[0], start[1]), (end[0], end[1], end[0], end[1])]
+            )
+    return wires, content
+
+
+def _geom_shape_boxes(text: str) -> list[Box]:
+    content: list[Box] = []
+    for match in re.finditer(r"<(polyline|polygon)\b([^>]*?)/?>", text, re.DOTALL):
+        attrs = dict(_ATTR_RE.findall(match.group(2)))
+        points = re.findall(r"(-?[\d.]+),(-?[\d.]+)", attrs.get("points", ""))
+        content.extend((float(x), float(y), float(x), float(y)) for x, y in points)
+    for match in re.finditer(r"<(circle|ellipse)\b([^>]*?)/?>", text, re.DOTALL):
+        attrs = dict(_ATTR_RE.findall(match.group(2)))
+        radius = _geom_number(attrs, "r")
+        centre = (_geom_number(attrs, "cx"), _geom_number(attrs, "cy"))
+        content.append(
+            (centre[0] - radius, centre[1] - radius, centre[0] + radius, centre[1] + radius)
+        )
+    return content
+
+
+def _geom_text_body_collisions(
+    content_texts: list[tuple[str, str, float, str, Box]], bodies: list[Box]
+) -> int:
+    total = 0
+    for _content, css, _size, _anchor, box in content_texts:
+        classes = set(css.split())
+        for body in bodies:
+            if not _geom_overlap(box, body):
+                continue
+            if "pin-name" in classes and _geom_contained(box, body):
+                continue
+            total += 1
+    return total
+
+
+def _geom_label_stats(
+    content_texts: list[tuple[str, str, float, str, Box]],
+    wires: list[tuple[Point, Point]],
+    viewbox: tuple[float, float, float, float] | None,
+    sidecar_nets: Iterable[str] | None,
+) -> tuple[int, int, int, int, int, int]:
+    labels = [item for item in content_texts if set(item[1].split()) & _LABEL_CLASSES]
+    overlaps = sum(
+        1
+        for index, left in enumerate(labels)
+        for right in labels[index + 1 :]
+        if _geom_overlap(left[4], right[4])
+    )
+    wire_collisions = sum(
+        1
+        for label in labels
+        for start, end in wires
+        if _geom_segment_enters_box(start, end, label[4], _GEOM_SHRINK)
+    )
+    sheet = viewbox if viewbox is not None else (0.0, 0.0, 420.0, 297.0)
+    sheet_box = (sheet[0], sheet[1], sheet[0] + sheet[2], sheet[1] + sheet[3])
+    off_sheet = sum(1 for label in labels if not _geom_inside(label[4], sheet_box))
+    label_texts = {item[0] for item in labels}
+    nets = set(sidecar_nets or ())
+    missing = len(nets - label_texts)
+    not_in_sidecar = len(label_texts - nets) if sidecar_nets is not None else 0
+    return len(labels), overlaps, wire_collisions, off_sheet, missing, not_in_sidecar
+
+
+def _geom_block_stats(
+    content_texts: list[tuple[str, str, float, str, Box]], block_frames: list[Box]
+) -> tuple[int, int, int, int]:
+    headings = [item for item in content_texts if "head" in set(item[1].split())]
+    overlaps = sum(
+        1
+        for index, left in enumerate(block_frames)
+        for right in block_frames[index + 1 :]
+        if _geom_overlap(left, right)
+    )
+    outside_inner = sum(1 for frame in block_frames if not _geom_inside(frame, _GEOM_INNER))
+    headings_outside = sum(
+        1
+        for heading in headings
+        if not any(_geom_contained(heading[4], frame, tol=0.01) for frame in block_frames)
+    )
+    return overlaps, outside_inner, len(headings), headings_outside
+
+
+def audit_svg_geometry(text: str, sidecar_nets: Iterable[str] | None = None) -> SvgGeometryMetrics:
+    """Measure the spec §12.2 fidelity thresholds on one rendered SVG."""
+    hygiene = measure_svg(text)
+    hygiene_audit = audit_svg(text)
+    viewbox = hygiene.viewbox
+    physical = _geom_physical_mm(text)
+    class_counts, data_keys, semantic_missing = _geom_semantic_scan(text)
+    texts = _geom_texts(text)
+    bodies, block_frames, content = _geom_rect_parts(text)
+    line_wires, line_content = _geom_line_parts(text)
+    path_wires, path_content = _geom_path_parts(text)
+    wires = line_wires + path_wires
+    content.extend(line_content)
+    content.extend(path_content)
+    content.extend(_geom_shape_boxes(text))
+
+    content_texts = [item for item in texts if not (set(item[1].split()) & _FRAME_TEXT_CLASSES)]
+    content.extend(item[4] for item in content_texts)
+    overflow = sum(1 for box in content if not _geom_inside(box, _GEOM_INNER))
+
+    text_text = sum(
+        1
+        for index, left in enumerate(content_texts)
+        for right in content_texts[index + 1 :]
+        if _geom_overlap(left[4], right[4])
+    )
+    text_body = _geom_text_body_collisions(content_texts, bodies)
+    text_wire = sum(
+        1
+        for item in content_texts
+        for start, end in wires
+        if _geom_segment_enters_box(start, end, item[4], _GEOM_SHRINK)
+    )
+    wire_body = sum(
+        1
+        for start, end in wires
+        for body in bodies
+        if _geom_segment_enters_box(start, end, body, _GEOM_TOL)
+    )
+    (
+        label_count,
+        label_overlaps,
+        label_wire,
+        labels_off,
+        labels_missing,
+        labels_not_in_sidecar,
+    ) = _geom_label_stats(content_texts, wires, viewbox, sidecar_nets)
+    frame_overlaps, frames_outside, headings_count, headings_outside = _geom_block_stats(
+        content_texts, block_frames
+    )
+
+    return SvgGeometryMetrics(
+        viewbox=viewbox,
+        physical_mm=physical,
+        overflow_items=overflow,
+        text_length_attributes=hygiene.text_length_attributes,
+        length_adjust_attributes=hygiene.length_adjust_attributes,
+        hidden_text=hygiene.hidden_text,
+        stroked_text_groups=hygiene.stroked_text_groups,
+        rotated_text=hygiene_audit.rotated_text,
+        text_below_minimum=hygiene.text_below_minimum,
+        duplicate_text=hygiene_audit.duplicate_text,
+        duplicate_paths=hygiene_audit.duplicate_paths,
+        zero_length_paths=hygiene_audit.zero_length_paths,
+        text_text_overlaps=text_text,
+        text_body_collisions=text_body,
+        text_wire_collisions=text_wire,
+        wire_body_collisions=wire_body,
+        label_count=label_count,
+        label_label_overlaps=label_overlaps,
+        label_wire_collisions=label_wire,
+        labels_off_sheet=labels_off,
+        labels_missing_from_sidecar=labels_missing,
+        label_texts_not_in_sidecar=labels_not_in_sidecar,
+        block_frames=len(block_frames),
+        block_frame_overlaps=frame_overlaps,
+        block_frames_outside_inner=frames_outside,
+        block_heading_count=headings_count,
+        block_headings_outside_frames=headings_outside,
+        semantic_counts=tuple((name, class_counts.get(name, 0)) for name in _SEMANTIC_NAMES),
+        semantic_data_keys=tuple(sorted(key for key in _DATA_KEYS if key in data_keys)),
+        semantic_missing_data=semantic_missing,
+        has_title=re.search(r"<title\b", text) is not None,
+        has_desc=re.search(r"<desc\b", text) is not None,
+        has_metadata=re.search(r"<metadata\b", text) is not None,
+    )
+
+
 __all__ = [
     "GRID_MM",
     "MIN_TEXT_MM",
     "JunctionMetrics",
     "LabelMetrics",
     "SchematicMetrics",
+    "SvgGeometryMetrics",
     "SvgMetrics",
     "VisualAudit",
     "WireMetrics",
     "audit_schematic",
     "audit_svg",
+    "audit_svg_geometry",
     "measure_schematic",
     "measure_svg",
 ]

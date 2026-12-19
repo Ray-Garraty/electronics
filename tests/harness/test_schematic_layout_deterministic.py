@@ -244,6 +244,25 @@ def test_search_options_random_and_wall_clock_are_unreachable(
             assert node.attr not in forbidden
 
 
+def test_components_from_different_regions_stay_in_separate_nodes() -> None:
+    circuit = parse_diagen(
+        "\n".join(
+            [
+                "title cross-region fixture",
+                "option regions=a,b",
+                "option region_layout=a:0,b:0",
+                "rail VCC",
+                "ground GND",
+                "R1 res a=SIG b=VCC 10k region=a",
+                "C1 capacitor a=SIG b=GND 100n region=b",
+                "input SIG",
+            ]
+        )
+    )
+    layout = build_deterministic_layout(circuit)
+    assert layout.node_of["R1"] is not layout.node_of["C1"]
+
+
 def test_module_has_no_board_ids_or_board_paths() -> None:
     source = inspect.getsource(schematic_layout)
     assert "boards/" not in source

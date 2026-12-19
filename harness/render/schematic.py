@@ -454,7 +454,11 @@ def _drop_texts(svg: str, hidden: Iterable[str]) -> str:
     return _TEXT_ELEMENT_RE.sub(drop, svg)
 
 
-def _apply_values(svg: str, sidecar: Mapping[str, object], value_map: Mapping[str, str]) -> str:
+def _value_replacements(
+    sidecar: Mapping[str, object], value_map: Mapping[str, str] | None
+) -> dict[str, str]:
+    if not value_map:
+        return {}
     replacements: dict[str, str] = {}
     components = sidecar.get("components")
     if isinstance(components, list):
@@ -466,7 +470,11 @@ def _apply_values(svg: str, sidecar: Mapping[str, object], value_map: Mapping[st
             raw = component.get("value")
             if isinstance(ref, str) and isinstance(raw, str) and ref in value_map:
                 replacements[raw] = value_map[ref]
-    replacements = {raw: formatted for raw, formatted in replacements.items() if raw != formatted}
+    return {raw: formatted for raw, formatted in replacements.items() if raw != formatted}
+
+
+def _apply_values(svg: str, sidecar: Mapping[str, object], value_map: Mapping[str, str]) -> str:
+    replacements = _value_replacements(sidecar, value_map)
 
     def replace(match: re.Match[str]) -> str:
         content = re.sub(r"<[^>]+>", "", match.group(1)).strip()
@@ -1183,9 +1191,10 @@ def _diagen_text_element(
     values: frozenset[str],
     rails: frozenset[str],
     pos: tuple[float, float] | None = None,
+    content: str | None = None,
 ) -> str:
     x, y = scale(prim.pos) if pos is None else pos
-    content = escape(prim.s)
+    content = escape(prim.s if content is None else content)
     anchor = "start" if "w" in prim.anchor else "end" if "e" in prim.anchor else "middle"
     size = _diagen_text_size(prim, rails)
     if prim.s in references:
@@ -1204,6 +1213,14 @@ def _diagen_text_element(
     )
 
 
+def _text_width_mm(
+    content: str, size: float, *, bold: bool = False, factor: float | None = None
+) -> float:
+    if factor is None:
+        factor = _TEXT_BOLD_FACTOR if bold else _TEXT_WIDTH_FACTOR
+    return max(size, max(len(content), 1) * factor * size + 0.15)
+
+
 def _text_box_mm(
     x: float,
     y: float,
@@ -1214,9 +1231,7 @@ def _text_box_mm(
     bold: bool = False,
     factor: float | None = None,
 ) -> TextBox:
-    if factor is None:
-        factor = _TEXT_BOLD_FACTOR if bold else _TEXT_WIDTH_FACTOR
-    width = max(len(content), 1) * factor * size + 0.15
+    width = _text_width_mm(content, size, bold=bold, factor=factor)
     x0 = x - width / 2 if anchor == "middle" else (x if anchor == "start" else x - width)
     return (x0, y - _TEXT_ASCENT * size, x0 + width, y + _TEXT_DESCENT * size)
 
@@ -1342,10 +1357,12 @@ def _primitive_lines(
     placed: list[TextBox],
     static_boxes: list[TextBox],
     bounds: TextBox,
+    replacements: Mapping[str, str] | None = None,
 ) -> tuple[list[str], set[str], dict[str, tuple[tuple[float, float], str]]]:
     lines: list[str] = []
     drawn_values: set[str] = set()
     reference_spots: dict[str, tuple[tuple[float, float], str]] = {}
+    replacement_table = replacements or {}
     for prim in drawing.prims:
         if isinstance(prim, dgeom.Text):
             if prim.s in values:
@@ -1358,19 +1375,22 @@ def _primitive_lines(
             )
             text_size = _diagen_text_size(prim, rails)
             bold = prim.s in references
+            shown = replacement_table.get(prim.s, prim.s)
             x, y = _place_clear_text(
                 x,
                 y,
                 text_size,
                 text_anchor,
-                prim.s,
+                shown,
                 wires,
                 [*static_boxes, *placed],
                 bold=bold,
                 bounds=bounds,
             )
-            placed.append(_text_box_mm(x, y, text_size, text_anchor, prim.s, bold=bold))
-            lines.append(_diagen_text_element(prim, scale, references, values, rails, (x, y)))
+            placed.append(_text_box_mm(x, y, text_size, text_anchor, shown, bold=bold))
+            lines.append(
+                _diagen_text_element(prim, scale, references, values, rails, (x, y), shown)
+            )
             continue
         graphic = _graphic_element(prim, scale, wire_keys, junction_keys)
         if graphic is not None:
@@ -1387,6 +1407,7 @@ def _value_lines(
     placed: list[TextBox],
     static_boxes: list[TextBox],
     bounds: TextBox,
+    value_map: Mapping[str, str] | None = None,
 ) -> list[str]:
     lines: list[str] = []
     for ref, value in _sidecar_components(sidecar):
@@ -1395,19 +1416,20 @@ def _value_lines(
         spot, anchor = reference_spots[ref]
         x, y = scale(spot)
         text_anchor = "start" if "w" in anchor else "end" if "e" in anchor else "middle"
+        displayed = (value_map or {}).get(ref, value)
         text_y = y + BODY_FONT_MM * 1.45
         x, text_y = _place_clear_text(
             x,
             text_y,
             BODY_FONT_MM,
             text_anchor,
-            value,
+            displayed,
             wires,
             [*static_boxes, *placed],
             bounds=bounds,
         )
-        placed.append(_text_box_mm(x, text_y, BODY_FONT_MM, text_anchor, value))
-        lines.append(_text_element("value", x, text_y, BODY_FONT_MM, text_anchor, value))
+        placed.append(_text_box_mm(x, text_y, BODY_FONT_MM, text_anchor, displayed))
+        lines.append(_text_element("value", x, text_y, BODY_FONT_MM, text_anchor, displayed))
     return lines
 
 
@@ -1464,31 +1486,36 @@ def _pin_name_candidates(
     if body is None:
         yield cx, cy + baseline, "middle"
         return
-    width = max(len(pin.name), 1) * _TEXT_WIDTH_FACTOR * size + 0.15
+    width = _text_width_mm(pin.name, size)
     body_w = body[2] - body[0]
-    inset = _PIN_NAME_INSET_MM
-    if cx < body[0] - 1e-6 or cx > body[2] + 1e-6:
-        left = cx < body[0]
-        if width + 2 * inset <= body_w:
-            if left:
-                yield body[0] + inset, cy + baseline, "start"
+    # Shrink the inset on a small body so two opposing names on one row keep a
+    # visible gap instead of overlapping at the centre.
+    max_inset = (body_w - 2 * width) / 2.0 - _TEXT_MARGIN_MM
+    if max_inset >= 0.3:
+        inset = min(_PIN_NAME_INSET_MM, max_inset)
+        if cx < body[0] - 1e-6:
+            yield body[0] + inset, cy + baseline, "start"
+        elif cx > body[2] + 1e-6:
+            yield body[2] - inset, cy + baseline, "end"
+        else:
+            top = cy <= (body[1] + body[3]) / 2
+            if top:
+                yield cx, body[1] + inset + _TEXT_ASCENT * size, "middle"
             else:
-                yield body[2] - inset, cy + baseline, "end"
-        elif left:
-            yield body[2] + inset, cy + baseline, "start"
-        else:
-            yield body[0] - inset, cy + baseline, "end"
-        return
-    top = cy <= (body[1] + body[3]) / 2
-    if width + 2 * inset <= body_w:
-        if top:
-            yield cx, body[1] + inset + _TEXT_ASCENT * size, "middle"
-        else:
-            yield cx, body[3] - inset - _TEXT_DESCENT * size, "middle"
-    elif top:
-        yield body[2] + inset, cy + baseline, "start"
+                yield cx, body[3] - inset - _TEXT_DESCENT * size, "middle"
+    outside = 0.5
+    if cx < body[0] - 1e-6:
+        yield body[2] + outside, cy + baseline, "start"
+        yield body[0] - outside, cy + baseline, "end"
+    elif cx > body[2] + 1e-6:
+        yield body[0] - outside, cy + baseline, "end"
+        yield body[2] + outside, cy + baseline, "start"
     else:
-        yield body[2] + inset, cy + baseline, "start"
+        top = cy <= (body[1] + body[3]) / 2
+        if top:
+            yield cx, body[1] - outside - _TEXT_DESCENT * size, "middle"
+        else:
+            yield cx, body[3] + outside + _TEXT_ASCENT * size, "middle"
 
 
 def _pin_number_candidates(
@@ -1560,10 +1587,12 @@ def _pin_number_line(
     body: TextBox | None,
     wires: list[Wire],
     placed: list[TextBox],
+    static_boxes: list[TextBox],
     bounds: TextBox,
 ) -> str | None:
     if not _pin_number_visible(pin.kind):
         return None
+    obstacles = [*static_boxes, *placed]
     for sx, sy, anchor in _pin_number_candidates(cx, cy, body):
         px, py = _place_clear_text(
             sx,
@@ -1572,12 +1601,16 @@ def _pin_number_line(
             anchor,
             pin.number,
             wires,
-            placed,
+            obstacles,
             bounds=bounds,
-            max_rings=3,
+            max_rings=8,
         )
         box = _text_box_mm(px, py, _PIN_FONT_MM, anchor, pin.number)
+        if body is not None and _overlaps(box, body):
+            continue
         if _overlaps_any(box, placed, margin=0.1):
+            continue
+        if any(_wire_hits_box(wire, box) for wire in wires):
             continue
         placed.append(box)
         return _text_element(
@@ -1598,6 +1631,7 @@ def _pin_lines(
     scale: _SheetScale,
     wires: list[Wire],
     placed: list[TextBox],
+    static_boxes: list[TextBox],
     bounds: TextBox,
 ) -> list[str]:
     body_boxes: dict[str, list[TextBox]] = {}
@@ -1621,7 +1655,7 @@ def _pin_lines(
         name = _pin_name_line(pin, cx, cy, body, wires, placed, bounds, pin_counts)
         if name is not None:
             lines.append(name)
-        number = _pin_number_line(pin, cx, cy, body, wires, placed, bounds)
+        number = _pin_number_line(pin, cx, cy, body, wires, placed, static_boxes, bounds)
         if number is not None:
             lines.append(number)
     return lines
@@ -1892,6 +1926,16 @@ def _region_heading_lines(
     return lines, anchors
 
 
+def _region_frame_element(x0: float, y0: float, x1: float, y1: float) -> str:
+    return (
+        f'<rect class="region" x="{_diagen_mm(x0)}" y="{_diagen_mm(y0)}" '
+        f'width="{_diagen_mm(x1 - x0)}" height="{_diagen_mm(y1 - y0)}" '
+        f'rx="{_REGION_CORNER_MM:g}" ry="{_REGION_CORNER_MM:g}" fill="none" '
+        f'stroke="{_COLOUR_HEAD}" stroke-width="{_REGION_STROKE_MM:g}" '
+        'stroke-dasharray="2 1.5"/>'
+    )
+
+
 def _region_frame_lines(
     regions: Iterable[tuple[str, Iterable[str]]],
     bodies: list[tuple[str, tuple[float, float, float, float]]],
@@ -1926,13 +1970,7 @@ def _region_frame_lines(
         y1 = min(y1, bounds[3])
         if x1 - x0 < 2.0 or y1 - y0 < 2.0:
             continue
-        lines.append(
-            f'<rect class="region" x="{_diagen_mm(x0)}" y="{_diagen_mm(y0)}" '
-            f'width="{_diagen_mm(x1 - x0)}" height="{_diagen_mm(y1 - y0)}" '
-            f'rx="{_REGION_CORNER_MM:g}" ry="{_REGION_CORNER_MM:g}" fill="none" '
-            f'stroke="{_COLOUR_HEAD}" stroke-width="{_REGION_STROKE_MM:g}" '
-            'stroke-dasharray="2 1.5"/>'
-        )
+        lines.append(_region_frame_element(x0, y0, x1, y1))
     return lines
 
 
@@ -2142,14 +2180,21 @@ def _notes_lines(
             _text_box_mm(left, first_baseline + line * line_step, _NOTE_FONT_MM, "start", text)
             for line, text in enumerate(body)
         ]
-        if not all(_inside(box, bounds) for box in boxes):
+        frame = (
+            min(box[0] for box in boxes) - 2.0,
+            min(box[1] for box in boxes) - 1.5,
+            max(box[2] for box in boxes) + 2.0,
+            max(box[3] for box in boxes) + 1.5,
+        )
+        if not all(_inside(box, bounds) for box in [*boxes, frame]):
             continue
         obstacles = [*static_boxes, *placed]
-        if any(_overlaps_any(box, obstacles, margin=0.1) for box in boxes):
+        if any(_overlaps_any(box, obstacles, margin=0.1) for box in [*boxes, frame]):
             continue
         if any(_overlaps(box, other) for i, box in enumerate(boxes) for other in boxes[i + 1 :]):
             continue
         lines = [
+            _region_frame_element(*frame),
             _text_element(
                 "head",
                 left,
@@ -2159,7 +2204,7 @@ def _notes_lines(
                 "NOTES",
                 fill=_COLOUR_HEAD,
                 bold=True,
-            )
+            ),
         ]
         for line, text in enumerate(body):
             lines.append(
@@ -2213,8 +2258,9 @@ def render_diagen_svg(
     ]
     bounds = _frame_content_bounds()
     static_boxes = _static_obstacle_boxes(drawing, scale, body_list, pin_list)
+    replacements = _value_replacements(sidecar, value_map)
     placed: list[TextBox] = []
-    pin_lines = _pin_lines(pin_list, body_list, scale, wire_segments, placed, bounds)
+    pin_lines = _pin_lines(pin_list, body_list, scale, wire_segments, placed, static_boxes, bounds)
     primitive_lines, drawn_values, reference_spots = _primitive_lines(
         drawing,
         scale,
@@ -2227,6 +2273,7 @@ def render_diagen_svg(
         placed,
         static_boxes,
         bounds,
+        replacements=replacements,
     )
     value_lines = _value_lines(
         sidecar,
@@ -2237,6 +2284,7 @@ def render_diagen_svg(
         placed,
         static_boxes,
         bounds,
+        value_map=value_map,
     )
     rail_nets = {port.net for port in port_list if port.kind != "net"}
     heading_lines, heading_anchors = _region_heading_lines(
@@ -2304,8 +2352,6 @@ def render_diagen_svg(
     lines.append(f"<metadata>{metadata}</metadata>")
     lines.append("</svg>")
     svg = _dedupe(_drop_zero_length("\n".join(lines)))
-    if value_map is not None:
-        svg = _apply_values(svg, sidecar, value_map)
     drawn_texts = {prim.s for prim in drawing.prims if isinstance(prim, dgeom.Text)}
     unlabelled = rails - drawn_texts
     validate_readable_svg(

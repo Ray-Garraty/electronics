@@ -38,7 +38,7 @@ def test_pin_lead_of_one_grid_is_kept() -> None:
 
 def test_step_is_kept_when_the_new_span_is_blocked() -> None:
     edges = _edges((0, 0), (3, 0), (3, 1), (5, 1))
-    foreign = _edges((4, 0), (4, 1))
+    foreign = _edges((1, 1), (2, 1)) + _edges((4, 0), (5, 0))
     cleaned = _clean_paths(
         {"N": edges, "X": foreign},
         _pins(((0, 0), "N"), ((5, 1), "N")),
@@ -46,6 +46,25 @@ def test_step_is_kept_when_the_new_span_is_blocked() -> None:
         {},
     )
     assert len(_segments(cleaned["N"])) == 3
+
+
+def test_step_uses_the_other_bend_when_the_first_is_blocked() -> None:
+    edges = _edges((0, 0), (3, 0), (3, 1), (5, 1))
+    foreign = _edges((4, 0), (5, 0))
+    cleaned = _clean_paths(
+        {"N": edges, "X": foreign},
+        _pins(((0, 0), "N"), ((5, 1), "N")),
+        set(),
+        {},
+    )
+    assert sorted(_segments(cleaned["N"])) == [((0, 0), (0, 1)), ((0, 1), (5, 1))]
+
+
+def test_step_rewrite_may_pass_through_a_same_net_pin() -> None:
+    edges = _edges((0, 0), (3, 0), (3, 1), (5, 1))
+    pins = _pins(((0, 0), "N"), ((2, 0), "N"), ((5, 1), "N"))
+    cleaned = _clean_paths({"N": edges}, pins, {(0, 1)}, {})
+    assert sorted(_segments(cleaned["N"])) == [((0, 0), (5, 0)), ((5, 0), (5, 1))]
 
 
 def test_collinear_overlaps_merge_into_one_run() -> None:

@@ -130,6 +130,19 @@ class DeterministicLayout(Layout):
             )
         return self
 
+    def _group(self) -> None:
+        super()._group()
+        for child, parent in list(self.parent.items()):
+            child_region = self.insts[child].comp.attrs.get("region")
+            parent_region = self.insts[parent].comp.attrs.get("region")
+            if (
+                isinstance(child_region, str)
+                and isinstance(parent_region, str)
+                and child_region != parent_region
+            ):
+                del self.parent[child]
+                self.sat_kind.pop(child, None)
+
     def _place(self) -> None:
         view = _view(self)
         for col in (column for column in view.cols if column):

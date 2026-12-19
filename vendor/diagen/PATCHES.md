@@ -240,3 +240,22 @@ Changes:
 - `diagen/layout.py`: `Layout._place` is split into `_place_y` (vertical
   alignment) and the existing `_place_columns`/normalise/`_align_rows`/
   `_slot_regions` tail. Behaviour of `Layout` is unchanged.
+
+## DG9-3: cleanup avoids new short segments without blocking crossings
+
+Rationale: the board candidate tests exposed one-grid jog leftovers whose
+first rewrite was blocked by an obstacle or a foreign wire. The cleanup
+already guards connectivity; it needed the alternate bend, a wider detour,
+dead-branch pruning and same-net pin passage so a net can cross a foreign wire
+perpendicularly without overlapping it.
+
+Changes:
+
+- `diagen/engine.py`: `_straighten_steps` evaluates both L bends and small
+  perpendicular detours, choosing the rewrite that reduces avoidable short
+  segments and segment count; `_prune_dangling` drops dead-end branches.
+- `diagen/engine.py`: `_clear_spans` keeps parallel foreign wires blocked but
+  permits perpendicular crossings and same-net pins along a rewritten span.
+
+Effect: `ecotitr_main` and `ph_orp_ise` candidates keep zero avoidable short
+segments and zero drawing-gate violations after cleanup.
