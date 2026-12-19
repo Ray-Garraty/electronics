@@ -144,7 +144,7 @@ measured before code is written. Existing approved board designs are never overw
       VERIFICATION: `git status --short` clean; RESULTS_SPIKE contains both-board timing and gates.
       VALIDATES: README §3 Stage 3; schematic_generation.md §1-§2, §7-§8; D-2; D-3; D-4.
 
-- [ ] TASK-3: Run adversarial RED-first probes for the generator/artifact change
+- [x] TASK-3: Run adversarial RED-first probes for the generator/artifact change
       PRECONDITIONS: TASK-1 done; `/tmp/opencode/schematic_012_recon/adv/` copy of the tree.
       ACTIONS: on a scratch copy, reproduce and record the minimum fault classes required for a
         generator/gate plan: (1) determinism: two clean SVG runs are byte-identical; (2) fail-closed:
@@ -393,5 +393,5 @@ Completion rule: the `[x]` checkbox is the single source of truth for a card; ti
 step as the work, and an unticked card is not done. `status` and `current_task` are derived from
 the boxes and never maintained independently. Do not mark the plan completed until TASK-9 is done.
 status: in_progress
-current_task: TASK-3
+current_task: TASK-4
 last_updated: 2026-12-19
