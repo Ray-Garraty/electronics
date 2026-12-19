@@ -2,7 +2,7 @@
 
 Document type: normative engineering specification
 Status: active
-Last updated: 2026-12-07
+Last updated: 2026-12-19
 Precedence: `README.md` defines the workflow stages and gates; exact artifact paths
 are owned by the machine-readable artifact classification. This document owns the
 drawing, layout, generation and self-check rules delegated by Stage 3 and §6.8.1. On
@@ -24,11 +24,14 @@ never typed coordinate by coordinate.
 2. **Floorplan.** The design is organized into functional blocks (for example input,
    AFE, ADC, reference, I/O) on one flat sheet. Signal flow is left to right, power
    at the top, ground at the bottom.
-3. **Generation.** The vendored diagen engine places symbols and routes wires from the
-   netlist and the embedded KiCad symbol definitions. It resolves one `Drawing` per
-   netlist; the KiCad exporter and the SVG renderer both consume that same `Drawing` in
+3. **Generation.** A deterministic harness placement builder
+   (`harness/stages/schematic_layout.py`, ADR 0008) positions symbols from the netlist,
+   the embedded KiCad symbol definitions and the board's layout hints in one pass; the
+   vendored diagen router/geometry layer routes wires and resolves one `Drawing` per
+   netlist. The KiCad exporter and the SVG renderer both consume that same `Drawing` in
    the same run, so the approved image cannot diverge from the manufactured schematic.
-   Pin coordinates are computed by code.
+   Pin coordinates are computed by code. The schematic path uses no trial layout
+   search, no random source and no wall-clock cutoff.
 4. **Automatic verification.** The generated schematic is compared with the netlist;
    ERC and the G3 gate run. Any divergence is an error and is fixed before review.
 5. **Inspection.** Render the SVG and review the visual checklist in Section 10.
@@ -250,7 +253,9 @@ The generated schematic is verified before review. Verification is PASS/FAIL wit
 tolerance and no prose override.
 
 1. Build the candidate from the committed schematic and canonical netlist with the
-   diagen adapter in `harness/stages/diagen_adapter.py`.
+   deterministic placement builder in `harness/stages/schematic_layout.py` and the
+   diagen adapter/router in `harness/stages/diagen_adapter.py`, producing one resolved
+   `Drawing` (ADR 0008).
 2. Require the diagen report to be `OK`: no unrouted net and no warning that is not
    justified in the stage evidence.
 3. Export the resolved `Drawing` to KiCad with `harness/stages/diagen_kicad.py`, let
@@ -263,7 +268,8 @@ tolerance and no prose override.
 6. Run the rendered SVG through the layout and readability checks: duplicate text
    and paths, zero-length paths, text collisions across all classes, the junction
    and crossing policy, pin-number visibility and lead contact, single-occurrence
-   labels, value format, the semantic layer and the fixed A3 frame.
+   labels, value format, the semantic layer, the fixed A3 frame and the §12
+   reference-fidelity metrics.
 7. Reconstruct connectivity from the rendered SVG alone - wires and junction dots
    for signal nets, power symbols for rail nets - and require the resulting
    pin-to-net partition to equal the canonical netlist exactly: same nets, same
@@ -289,7 +295,8 @@ A violated drawing gate is a hard error: fix the placement, the engine or the
 renderer and regenerate; it is never waived for a single net.
 
 The canonical netlist, not the SVG, is the reference. The SVG is approved only after
-this comparison passes.
+this comparison passes. The SVG-only generation path additionally runs under the
+wall-clock budget owned by §12; the timer does not replace or waive any check above.
 
 ## 8. Determinism, Metadata and Artifacts
 
@@ -298,7 +305,9 @@ this comparison passes.
   candidate evidence and not approved artifacts.
 - Generation is deterministic: the same canonical netlist, the same board layout file
   (`design/schematic_layout.yaml`) and the same tool version produce byte-identical
-  `.kicad_sch` and SVG, with the generated timestamp title excluded.
+  placement, `Drawing`, `.kicad_sch` and SVG, with the generated timestamp title
+  excluded. Placement uses one deterministic pass with no random source, trial search
+  or wall-clock cutoff; the SVG-only timing budget is owned by §12.
 - The `<metadata>` element embeds the structured component and net data; the same
   data is written to the sidecar JSON.
 - Candidate layouts and the diagen report are written under `output/diagen/` as
@@ -363,7 +372,8 @@ This section maps the rules above to the code and data that enforce them.
 | --- | --- | --- |
 | Netlist source of truth | `harness/gates/schematic.py`, `harness/gates/netlist.py` | G3 netlist and invariant results |
 | Netlist and symbol import | `harness/stages/diagen_adapter.py` | unit tests, diagen report |
-| Placement and routing | vendored diagen fork under `vendor/diagen/` | one resolved `Drawing` |
+| Deterministic placement and floorplan | `harness/stages/schematic_layout.py` (ADR 0008) | placement unit tests, one resolved `Drawing` |
+| Routing and `Drawing` assembly | vendored diagen router/geometry under `vendor/diagen/` | one resolved `Drawing` |
 | KiCad export | `harness/stages/diagen_kicad.py` | generated `.kicad_sch`, netlist equality |
 | Functional block grouping | `design/schematic_layout.yaml: sheets` (candidate only) | candidate layout evidence |
 | Official symbol geometry | `design/schematic_layout.yaml: symbol_substitutions` | embedded `lib_symbols` |
@@ -377,8 +387,77 @@ This section maps the rules above to the code and data that enforce them.
 | Junction and crossing policy | `harness/gates/schematic_geometry.py`, `harness/render/schematic.py` | V3/V5 fixtures and G3 |
 | Fixed A3 canvas | `harness/render/schematic.py` | canvas and frame tests |
 | Geometry and readability | `harness/gates/schematic_geometry.py`, `harness/gates/schematic.py`, `harness/stages/diagen_kicad.py` | G3, candidate gate, `tests/harness/test_schematic_geometry.py` |
+| Performance budget and reference-fidelity metrics | §12; `harness/render/schematic_metrics.py`, `tests/support/schematic_quality.py` | per-board timing and metric evidence |
 | Candidate layout | `pcb schematic relayout` | `boards/<id>/output/diagen/` |
 
 The candidate layout is review evidence, not a committed schematic. Replacing the
 committed `design/schematic.kicad_sch` requires the normal Stage 3 gates and the G3
 human approval.
+
+## 12. Performance and Reference-Fidelity Metrics
+
+This section owns the SVG-only wall-clock budget and the objective reference-fidelity
+metrics and thresholds. It does not redefine the gates of `README.md` §7 or the
+drawing gates of §7 above; those keep their current meaning. Both golden examples
+under `docs/reference/` are style and readability references only: they are never
+connectivity sources, never pixel-diff baselines, and their own defects are not
+thresholds.
+
+### 12.1 SVG-only performance budget
+
+The SVG generation path of one board from clean inputs - input load, deterministic
+placement, one routing pass and `Drawing` assembly, semantics/sidecar and SVG render -
+MUST complete within 600 seconds wall-clock per board, measured with `perf_counter`
+around that path. KiCad export, `kicad-cli` and the canonical-netlist round-trip are
+outside the timing measurement, but they remain mandatory PASS checks (§7).
+
+The path MUST use one deterministic placement pass and one resolved `Drawing` (§1,
+ADR 0008). It MUST NOT use a trial layout search, a random source or a wall-clock
+cutoff; two clean runs MUST be byte-identical (§8). Measured anchors (2026-12-19,
+TASK-1/TASK-2 evidence): the baseline SVG-only path took 12.55 s / 154.97 s (41 / 53
+trial routes); deterministic single placement plus single route took 0.45 s / 3.32 s.
+Both anchors are under the cap; the binding contract is the 600 s cap per board.
+
+### 12.2 Objective reference-fidelity metrics and thresholds
+
+Every generated candidate SVG and its `Drawing` are measured and MUST satisfy every
+threshold below. Collision, hygiene, artifact and drawing-gate thresholds are zero and
+are never waived because a golden reference has a glyph-model graze or overlap.
+Routing readability metrics MUST NOT regress versus the TASK-1 measured baseline for
+that board; the baseline is recorded in stage evidence, and the anchors below come
+from the reference boards measured 2026-12-19. "Normalized wire length" is wire length
+in millimetres divided by the A3 sheet width (420 mm).
+
+| Metric class | Metric | Threshold |
+| --- | --- | --- |
+| Canvas | `viewBox` and physical size | `0 0 420 297` and `420 x 297` mm |
+| Canvas | content inside inner frame `20,10`-`410,287`; overflow items | `0` overflow items |
+| Text hygiene | `textLength`, `lengthAdjust`, hidden text, stroked-text groups, rotated text | `0` each |
+| Text hygiene | text below `1.0` mm (§2), duplicate text, duplicate paths, zero-length paths | `0` each |
+| Collision | text-text, text-body (excluding a pin name wholly contained in its body), text-wire, wire-body | `0` each |
+| Label | label-label overlaps, label-wire collisions, labels off sheet, label texts missing from sidecar, label texts not in sidecar | `0` each |
+| Block | overlapping block frames, frames outside the inner frame, block headings outside their frame | `0` each |
+| Metadata | `<title>`, `<desc>`, `<metadata>`, semantic classes `body|pin|port|dot|wire|sym` and `data-ref`/`data-pin`/`data-net`/`data-kind` | present for every applicable object; semantic reconstruction equals the canonical netlist (§7) |
+| Drawing gates | §7 BEND-01, SEG-01, JOG-01, COLLIN-01, ALIGN-01, ROUTE-01 | `0` violations |
+| Wire crossings | unique strict-interior crossings in the SVG/Drawing geometry | less than or equal to the board TASK-1 baseline |
+| Wire bends | wire bends in the SVG/Drawing geometry | less than or equal to the board TASK-1 baseline |
+| Normalized wire length | wire length mm / 420 mm | less than or equal to the board TASK-1 baseline |
+| Straight ratio | straight wired nets / wired nets | greater than or equal to the board TASK-1 baseline |
+| Sheet utilisation | drawing content area / sheet area | greater than or equal to the board TASK-1 baseline |
+
+Measured anchors used to derive the non-regression direction (style targets only, not
+thresholds; golden-empty cells are metrics that do not apply to that reference format):
+
+| Metric | golden ph_orp | golden ecotitr | TASK-1 baseline ph_orp | TASK-1 baseline ecotitr |
+| --- | ---: | ---: | ---: | ---: |
+| Wire crossings | 1 | 0 | 1 | 40 |
+| Wire bends | 32 | 12 | 13 | 109 |
+| Normalized wire length | 2.842 | 3.566 | 2.068 | 8.572 |
+| Straight ratio | n/a | n/a | 0.300 | 0.162 |
+| Sheet utilisation | n/a | n/a | 0.406 | 0.626 |
+
+A candidate that violates any zero threshold or exceeds/regresses against a
+non-regression threshold is FAIL: fix placement, routing or the renderer and
+regenerate; do not relax a threshold, drop a connection or hand-edit generated output
+(§9). The metric computation, the timing command and the per-board result are stage
+evidence; the reference rows above are measurement anchors, not a second contract.

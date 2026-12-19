@@ -171,7 +171,7 @@ measured before code is written. Existing approved board designs are never overw
       VERIFICATION: live `git status --short` clean; `RESULTS_ADV.md` has five numbered probes.
       VALIDATES: README §3, §7-§8; AGENTS evidence-over-invention; D-2.
 
-- [ ] TASK-4: Record the generator architecture, fidelity contract and budget
+- [x] TASK-4: Record the generator architecture, fidelity contract and budget
       PRECONDITIONS: TASK-1, TASK-2 and TASK-3 done; kill-criterion verdict is PASS.
       ACTIONS: add `docs/adr/0008-deterministic-schematic-svg-generator.md` recording the D-1 to
         D-4 decisions, the verified TASK-2 seam, alternatives (patch vendored diagen, full
@@ -393,5 +393,5 @@ Completion rule: the `[x]` checkbox is the single source of truth for a card; ti
 step as the work, and an unticked card is not done. `status` and `current_task` are derived from
 the boxes and never maintained independently. Do not mark the plan completed until TASK-9 is done.
 status: in_progress
-current_task: TASK-4
+current_task: TASK-5
 last_updated: 2026-12-19
