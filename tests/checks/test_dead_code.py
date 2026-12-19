@@ -97,3 +97,49 @@ def test_gate_runs_sty_009(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> N
     )
     gate._run_python_checks(gate.classify(["harness/a.py"]), tmp_path)
     assert "STY-009" in calls
+
+
+def test_staged_file_filter_reports_only_selected(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bad = _project(tmp_path, "bad_unused.py.txt")
+    good = _project(tmp_path, "good_live.py.txt")
+    other = tmp_path / "pkg" / "other_bad.py"
+    other.write_text("def other_unused() -> int:\n    return 3\n", encoding="utf-8")
+    assert dead_code.main(["--root", str(tmp_path), bad.relative_to(tmp_path).as_posix()]) == 1
+    output = capsys.readouterr().err
+    assert bad.name in output
+    assert other.name not in output
+
+    assert dead_code.main(["--root", str(tmp_path), good.relative_to(tmp_path).as_posix()]) == 0
+
+
+def test_stale_allowlist_is_scoped_to_selected_files(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    good = _project(tmp_path, "good_live.py.txt")
+    _allowlist(
+        tmp_path,
+        [
+            {
+                "file": "pkg/good_live.py",
+                "symbol": "gone",
+                "rule": "STY-009",
+                "reason": "stale",
+            }
+        ],
+    )
+    assert dead_code.main(["--root", str(tmp_path), good.relative_to(tmp_path).as_posix()]) == 1
+    assert "stale allowlist entry" in capsys.readouterr().err
+    _allowlist(
+        tmp_path,
+        [
+            {
+                "file": "pkg/other.py",
+                "symbol": "gone",
+                "rule": "STY-009",
+                "reason": "stale",
+            }
+        ],
+    )
+    assert dead_code.main(["--root", str(tmp_path), good.relative_to(tmp_path).as_posix()]) == 0

@@ -6,6 +6,7 @@ import json
 import re
 import subprocess
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import cast
 
@@ -72,18 +73,37 @@ def _allowlist(root: Path) -> set[tuple[str, str]]:
     return {(entry["file"], entry["symbol"]) for entry in entries}
 
 
-def check_repo(root: Path) -> list[Finding]:
+def _selection(root: Path, files: Sequence[str] | None) -> set[str] | None:
+    if not files:
+        return None
+    selected: set[str] = set()
+    for raw in files:
+        path = Path(raw)
+        if path.is_absolute():
+            try:
+                selected.add(path.resolve().relative_to(root).as_posix())
+            except ValueError:
+                continue
+        else:
+            selected.add(path.as_posix())
+    return selected
+
+
+def check_repo(root: Path, files: Sequence[str] | None = None) -> list[Finding]:
     allowed = _allowlist(root)
     candidates = _candidates(root)
     present = {(path, name) for path, _, _, name in candidates}
+    selected = _selection(root, files)
+    allowlist_selected = selected is None or ALLOWLIST.as_posix() in selected
     findings = [
         Finding(RULE, path, line, f"unused {kind} '{name}'; remove it or reference it")
         for path, line, kind, name in candidates
-        if (path, name) not in allowed
+        if (path, name) not in allowed and (selected is None or path in selected)
     ]
     findings.extend(
         Finding(RULE, ALLOWLIST.as_posix(), 1, f"stale allowlist entry '{path}:{name}'; remove it")
         for path, name in sorted(allowed - present)
+        if selected is None or allowlist_selected or path in selected
     )
     return sorted(findings, key=lambda item: (item.path, item.line, item.message))
 
@@ -91,9 +111,12 @@ def check_repo(root: Path) -> list[Finding]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="STY-009 precision-filtered vulture check")
     parser.add_argument("--root", default=".")
-    root = Path(cast(str, parser.parse_args(argv).root)).resolve()
+    parser.add_argument("files", nargs="*", help="repo-relative files to report; empty means all")
+    args = parser.parse_args(argv)
+    root = Path(cast(str, args.root)).resolve()
+    files = cast(list[str], args.files)
     try:
-        findings = check_repo(root)
+        findings = check_repo(root, files or None)
     except (OSError, RuntimeError, SyntaxError, ValueError) as exc:
         sys.stderr.write(f"FAIL: {RULE}: {exc}\n")
         return 1

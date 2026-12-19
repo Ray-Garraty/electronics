@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tomllib
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -230,19 +231,58 @@ def _collect_files(check_all: bool, root: Path) -> tuple[list[str], list[str]]:
     return all_files, dirty
 
 
-def _run_python_checks(layout: Layout, root: Path) -> None:
+def _pyright_include_roots(root: Path) -> tuple[str, ...]:
+    config = root / "pyproject.toml"
+    if not config.is_file():
+        return ()
+    data = cast(dict[str, object], tomllib.loads(config.read_text(encoding="utf-8")))
+    tool = data.get("tool")
+    if not isinstance(tool, dict):
+        return ()
+    table = cast(dict[str, object], tool).get("pyright")
+    if not isinstance(table, dict):
+        return ()
+    raw = cast(dict[str, object], table).get("include")
+    if not isinstance(raw, list):
+        return ()
+    entries = cast(list[object], raw)
+    return tuple(
+        item.strip().rstrip("/") for item in entries if isinstance(item, str) and item.strip()
+    )
+
+
+def pyright_targets(python_files: tuple[str, ...], root: Path) -> list[str]:
+    """Return the staged Python files pyright's configured include owns."""
+    roots = _pyright_include_roots(root)
+    return [
+        name
+        for name in python_files
+        if any(name == item or name.startswith(item + "/") for item in roots)
+    ]
+
+
+def _run_python_checks(layout: Layout, root: Path, *, check_all: bool = False) -> None:
     if not layout.python:
         return
     ruff = _venv_tool("ruff")
-    pyright = _venv_tool("pyright")
     _run_check("STY-001", [ruff, "format", "--check", *layout.python], root)
     _run_check("STY-002", [ruff, "check", *layout.python], root)
-    _run_check("STY-003", [pyright], root)
-    _run_check(
-        "STY-009",
-        [sys.executable, "-m", "scripts.checks.dead_code", "--root", str(root)],
-        root,
-    )
+    if check_all:
+        _run_check("STY-003", [_venv_tool("pyright")], root)
+        dead_code = [sys.executable, "-m", "scripts.checks.dead_code", "--root", str(root)]
+    else:
+        targets = pyright_targets(layout.python, root)
+        if targets:
+            _run_check("STY-003", [_venv_tool("pyright"), *targets], root)
+        dead_code = [
+            sys.executable,
+            "-m",
+            "scripts.checks.dead_code",
+            "--root",
+            str(root),
+            *layout.python,
+        ]
+    _run_check("STY-009", dead_code, root)
 
 
 def _run_shell_checks(layout: Layout, root: Path) -> None:
@@ -434,7 +474,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not check_all:
         _fail_if_partially_staged(files, dirty)
     layout = classify(files)
-    _run_python_checks(layout, root)
+    _run_python_checks(layout, root, check_all=check_all)
     _run_shell_checks(layout, root)
     _run_architecture_checks(layout, files, root)
     _run_feed_checks(all_files, root)

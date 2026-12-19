@@ -2,12 +2,16 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
+from scripts.checks import gate
 from scripts.checks.gate import (
     _board_has_circuit_inputs,
     classify,
     in_scope,
     is_plan,
     is_shell,
+    pyright_targets,
     targeted_tests,
 )
 
@@ -106,3 +110,58 @@ def test_circuit_inputs_trigger_a_board_check() -> None:
     assert _board_has_circuit_inputs(board, ["lib/components/x/x.yaml"])
     assert not _board_has_circuit_inputs(board, [f"{board}/spec/ts.md"])
     assert not _board_has_circuit_inputs(board, ["boards/b2/design/circuit.yaml"])
+
+
+def test_pyright_targets_follow_configured_include(tmp_path: Path) -> None:
+    _tree(
+        tmp_path,
+        {
+            "pyproject.toml": '[tool.pyright]\ninclude = ["harness", "scripts", "tools"]\n',
+        },
+    )
+    files = (
+        "harness/a.py",
+        "scripts/checks/b.py",
+        "tools/c.py",
+        "tests/checks/test_x.py",
+        "lib/m.yaml",
+    )
+    assert pyright_targets(files, tmp_path) == [
+        "harness/a.py",
+        "scripts/checks/b.py",
+        "tools/c.py",
+    ]
+    assert pyright_targets(("harness/a.py",), tmp_path / "missing") == []
+
+
+def test_python_checks_use_only_staged_targets(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _tree(
+        tmp_path,
+        {
+            "pyproject.toml": '[tool.pyright]\ninclude = ["harness", "scripts", "tools"]\n',
+            "harness/a.py": "",
+            "tests/checks/test_x.py": "",
+        },
+    )
+    calls: list[tuple[str, list[str]]] = []
+    monkeypatch.setattr(
+        gate,
+        "_run_check",
+        lambda label, argv, root: calls.append((label, argv)),
+    )
+    layout = gate.classify(["harness/a.py", "tests/checks/test_x.py"])
+    gate._run_python_checks(layout, tmp_path)
+    by_label = dict(calls)
+    assert by_label["STY-003"][-1:] == ["harness/a.py"]
+    assert "tests/checks/test_x.py" not in by_label["STY-003"]
+    assert "harness/a.py" in by_label["STY-009"]
+    assert "tests/checks/test_x.py" in by_label["STY-009"]
+
+    calls.clear()
+    gate._run_python_checks(layout, tmp_path, check_all=True)
+    by_label = dict(calls)
+    assert len(by_label["STY-003"]) == 1
+    assert "harness/a.py" not in by_label["STY-009"]
+    assert "tests/checks/test_x.py" not in by_label["STY-009"]
