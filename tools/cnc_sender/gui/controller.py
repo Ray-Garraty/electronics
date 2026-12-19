@@ -51,13 +51,14 @@ from tools.cnc_sender.probe import (
 from tools.cnc_sender.probe_config import load_probe_config
 from tools.cnc_sender.protocol import GrblSettings
 from tools.cnc_sender.serial_config import SerialConfig, load_serial_config
-from tools.cnc_sender.session import Session, SessionError
+from tools.cnc_sender.session import ConnectionLostError, Session, SessionError
 from tools.cnc_sender.state import MachineState
 
 SessionFactory = Callable[[Path], Session]
 StatusCallback = Callable[[MachineState], None]
 ProgressCallback = Callable[[str, int, int], None]
 TextCallback = Callable[[str], None]
+ConnectedCallback = Callable[[], None]
 JobCallback = Callable[[JobPlan], None]
 JobResultCallback = Callable[[JobResult], None]
 MapCallback = Callable[[CandleMap], None]
@@ -95,9 +96,12 @@ class SenderController:
         self._jog_cancel_event = threading.Event()
         self._control_queue: queue.SimpleQueue[str] = queue.SimpleQueue()
         self._closing = False
+        self._connection_lost = False
         self.on_status: StatusCallback | None = None
         self.on_progress: ProgressCallback | None = None
         self.on_alert: TextCallback | None = None
+        self.on_connection_lost: TextCallback | None = None
+        self.on_connected: ConnectedCallback | None = None
         self.on_log: TextCallback | None = None
         self.on_error: TextCallback | None = None
         self.on_job_loaded: JobCallback | None = None
@@ -247,9 +251,21 @@ class SenderController:
         def failed(exc: Exception) -> None:
             if announce_busy:
                 self._emit_busy(self._worker.busy)
-            self._emit_text(self.on_error, f"{label}: {exc}")
+            self._report_failure(label, exc)
 
         self._worker.submit(task, on_done=done, on_error=failed)
+
+    def _report_failure(self, label: str, exc: Exception) -> None:
+        if isinstance(exc, ConnectionLostError):
+            if self._handle_connection_loss(exc):
+                return
+            if self._connection_lost:
+                self._emit_text(self.on_log, f"{label}: {exc}")
+                return
+        elif self._connection_lost and self._session is None:
+            self._emit_text(self.on_log, f"{label}: {exc}")
+            return
+        self._emit_text(self.on_error, f"{label}: {exc}")
 
     def _require_session(self) -> Session:
         if self._session is None:
@@ -294,18 +310,27 @@ class SenderController:
         session.limits = self._require_limits()
         try:
             projection = session.open(port, baud)
+        except ConnectionLostError as exc:
+            with contextlib.suppress(Exception):
+                session.release()
+            raise ControllerError(f"не удалось подключиться: {exc}") from exc
         except Exception:
-            session.release()
+            with contextlib.suppress(Exception):
+                session.release()
             raise
         self._session = session
+        self._connection_lost = False
         self._emit_text(self.on_log, f"подключено: {port or 'auto'}, {projection.state}")
+        self._emit_connected()
         self._refresh_locked()
 
     def _disconnect(self) -> None:
         session = self._session
         self._session = None
+        self._connection_lost = False
         if session is not None:
-            session.release()
+            with contextlib.suppress(Exception):
+                session.release()
         self._plan = None
         self._emit_text(self.on_log, "отключено")
         self._emit_status(MachineState())
@@ -315,10 +340,32 @@ class SenderController:
         session = self._require_session()
         try:
             state = session.poll_status(actor="gui")
+        except ConnectionLostError:
+            raise
         except SessionError as exc:
             self._emit_text(self.on_log, f"статус недоступен: {exc}")
             state = session.machine
         self._emit_status(state)
+
+    def _handle_connection_loss(self, exc: ConnectionLostError) -> bool:
+        session = self._session
+        if session is None:
+            return False
+        self._session = None
+        self._connection_lost = True
+        self._control_queue.put("stop")
+        with contextlib.suppress(Exception):
+            session.release()
+        self._emit_text(self.on_log, f"связь потеряна: {exc}")
+        self._emit_status(MachineState())
+        if self.on_connection_lost is not None:
+            self.on_connection_lost(str(exc))
+        self._emit_busy(False)
+        return True
+
+    def _emit_connected(self) -> None:
+        if self.on_connected is not None:
+            self.on_connected()
 
     def _run_preflight(self) -> None:
         session = self._require_session()
@@ -430,14 +477,19 @@ class SenderController:
             self._poll_control,
             on_progress=lambda sent, total: self._emit_progress("job", sent, total),
         )
-        result = run_job(
-            session,
-            plan,
-            control=control,
-            actor="gui",
-            check_mode=check_mode,
-            on_alert=self._emit_alert,
-        )
+        try:
+            result = run_job(
+                session,
+                plan,
+                control=control,
+                actor="gui",
+                check_mode=check_mode,
+                on_alert=self._emit_alert,
+            )
+        except ConnectionLostError:
+            self._emit_text(self.on_log, "задание прервано: потеря связи")
+            self._emit_alert("задание прервано: потеря связи")
+            raise
         detail = f", {result.reason}" if result.reason else ""
         self._emit_text(self.on_log, f"задание: {result.outcome}{detail}")
         if self.on_job_finished is not None:
@@ -454,13 +506,18 @@ class SenderController:
         )
         border = border_from_job(job, config.border_margin_mm)
         plan = build_probe_plan(config, border)
-        result = run_probe(
-            session,
-            plan,
-            map_path=Path(map_path),
-            actor="gui",
-            progress=lambda done, total: self._emit_progress("map", done, total),
-        )
+        try:
+            result = run_probe(
+                session,
+                plan,
+                map_path=Path(map_path),
+                actor="gui",
+                progress=lambda done, total: self._emit_progress("map", done, total),
+            )
+        except ConnectionLostError:
+            self._emit_text(self.on_log, "карта высот прервана: потеря связи")
+            self._emit_alert("карта высот прервана: потеря связи")
+            raise
         self._map = result.map
         self._emit_text(
             self.on_log,

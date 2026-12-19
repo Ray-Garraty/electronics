@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import os
 import time
@@ -28,7 +29,7 @@ from tools.cnc_sender.serial_io import (
     resolve_port,
 )
 from tools.cnc_sender.state import MachineState, project_events
-from tools.cnc_sender.transport import SerialTransport, Transport
+from tools.cnc_sender.transport import SerialTransport, Transport, TransportError
 
 TransportFactory = Callable[[str, int], Transport]
 _BASELINE_COMMANDS = ("$I", "$$", "$#", "$G", "?")
@@ -39,6 +40,10 @@ _RESET_DRAIN_SECONDS = 0.2
 
 class SessionError(Exception):
     """The session is closed, locked or the transport failed."""
+
+
+class ConnectionLostError(SessionError):
+    """The serial link to the machine is gone (unplugged or I/O failure)."""
 
 
 @dataclass(frozen=True)
@@ -157,7 +162,7 @@ class Session:
             self._notify(self.on_tx, text)
         if not status:
             self._protocol.push_sent(corr_id, text)
-        transport.write(wire_bytes)
+        self._transport_write(transport, wire_bytes)
         try:
             responses = self._read(
                 text,
@@ -199,7 +204,7 @@ class Session:
         while True:
             if on_poll is not None:
                 on_poll()
-            chunk = transport.read(0.05)
+            chunk = self._transport_read(transport, 0.05)
             for line in framer.feed(chunk):
                 if not (status and subsystem == "session"):
                     self._notify(self.on_rx, line)
@@ -338,6 +343,8 @@ class Session:
                     "state": event.state,
                 },
             )
+        except ConnectionLostError:
+            raise
         except SessionError as exc:
             self._emit(
                 "transport_error",
@@ -376,7 +383,7 @@ class Session:
             payload={"byte": byte.hex()},
         )
         self._notify(self.on_tx, f"0x{byte.hex()}")
-        transport.write(byte)
+        self._transport_write(transport, byte)
 
     def send_unacked(
         self,
@@ -408,7 +415,7 @@ class Session:
         )
         self._notify(self.on_tx, text)
         self._protocol.push_sent(corr_id, text)
-        transport.write(wire_bytes)
+        self._transport_write(transport, wire_bytes)
         return corr_id
 
     def flush(self) -> None:
@@ -438,7 +445,7 @@ class Session:
         deadline = time.monotonic() + self._timeout
         idle_deadline = time.monotonic() + _RESET_DRAIN_SECONDS
         while True:
-            chunk = transport.read(0.05)
+            chunk = self._transport_read(transport, 0.05)
             if chunk:
                 idle_deadline = time.monotonic() + _RESET_DRAIN_SECONDS
                 for line in framer.feed(chunk):
@@ -488,7 +495,8 @@ class Session:
             payload={"reason": "reconnect"},
         )
         log.flush()
-        transport.close()
+        with contextlib.suppress(TransportError, OSError):
+            transport.close()
         try:
             self._transport = self._factory(resolved, baud)
         except Exception as exc:
@@ -540,6 +548,8 @@ class Session:
         try:
             self.command("$X", actor=self._actor, subsystem="session", metadata=metadata)
             self.command("?", actor=self._actor, subsystem="session")
+        except ConnectionLostError:
+            raise
         except SessionError:
             return
         finally:
@@ -555,7 +565,8 @@ class Session:
                     payload={"kind": "close"},
                 )
                 self._log.flush()
-            self._transport.close()
+            with contextlib.suppress(TransportError, OSError):
+                self._transport.close()
             self._transport = None
         if self._log is not None:
             self._log.close()
@@ -615,6 +626,20 @@ class Session:
             raise SessionError("session is not open")
         return self._log, self._transport
 
+    @staticmethod
+    def _transport_write(transport: Transport, data: bytes) -> None:
+        try:
+            transport.write(data)
+        except (TransportError, OSError) as exc:
+            raise ConnectionLostError(str(exc)) from exc
+
+    @staticmethod
+    def _transport_read(transport: Transport, timeout: float | None = None) -> bytes:
+        try:
+            return transport.read(timeout)
+        except (TransportError, OSError) as exc:
+            raise ConnectionLostError(str(exc)) from exc
+
     def _acquire_lock(self) -> None:
         self._lock_path.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(self._lock_path, os.O_CREAT | os.O_RDWR, 0o600)
@@ -646,4 +671,4 @@ class Session:
         self.release()
 
 
-__all__ = ["Session", "SessionError", "SessionProjection"]
+__all__ = ["ConnectionLostError", "Session", "SessionError", "SessionProjection"]

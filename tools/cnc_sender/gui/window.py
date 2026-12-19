@@ -58,6 +58,8 @@ class MainWindow(QMainWindow):
     status_received = Signal(object)
     progress_received = Signal(str, int, int)
     alert_received = Signal(str)
+    connection_lost_received = Signal(str)
+    connected_received = Signal()
     log_received = Signal(str)
     error_received = Signal(str)
     job_loaded = Signal(object)
@@ -81,6 +83,10 @@ class MainWindow(QMainWindow):
         self.error_dialog: Callable[[str], None] | None = None
         self.limit_dialog: QMessageBox | None = None
         self.limit_modal_count = 0
+        self.connection_lost_dialog: QMessageBox | None = None
+        self.connection_lost_modal_count = 0
+        self._connection_lost_acknowledged = False
+        self._suppress_connection_lost_ack = False
         self._limit_hits_seen: int | None = None
         self._firmware_alerts_initialized = False
         self._last_firmware_alert_seq = 0
@@ -123,6 +129,8 @@ class MainWindow(QMainWindow):
         self.controller.on_status = self._post_status
         self.controller.on_progress = self._post_progress
         self.controller.on_alert = self._post_alert
+        self.controller.on_connection_lost = self._post_connection_lost
+        self.controller.on_connected = self._post_connected
         self.controller.on_log = self._post_log
         self.controller.on_error = self._post_error
         self.controller.on_job_loaded = self._post_job_loaded
@@ -137,6 +145,8 @@ class MainWindow(QMainWindow):
         self.progress_received.connect(self._apply_progress)
         self.alert_received.connect(lambda text: self.log_panel.append(f"ALERT: {text}"))
         self.alert_received.connect(self.job_panel.add_alert)
+        self.connection_lost_received.connect(self._show_connection_lost)
+        self.connected_received.connect(self._on_connected)
         self.log_received.connect(self.log_panel.append)
         self.error_received.connect(self._on_error)
         self.job_loaded.connect(self._apply_job_loaded)
@@ -178,6 +188,38 @@ class MainWindow(QMainWindow):
         else:
             QMessageBox.critical(self, "Ошибка", text)
 
+    def _show_connection_lost(self, cause: str) -> None:
+        if self._connection_lost_acknowledged or self.connection_lost_dialog is not None:
+            return
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle("Потеряна связь со станком")  # noqa: RUF001
+        dialog.setIcon(QMessageBox.Icon.Warning)
+        dialog.setText("Потеряна связь со станком.")  # noqa: RUF001
+        if cause:
+            detail = f"Причина: {cause}. Проверьте кабель и подключитесь заново."
+            dialog.setInformativeText(detail)
+        dialog.setStandardButtons(QMessageBox.StandardButton.Ok)
+        dialog.setModal(False)
+        dialog.finished.connect(self._on_connection_lost_closed)
+        self.connection_lost_dialog = dialog
+        self.connection_lost_modal_count += 1
+        dialog.show()
+
+    def _on_connection_lost_closed(self, _result: int) -> None:
+        suppress = self._suppress_connection_lost_ack
+        self._suppress_connection_lost_ack = False
+        self.connection_lost_dialog = None
+        if not suppress:
+            self._connection_lost_acknowledged = True
+
+    def _on_connected(self) -> None:
+        self._connection_lost_acknowledged = False
+        dialog = self.connection_lost_dialog
+        if dialog is not None:
+            self.connection_lost_dialog = None
+            self._suppress_connection_lost_ack = True
+            dialog.close()
+
     def _restore_settings(self) -> None:
         geometry = self._settings.value("window/geometry")
         if isinstance(geometry, QByteArray):
@@ -213,6 +255,12 @@ class MainWindow(QMainWindow):
 
     def _post_alert(self, text: str) -> None:
         self.alert_received.emit(text)
+
+    def _post_connection_lost(self, text: str) -> None:
+        self.connection_lost_received.emit(text)
+
+    def _post_connected(self) -> None:
+        self.connected_received.emit()
 
     def _post_log(self, text: str) -> None:
         self.log_received.emit(text)

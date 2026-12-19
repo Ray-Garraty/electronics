@@ -7,7 +7,7 @@ import pytest
 
 from tools.cnc_sender.events import read_events
 from tools.cnc_sender.fake_grbl import FakeGrbl
-from tools.cnc_sender.session import Session, SessionError
+from tools.cnc_sender.session import ConnectionLostError, Session, SessionError
 
 REPO_ROOT = Path(__file__).parents[2]
 CORE = REPO_ROOT / "tools" / "cnc_sender"
@@ -38,6 +38,35 @@ def test_open_baselines_and_projects_idle(tmp_path: Path) -> None:
     events = list(read_events(journal))
     assert events[0].type == "session_start"
     assert any(event.type == "line_sent" and event.payload.get("line") == "$I" for event in events)
+
+
+def test_transport_io_error_is_reported_as_connection_lost(tmp_path: Path) -> None:
+    class _IoErrorGrbl(FakeGrbl):
+        def __init__(self) -> None:
+            super().__init__()
+            self.fail_io = False
+
+        def write(self, data: bytes) -> None:
+            if self.fail_io:
+                raise OSError(5, "Input/output error")
+            super().write(data)
+
+    fake = _IoErrorGrbl()
+    session = Session(
+        tmp_path / "lost.jsonl",
+        repo_root=REPO_ROOT,
+        transport_factory=lambda port, baud: fake,
+        clock=lambda: FIXED_TS,
+        timeout=1.0,
+    )
+    session.open("fake")
+    try:
+        fake.fail_io = True
+        with pytest.raises(ConnectionLostError, match="Input/output error") as caught:
+            session.poll_status()
+        assert isinstance(caught.value, SessionError)
+    finally:
+        session.release()
 
 
 def test_command_carries_actor_and_corr_id(tmp_path: Path) -> None:

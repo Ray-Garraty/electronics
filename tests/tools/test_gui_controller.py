@@ -93,6 +93,33 @@ def test_connect_and_disconnect_publish_the_machine_state(tmp_path: Path) -> Non
         controller.shutdown()
 
 
+def test_connection_loss_disconnects_once_and_stops_refresh(tmp_path: Path) -> None:
+    fake = FakeGrbl()
+    controller = _controller(tmp_path, fake)
+    lost: list[str] = []
+    errors: list[str] = []
+    statuses: list[MachineState] = []
+    controller.on_connection_lost = lost.append
+    controller.on_error = errors.append
+    controller.on_status = statuses.append
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected)
+        assert controller.worker.wait_idle()
+        fake.close()
+        controller.refresh()
+        _wait_until(lambda: bool(lost))
+        _wait_until(lambda: not controller.connected)
+        assert lost == ["fake Grbl transport is closed"]
+        assert errors == []
+        assert statuses[-1].state == "Unknown"
+        controller.refresh()
+        time.sleep(0.05)
+        assert len(lost) == 1
+    finally:
+        controller.shutdown()
+
+
 def test_connect_uses_the_machine_profile_baud(tmp_path: Path) -> None:
     fake = FakeGrbl()
     seen: list[int] = []

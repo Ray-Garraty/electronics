@@ -22,5 +22,11 @@
     "symbol": "_svg_connection_problems",
     "rule": "STY-009",
     "reason": "Existing unused test helper accepted at gate rollout; remove with the SVG diagnostics refactor."
+  },
+  {
+    "file": "harness/stages/schematic_layout.py",
+    "symbol": "_place",
+    "rule": "STY-009",
+    "reason": "Override called dynamically by diagen Layout.run; deterministic placement seam (ADR 0008)."
   }
 ]

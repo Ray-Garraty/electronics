@@ -298,6 +298,68 @@ def test_a_non_limit_alert_does_not_open_the_modal(app: QApplication, tmp_path: 
         window.close()
 
 
+def test_connection_lost_shows_one_dialog_and_stays_closed_until_reconnect(
+    app: QApplication, tmp_path: Path
+) -> None:
+    controller = FakeController()
+    controller.connected = True
+    window = MainWindow(controller, settings=_settings(tmp_path))
+    try:
+        window.connection_lost_received.emit("Input/output error")
+        app.processEvents()
+        assert window.connection_lost_modal_count == 1
+        dialog = window.connection_lost_dialog
+        assert dialog is not None
+        assert dialog.isVisible()
+        assert dialog.windowTitle() == "Потеряна связь со станком"
+        assert "Input/output error" in dialog.informativeText()
+        window.connection_lost_received.emit("Input/output error")
+        app.processEvents()
+        assert window.connection_lost_modal_count == 1
+        assert window.connection_lost_dialog is dialog
+        dialog.close()
+        app.processEvents()
+        assert window.connection_lost_dialog is None
+        window.connection_lost_received.emit("Input/output error")
+        app.processEvents()
+        assert window.connection_lost_modal_count == 1
+        assert window.connection_lost_dialog is None
+        window.connected_received.emit()
+        app.processEvents()
+        window.connection_lost_received.emit("again")
+        app.processEvents()
+        assert window.connection_lost_modal_count == 2
+        assert window.connection_lost_dialog is not None
+    finally:
+        if window.connection_lost_dialog is not None:
+            window.connection_lost_dialog.close()
+        window.close()
+
+
+def test_reconnect_closes_an_open_connection_lost_dialog(app: QApplication, tmp_path: Path) -> None:
+    controller = FakeController()
+    controller.connected = True
+    window = MainWindow(controller, settings=_settings(tmp_path))
+    try:
+        window.connection_lost_received.emit("Input/output error")
+        app.processEvents()
+        dialog = window.connection_lost_dialog
+        assert dialog is not None
+        assert dialog.isVisible()
+        window.connected_received.emit()
+        app.processEvents()
+        assert window.connection_lost_dialog is None
+        assert not dialog.isVisible()
+        window.connection_lost_received.emit("dropped again")
+        app.processEvents()
+        assert window.connection_lost_modal_count == 2
+        assert window.connection_lost_dialog is not None
+    finally:
+        if window.connection_lost_dialog is not None:
+            window.connection_lost_dialog.close()
+        window.close()
+
+
 def test_connection_panel_defaults_to_detected_usb_port(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
