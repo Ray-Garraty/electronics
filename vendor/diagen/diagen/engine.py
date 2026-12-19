@@ -218,6 +218,17 @@ def build(ckt: Circuit, opts=None):
     return drawing, report
 
 
+def build_once(ckt: Circuit, opts=None, layout_cls=None):
+    """Place and route once, with no trial search.
+
+    ``layout_cls`` defaults to :class:`Layout`. The harness deterministic
+    schematic placement passes its own ``Layout`` subclass so the production
+    path never runs ``build_with_layout``. Existing internal callers keep the
+    default and are unchanged.
+    """
+    return _build_once(ckt, opts, layout_cls)
+
+
 def _signature(lay):
     """What a starting layout is: its column order."""
     return [[n.id for n in col] for col in lay.cols]
@@ -378,8 +389,8 @@ def _toggle(moves, move):
     return [m for m in moves if m != move] if move in moves else moves + [move]
 
 
-def _build_once(ckt: Circuit, opts):
-    lay = Layout(ckt, opts).run()
+def _build_once(ckt: Circuit, opts, layout_cls=None):
+    lay = (layout_cls or Layout)(ckt, opts).run()
     prims = []
     blocked = set()
     pins = {}
@@ -468,7 +479,9 @@ def _build_once(ckt: Circuit, opts):
         unique_prims.append(prim)
     prims = unique_prims
 
-    box = union([prim_box(p, lay.char_w, lay.line_h) for p in prims] + [(x, y, x, y) for x, y in pins])
+    box = union(
+        [prim_box(p, lay.char_w, lay.line_h) for p in prims] + [(x, y, x, y) for x, y in pins]
+    )
     margin = 4
     x0, x1 = math.floor(box[0]) - margin, math.ceil(box[2]) + margin
     # no wire runs outside the input or output port columns

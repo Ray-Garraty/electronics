@@ -2248,6 +2248,20 @@ class Layout:
 
     # 5. coordinates ----------------------------------------------------------------------------
     def _place(self):
+        self._place_y()
+        self._place_columns()
+        # normalise
+        x0 = min(n.x + n.box[0] for n in self.nodes)
+        y0 = min(n.y + n.box[1] for n in self.nodes)
+        for n in self.nodes:
+            n.x -= round(x0)
+            n.y -= round(y0)
+        self._align_rows()
+        self._slot_regions()
+
+    def _place_y(self):
+        """Deterministic vertical placement: stack columns, align linked rows
+        with an isotonic sweep, straighten and lift bus sources."""
         cols = self.cols
         # y: iterate towards straight wires
         stub = {}  # (comp, pin) -> (node, dy of the stub point relative to node.y)
@@ -2323,15 +2337,6 @@ class Layout:
                 sweep(sweeps * 2 + list(range(0, L)), pinned)
         _straighten(self, links, self.node_gap)
         self._bus_sources_on_top()
-        self._place_columns()
-        # normalise
-        x0 = min(n.x + n.box[0] for n in self.nodes)
-        y0 = min(n.y + n.box[1] for n in self.nodes)
-        for n in self.nodes:
-            n.x -= round(x0)
-            n.y -= round(y0)
-        self._align_rows()
-        self._slot_regions()
 
     def _align_rows(self):
         """Align a series part's output pin to the row of the IC it feeds.

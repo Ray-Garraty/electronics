@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Protocol, cast
 
 import yaml
-from diagen import build_with_layout  # pyright: ignore[reportUnknownVariableType]  # DG7: vendored diagen is untyped
+from diagen.engine import build_once  # pyright: ignore[reportUnknownVariableType]  # DG7: vendored diagen is untyped
 from diagen.geom import Drawing
 from diagen.layout import Layout
 from diagen.netlist import Circuit
@@ -42,6 +42,11 @@ from harness.render.values import format_value
 from harness.resolve.context import Context
 from harness.stages.diagen_adapter import SymbolTable, build_diagen_circuit
 from harness.stages.diagen_kicad import DiagenExportError, export_kicad
+from harness.stages.schematic_layout import (
+    AlignedDeterministicLayout,
+    DeterministicLayout,
+    SchematicLayoutError,
+)
 from harness.stages.symbol_units import merge_power_units
 
 CANDIDATE_DIR = Path("output") / "diagen"
@@ -51,6 +56,7 @@ LAYOUT_CONFIG_PATH = Path("design") / "schematic_layout.yaml"
 class _Report(Protocol):
     ok: bool
     warnings: list[str]
+    unrouted: list[str]
 
     def text(self) -> str: ...
 
@@ -335,6 +341,31 @@ def build_diagen(context: Context, netlist_path: Path | None = None) -> DiagenBu
     return build_diagen_from(context.root, netlist, schematic_text)
 
 
+def resolve_drawing(circuit: Circuit) -> tuple[Drawing, _Report, Layout]:
+    """Place and route once with the deterministic layout that fits and routes.
+
+    Both candidates are one constructive placement and one route with no trial
+    search (ADR 0008); a candidate that cannot fit the A3 frame fails before
+    routing.
+    """
+    failures: list[_Report] = []
+    for layout_cls in (AlignedDeterministicLayout, DeterministicLayout):
+        try:
+            drawing, report, layout = cast(
+                tuple[Drawing, _Report, Layout],
+                build_once(circuit, {"_rounds": 6, "_cleanup": True}, layout_cls),
+            )
+        except SchematicLayoutError:
+            continue
+        if report.ok:
+            return drawing, report, layout
+        failures.append(report)
+    if failures:
+        report = min(failures, key=lambda item: len(item.unrouted))
+        raise SchematicError("diagen report is not OK: " + report.text())
+    raise SchematicError("diagen: no deterministic placement fits the A3 frame")
+
+
 def build_diagen_from(board_root: Path, netlist: Netlist, schematic_text: str) -> DiagenBuild:
     """Build the diagen drawing from a supplied netlist and schematic scaffold.
 
@@ -345,7 +376,9 @@ def build_diagen_from(board_root: Path, netlist: Netlist, schematic_text: str) -
     config = _layout_config(board_root)
     try:
         circuit, table = build_diagen_circuit(netlist, schematic_text, config)
-        drawing, report, layout = cast(tuple[Drawing, _Report, Layout], build_with_layout(circuit))
+        drawing, report, layout = resolve_drawing(circuit)
+    except SchematicError:
+        raise
     except Exception as exc:
         raise SchematicError(f"diagen: {exc}") from exc
     if not report.ok:
@@ -492,5 +525,6 @@ __all__ = [
     "promote_board",
     "relayout_board",
     "render_board",
+    "resolve_drawing",
     "verify_round_trip",
 ]

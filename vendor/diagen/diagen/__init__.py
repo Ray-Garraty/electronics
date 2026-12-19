@@ -1,11 +1,12 @@
 """diagen: netlist in, clean schematic out (SVG and TikZ)."""
 
-from .engine import Report, build, build_with_layout, compile_netlist
+from .engine import Report, build, build_once, build_with_layout, compile_netlist
 from .netlist import ParseError, parse
 from .render import to_svg, to_tikz
 
 __all__ = [
     "build",
+    "build_once",
     "build_with_layout",
     "compile_netlist",
     "parse",

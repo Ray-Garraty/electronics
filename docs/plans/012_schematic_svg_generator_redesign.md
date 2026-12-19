@@ -201,7 +201,7 @@ measured before code is written. Existing approved board designs are never overw
       VALIDATES: README §3 Stage 3; README §7 G3; schematic_generation.md §1, §7-§8, §11;
         D-1; D-2; D-3; D-4.
 
-- [ ] TASK-5: Implement deterministic schematic placement and its unit tests
+- [x] TASK-5: Implement deterministic schematic placement and its unit tests
       PRECONDITIONS: TASK-4 done; ADR 0008 and spec thresholds approved in the tree.
       ACTIONS: add `harness/stages/schematic_layout.py` with a pure deterministic placement
         builder consuming the existing circuit/SymbolTable/layout hints and producing positioned
@@ -232,7 +232,7 @@ measured before code is written. Existing approved board designs are never overw
         `make check`.
       VALIDATES: README §3 Stage 3; schematic_generation.md §1-§3, §6, §8; D-1; D-2; D-3; D-4.
 
-- [ ] TASK-6: Integrate deterministic placement into the stage and migrate affected tests
+- [x] TASK-6: Integrate deterministic placement into the stage and migrate affected tests
       PRECONDITIONS: TASK-5 done; new placement tests and ADR/spec in place.
       ACTIONS: change `harness/stages/schematic.py` so `build_diagen_from`/`build_circuit` use
         `harness/stages/schematic_layout.py` plus the verified diagen router seam instead of
@@ -393,5 +393,5 @@ Completion rule: the `[x]` checkbox is the single source of truth for a card; ti
 step as the work, and an unticked card is not done. `status` and `current_task` are derived from
 the boxes and never maintained independently. Do not mark the plan completed until TASK-9 is done.
 status: in_progress
-current_task: TASK-5
+current_task: TASK-7
 last_updated: 2026-12-19

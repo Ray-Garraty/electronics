@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from diagen import engine as diagen_engine
 
 from harness.gates.schematic import SchematicError, export_netlist
 from harness.resolve.context import resolve_context
@@ -16,6 +17,10 @@ from harness.stages.circuit_source import (
     canonical_svg_sha256,
     promote_circuit,
     render_circuit,
+)
+from harness.stages.schematic_layout import (
+    AlignedDeterministicLayout,
+    DeterministicLayout,
 )
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "workspace"
@@ -119,3 +124,19 @@ def test_round_trip_failure_fails_closed(tmp_path: Path, monkeypatch: pytest.Mon
     monkeypatch.setattr("harness.stages.schematic.export_netlist_file", _export)
     with pytest.raises(SchematicError, match=r"component set|round-trip"):
         build_circuit(root, context.root)
+
+
+def test_generation_uses_the_deterministic_seam_without_search(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _workspace(tmp_path)
+    context = resolve_context(root, "synth_board", {})
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise AssertionError("production generation must not run the diagen search")
+
+    monkeypatch.setattr(diagen_engine, "build_with_layout", fail)
+    monkeypatch.setattr(diagen_engine, "search_budget", fail)
+    build = build_circuit(root, context.root)
+    assert isinstance(build.layout, (AlignedDeterministicLayout, DeterministicLayout))
+    assert build.kicad_text and build.svg and build.sidecar

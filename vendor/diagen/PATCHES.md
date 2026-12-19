@@ -208,3 +208,35 @@ Changes:
 Effect: on the board netlist `AIN0` and `VIN_ELEC` become straight and the
 per-net bend sum drops from 18 to 15. `VOUT_A` stays bent: it joins three
 non-collinear pins around the op-amp body.
+
+## DG9-1: public single-pass build seam
+
+Rationale: the harness deterministic schematic placement (ADR 0008) must feed
+the existing router/Drawing assembly without duplicating it and without
+depending on the `diagen.engine.Layout` module global or the underscore
+`_build_once` API.
+
+Changes:
+
+- `diagen/engine.py`: `_build_once` takes an optional `layout_cls` (default
+  `Layout`); existing internal callers are unchanged.
+- `diagen/engine.py`: new `build_once(ckt, opts=None, layout_cls=None)` public
+  wrapper for one placement and one route with no trial search.
+- `diagen/__init__.py`: export `build_once`.
+
+Effect: the harness schematic path calls `build_once(..., DeterministicLayout)`
+and no longer references `build_with_layout` or `search_budget`; the vendored
+router, geometry, `Drawing` and exporters stay shared.
+
+## DG9-2: extract deterministic `_place_y` phase
+
+Rationale: the harness deterministic placement must reuse diagen's
+deterministic column stacking, link alignment (`_wmedian`/`_stack`), stage
+snapping, straightening and bus-source lift instead of duplicating them or
+dropping them (dropping them left simple amplifiers unroutable).
+
+Changes:
+
+- `diagen/layout.py`: `Layout._place` is split into `_place_y` (vertical
+  alignment) and the existing `_place_columns`/normalise/`_align_rows`/
+  `_slot_regions` tail. Behaviour of `Layout` is unchanged.

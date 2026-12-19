@@ -14,7 +14,6 @@ from pathlib import Path
 
 import pytest
 import yaml
-from diagen import build_with_layout
 from diagen.geom import Drawing
 
 from harness.gates.netlist import Netlist, parse_netlist
@@ -31,6 +30,7 @@ from harness.render.schematic import (
 from harness.render.schematic_metrics import measure_drawing
 from harness.render.values import format_value
 from harness.stages.diagen_adapter import SymbolTable, build_diagen_circuit
+from harness.stages.schematic import resolve_drawing
 from tests.support.schematic_quality import VisualAudit, audit_svg
 
 REPO = Path(__file__).parents[2]
@@ -44,7 +44,7 @@ def _artifacts() -> tuple[object, SymbolTable, Drawing, object, Netlist, dict[st
     netlist = parse_netlist((DESIGN / "netlist.net").read_text(encoding="utf-8"))
     config = yaml.safe_load((DESIGN / "schematic_layout.yaml").read_text(encoding="utf-8"))
     circuit, table = build_diagen_circuit(netlist, source, config)
-    drawing, report, layout = build_with_layout(circuit)
+    drawing, report, layout = resolve_drawing(circuit)
     assert report.ok, report.text()
     components: dict[str, dict[str, str]] = {}
     component_pins: dict[str, list[str]] = {}

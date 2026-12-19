@@ -14,7 +14,6 @@ from pathlib import Path
 
 import pytest
 import yaml
-from diagen import build_with_layout
 from diagen.geom import Drawing
 
 from harness.gates.connectivity import check_wire_connectivity
@@ -24,6 +23,7 @@ from harness.gates.schematic_geometry import check_schematic_geometry
 from harness.gates.sexpr import child_lists, child_value, first_child, parse
 from harness.stages.diagen_adapter import SymbolTable, build_diagen_circuit
 from harness.stages.diagen_kicad import DiagenExportError, _power_symbol_def, export_kicad
+from harness.stages.schematic import resolve_drawing
 
 REPO = Path(__file__).parents[2]
 DESIGN = REPO / "boards" / "ph_orp_ise" / "design"
@@ -36,7 +36,7 @@ def _board() -> tuple[object, SymbolTable, Drawing, object, Netlist, str]:
     netlist = parse_netlist((DESIGN / "netlist.net").read_text(encoding="utf-8"))
     config = yaml.safe_load((DESIGN / "schematic_layout.yaml").read_text(encoding="utf-8"))
     circuit, table = build_diagen_circuit(netlist, source, config)
-    drawing, report, layout = build_with_layout(circuit)
+    drawing, report, layout = resolve_drawing(circuit)
     assert report.ok, report.text()
     return circuit, table, drawing, layout, netlist, source
 
