@@ -10,10 +10,14 @@ from tools.cnc_sender.events import read_events
 from tools.cnc_sender.fake_grbl import FakeGrbl
 from tools.cnc_sender.preflight import evaluate as evaluate_preflight
 from tools.cnc_sender.session import (
+    PROBE_TELEMETRY_HZ,
     ConnectionLostError,
     MachineResetError,
+    ProbeGuardError,
+    ProbeLockError,
     Session,
     SessionError,
+    load_probe_lock_contract,
 )
 from tools.cnc_sender.state import project_events
 
@@ -790,3 +794,324 @@ def test_extra_replies_after_a_command_never_ack_the_next_command(tmp_path: Path
         for event in events
         if event.type == "line_error" and event.payload.get("line") == "G4 P0"
     ]
+
+
+def test_probe_lock_contract_matches_committed_ssot() -> None:
+    contract = load_probe_lock_contract(REPO_ROOT)
+    assert contract.acquire == "$P=1"
+    assert contract.release == "$P=0"
+    assert contract.accepted_state == "Idle"
+    assert contract.error == "error:9"
+    assert contract.malformed_error == "error:3"
+    assert contract.locked_refuses == ("X", "Y")
+    assert contract.allowed_axes == ("Z",)
+    assert contract.reset_clears_lock is True
+
+
+@pytest.mark.parametrize("guard_state", ["blocked", "stopped"])
+def test_probe_guard_records_one_event_one_alert_and_no_dollar_x(
+    tmp_path: Path, guard_state: str
+) -> None:
+    line = f"[MSG:PROBE_EVENT axis=Z dir=-1 state={guard_state}]"
+    raw = f"PROBE_EVENT axis=Z dir=-1 state={guard_state}"
+    session, journal, transport = _scripted_session(
+        tmp_path,
+        {"G1 Z-1": [line, "ok"]},
+        name=f"guard_{guard_state}",
+    )
+    with pytest.raises(ProbeGuardError, match="probe guard"):
+        session.command("G1 Z-1", actor="probe", subsystem="probe")
+
+    pending = session.pending_probe_guard
+    assert pending is not None
+    assert pending.state == guard_state
+    written_before = list(transport.written)
+    with pytest.raises(ProbeGuardError, match="probe guard"):
+        session.command("G1 Z1", actor="probe", subsystem="probe")
+    assert transport.written == written_before
+    session.clear_probe_failure()
+    session.release()
+
+    events = list(read_events(journal))
+    guards = [event for event in events if event.type == "probe_guard"]
+    alerts = [event for event in events if event.type == "alert"]
+    assert len(guards) == 1
+    assert guards[0].subsystem == "probe"
+    assert guards[0].payload.get("axis") == "Z"
+    assert guards[0].payload.get("direction") == -1
+    assert guards[0].payload.get("state") == guard_state
+    assert guards[0].payload.get("raw") == raw
+    assert guards[0].payload.get("position") == [0.0, 0.0, 0.0]
+    assert guards[0].payload.get("pins") == []
+    assert guards[0].payload.get("source") == "firmware"
+    assert len(alerts) == 1
+    assert alerts[0].payload.get("source") == "firmware"
+    assert alerts[0].payload.get("text") == raw
+    assert "$X" not in transport.written
+    assert not [
+        event for event in events if event.type == "line_sent" and event.payload.get("line") == "$X"
+    ]
+
+
+def test_probe_lock_acquire_release_are_journaled_and_gate_xy(tmp_path: Path) -> None:
+    session, journal, transport = _scripted_session(
+        tmp_path,
+        {"$P=1": ["ok"], "$P=0": ["ok"], "G1 Z1": ["ok"]},
+        name="lock_ok",
+    )
+    session.set_probe_lock(True, actor="probe")
+    assert session.probe_lock_active is True
+    assert session.command("G1 Z1", actor="probe", subsystem="probe") == ("ok",)
+    session.set_probe_lock(False, actor="probe")
+    assert session.probe_lock_active is False
+    session.release()
+
+    assert transport.written.count("$P=1") == 1
+    assert transport.written.count("$P=0") == 1
+    assert "$X" not in transport.written
+    events = list(read_events(journal))
+    locks = [event for event in events if event.type == "probe_lock"]
+    assert [(e.payload.get("action"), e.payload.get("outcome")) for e in locks] == [
+        ("acquire", "ok"),
+        ("release", "ok"),
+    ]
+    assert [event.payload.get("locked") for event in locks] == [True, False]
+    assert [event.payload.get("command") for event in locks] == ["$P=1", "$P=0"]
+
+
+def test_probe_lock_refuses_xy_before_write_and_aborts_next_wait(tmp_path: Path) -> None:
+    session, journal, transport = _scripted_session(
+        tmp_path,
+        {"$P=1": ["ok"], "G1 Z1": ["ok"]},
+        name="lock_local",
+    )
+    session.set_probe_lock(True, actor="probe")
+    with pytest.raises(ProbeLockError, match="refusing X/Y"):
+        session.command("G0 X1", actor="probe", subsystem="probe")
+    assert "G0 X1" not in transport.written
+    with pytest.raises(ProbeLockError):
+        session.command("G1 Z1", actor="probe", subsystem="probe")
+    assert transport.written.count("G1 Z1") == 0
+    assert session.pending_probe_lock_failure is not None
+    session.release()
+
+    events = list(read_events(journal))
+    refused = [
+        event
+        for event in events
+        if event.type == "probe_lock" and event.payload.get("outcome") == "refused"
+    ]
+    assert len(refused) == 1
+    assert refused[0].payload.get("line") == "G0 X1"
+    assert refused[0].payload.get("locked") is True
+    assert "$X" not in transport.written
+    assert not [
+        event
+        for event in events
+        if event.type == "line_sent" and event.payload.get("line") == "G0 X1"
+    ]
+
+
+def test_probe_lock_firmware_refusal_is_terminal_and_journaled(tmp_path: Path) -> None:
+    session, journal, transport = _scripted_session(
+        tmp_path,
+        {"$P=1": ["ok"], "G1 Z-1": ["error:9"]},
+        name="lock_refusal",
+    )
+    session.set_probe_lock(True, actor="probe")
+    with pytest.raises(ProbeLockError, match="probe lock refusal"):
+        session.command("G1 Z-1", actor="probe", subsystem="probe")
+    assert session.probe_lock_active is True
+    with pytest.raises(ProbeLockError):
+        session.command("G1 Z1", actor="probe", subsystem="probe")
+    assert "G1 Z1" not in transport.written
+    session.release()
+
+    events = list(read_events(journal))
+    locks = [
+        event
+        for event in events
+        if event.type == "probe_lock" and event.payload.get("outcome") == "refused"
+    ]
+    assert len(locks) == 1
+    assert locks[0].payload.get("code") == "error:9"
+    assert locks[0].payload.get("line") == "G1 Z-1"
+    alerts = [event for event in events if event.type == "alert"]
+    assert len(alerts) == 1
+    assert alerts[0].payload == {"text": "error:9", "source": "firmware"}
+    errors = [event for event in events if event.type == "line_error"]
+    assert [event.payload.get("code") for event in errors] == ["error:9"]
+    assert "$X" not in transport.written
+
+
+@pytest.mark.parametrize(
+    ("command", "reply", "action", "outcome", "code"),
+    [
+        ("$P=1", ["error:9"], "acquire", "error", "error:9"),
+        ("$P=1", ["error:3"], "acquire", "malformed", "error:3"),
+        ("$P=1", ["unexpected", "ok"], "acquire", "malformed", None),
+        ("$P=0", ["error:9"], "release", "error", "error:9"),
+    ],
+)
+def test_probe_lock_command_errors_reject_invalid_replies(
+    tmp_path: Path,
+    command: str,
+    reply: list[str],
+    action: str,
+    outcome: str,
+    code: str | None,
+) -> None:
+    extra = {"$P=1": ["ok"], "$P=0": ["ok"]}
+    extra[command] = reply
+    session, journal, transport = _scripted_session(
+        tmp_path,
+        extra,
+        name=f"lock_error_{action}_{outcome}_{code or 'reply'}",
+    )
+    if command == "$P=0":
+        session.set_probe_lock(True, actor="probe")
+    with pytest.raises(ProbeLockError):
+        session.set_probe_lock(command == "$P=1", actor="probe")
+    assert session.pending_probe_lock_failure is not None
+    session.release()
+
+    events = list(read_events(journal))
+    locks = [event for event in events if event.type == "probe_lock"]
+    assert locks[-1].payload.get("action") == action
+    assert locks[-1].payload.get("outcome") == outcome
+    if code is not None:
+        assert locks[-1].payload.get("code") == code
+    assert "$X" not in transport.written
+
+
+@pytest.mark.parametrize("locked", [True, False])
+def test_probe_lock_requires_idle_before_write(tmp_path: Path, locked: bool) -> None:
+    transport = _ScriptedTransport(
+        {
+            **_BASELINE_SCRIPT,
+            "?": ["<Run|MPos:0.000,0.000,0.000|FS:0,0>"],
+        }
+    )
+    journal = tmp_path / f"lock_state_{locked}.jsonl"
+    session = Session(
+        journal,
+        repo_root=REPO_ROOT,
+        transport_factory=lambda port, baud: transport,
+        clock=lambda: FIXED_TS,
+        timeout=1.0,
+    )
+    session.open("fake")
+    with pytest.raises(ProbeLockError, match="requires Idle"):
+        session.set_probe_lock(locked, actor="probe")
+    assert transport.written.count("$P=1") == 0
+    assert transport.written.count("$P=0") == 0
+    session.release()
+
+    events = list(read_events(journal))
+    locks = [event for event in events if event.type == "probe_lock"]
+    assert len(locks) == 1
+    assert locks[0].payload.get("outcome") == "refused"
+    reason = locks[0].payload.get("reason")
+    assert isinstance(reason, str) and reason.startswith("probe lock")
+
+
+def test_reset_clears_probe_lock_and_pending_guard(tmp_path: Path) -> None:
+    session, journal, _transport = _scripted_session(
+        tmp_path,
+        {
+            "$P=1": ["ok"],
+            "G1 Z1": ["Grbl 1.1h ['$' for help]", "ok"],
+        },
+        name="lock_reset",
+    )
+    session.set_probe_lock(True, actor="probe")
+    with pytest.raises(MachineResetError):
+        session.command("G1 Z1", actor="probe", subsystem="probe")
+    assert session.probe_lock_active is False
+    session.release()
+
+    events = list(read_events(journal))
+    gaps = [event for event in events if event.type == "gap"]
+    assert len(gaps) == 1
+    assert gaps[0].payload.get("reason") == "reset_banner"
+
+
+def test_probe_telemetry_persists_order_and_monotonic_timestamps(tmp_path: Path) -> None:
+    assert PROBE_TELEMETRY_HZ == 20
+    status = "<Idle|MPos:1.000,2.000,3.000|WCO:0.250,0.000,0.000|Pn:P|FS:20,0>"
+    transport = _ScriptedTransport({**_BASELINE_SCRIPT, "?": [status]})
+    journal = tmp_path / "telemetry.jsonl"
+    ticks = iter([10.0, 10.05, 10.10])
+    session = Session(
+        journal,
+        repo_root=REPO_ROOT,
+        transport_factory=lambda port, baud: transport,
+        clock=lambda: FIXED_TS,
+        timeout=1.0,
+        monotonic=lambda: next(ticks),
+    )
+    session.open("fake")
+    for step in range(3):
+        session.poll_probe_telemetry(
+            operation="heightmap",
+            step=step,
+            point_index=step,
+            actor="probe",
+        )
+    session.release()
+
+    events = list(read_events(journal))
+    telemetry = [event for event in events if event.type == "probe_telemetry"]
+    assert len(telemetry) == 3
+    assert [event.seq for event in telemetry] == sorted(event.seq for event in telemetry)
+    timestamps = [event.payload.get("monotonic_s") for event in telemetry]
+    assert timestamps == [10.0, 10.05, 10.10]
+    assert timestamps[0] <= timestamps[1] <= timestamps[2]
+    assert [event.payload.get("step") for event in telemetry] == [0, 1, 2]
+    assert [event.payload.get("point_index") for event in telemetry] == [0, 1, 2]
+    first = telemetry[0].payload
+    assert first.get("operation") == "heightmap"
+    assert first.get("state") == "Idle"
+    assert first.get("position") == [1.0, 2.0, 3.0]
+    assert first.get("position_kind") == "MPos"
+    assert first.get("wco") == [0.25, 0.0, 0.0]
+    assert first.get("pins") == ["P"]
+    assert first.get("feed") == 20.0
+    assert all(event.subsystem == "probe" for event in telemetry)
+
+    for event in telemetry:
+        position = next(index for index, item in enumerate(events) if item is event)
+        prior = events[:position]
+        sent = max(
+            index
+            for index, item in enumerate(prior)
+            if item.type == "line_sent" and item.payload.get("line") == "?"
+        )
+        ack = max(
+            index
+            for index, item in enumerate(prior)
+            if item.type == "ack" and item.payload.get("line") == "?"
+        )
+        assert sent < ack < position
+        response = prior[ack].payload.get("response")
+        assert isinstance(response, list)
+        assert str(response[0]).startswith("<Idle")
+
+
+def test_probe_telemetry_rejects_backwards_monotonic_timestamp(tmp_path: Path) -> None:
+    status = "<Idle|MPos:0.000,0.000,0.000|FS:0,0>"
+    transport = _ScriptedTransport({**_BASELINE_SCRIPT, "?": [status]})
+    ticks = iter([5.0, 4.999])
+    session = Session(
+        tmp_path / "telemetry_back.jsonl",
+        repo_root=REPO_ROOT,
+        transport_factory=lambda port, baud: transport,
+        clock=lambda: FIXED_TS,
+        timeout=1.0,
+        monotonic=lambda: next(ticks),
+    )
+    session.open("fake")
+    session.poll_probe_telemetry(operation="probe_z", step=0, actor="probe")
+    with pytest.raises(SessionError, match="monotonic"):
+        session.poll_probe_telemetry(operation="probe_z", step=1, actor="probe")
+    session.release()

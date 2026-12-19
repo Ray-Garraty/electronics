@@ -42,6 +42,9 @@ PROBE_EVENT_TYPES: frozenset[str] = frozenset(
         "probe_end",
         "probe_fail",
         "probe_trigger",
+        "probe_guard",
+        "probe_lock",
+        "probe_telemetry",
     }
 )
 MOTION_EVENT_TYPES: frozenset[str] = frozenset(

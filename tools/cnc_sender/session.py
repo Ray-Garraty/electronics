@@ -3,12 +3,16 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import os
+import re
 import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
+from typing import cast
+
+import yaml
 
 from harness.common.gcode_contract import GrblResponses, load_grbl_responses
 from tools.cnc_sender.events import Event, EventLog, read_events
@@ -16,13 +20,18 @@ from tools.cnc_sender.limits_config import LimitsConfig
 from tools.cnc_sender.protocol import (
     Ack,
     ErrorResponse,
+    FirmwareEvents,
     GrblProtocol,
     LimitEvent,
     Message,
     ParsedLine,
+    ProbeGuardEvent,
+    ProtocolError,
     StatusReport,
     is_reset_banner,
     load_firmware_events,
+    load_probe_events,
+    parse_status,
 )
 from tools.cnc_sender.serial_io import (
     DEFAULT_BAUD,
@@ -39,6 +48,11 @@ _BASELINE_COMMANDS = ("$I", "$$", "$#", "$G", "?")
 _REALTIME_BYTES = frozenset({b"!", b"~", b"\x18", b"\x85"})
 _SERIAL_SETTLE_SECONDS = 1.5
 _RESET_DRAIN_SECONDS = 0.2
+PROBE_LOCK_PATH = Path("lib") / "sender" / "probe_lock.yaml"
+_PROBE_LOCK_CONTRACT = "probe_lock"
+PROBE_TELEMETRY_HZ = 20
+_XY_MOTION_WORD = re.compile(r"(?<![A-Za-z])[XY]\s*[+-]?(?:[0-9]|\.)", re.IGNORECASE)
+_PARKING_COMMAND = re.compile(r"(?<![0-9])G(?:28|30)(?![0-9.])", re.IGNORECASE)
 
 
 class SessionError(Exception):
@@ -57,6 +71,37 @@ class SessionCancelledError(SessionError):
     """A caller cancelled the session while an operation was waiting."""
 
 
+class ProbeFailureError(SessionError):
+    """A probe guard or probe lock failure makes the next wait terminal."""
+
+
+class ProbeGuardError(ProbeFailureError):
+    """A firmware probe-guard event aborted the probe operation."""
+
+
+class ProbeLockError(ProbeFailureError):
+    """The probe no-XY lock contract was refused, invalid or violated."""
+
+
+@dataclass(frozen=True)
+class ProbeLockContract:
+    acquire: str
+    release: str
+    accepted_state: str
+    error: str
+    malformed_error: str
+    locked_refuses: tuple[str, ...]
+    allowed_axes: tuple[str, ...]
+    reset_clears_lock: bool
+
+
+@dataclass(frozen=True)
+class ProbeLockFailure:
+    reason: str
+    line: str | None
+    code: str | None
+
+
 @dataclass(frozen=True)
 class SessionProjection:
     event_count: int
@@ -68,6 +113,71 @@ class SessionProjection:
 
 def _default_transport(port: str, baud: int) -> Transport:
     return SerialTransport(open_serial(port, baud, settle=_SERIAL_SETTLE_SECONDS))
+
+
+def _contract_string(document: Mapping[str, object], key: str) -> str:
+    value = document.get(key)
+    if not isinstance(value, str) or not value:
+        raise ProtocolError(f"{_PROBE_LOCK_CONTRACT}: {key} must be a non-empty string")
+    return value
+
+
+def _contract_list(document: Mapping[str, object], key: str) -> tuple[str, ...]:
+    value = document.get(key)
+    if not isinstance(value, list):
+        raise ProtocolError(f"{_PROBE_LOCK_CONTRACT}: {key} must be a list")
+    items = cast(list[object], value)
+    if not items:
+        raise ProtocolError(f"{_PROBE_LOCK_CONTRACT}: {key} must not be empty")
+    result: list[str] = []
+    for item in items:
+        if not isinstance(item, str) or not item:
+            raise ProtocolError(f"{_PROBE_LOCK_CONTRACT}: {key} entries must be strings")
+        result.append(item)
+    return tuple(result)
+
+
+def load_probe_lock_contract(repo_root: Path) -> ProbeLockContract:
+    """Load the committed probe-lock wire contract; fail closed when missing."""
+    path = repo_root / PROBE_LOCK_PATH
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ProtocolError(
+            f"probe-lock contract is missing from {PROBE_LOCK_PATH}; restore the committed contract"
+        ) from exc
+    try:
+        raw = cast(object, yaml.safe_load(text))
+    except yaml.YAMLError as exc:
+        raise ProtocolError(f"probe-lock contract '{path}' is not valid YAML: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise ProtocolError("probe-lock contract must be a mapping")
+    document = cast(dict[str, object], raw)
+    contract = _contract_string(document, "contract")
+    if contract != _PROBE_LOCK_CONTRACT:
+        raise ProtocolError(
+            f"'{path}' declares contract '{contract}', expected '{_PROBE_LOCK_CONTRACT}'"
+        )
+    version = document.get("version")
+    if not isinstance(version, int) or isinstance(version, bool):
+        raise ProtocolError(f"{_PROBE_LOCK_CONTRACT}: version must be an integer")
+    commands = document.get("commands")
+    if not isinstance(commands, dict):
+        raise ProtocolError(f"{_PROBE_LOCK_CONTRACT}: commands must be a mapping")
+    command_map = cast(dict[str, object], commands)
+    reset_clears = document.get("reset_clears_lock")
+    if not isinstance(reset_clears, bool):
+        raise ProtocolError(f"{_PROBE_LOCK_CONTRACT}: reset_clears_lock must be a boolean")
+    return ProbeLockContract(
+        acquire=_contract_string(command_map, "acquire"),
+        release=_contract_string(command_map, "release"),
+        accepted_state=_contract_string(document, "accepted_state"),
+        error=_contract_string(document, "error"),
+        malformed_error=_contract_string(document, "malformed_error"),
+        locked_refuses=_contract_list(document, "locked_refuses"),
+        allowed_axes=_contract_list(document, "allowed_axes"),
+        reset_clears_lock=reset_clears,
+    )
 
 
 def _is_terminal(line: str, status: bool) -> bool:
@@ -98,6 +208,7 @@ class Session:
         transport_factory: TransportFactory | None = None,
         timeout: float | None = None,
         max_queue: int = 256,
+        monotonic: Callable[[], float] | None = None,
     ) -> None:
         self._journal_path = journal_path
         self._lock_path = lock_path or journal_path.with_name(journal_path.name + ".lock")
@@ -106,9 +217,12 @@ class Session:
         self._factory = transport_factory or _default_transport
         self._timeout = timeout
         self._max_queue = max_queue
+        self._monotonic = monotonic or time.monotonic
         self._responses: GrblResponses = load_grbl_responses(repo_root)
-        self._firmware_events = load_firmware_events(repo_root)
-        self._protocol = GrblProtocol(self._responses, self._firmware_events)
+        self._firmware_events: FirmwareEvents = load_firmware_events(repo_root)
+        self._probe_events: FirmwareEvents = load_probe_events(repo_root)
+        self._probe_lock_contract = load_probe_lock_contract(repo_root)
+        self._protocol = GrblProtocol(self._responses, self._firmware_events, self._probe_events)
         self._log: EventLog | None = None
         self._transport: Transport | None = None
         self._lock_fd: int | None = None
@@ -122,6 +236,10 @@ class Session:
         self._clearing_limit = False
         self._gap_open = False
         self._resetting = False
+        self._probe_guard_pending: ProbeGuardEvent | None = None
+        self._probe_lock_failure: ProbeLockFailure | None = None
+        self._probe_locked = False
+        self._last_telemetry_monotonic: float | None = None
         self._cancel_event = threading.Event()
         self.on_tx: Callable[[str], None] | None = None
         self.on_rx: Callable[[str], None] | None = None
@@ -178,6 +296,10 @@ class Session:
             self._probe_active = False
             self._gap_open = False
             self._resetting = False
+            self._probe_guard_pending = None
+            self._probe_lock_failure = None
+            self._probe_locked = False
+            self._last_telemetry_monotonic = None
             self._protocol.reset()
             self._emit(
                 "session_start",
@@ -208,7 +330,27 @@ class Session:
     ) -> tuple[str, ...]:
         self._ensure_not_cancelled()
         _log, transport = self._require_open()
+        self._raise_if_probe_failure()
         resolved_actor = actor or self._actor
+        if (
+            self._probe_locked
+            and self._is_probe_lock_command(text) is None
+            and self._has_xy_motion(text)
+        ):
+            failure = ProbeLockFailure(
+                reason="X/Y motion refused while probe lock is active",
+                line=text,
+                code=None,
+            )
+            self._record_probe_lock_failure(
+                text,
+                action="motion",
+                outcome="refused",
+                actor=resolved_actor,
+                response=(),
+                failure=failure,
+            )
+            raise ProbeLockError(f"probe lock is active; refusing X/Y line '{text}' before write")
         status = text.strip() == "?"
         poll = self._is_poll_status(text, subsystem)
         self._corr += 1
@@ -249,6 +391,29 @@ class Session:
             self._clear_limit_lock(resolved_actor)
             if subsystem == "job":
                 raise SessionError(f"limit event stopped the job: {event.raw}")
+        if (
+            self._probe_locked
+            and self._is_probe_lock_command(text) is None
+            and self._probe_lock_contract.error in responses
+        ):
+            failure = ProbeLockFailure(
+                reason="firmware refused a line while probe lock is active",
+                line=text,
+                code=self._probe_lock_contract.error,
+            )
+            self._record_probe_lock_failure(
+                text,
+                action="motion",
+                outcome="refused",
+                actor=resolved_actor,
+                response=responses,
+                failure=failure,
+                alert_text=self._probe_lock_contract.error,
+            )
+            raise ProbeLockError(
+                f"probe lock refusal for '{text}': {self._probe_lock_contract.error}"
+            )
+        self._raise_if_probe_failure()
         return responses
 
     def _read(
@@ -349,6 +514,10 @@ class Session:
         self._limit_pending = None
         self._last_limit_event = None
         self._status_event = None
+        self._probe_guard_pending = None
+        self._probe_lock_failure = None
+        if self._probe_lock_contract.reset_clears_lock:
+            self._probe_locked = False
         self._record_event(
             "gap",
             subsystem="session",
@@ -403,6 +572,8 @@ class Session:
             return
         if isinstance(response, LimitEvent):
             self._record_limit_event(response, actor)
+        elif isinstance(response, ProbeGuardEvent):
+            self._record_probe_guard(response, actor)
         elif isinstance(response, StatusReport):
             self._observe_probe(response, actor)
         elif isinstance(response, Message):
@@ -447,6 +618,8 @@ class Session:
     ) -> None:
         if isinstance(response, LimitEvent):
             self._record_limit_event(response, actor)
+        elif isinstance(response, ProbeGuardEvent):
+            self._record_probe_guard(response, actor)
         elif isinstance(response, StatusReport):
             self._observe_probe(response, actor)
             if not poll and response.buffer is not None:
@@ -576,6 +749,277 @@ class Session:
         finally:
             self._clearing_limit = False
 
+    def _record_probe_guard(self, event: ProbeGuardEvent, actor: str) -> None:
+        machine = self.machine
+        self._emit(
+            "probe_guard",
+            subsystem="probe",
+            actor=actor,
+            payload={
+                "axis": event.axis,
+                "direction": event.direction,
+                "state": event.state,
+                "raw": event.raw,
+                "position": None if machine.position is None else list(machine.position),
+                "pins": sorted(machine.pins),
+                "source": "firmware",
+            },
+        )
+        self._emit(
+            "alert",
+            subsystem="session",
+            actor=actor,
+            payload={"text": event.raw, "source": "firmware"},
+        )
+        self._probe_guard_pending = event
+
+    def _record_probe_lock_failure(
+        self,
+        line: str | None,
+        *,
+        action: str,
+        outcome: str,
+        actor: str,
+        response: tuple[str, ...] | list[str],
+        failure: ProbeLockFailure,
+        alert_text: str | None = None,
+        command: str | None = None,
+    ) -> None:
+        payload: dict[str, object] = {
+            "action": action,
+            "command": command or line,
+            "outcome": outcome,
+            "state": self.machine.state,
+            "response": list(response),
+            "reason": failure.reason,
+            "locked": self._probe_locked,
+        }
+        if failure.code is not None:
+            payload["code"] = failure.code
+        if line is not None:
+            payload["line"] = line
+        self._record_event(
+            "probe_lock",
+            subsystem="probe",
+            actor=actor,
+            payload=payload,
+        )
+        if alert_text is not None:
+            self._emit(
+                "alert",
+                subsystem="session",
+                actor=actor,
+                payload={"text": alert_text, "source": "firmware"},
+            )
+        self._probe_lock_failure = failure
+
+    def _raise_if_probe_failure(self) -> None:
+        if self._probe_lock_failure is not None:
+            failure = self._probe_lock_failure
+            suffix = f" (code {failure.code})" if failure.code else ""
+            raise ProbeLockError(f"probe lock failure: {failure.reason}{suffix}")
+        if self._probe_guard_pending is not None:
+            event = self._probe_guard_pending
+            raise ProbeGuardError(f"probe guard {event.state}: {event.raw}")
+
+    @property
+    def pending_probe_guard(self) -> ProbeGuardEvent | None:
+        """Return the pending probe-guard event that aborts the next wait."""
+        return self._probe_guard_pending
+
+    @property
+    def pending_probe_lock_failure(self) -> ProbeLockFailure | None:
+        """Return the pending probe-lock failure that aborts the next wait."""
+        return self._probe_lock_failure
+
+    @property
+    def probe_lock_active(self) -> bool:
+        """True while the sender believes the firmware probe lock is acquired."""
+        return self._probe_locked
+
+    def clear_probe_failure(self) -> None:
+        """Clear the pending guard/lock failure after an explicit recovery decision."""
+        self._probe_guard_pending = None
+        self._probe_lock_failure = None
+
+    def _is_probe_lock_command(self, text: str) -> str | None:
+        stripped = text.strip()
+        if stripped == self._probe_lock_contract.acquire:
+            return "acquire"
+        if stripped == self._probe_lock_contract.release:
+            return "release"
+        return None
+
+    @staticmethod
+    def _has_xy_motion(text: str) -> bool:
+        stripped = text.strip()
+        if stripped.upper().startswith("$H"):
+            return True
+        if _PARKING_COMMAND.search(stripped) is not None:
+            return True
+        return _XY_MOTION_WORD.search(stripped) is not None
+
+    def set_probe_lock(self, locked: bool, *, actor: str | None = None) -> Event:
+        """Acquire or release the firmware probe lock with fail-closed validation."""
+        self._ensure_not_cancelled()
+        self._require_open()
+        self._raise_if_probe_failure()
+        resolved_actor = actor or self._actor
+        action = "acquire" if locked else "release"
+        command = self._probe_lock_contract.acquire if locked else self._probe_lock_contract.release
+        state = self.machine.state
+        if state != self._probe_lock_contract.accepted_state:
+            reason = (
+                f"probe lock {action} requires {self._probe_lock_contract.accepted_state}, "
+                f"machine is {state}"
+            )
+            failure = ProbeLockFailure(reason=reason, line=command, code=None)
+            self._record_probe_lock_failure(
+                command,
+                action=action,
+                outcome="refused",
+                actor=resolved_actor,
+                response=(),
+                failure=failure,
+                command=command,
+            )
+            raise ProbeLockError(reason)
+        responses = self.command(
+            command,
+            actor=resolved_actor,
+            subsystem="probe_lock",
+            metadata={"probe_lock_action": action},
+        )
+        error_line = next(
+            (response for response in responses if response.startswith(("error:", "ALARM:"))),
+            None,
+        )
+        unexpected = [
+            response
+            for response in responses
+            if response != "ok" and not response.startswith(("[", "error:", "ALARM:"))
+        ]
+        if error_line is not None or "ok" not in responses or unexpected:
+            if error_line is not None:
+                code = error_line
+                reason = f"probe lock {action} returned {error_line}"
+                outcome = (
+                    "malformed"
+                    if error_line == self._probe_lock_contract.malformed_error
+                    else "error"
+                )
+                alert_text: str | None = error_line
+            else:
+                code = None
+                detail = ", ".join(unexpected) if unexpected else "missing ok"
+                reason = f"probe lock {action} returned malformed reply: {detail}"
+                outcome = "malformed"
+                alert_text = unexpected[0] if unexpected else None
+            failure = ProbeLockFailure(reason=reason, line=command, code=code)
+            self._record_probe_lock_failure(
+                command,
+                action=action,
+                outcome=outcome,
+                actor=resolved_actor,
+                response=responses,
+                failure=failure,
+                alert_text=alert_text,
+                command=command,
+            )
+            raise ProbeLockError(reason)
+        self._probe_locked = locked
+        return self._record_event(
+            "probe_lock",
+            subsystem="probe",
+            actor=resolved_actor,
+            payload={
+                "action": action,
+                "command": command,
+                "outcome": "ok",
+                "state": self._probe_lock_contract.accepted_state,
+                "locked": locked,
+                "response": list(responses),
+            },
+        )
+
+    def record_probe_telemetry(
+        self,
+        status: StatusReport,
+        *,
+        operation: str,
+        step: int,
+        point_index: int | None = None,
+        actor: str | None = None,
+    ) -> Event:
+        """Persist one probe-telemetry sample with a non-decreasing monotonic stamp."""
+        if not operation:
+            raise SessionError("probe telemetry requires an operation name")
+        if step < 0:
+            raise SessionError("probe telemetry step must be a non-negative integer")
+        timestamp = self._monotonic()
+        if (
+            self._last_telemetry_monotonic is not None
+            and timestamp < self._last_telemetry_monotonic
+        ):
+            raise SessionError("probe telemetry monotonic timestamp moved backwards")
+        self._last_telemetry_monotonic = timestamp
+        payload: dict[str, object] = {
+            "monotonic_s": timestamp,
+            "operation": operation,
+            "step": step,
+            "point_index": point_index,
+            "state": status.state,
+            "position": None if status.position is None else list(status.position),
+            "position_kind": status.position_kind,
+            "wco": None if status.wco is None else list(status.wco),
+            "pins": sorted(status.pins),
+            "feed": status.feed,
+        }
+        return self._record_event(
+            "probe_telemetry",
+            subsystem="probe",
+            actor=actor or self._actor,
+            payload=payload,
+        )
+
+    def poll_probe_telemetry(
+        self,
+        *,
+        operation: str,
+        step: int,
+        point_index: int | None = None,
+        actor: str | None = None,
+    ) -> StatusReport:
+        """Send ``?``, persist its status as telemetry and return the parsed report."""
+        resolved_actor = actor or self._actor
+        metadata: dict[str, object] = {
+            "probe_operation": operation,
+            "probe_step": step,
+        }
+        if point_index is not None:
+            metadata["probe_index"] = point_index
+        responses = self.command(
+            "?",
+            actor=resolved_actor,
+            subsystem="probe",
+            metadata=metadata,
+        )
+        status_line = next(
+            (response for response in reversed(responses) if response.startswith("<")),
+            None,
+        )
+        if status_line is None:
+            raise SessionError("probe telemetry requires a status report")
+        status = parse_status(status_line)
+        self.record_probe_telemetry(
+            status,
+            operation=operation,
+            step=step,
+            point_index=point_index,
+            actor=resolved_actor,
+        )
+        return status
+
     def poll_status(self, *, actor: str | None = None) -> MachineState:
         """Query ``?`` and return the projection, clearing one latched alarm.
 
@@ -622,7 +1066,27 @@ class Session:
         """
         self._ensure_not_cancelled()
         _log, transport = self._require_open()
+        self._raise_if_probe_failure()
         resolved_actor = actor or self._actor
+        if (
+            self._probe_locked
+            and self._is_probe_lock_command(text) is None
+            and self._has_xy_motion(text)
+        ):
+            failure = ProbeLockFailure(
+                reason="X/Y motion refused while probe lock is active",
+                line=text,
+                code=None,
+            )
+            self._record_probe_lock_failure(
+                text,
+                action="motion",
+                outcome="refused",
+                actor=resolved_actor,
+                response=(),
+                failure=failure,
+            )
+            raise ProbeLockError(f"probe lock is active; refusing X/Y line '{text}' before write")
         self._corr += 1
         corr_id = f"c{self._corr}"
         wire_bytes = (text + "\n").encode("utf-8")
@@ -686,6 +1150,9 @@ class Session:
             return
         if isinstance(parsed, LimitEvent):
             self._record_limit_event(parsed, actor)
+            return
+        if isinstance(parsed, ProbeGuardEvent):
+            self._record_probe_guard(parsed, actor)
             return
         if isinstance(parsed, StatusReport):
             self._observe_probe(parsed, actor)
@@ -937,10 +1404,18 @@ class Session:
 
 
 __all__ = [
+    "PROBE_LOCK_PATH",
+    "PROBE_TELEMETRY_HZ",
     "ConnectionLostError",
     "MachineResetError",
+    "ProbeFailureError",
+    "ProbeGuardError",
+    "ProbeLockContract",
+    "ProbeLockError",
+    "ProbeLockFailure",
     "Session",
     "SessionCancelledError",
     "SessionError",
     "SessionProjection",
+    "load_probe_lock_contract",
 ]

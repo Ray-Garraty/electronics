@@ -131,6 +131,9 @@ def test_probe_types_are_additive_and_disjoint() -> None:
         "probe_end",
         "probe_fail",
         "probe_trigger",
+        "probe_guard",
+        "probe_lock",
+        "probe_telemetry",
     } <= PROBE_EVENT_TYPES
 
 
@@ -154,6 +157,34 @@ def test_motion_types_are_additive_and_disjoint() -> None:
         "home_end",
         "home_fail",
     } <= MOTION_EVENT_TYPES
+
+
+def test_probe_telemetry_round_trips_with_schema_one(tmp_path: Path) -> None:
+    path = tmp_path / "events.jsonl"
+    log = EventLog(path, clock=_clock)
+    event = log.append(
+        "probe_telemetry",
+        subsystem="probe",
+        actor="probe",
+        payload={
+            "monotonic_s": 12.5,
+            "operation": "heightmap",
+            "step": 2,
+            "point_index": 1,
+            "state": "Run",
+            "position": [1.0, 2.0, 3.0],
+            "position_kind": "MPos",
+            "wco": [0.0, 0.0, 0.0],
+            "pins": [],
+            "feed": 20.0,
+        },
+    )
+    log.close()
+    loaded = list(read_events(path))
+    assert loaded == [event]
+    assert loaded[0].schema_version == 1
+    assert loaded[0].type == "probe_telemetry"
+    assert loaded[0].payload["monotonic_s"] == 12.5
 
 
 def test_every_reserved_type_round_trips() -> None:

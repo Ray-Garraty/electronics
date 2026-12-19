@@ -395,7 +395,7 @@ plan 014 cards are absorbed here except the map-envelope guard (S2), which moves
         `make check` on staged card files.
       VALIDATES: audit F-31; plan 007 D-9; H-12.
 
-- [ ] TASK-9: Record probe-lock/guard events and persisted telemetry in the session
+- [x] TASK-9: Record probe-lock/guard events and persisted telemetry in the session
       PRECONDITIONS: TASK-2 done; TASK-5 done; TASK-6 done; no live port.
       ACTIONS: add `probe_lock`, `probe_guard` and `probe_telemetry` handling to
         `session.py`/`events.py`; parse `ProbeGuardEvent` and probe-lock refusal events,
@@ -604,5 +604,5 @@ plan 014 cards are absorbed here except the map-envelope guard (S2), which moves
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the
 same step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-9
+current_task: TASK-10
 last_updated: 2026-12-19
