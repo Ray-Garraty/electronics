@@ -1,0 +1,279 @@
+diff --git a/grbl/limits.c b/grbl/limits.c
+index 43d498a..d6b016d 100644
+--- a/grbl/limits.c
++++ b/grbl/limits.c
+@@ -120,18 +120,32 @@ static int8_t limits_active_direction(uint8_t axis)
+ }
+ 
+ 
++// Flushes planner and stepper buffers and syncs positions to the machine
++// position, step-exact (plan 008 D-F3, plan 014 C-3).
++static void limits_flush_sync()
++{
++  st_reset();
++  plan_reset();
++  plan_sync_position();
++  gc_sync_position();
++}
++
++
+ // Stops the active cycle with a decelerated feed hold, then flushes the cancelled
+-// blocks so the job is not resumed. sys_position stays step-exact (plan 008 D-F3).
+-static void limits_stop_cycle()
++// blocks so the job is not resumed. Shared by limit and probe-guard events; no
++// second copy of the stop algorithm is permitted (plan 008 D-F3, plan 014 C-3).
++static void limits_stop_and_flush()
+ {
+-  if (!(sys.state & (STATE_CYCLE | STATE_JOG))) { return; }
+-  sys.limit_stop = true;
+-  system_set_exec_state_flag(EXEC_FEED_HOLD);
+-  do {
+-    protocol_execute_realtime();
+-    if (sys.abort) { sys.limit_stop = false; return; }
+-  } while (sys.state != STATE_IDLE);
+-  sys.limit_stop = false;
++  if (sys.state & (STATE_CYCLE | STATE_JOG)) {
++    sys.limit_stop = true;
++    system_set_exec_state_flag(EXEC_FEED_HOLD);
++    do {
++      protocol_execute_realtime();
++      if (sys.abort) { sys.limit_stop = false; return; }
++    } while (sys.state != STATE_IDLE);
++    sys.limit_stop = false;
++  }
++  limits_flush_sync();
+ }
+ 
+ 
+@@ -155,10 +169,7 @@ static void limits_pull_off(uint8_t axis, int8_t direction)
+     protocol_execute_realtime();
+     if (sys.abort) { return; }
+   } while (sys.state == STATE_CYCLE);
+-  st_reset();
+-  plan_reset();
+-  plan_sync_position();
+-  gc_sync_position();
++  limits_flush_sync();
+ }
+ 
+ 
+@@ -189,7 +200,7 @@ void limits_handle_pending_event()
+ 
+   if (direction != 0) {
+     limit_block_dir[axis] = direction;
+-    limits_stop_cycle();
++    limits_stop_and_flush();
+     limits_pull_off(axis, direction);
+     limit_locked = true;
+     report_limit_event(axis, direction, LIMIT_EVENT_CANCELLED);
+@@ -202,6 +213,26 @@ void limits_handle_pending_event()
+ }
+ 
+ 
++// Runs a pending always-on Z-down probe-guard event (plan 014 C-3). No lock,
++// Alarm, reset, pull-off or coordinate change; state becomes Idle.
++void limits_handle_probe_guard()
++{
++  uint8_t guard_state = sys.probe_guard;
++  if (!guard_state) { return; }
++  sys.probe_guard = 0;
++  if (guard_state == 2 && (sys.state & (STATE_CYCLE | STATE_JOG))) {
++    limits_stop_and_flush();
++  } else {
++    sys.state = STATE_IDLE;
++    sys.suspend = SUSPEND_DISABLE;
++    sys.step_control = STEP_CONTROL_NORMAL_OP;
++    sys.homing_axis_lock = 0;
++    limits_flush_sync();
++  }
++  report_probe_guard_event(guard_state == 1);
++}
++
++
+ uint8_t limits_is_locked()
+ {
+   return(limit_locked);
+@@ -278,7 +309,7 @@ uint8_t limits_is_blocked(float *target)
+ // TODO: Move limit pin-specific calls to a general function for portability.
+ void limits_go_home(uint8_t cycle_mask)
+ {
+-  if (sys.abort) { return; } // Block if system reset has been issued.
++  if (sys.abort || sys.state != STATE_HOMING) { return; } // Block if reset or homing exited.
+ 
+   // Initialize plan data struct for homing motion. Spindle and coolant are disabled.
+   plan_line_data_t plan_data;
+@@ -385,7 +416,7 @@ void limits_go_home(uint8_t cycle_mask)
+       st_prep_buffer(); // Check and prep segment buffer. NOTE: Should take no longer than 200us.
+ 
+       // Exit routines: No time to run protocol_execute_realtime() in this loop.
+-      if (sys_rt_exec_state & (EXEC_SAFETY_DOOR | EXEC_RESET | EXEC_CYCLE_STOP)) {
++      if ((sys_rt_exec_state & (EXEC_SAFETY_DOOR | EXEC_RESET | EXEC_CYCLE_STOP)) || sys.probe_guard) {
+         uint8_t rt_exec = sys_rt_exec_state;
+         // Homing failure condition: Reset issued during cycle.
+         if (rt_exec & EXEC_RESET) { system_set_exec_alarm(EXEC_ALARM_HOMING_FAIL_RESET); }
+@@ -408,6 +439,10 @@ void limits_go_home(uint8_t cycle_mask)
+ 
+     } while (STEP_MASK & axislock);
+ 
++    if (sys.probe_guard) {
++      limits_handle_probe_guard(); // Abort homing to Idle with the probe event (plan 014 C-3).
++      return;
++    }
+     st_reset(); // Immediately force kill steppers and reset step segment buffer.
+     delay_ms(settings.homing_debounce_delay); // Delay to allow transient dynamics to dissipate.
+ 
+@@ -497,7 +532,7 @@ uint8_t limits_soft_check(float *target)
+   if (target_steps > sys_position[axis]) { direction = 1; }
+   else if (target_steps < sys_position[axis]) { direction = -1; }
+ 
+-  limits_stop_cycle(); // A running job is cancelled once and not resumed.
++  limits_stop_and_flush(); // A running job is cancelled once and not resumed.
+   limit_locked = true;
+   report_limit_event(axis, direction, LIMIT_EVENT_SOFT_CANCELLED);
+   return(true);
+diff --git a/grbl/limits.h b/grbl/limits.h
+index 7eef7bb..ab9e512 100644
+--- a/grbl/limits.h
++++ b/grbl/limits.h
+@@ -46,6 +46,9 @@ uint8_t limits_soft_check(float *target);
+ // Run the pending recoverable limit event, if any (plan 008).
+ void limits_handle_pending_event();
+ 
++// Run the pending always-on Z-down probe-guard event (plan 014 C-3).
++void limits_handle_probe_guard();
++
+ // Limit lock: g-code returns error:9 until '$X'.
+ uint8_t limits_is_locked();
+ void limits_clear_lock();
+diff --git a/grbl/motion_control.c b/grbl/motion_control.c
+index 89a59fa..f867137 100644
+--- a/grbl/motion_control.c
++++ b/grbl/motion_control.c
+@@ -283,6 +283,8 @@ uint8_t mc_probe_cycle(float *target, plan_line_data_t *pl_data, uint8_t parser_
+   }
+ 
+   // Setup and queue probing motion. Auto cycle-start should not start the cycle.
++  // The G38.x cycle owns its probe stop, so exempt the always-on guard (plan 014 C-3).
++  sys.probe_cycle = true;
+   mc_line(target, pl_data);
+ 
+   // Activate the probing state monitor in the stepper module.
+@@ -294,6 +296,7 @@ uint8_t mc_probe_cycle(float *target, plan_line_data_t *pl_data, uint8_t parser_
+     protocol_execute_realtime();
+     if (sys.abort) { return(GC_PROBE_ABORT); } // Check for system abort
+   } while (sys.state != STATE_IDLE);
++  sys.probe_cycle = false;
+ 
+   // Probing cycle complete!
+ 
+diff --git a/grbl/protocol.c b/grbl/protocol.c
+index 1344b5b..5fc3486 100644
+--- a/grbl/protocol.c
++++ b/grbl/protocol.c
+@@ -205,6 +205,7 @@ void protocol_auto_cycle_start()
+ void protocol_execute_realtime()
+ {
+   limits_handle_pending_event(); // Run a recoverable limit event before other realtime work.
++  limits_handle_probe_guard();   // Run an always-on Z-down probe-guard event (plan 014 C-3).
+   protocol_exec_rt_system();
+   if (sys.suspend) { protocol_exec_rt_suspend(); }
+ }
+diff --git a/grbl/report.c b/grbl/report.c
+index f5a5c6d..e3b9ee1 100644
+--- a/grbl/report.c
++++ b/grbl/report.c
+@@ -189,6 +189,16 @@ void report_limit_event(uint8_t axis, int8_t direction, uint8_t event_state)
+ }
+ 
+ 
++// Prints an always-on Z-down probe-guard event (plan 014 C-3/D-3).
++void report_probe_guard_event(uint8_t blocked)
++{
++  printPgmString(PSTR("[MSG:PROBE_EVENT axis=Z dir=-1 state="));
++  if (blocked) { printPgmString(PSTR("blocked")); }
++  else { printPgmString(PSTR("stopped")); }
++  report_util_feedback_line_feed();
++}
++
++
+ // Welcome message
+ void report_init_message()
+ {
+diff --git a/grbl/report.h b/grbl/report.h
+index fecc7df..9399d17 100644
+--- a/grbl/report.h
++++ b/grbl/report.h
+@@ -96,6 +96,9 @@ void report_feedback_message(uint8_t message_code);
+ // Prints a recoverable limit event note (plan 008).
+ void report_limit_event(uint8_t axis, int8_t direction, uint8_t event_state);
+ 
++// Prints a Z-down probe-guard event note (plan 014 C-3).
++void report_probe_guard_event(uint8_t blocked);
++
+ // Prints welcome message
+ void report_init_message();
+ 
+diff --git a/grbl/stepper.c b/grbl/stepper.c
+index 3bfccd4..75fc3cb 100644
+--- a/grbl/stepper.c
++++ b/grbl/stepper.c
+@@ -111,6 +111,7 @@ typedef struct {
+   #endif
+ 
+   uint16_t step_count;       // Steps remaining in line segment motion
++  uint8_t probe_z_moved;     // A Z step was executed in the current block (plan 014).
+   uint8_t exec_block_index; // Tracks the current st_block index. Change indicates new block.
+   st_block_t *exec_block;   // Pointer to the block data for the segment being executed
+   segment_t *exec_segment;  // Pointer to the segment being executed
+@@ -351,6 +352,7 @@ ISR(TIMER1_COMPA_vect)
+ 
+         // Initialize Bresenham line and distance counters
+         st.counter_x = st.counter_y = st.counter_z = (st.exec_block->step_event_count >> 1);
++        st.probe_z_moved = false;
+       }
+       st.dir_outbits = st.exec_block->direction_bits ^ dir_port_invert_mask;
+ 
+@@ -379,6 +381,22 @@ ISR(TIMER1_COMPA_vect)
+   }
+ 
+ 
++  // Always-on Z-down probe guard (plan 014 C-3): every state including homing.
++  // A G38.x cycle owns its stop while sys.probe_cycle is set.
++  if (!sys.probe_guard && !sys.probe_cycle && probe_get_state() &&
++      st.exec_block->steps[Z_AXIS] && (st.exec_block->direction_bits & (1<<Z_DIRECTION_BIT))) {
++    sys.probe_guard = st.probe_z_moved ? 2 : 1;
++    if (sys.probe_guard == 2 && sys.state != STATE_HOMING) {
++      system_set_exec_state_flag(EXEC_FEED_HOLD);
++    }
++  }
++  if (sys.probe_guard == 1 || (sys.probe_guard == 2 && sys.state == STATE_HOMING)) {
++    // Refuse before any Z step; hold outputs neutral until the main loop flushes.
++    st.step_outbits = step_port_invert_mask;
++    busy = false;
++    return;
++  }
++
+   // Check probing state.
+   if (sys_probe_state == PROBE_ACTIVE) { probe_state_monitor(); }
+ 
+@@ -415,6 +433,7 @@ ISR(TIMER1_COMPA_vect)
+   #endif
+   if (st.counter_z > st.exec_block->step_event_count) {
+     st.step_outbits |= (1<<Z_STEP_BIT);
++    st.probe_z_moved = true;
+     st.counter_z -= st.exec_block->step_event_count;
+     if (st.exec_block->direction_bits & (1<<Z_DIRECTION_BIT)) { sys_position[Z_AXIS]--; }
+     else { sys_position[Z_AXIS]++; }
+diff --git a/grbl/system.h b/grbl/system.h
+index 16e46d1..bcd3163 100644
+--- a/grbl/system.h
++++ b/grbl/system.h
+@@ -129,6 +129,8 @@ typedef struct {
+   uint8_t suspend;             // System suspend bitflag variable that manages holds, cancels, and safety door.
+   uint8_t soft_limit;          // Tracks soft limit errors for the state machine. (boolean)
+   uint8_t limit_stop;          // A limit event is stopping the active cycle (plan 008).
++  uint8_t probe_guard;         // Pending Z-down probe-guard event: 1=blocked, 2=stopped (plan 014).
++  uint8_t probe_cycle;         // A G38.x probe cycle owns its stop (plan 014 C-3).
+   uint8_t step_control;        // Governs the step segment generator depending on system state.
+   uint8_t probe_succeeded;     // Tracks if last probing cycle was successful.
+   uint8_t homing_axis_lock;    // Locks axes when limits engage. Used as an axis motion mask in the stepper ISR.

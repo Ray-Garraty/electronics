@@ -1,0 +1,14 @@
+# Probe-guard event contract for the diagnostics-first sender (plan 014 C-4/D-3).
+# The CNC3020 firmware prints one note when a Z-down move hits the always-on probe guard:
+#   [MSG:PROBE_EVENT axis=Z dir=-1 state=<stopped|blocked>]
+# The sender parses it into a typed event, records probe_guard plus a firmware alert
+# and aborts without $X, Alarm, reset or pull-off. Presentation only; the NC dialect
+# stays Grbl 1.1 and G38.x probing keeps the existing PRB/ALARM stop path.
+source: "docs/plans/014_probe_heightmap_safety_contracts.md C-4; firmware/grbl_cnc3020/design.md"
+contract: probe_events
+version: 1
+prefix: "PROBE_EVENT"
+fields: ["axis", "dir", "state"]
+axes: ["Z"]
+directions: ["-1"]
+states: ["stopped", "blocked"]

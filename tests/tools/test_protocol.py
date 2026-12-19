@@ -13,11 +13,13 @@ from tools.cnc_sender.protocol import (
     LimitEvent,
     Message,
     ModalState,
+    ProbeGuardEvent,
     ProtocolError,
     StatusReport,
     VersionInfo,
     is_comment_or_empty,
     load_firmware_events,
+    load_probe_events,
     parse_status,
 )
 
@@ -26,6 +28,14 @@ REPO_ROOT = Path(__file__).parents[2]
 
 def _protocol() -> GrblProtocol:
     return GrblProtocol(load_grbl_responses(REPO_ROOT), load_firmware_events(REPO_ROOT))
+
+
+def _all_events_protocol() -> GrblProtocol:
+    return GrblProtocol(
+        load_grbl_responses(REPO_ROOT),
+        load_firmware_events(REPO_ROOT),
+        load_probe_events(REPO_ROOT),
+    )
 
 
 def test_ok_correlates_to_the_oldest_sent_line() -> None:
@@ -205,3 +215,55 @@ def test_limit_event_fails_closed_on_a_bad_field() -> None:
         _protocol().consume("[MSG:LIMIT_EVENT axis=Q dir=+1 state=cancelled]")
     with pytest.raises(ProtocolError, match="direction"):
         _protocol().consume("[MSG:LIMIT_EVENT axis=X dir=+2 state=cancelled]")
+
+
+@pytest.mark.parametrize(
+    ("line", "state"),
+    [
+        ("[MSG:PROBE_EVENT axis=Z dir=-1 state=stopped]", "stopped"),
+        ("[MSG:PROBE_EVENT axis=Z dir=-1 state=blocked]", "blocked"),
+    ],
+)
+def test_probe_guard_event_parses_with_the_contract(line: str, state: str) -> None:
+    parsed = _all_events_protocol().consume(line)
+    assert parsed == ProbeGuardEvent(
+        axis="Z",
+        direction=-1,
+        state=state,
+        raw=line[len("[MSG:") : -1],
+    )
+
+
+def test_probe_guard_event_fails_closed_on_a_malformed_field() -> None:
+    with pytest.raises(ProtocolError, match="field"):
+        _all_events_protocol().consume("[MSG:PROBE_EVENT axis=Z dir=-1 state]")
+    with pytest.raises(ProtocolError, match="fields"):
+        _all_events_protocol().consume("[MSG:PROBE_EVENT axis=Z dir=-1]")
+
+
+@pytest.mark.parametrize(
+    ("line", "match"),
+    [
+        ("[MSG:PROBE_EVENT axis=X dir=-1 state=stopped]", "axis"),
+        ("[MSG:PROBE_EVENT axis=Z dir=+1 state=stopped]", "direction"),
+        ("[MSG:PROBE_EVENT axis=Z dir=-1 state=cancelled]", "state"),
+    ],
+)
+def test_probe_guard_event_fails_closed_on_a_wrong_value(line: str, match: str) -> None:
+    with pytest.raises(ProtocolError, match=match):
+        _all_events_protocol().consume(line)
+
+
+def test_limit_event_control_line_still_parses_with_probe_events_loaded() -> None:
+    line = "[MSG:LIMIT_EVENT axis=X dir=+1 state=cancelled]"
+    assert _all_events_protocol().consume(line) == LimitEvent(
+        axis="X",
+        direction=1,
+        state="cancelled",
+        raw=line[len("[MSG:") : -1],
+    )
+
+
+def test_probe_event_contract_missing_fails_closed(tmp_path: Path) -> None:
+    with pytest.raises(ProtocolError, match="probe-event contract"):
+        load_probe_events(tmp_path)

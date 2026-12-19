@@ -22,7 +22,9 @@ import yaml
 from harness.common.gcode_contract import GrblResponses, ResponseDiagnostic
 
 FIRMWARE_EVENTS_PATH = Path("lib") / "sender" / "firmware_events.yaml"
+PROBE_EVENTS_PATH = Path("lib") / "sender" / "probe_events.yaml"
 _FIRMWARE_CONTRACT = "limit_events"
+_PROBE_CONTRACT = "probe_events"
 
 ERROR_CODE = re.compile(r"^(error|ALARM):([0-9]+)$")
 SETTING_LINE = re.compile(r"^\$([0-9]+)=(.+)$")
@@ -124,8 +126,18 @@ class LimitEvent:
 
 
 @dataclass(frozen=True)
+class ProbeGuardEvent:
+    """A probe-guard event parsed from ``[MSG:PROBE_EVENT ...]`` (plan 014 C-4)."""
+
+    axis: str
+    direction: int
+    state: str
+    raw: str
+
+
+@dataclass(frozen=True)
 class FirmwareEvents:
-    """The committed limit-event contract (``lib/sender/firmware_events.yaml``)."""
+    """A committed firmware-event contract (limit or probe-guard events)."""
 
     source: str
     version: int
@@ -147,65 +159,85 @@ ParsedLine: TypeAlias = (
     | ModalState
     | Message
     | LimitEvent
+    | ProbeGuardEvent
 )
 
 
-def _contract_string(value: object, label: str) -> str:
+def _contract_string(value: object, label: str, contract_name: str) -> str:
     if not isinstance(value, str) or not value:
-        raise ProtocolError(f"limit_events: {label} must be a non-empty string")
+        raise ProtocolError(f"{contract_name}: {label} must be a non-empty string")
     return value
 
 
-def _contract_list(value: object, label: str) -> tuple[str, ...]:
+def _contract_list(value: object, label: str, contract_name: str) -> tuple[str, ...]:
     if not isinstance(value, list):
-        raise ProtocolError(f"limit_events: {label} must be a list")
+        raise ProtocolError(f"{contract_name}: {label} must be a list")
     items = cast(list[object], value)
-    result = tuple(_contract_string(item, label) for item in items)
+    result = tuple(_contract_string(item, label, contract_name) for item in items)
     if not result:
-        raise ProtocolError(f"limit_events: {label} must not be empty")
+        raise ProtocolError(f"{contract_name}: {label} must not be empty")
     return result
 
 
-def load_firmware_events(repo_root: Path) -> FirmwareEvents:
-    """Load and validate the committed limit-event contract; fail closed when missing."""
-    path = repo_root / FIRMWARE_EVENTS_PATH
+def _load_event_contract(
+    repo_root: Path,
+    relative_path: Path,
+    expected_contract: str,
+    label: str,
+) -> FirmwareEvents:
+    path = repo_root / relative_path
     try:
         text = path.read_text(encoding="utf-8")
     except OSError as exc:
         raise ProtocolError(
-            f"limit-event contract is missing from {FIRMWARE_EVENTS_PATH}; "
+            f"{label}-event contract is missing from {relative_path}; "
             "restore the committed contract"
         ) from exc
     try:
         raw = cast(object, yaml.safe_load(text))
     except yaml.YAMLError as exc:
-        raise ProtocolError(f"limit-event contract '{path}' is not valid YAML: {exc}") from exc
+        raise ProtocolError(f"{label}-event contract '{path}' is not valid YAML: {exc}") from exc
     if not isinstance(raw, dict):
-        raise ProtocolError("limit-event contract must be a mapping")
+        raise ProtocolError(f"{label}-event contract must be a mapping")
     document = cast(dict[str, object], raw)
-    contract = _contract_string(document.get("contract"), "contract")
-    if contract != _FIRMWARE_CONTRACT:
+    contract = _contract_string(document.get("contract"), "contract", expected_contract)
+    if contract != expected_contract:
         raise ProtocolError(
-            f"'{path}' declares contract '{contract}', expected '{_FIRMWARE_CONTRACT}'"
+            f"'{path}' declares contract '{contract}', expected '{expected_contract}'"
         )
     version = document.get("version")
     if not isinstance(version, int) or isinstance(version, bool):
-        raise ProtocolError("limit_events: version must be an integer")
+        raise ProtocolError(f"{expected_contract}: version must be an integer")
     return FirmwareEvents(
-        source=_contract_string(document.get("source"), "source"),
+        source=_contract_string(document.get("source"), "source", expected_contract),
         version=version,
-        prefix=_contract_string(document.get("prefix"), "prefix"),
-        fields=_contract_list(document.get("fields"), "fields"),
-        axes=frozenset(_contract_list(document.get("axes"), "axes")),
-        directions=frozenset(_contract_list(document.get("directions"), "directions")),
-        states=frozenset(_contract_list(document.get("states"), "states")),
+        prefix=_contract_string(document.get("prefix"), "prefix", expected_contract),
+        fields=_contract_list(document.get("fields"), "fields", expected_contract),
+        axes=frozenset(_contract_list(document.get("axes"), "axes", expected_contract)),
+        directions=frozenset(
+            _contract_list(document.get("directions"), "directions", expected_contract)
+        ),
+        states=frozenset(_contract_list(document.get("states"), "states", expected_contract)),
         path=path,
         sha256=hashlib.sha256(text.encode("utf-8")).hexdigest(),
     )
 
 
-def parse_limit_event(text: str, contract: FirmwareEvents) -> LimitEvent | None:
-    """Parse one ``LIMIT_EVENT ...`` note, or return None when the prefix does not match."""
+def load_firmware_events(repo_root: Path) -> FirmwareEvents:
+    """Load and validate the committed limit-event contract; fail closed when missing."""
+    return _load_event_contract(repo_root, FIRMWARE_EVENTS_PATH, _FIRMWARE_CONTRACT, "limit")
+
+
+def load_probe_events(repo_root: Path) -> FirmwareEvents:
+    """Load and validate the committed probe-guard event contract; fail closed when missing."""
+    return _load_event_contract(repo_root, PROBE_EVENTS_PATH, _PROBE_CONTRACT, "probe")
+
+
+def _parse_event_values(
+    text: str,
+    contract: FirmwareEvents,
+    label: str,
+) -> tuple[str, int, str] | None:
     if text == contract.prefix:
         body = ""
     elif text.startswith(contract.prefix + " "):
@@ -216,26 +248,44 @@ def parse_limit_event(text: str, contract: FirmwareEvents) -> LimitEvent | None:
     for token in body.split():
         key, separator, value = token.partition("=")
         if not separator or not key or not value:
-            raise ProtocolError(f"limit event field is malformed: {token!r}")
+            raise ProtocolError(f"{label} event field is malformed: {token!r}")
         if key in values:
-            raise ProtocolError(f"limit event repeats field '{key}'")
+            raise ProtocolError(f"{label} event repeats field '{key}'")
         values[key] = value
     if set(values) != set(contract.fields):
         raise ProtocolError(
-            f"limit event fields {sorted(values)} do not match {sorted(contract.fields)}"
+            f"{label} event fields {sorted(values)} do not match {sorted(contract.fields)}"
         )
     axis = values["axis"]
     raw_direction = values["dir"]
     state = values["state"]
     if axis not in contract.axes:
-        raise ProtocolError(f"limit event axis '{axis}' is not in {sorted(contract.axes)}")
+        raise ProtocolError(f"{label} event axis '{axis}' is not in {sorted(contract.axes)}")
     if raw_direction not in contract.directions:
         raise ProtocolError(
-            f"limit event direction '{raw_direction}' is not in {sorted(contract.directions)}"
+            f"{label} event direction '{raw_direction}' is not in {sorted(contract.directions)}"
         )
     if state not in contract.states:
-        raise ProtocolError(f"limit event state '{state}' is not in {sorted(contract.states)}")
-    return LimitEvent(axis=axis, direction=int(raw_direction), state=state, raw=text)
+        raise ProtocolError(f"{label} event state '{state}' is not in {sorted(contract.states)}")
+    return axis, int(raw_direction), state
+
+
+def parse_limit_event(text: str, contract: FirmwareEvents) -> LimitEvent | None:
+    """Parse one ``LIMIT_EVENT ...`` note, or return None when the prefix does not match."""
+    parsed = _parse_event_values(text, contract, "limit")
+    if parsed is None:
+        return None
+    axis, direction, state = parsed
+    return LimitEvent(axis=axis, direction=direction, state=state, raw=text)
+
+
+def parse_probe_event(text: str, contract: FirmwareEvents) -> ProbeGuardEvent | None:
+    """Parse one ``PROBE_EVENT ...`` note, or return None when the prefix does not match."""
+    parsed = _parse_event_values(text, contract, "probe")
+    if parsed is None:
+        return None
+    axis, direction, state = parsed
+    return ProbeGuardEvent(axis=axis, direction=direction, state=state, raw=text)
 
 
 @dataclass(frozen=True)
@@ -443,9 +493,11 @@ class GrblProtocol:
         self,
         responses: GrblResponses | None = None,
         firmware_events: FirmwareEvents | None = None,
+        probe_events: FirmwareEvents | None = None,
     ) -> None:
         self._responses = responses
         self._firmware_events = firmware_events
+        self._probe_events = probe_events
         self._settings = GrblSettings.empty()
         self._tracker = CommandTracker()
 
@@ -471,11 +523,15 @@ class GrblProtocol:
             return None
         return self._responses.responses.get(f"{kind}:{number}")
 
-    def _message(self, text: str) -> Message | LimitEvent:
+    def _message(self, text: str) -> Message | LimitEvent | ProbeGuardEvent:
         if self._firmware_events is not None:
             limit = parse_limit_event(text, self._firmware_events)
             if limit is not None:
                 return limit
+        if self._probe_events is not None:
+            probe = parse_probe_event(text, self._probe_events)
+            if probe is not None:
+                return probe
         return Message(text)
 
     def consume(self, line: str) -> ParsedLine | None:
@@ -521,6 +577,7 @@ class GrblProtocol:
 
 __all__ = [
     "FIRMWARE_EVENTS_PATH",
+    "PROBE_EVENTS_PATH",
     "Ack",
     "BufferState",
     "CommandTracker",
@@ -534,13 +591,16 @@ __all__ = [
     "Overrides",
     "ParsedLine",
     "PendingCommand",
+    "ProbeGuardEvent",
     "ProtocolError",
     "SettingLine",
     "StatusReport",
     "VersionInfo",
     "is_comment_or_empty",
     "load_firmware_events",
+    "load_probe_events",
     "parse_limit_event",
+    "parse_probe_event",
     "parse_setting_line",
     "parse_status",
 ]

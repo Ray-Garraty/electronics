@@ -167,3 +167,60 @@ Examples:
   on a normal limit.
 - Do not change homing, the NC dialect, or `vendor/grbl/` in place.
 - Do not lose `sys_position`, reopen the port, or re-send a cancelled job block.
+
+## Always-on Z-down probe guard (plan 014 C-3)
+
+`patches/0005-probe-guard.patch` adds the guard on top of patches 0001-0004. It
+is always enabled on the physical probe pin through `probe_get_state()` (so `$6`
+polarity and the CPU-map probe pin are honoured); there is no arm/disarm command.
+The operator clips the probe only for probing and height-map building (plan 014
+D-1) and removes it before spindle rotation.
+
+```
+[MSG:PROBE_EVENT axis=Z dir=-1 state=<stopped|blocked>]
+```
+
+- A guard applies only to an active or planned motion block with a negative
+  machine-Z delta (`direction_bits` Z bit set) in every state, including `G0`,
+  `G1`, arcs, jog and homing (`$H`/`$HZ`). Z-up, XY-only and all motion while the
+  probe pin is inactive are unchanged.
+- `blocked`: the probe is active before the Z-down block emits any Z step. The
+  block is refused before its first Z step; planner and stepper buffers are
+  flushed, positions synchronised, the event is emitted and state becomes Idle.
+- `stopped`: the probe becomes active during an active Z-down block after at
+  least one Z step. The block stops with the shared decelerated feed-hold
+  primitive, the buffers are flushed and positions synchronised, the event is
+  emitted and state becomes Idle. A homing trigger exits homing to Idle with the
+  same event and no resume or homed-coordinate write.
+- A `G38.x` probe cycle is exempt while it owns its stop (`sys.probe_cycle`,
+  with `sys_probe_state == PROBE_ACTIVE`); the existing probe monitor keeps
+  `[PRB:...]`/`ALARM:4/5`, and no duplicate `PROBE_EVENT` is emitted for a normal
+  contact, including during the post-contact deceleration tail.
+- Neither state sets the limit lock, sends `$X`, raises an `Alarm`, resets,
+  pulls off or changes work zero/coordinates. `?`, `Pn` and status stay
+  responsive, Z-up and XY moves remain allowed, and a new Z-down while the probe
+  pin is still engaged is refused as `blocked`.
+- Limit events and probe-guard events share one decelerated-stop-and-flush
+  primitive (`limits_stop_and_flush`/`limits_flush_sync` in `limits.c`); no
+  second copy of the stop algorithm is permitted.
+
+### Probe-guard scenario table
+
+| # | Scenario | Trigger | Event | Expected |
+|---|---|---|---|---|
+| 1 | Blocked at block start | probe active before a Z-down `G0`/`G1`/arc/jog block starts | `blocked` | zero Z steps; buffers flushed and synced; Idle; no lock/Alarm/reset/pull-off/WCO change |
+| 2 | Stopped in active block | probe becomes active after Z step(s) in a Z-down block | `stopped` | shared decelerated stop; position step-exact; buffers flushed and synced; Idle; no lock/Alarm/reset/pull-off/WCO change |
+| 3 | Z-up allowed | probe active, Z-up block | none | block executes normally |
+| 4 | XY unaffected | probe active, XY block | none | block executes normally |
+| 5 | New Z-down while pin active | probe still active after an event, new Z-down | `blocked` | refused again as `blocked` |
+| 6 | `G38.x` exempt | probe cycle with probe monitor active and contact | none | existing `[PRB:...:1]`/`ALARM` stop path unchanged; no `PROBE_EVENT` |
+| 7 | `G38.x` post-contact tail | probe pin still active while the cycle decelerates after contact | none | no duplicate `PROBE_EVENT` while `sys.probe_cycle` is set |
+| 8 | Homing blocked | probe active before homing Z-down | `blocked` | exits homing to Idle; no next homing cycle; no resume; no coordinate write |
+| 9 | Homing stopped | probe becomes active after a Z step in homing Z-down | `stopped` | exits homing to Idle; position step-exact; no resume; no Alarm |
+| 10 | Event text | each state | — | exact `[MSG:PROBE_EVENT axis=Z dir=-1 state=stopped|blocked]` |
+| 11 | Status and pins | both states | — | `?` reports Idle; `Pn` and status stay responsive and unchanged |
+| 12 | Shared stop primitive | limit-event stop and probe `stopped` | — | both call the single decelerated-stop-and-flush primitive |
+| 13 | No lock or reset | both states | — | no Alarm/`error:9` lock, no `$X`, no reset, no pull-off, no coordinate change |
+
+The host model is `tests/firmware/test_probe_guard.py`; each row maps to one
+test or assertion.

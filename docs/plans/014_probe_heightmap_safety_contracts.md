@@ -195,8 +195,8 @@ Every card implements and verifies one or more contracts; a card MUST NOT weaken
       sec 2.3 adversarial block is not required; firmware build, firmware host model, sender
       tests and the plan linter are the exit gates.
 - [x] Card footprints measured with `.venv/bin/python .opencode/skills/plan-authoring/scripts/`
-      `card_context.py` on 2026-12-19: TASK-1 94,513 B; TASK-2 95,590 B; TASK-3 26,687 B;
-      TASK-4 123,992 B; TASK-5 37,676 B; TASK-6 45,711 B; TASK-7 81,474 B; TASK-8 84,679 B;
+      `card_context.py` on 2026-12-19: TASK-1 94,513 B; TASK-2 95,590 B; TASK-3 31,919 B;
+      TASK-4 123,992 B; TASK-5 37,676 B; TASK-6 45,711 B; TASK-7 83,562 B; TASK-8 84,679 B;
       TASK-9 68,445 B; TASK-10 64,561 B; TASK-11 29,218 B; TASK-12 26,240 B; TASK-13 19,703 B;
       all FITS except TASK-4 TIGHT, below the 153,600 B hard cap (target 102,400 B).
 - [x] Pre-existing full-gate blocker recorded 2026-12-19: `make check-all` fails `CIRCUIT-001`
@@ -280,7 +280,7 @@ Every card implements and verifies one or more contracts; a card MUST NOT weaken
         `rg -n 'margin|29858|862' /tmp/opencode/probe_guard_recon/RESULTS.md`.
       VALIDATES: C-3; D-5; D-10
 
-- [ ] TASK-3: Commit the probe-event wire contract and sender parser
+- [x] TASK-3: Commit the probe-event wire contract and sender parser
       PRECONDITIONS: TASK-1 done.
       ACTIONS: add `lib/sender/probe_events.yaml` declaring `contract: probe_events`,
         `version: 1`, `prefix: PROBE_EVENT`, fields `axis`, `dir`, `state`, axis `Z`,
@@ -291,20 +291,25 @@ Every card implements and verifies one or more contracts; a card MUST NOT weaken
         a `LIMIT_EVENT` control line.
       DONE WHEN: `.venv/bin/pytest tests/tools/test_protocol.py -q` exits 0; valid stopped
         and blocked lines parse to typed events with exact fields; malformed lines raise
-        `ProtocolError`; the limit-event test still passes; `make check-all` exits 0.
+        `ProtocolError`; the limit-event test still passes; the staged gate over this card's
+        files (`scripts/checks/run.sh --staged`) exits 0; any `make check-all` failure is
+        limited to the pre-existing unrelated `CIRCUIT-001` on `boards/ecotitr_main`.
       AFFECTS: lib/sender/probe_events.yaml; `tools/cnc_sender/protocol.py`;
         `tests/tools/test_protocol.py`
       READ SET: `tools/cnc_sender/protocol.py`; `lib/sender/firmware_events.yaml`;
         `tests/tools/test_protocol.py`
       LOCKED DECISIONS: D-3; D-4; D-7
-      EVIDENCE: pytest output; the new contract file and parser diff.
-      NO-GO: do not modify the limit-event contract or its tests; no silent default state.
+      EVIDENCE: pytest output (27 passed); the new contract file and parser diff; staged
+        gate PASS over the card files; full `make check-all` blocked only by pre-existing
+        `CIRCUIT-001` on `boards/ecotitr_main`.
+      NO-GO: do not modify the limit-event contract or its tests; no silent default state;
+        do not touch the unrelated `ecotitr_main` board.
       ROLLBACK: remove the new contract and parser type; restore `protocol.py`.
       SPEC IMPACT: `lib/sender/probe_events.yaml` (new sender/firmware contract).
       VERIFICATION: `.venv/bin/pytest tests/tools/test_protocol.py -q`; `make check-all`.
       VALIDATES: C-4; D-3
 
-- [ ] TASK-4: Add the firmware Z-down probe guard patch and host model
+- [x] TASK-4: Add the firmware Z-down probe guard patch and host model
       PRECONDITIONS: TASK-1 done; TASK-2 done; TASK-3 done.
       ACTIONS: add `firmware/grbl_cnc3020/patches/0005-probe-guard.patch` on top of 0001-0004;
         hook the stepper ISR for an active negative-Z block outside a `G38.x` probe cycle;
@@ -594,5 +599,5 @@ Every card implements and verifies one or more contracts; a card MUST NOT weaken
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the
 same step as the work, and an unticked card is not done.
 status: pending
-current_task: TASK-3
+current_task: TASK-5
 last_updated: 2026-12-19
