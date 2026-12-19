@@ -2,6 +2,7 @@ machine: synthetic mill
 units: mm
 max_feed_xy: 400
 max_feed_z: 200
+max_probe_feed_z_mm_min: 20
 safe_z: 2.0
 z_change: 50.0
 max_z_work: -0.15

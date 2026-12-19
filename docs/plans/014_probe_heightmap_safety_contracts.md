@@ -341,7 +341,7 @@ Every card implements and verifies one or more contracts; a card MUST NOT weaken
         `.venv/bin/pytest tests/firmware -q`.
       VALIDATES: C-3; D-1; D-2; D-3; D-7
 
-- [ ] TASK-5: Enforce the machine probe feed cap in the limits and probing profiles
+- [x] TASK-5: Enforce the machine probe feed cap in the limits and probing profiles
       PRECONDITIONS: TASK-1 done.
       ACTIONS: add `max_probe_feed_z_mm_min: 20` to `lib/machine/cnc3020/limits.yaml` and the
         example profile, require it in `harness/schemas/limits.schema.json`, expose it in
@@ -599,5 +599,5 @@ Every card implements and verifies one or more contracts; a card MUST NOT weaken
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the
 same step as the work, and an unticked card is not done.
 status: pending
-current_task: TASK-5
+current_task: TASK-6
 last_updated: 2026-12-19

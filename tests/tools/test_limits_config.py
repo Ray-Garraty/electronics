@@ -40,6 +40,7 @@ def test_cnc3020_profile_loads_with_its_hash() -> None:
     assert config.safe_z == 3.0
     assert config.max_feed_xy == 200
     assert config.max_feed_z == 200
+    assert config.max_probe_feed_z_mm_min == 20
     assert config.travel_x_mm == pytest.approx(raw["travel_x_mm"])
     assert config.travel_y_mm == pytest.approx(raw["travel_y_mm"])
     assert config.travel_z_mm == pytest.approx(raw["travel_z_mm"])
@@ -52,6 +53,7 @@ def test_example_profile_loads() -> None:
     config = load_limits_config(EXAMPLE)
     assert config.safe_z == 2.0
     assert config.max_feed_xy == 400
+    assert config.max_probe_feed_z_mm_min == 20
     assert config.travel_x_mm is None
     assert config.travel_y_mm is None
     assert config.travel_z_mm is None
@@ -72,6 +74,10 @@ def test_valid_override_loads(tmp_path: Path) -> None:
         (("safe_z",), {}, "safe_z"),
         (("max_feed_xy",), {}, "max_feed_xy"),
         (("max_feed_z",), {}, "max_feed_z"),
+        (("max_probe_feed_z_mm_min",), {}, "max_probe_feed_z_mm_min"),
+        ((), {"max_probe_feed_z_mm_min": 0}, "max_probe_feed_z_mm_min"),
+        ((), {"max_probe_feed_z_mm_min": "20"}, "max_probe_feed_z_mm_min"),
+        ((), {"max_probe_feed_z_mm_min": float("nan")}, "max_probe_feed_z_mm_min"),
         ((), {"safe_z": 0}, "safe_z"),
         ((), {"max_feed_xy": -1}, "max_feed_xy"),
         ((), {"max_feed_z": "200"}, "max_feed_z"),

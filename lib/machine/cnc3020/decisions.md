@@ -19,6 +19,7 @@ machine: "CNC3020 / GRBL 1.1 / ATmega328P"
 units: mm
 max_feed_xy: 200
 max_feed_z: 200
+max_probe_feed_z_mm_min: 20
 safe_z: 3.0
 z_change: 25.0
 max_z_work: -0.15
@@ -51,6 +52,19 @@ min_copper_width_mm: 0.2
 
 ## Limit and alarm handling
 
+- 2026-12-19: operator capped probing Z feed at 20 mm/min
+  (`max_probe_feed_z_mm_min: 20` in `limits.yaml`; plan 014 D-8/C-2). Every
+  probing entry point loads both the limits and probing profiles and rejects a
+  profile above the cap, or outside the motion envelope
+  (`safe_z_mm - probe_depth_mm <= travel_z_mm` when measured), without clamping;
+  Z jog keeps its own `max_feed_z` limit. The always-on firmware Z-down probe
+  guard (patch 0005, C-3) acts on the physical probe pin in every state including
+  homing and emits
+  `[MSG:PROBE_EVENT axis=Z dir=-1 state=stopped|blocked]` without a lock, `$X`,
+  Alarm, reset, pull-off or coordinate change; `G38.x` probing keeps the
+  existing `[PRB:...]`/Alarm stop path. The sender aborts on the event and never
+  retries; the operator clips the probe only for probing and removes it before
+  spindle rotation (D-1).
 - 2026-12-15: superseded by the plan 008 firmware limit-event contract. A limit no
   longer latches `Alarm` and the firmware no longer enters the hard/soft-limit
   critical loop. On a trigger the firmware decelerates, pulls off

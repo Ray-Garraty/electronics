@@ -1,11 +1,11 @@
 """Load the required, default-free machine limits for manual motion.
 
-Only ``safe_z``, ``max_feed_xy``, ``max_feed_z`` and the optional measured
-``travel_x_mm``/``travel_y_mm``/``travel_z_mm`` and ``limit_pulloff_mm`` are
-consumed here; every value
-comes from ``lib/machine/<profile>/limits.yaml`` and a missing or malformed
-required field is an error, not a default (plan 006 D-10). The loader is
-sender-side and mirrors ``probe_config.py``; the CAM gates keep their own
+Only ``safe_z``, ``max_feed_xy``, ``max_feed_z``, ``max_probe_feed_z_mm_min`` and
+the optional measured ``travel_x_mm``/``travel_y_mm``/``travel_z_mm`` and
+``limit_pulloff_mm`` are consumed here; every value comes from
+``lib/machine/<profile>/limits.yaml`` and a missing or malformed required field is
+an error, not a default (plan 006 D-10, plan 014 C-2). The loader is sender-side
+and mirrors ``probe_config.py``; the CAM gates keep their own
 ``harness.gates.machine`` reader.
 """
 
@@ -32,6 +32,7 @@ class LimitsConfig:
     safe_z: float
     max_feed_xy: float
     max_feed_z: float
+    max_probe_feed_z_mm_min: float
     path: Path
     sha256: str
     travel_x_mm: float | None = None
@@ -77,6 +78,7 @@ def load_limits_config(path: Path) -> LimitsConfig:
         safe_z=_number(record, "safe_z"),
         max_feed_xy=_number(record, "max_feed_xy"),
         max_feed_z=_number(record, "max_feed_z"),
+        max_probe_feed_z_mm_min=_number(record, "max_probe_feed_z_mm_min"),
         path=path,
         sha256=sha256_bytes(raw),
         travel_x_mm=_optional_number(record, "travel_x_mm"),

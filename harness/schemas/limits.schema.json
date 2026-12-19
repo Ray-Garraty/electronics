@@ -10,6 +10,7 @@
     "units",
     "max_feed_xy",
     "max_feed_z",
+    "max_probe_feed_z_mm_min",
     "safe_z",
     "z_change",
     "max_z_work",
@@ -38,6 +39,10 @@
       "exclusiveMinimum": 0
     },
     "max_feed_z": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "max_probe_feed_z_mm_min": {
       "type": "number",
       "exclusiveMinimum": 0
     },

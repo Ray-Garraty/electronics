@@ -4,6 +4,9 @@ machine: CNC3020 / GRBL 1.1 / ATmega328P
 units: mm
 max_feed_xy: 200
 max_feed_z: 200
+# Probe-approach Z feed cap (plan 014 C-2/D-8). Probing profiles above it fail
+# closed; Z jog keeps its own max_feed_z limit.
+max_probe_feed_z_mm_min: 20
 safe_z: 3.0
 z_change: 25.0
 max_z_work: -0.15

@@ -17,6 +17,7 @@ import yaml
 
 from harness.common.hashing import sha256_bytes
 from harness.schemas.manifest import PROBING_SCHEMA, ManifestError, validate_document
+from tools.cnc_sender.limits_config import LimitsConfig
 
 BITS_AS_PROBE = "bit_as_probe"
 
@@ -45,7 +46,10 @@ class ProbeConfig:
 
 
 def _number(document: Mapping[str, object], key: str) -> float:
-    value = document.get(key)
+    return _finite_field(document.get(key), key)
+
+
+def _finite_field(value: object, key: str) -> float:
     if not isinstance(value, int | float) or isinstance(value, bool):
         raise ProbeConfigError(f"{key} must be a number")
     parsed = float(value)
@@ -76,13 +80,16 @@ def _validate_identity(config: ProbeConfig) -> None:
 
 
 def _validate_motion(config: ProbeConfig) -> None:
-    if config.safe_z_mm <= 0:
+    safe_z = _finite_field(config.safe_z_mm, "safe_z_mm")
+    depth = _finite_field(config.probe_depth_mm, "probe_depth_mm")
+    feed = _finite_field(config.probe_feed_mm_min, "probe_feed_mm_min")
+    if safe_z <= 0:
         raise ProbeConfigError("safe_z_mm must be positive")
-    if config.probe_depth_mm >= 0:
+    if depth >= 0:
         raise ProbeConfigError("probe_depth_mm must be negative")
-    if config.probe_depth_mm >= config.safe_z_mm:
+    if depth >= safe_z:
         raise ProbeConfigError("probe_depth_mm must be below safe_z_mm")
-    if config.probe_feed_mm_min <= 0:
+    if feed <= 0:
         raise ProbeConfigError("probe_feed_mm_min must be positive")
 
 
@@ -101,6 +108,29 @@ def _validate_values(config: ProbeConfig) -> None:
     _validate_identity(config)
     _validate_motion(config)
     _validate_grid(config)
+
+
+def validate_probe_limits(config: ProbeConfig, limits: LimitsConfig) -> None:
+    """Fail closed unless the probing profile fits the machine limits (plan 014 C-2)."""
+    _validate_motion(config)
+    cap = _finite_field(limits.max_probe_feed_z_mm_min, "max_probe_feed_z_mm_min")
+    if cap <= 0:
+        raise ProbeConfigError("max_probe_feed_z_mm_min must be positive")
+    if config.probe_feed_mm_min > cap:
+        raise ProbeConfigError(
+            f"probe_feed_mm_min {config.probe_feed_mm_min:g} exceeds "
+            f"max_probe_feed_z_mm_min {cap:g}"
+        )
+    travel_z = limits.travel_z_mm
+    if travel_z is not None:
+        travel = _finite_field(travel_z, "travel_z_mm")
+        if travel <= 0:
+            raise ProbeConfigError("travel_z_mm must be positive")
+        required = config.safe_z_mm - config.probe_depth_mm
+        if required > travel:
+            raise ProbeConfigError(
+                f"safe_z_mm - probe_depth_mm ({required:g}) exceeds travel_z_mm {travel:g}"
+            )
 
 
 def load_probe_config(path: Path) -> ProbeConfig:
@@ -141,4 +171,10 @@ def load_probe_config(path: Path) -> ProbeConfig:
     return config
 
 
-__all__ = ["BITS_AS_PROBE", "ProbeConfig", "ProbeConfigError", "load_probe_config"]
+__all__ = [
+    "BITS_AS_PROBE",
+    "ProbeConfig",
+    "ProbeConfigError",
+    "load_probe_config",
+    "validate_probe_limits",
+]
