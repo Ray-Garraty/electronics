@@ -204,32 +204,28 @@ def _record_end(
     session.record("jog_end", subsystem="motion", actor=actor, payload=end)
 
 
-def jog(
+def _travel(limits: LimitsConfig, axis: str) -> float:
+    travel = {
+        "X": limits.travel_x_mm,
+        "Y": limits.travel_y_mm,
+        "Z": limits.travel_z_mm,
+    }[axis]
+    if travel is None or travel <= 0:
+        raise MotionError(f"jog-to-limit needs travel_{axis.lower()}_mm in the limits profile")
+    return travel
+
+
+def _send_jog(
     session: Session,
     axis: str,
     direction: int,
-    step: float,
-    feed: float | None,
-    limits: LimitsConfig,
+    line: str,
+    payload: dict[str, object],
     *,
-    actor: str = "motion",
-    timeout: float = _WAIT_TIMEOUT_SECONDS,
-    cancel: Callable[[], bool] | None = None,
+    actor: str,
+    timeout: float,
+    cancel: Callable[[], bool] | None,
 ) -> str:
-    """Send one discrete relative jog and wait for Idle (plan 006 D-9)."""
-    resolved_axis = _axis(axis)
-    resolved_direction = _direction(direction)
-    resolved_step = _step(step)
-    resolved_feed = _feed(resolved_axis, feed, limits)
-    _prepare(session, resolved_axis, resolved_direction, "jog", actor)
-    line = f"$J=G91 {resolved_axis}{resolved_direction * resolved_step:+.3f} F{resolved_feed:g}"
-    payload: dict[str, object] = {
-        "axis": resolved_axis,
-        "direction": resolved_direction,
-        "step": resolved_step,
-        "feed": resolved_feed,
-        "line": line,
-    }
     session.pop_limit_event()
     session.record("jog_start", subsystem="motion", actor=actor, payload=payload)
     try:
@@ -242,7 +238,7 @@ def jog(
         if session.machine.state == "Alarm":
             with contextlib.suppress(SessionError):
                 session.poll_status(actor=actor)
-        handle_limit(session, resolved_axis, resolved_direction, code=alarm, actor=actor)
+        handle_limit(session, axis, direction, code=alarm, actor=actor)
         _record_end(session, actor, payload, "limit")
         return "limit"
     error = _error_code(responses)
@@ -269,6 +265,86 @@ def jog(
         return "limit"
     _record_end(session, actor, payload, "completed", state=state)
     return "completed"
+
+
+def jog(
+    session: Session,
+    axis: str,
+    direction: int,
+    step: float,
+    feed: float | None,
+    limits: LimitsConfig,
+    *,
+    actor: str = "motion",
+    timeout: float = _WAIT_TIMEOUT_SECONDS,
+    cancel: Callable[[], bool] | None = None,
+) -> str:
+    """Send one discrete relative jog and wait for Idle (plan 006 D-9)."""
+    resolved_axis = _axis(axis)
+    resolved_direction = _direction(direction)
+    resolved_step = _step(step)
+    resolved_feed = _feed(resolved_axis, feed, limits)
+    _prepare(session, resolved_axis, resolved_direction, "jog", actor)
+    line = f"$J=G91 {resolved_axis}{resolved_direction * resolved_step:+.3f} F{resolved_feed:g}"
+    payload: dict[str, object] = {
+        "axis": resolved_axis,
+        "direction": resolved_direction,
+        "step": resolved_step,
+        "feed": resolved_feed,
+        "line": line,
+    }
+    return _send_jog(
+        session,
+        resolved_axis,
+        resolved_direction,
+        line,
+        payload,
+        actor=actor,
+        timeout=timeout,
+        cancel=cancel,
+    )
+
+
+def jog_to_limit(
+    session: Session,
+    axis: str,
+    direction: int,
+    feed: float | None,
+    limits: LimitsConfig,
+    *,
+    actor: str = "motion",
+    cancel: Callable[[], bool] | None = None,
+) -> str:
+    """Send one continuous jog across the axis travel until a limit switch."""
+    resolved_axis = _axis(axis)
+    resolved_direction = _direction(direction)
+    resolved_feed = _feed(resolved_axis, feed, limits)
+    travel = _travel(limits, resolved_axis)
+    _prepare(session, resolved_axis, resolved_direction, "jog-to-limit", actor)
+    line = f"$J=G91 {resolved_axis}{resolved_direction * travel:+.3f} F{resolved_feed:g}"
+    payload: dict[str, object] = {
+        "axis": resolved_axis,
+        "direction": resolved_direction,
+        "travel": travel,
+        "feed": resolved_feed,
+        "line": line,
+    }
+    timeout = travel / resolved_feed * 60.0 + _WAIT_TIMEOUT_SECONDS
+    outcome = _send_jog(
+        session,
+        resolved_axis,
+        resolved_direction,
+        line,
+        payload,
+        actor=actor,
+        timeout=timeout,
+        cancel=cancel,
+    )
+    if outcome == "completed":
+        raise MotionError(
+            f"jog-to-limit reached the {resolved_axis} travel bound without a limit switch"
+        )
+    return outcome
 
 
 def raise_z(

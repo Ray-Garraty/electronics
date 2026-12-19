@@ -16,6 +16,7 @@ from tools.cnc_sender.motion import (
     goto_work_xy,
     home,
     jog,
+    jog_to_limit,
     raise_z,
     set_work_xy_zero,
     wait_idle,
@@ -173,6 +174,51 @@ def test_jog_records_start_and_end_events(tmp_path: Path) -> None:
 class _StuckFake(FakeGrbl):
     def _status(self) -> None:
         self._send("<Jog|MPos:0.000,0.000,0.000>")
+
+
+def test_jog_to_limit_sends_one_travel_jog_and_stops_on_the_limit(tmp_path: Path) -> None:
+    session, journal, fake = _session(tmp_path)
+    fake.limit_event_next("X", 1, "cancelled")
+    result = jog_to_limit(session, "X", 1, 50.0, LIMITS)
+    session.release()
+    assert result == "limit"
+    jogs = [line for line in fake.written if line.startswith("$J=G91 X")]
+    assert jogs == ["$J=G91 X+284.869 F50"]
+    events = list(read_events(journal))
+    hits = [event for event in events if event.type == "limit_hit"]
+    assert len(hits) == 1
+    assert hits[0].payload.get("axis") == "X"
+    unlocks = [
+        event for event in events if event.type == "line_sent" and event.payload.get("line") == "$X"
+    ]
+    assert len(unlocks) == 1
+
+
+def test_jog_to_limit_uses_the_axis_travel_and_direction(tmp_path: Path) -> None:
+    session, _journal, fake = _session(tmp_path)
+    fake.limit_event_next("Z", -1, "cancelled")
+    result = jog_to_limit(session, "Z", -1, None, LIMITS)
+    session.release()
+    assert result == "limit"
+    assert "$J=G91 Z-39.491 F200" in fake.written
+
+
+def test_jog_to_limit_requires_the_axis_travel(tmp_path: Path) -> None:
+    session, _journal, fake = _session(tmp_path)
+    example = load_limits_config(REPO_ROOT / "lib" / "machine" / "example" / "limits.yaml")
+    with pytest.raises(MotionError, match="travel"):
+        jog_to_limit(session, "X", 1, 200.0, example)
+    session.release()
+    assert not any(line.startswith("$J=") for line in fake.written)
+
+
+def test_jog_to_limit_fails_closed_at_the_travel_bound(tmp_path: Path) -> None:
+    session, journal, _fake = _session(tmp_path)
+    with pytest.raises(MotionError, match="bound"):
+        jog_to_limit(session, "X", 1, 200.0, LIMITS)
+    session.release()
+    ends = [event for event in read_events(journal) if event.type == "jog_end"]
+    assert ends[-1].payload.get("outcome") == "completed"
 
 
 def test_wait_idle_times_out_on_a_stuck_machine(tmp_path: Path) -> None:

@@ -124,6 +124,33 @@ def test_jog_publishes_the_sent_command_and_machine_response_to_the_log(tmp_path
         controller.shutdown()
 
 
+def test_jog_to_limit_sends_the_profile_travel_line_to_the_log_and_machine(
+    tmp_path: Path,
+) -> None:
+    fake = FakeGrbl()
+    fake.limit_event_next("X", 1, "cancelled")
+    controller = _controller(tmp_path, fake)
+    logs: list[str] = []
+    statuses: list[MachineState] = []
+    controller.on_log = logs.append
+    controller.on_status = statuses.append
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected)
+        controller.jog_to_limit("X", 1, 200.0)
+        _wait_until(lambda: "> $J=G91 X+284.869 F200" in logs)
+        _wait_until(lambda: "$J=G91 X+284.869 F200" in fake.written)
+        _wait_until(
+            lambda: (
+                bool(statuses)
+                and statuses[-1].position is not None
+                and abs(statuses[-1].position[0] + 2.0) < 1e-6
+            )
+        )
+    finally:
+        controller.shutdown()
+
+
 def test_send_command_reports_core_errors_through_the_error_callback(tmp_path: Path) -> None:
     fake = FakeGrbl()
     controller = _controller(tmp_path, fake)

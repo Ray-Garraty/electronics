@@ -39,6 +39,10 @@ def test_cnc3020_profile_loads_with_its_hash() -> None:
     assert config.safe_z == 3.0
     assert config.max_feed_xy == 200
     assert config.max_feed_z == 200
+    assert config.travel_x_mm == 284.869
+    assert config.travel_y_mm == 158.406
+    assert config.travel_z_mm == 39.491
+    assert config.limit_pulloff_mm == 2.0
     assert config.path == CNC3020
     assert len(config.sha256) == 64
 
@@ -47,6 +51,10 @@ def test_example_profile_loads() -> None:
     config = load_limits_config(EXAMPLE)
     assert config.safe_z == 2.0
     assert config.max_feed_xy == 400
+    assert config.travel_x_mm is None
+    assert config.travel_y_mm is None
+    assert config.travel_z_mm is None
+    assert config.limit_pulloff_mm is None
 
 
 def test_valid_override_loads(tmp_path: Path) -> None:

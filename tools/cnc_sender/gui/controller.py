@@ -26,6 +26,7 @@ from tools.cnc_sender.motion import (
     goto_work_xy,
     home,
     jog,
+    jog_to_limit,
     raise_z,
     set_work_xy_zero,
 )
@@ -153,6 +154,10 @@ class SenderController:
         self._jog_cancel_event.clear()
         self._submit("jog", self._jog, axis, direction, step, feed)
 
+    def jog_to_limit(self, axis: str, direction: int, feed: float | None = None) -> None:
+        self._jog_cancel_event.clear()
+        self._submit("jog к концевику", self._jog_to_limit, axis, direction, feed)
+
     def cancel_jog(self) -> None:
         self._jog_cancel_event.set()
 
@@ -255,6 +260,7 @@ class SenderController:
         session = self._session_factory(self.journal_path)
         session.on_tx = self._log_tx
         session.on_rx = self._log_rx
+        session.limits = self._require_limits()
         try:
             projection = session.open(port, baud)
         except Exception:
@@ -327,6 +333,21 @@ class SenderController:
             axis,
             direction,
             step,
+            feed,
+            self._require_limits(),
+            actor="gui",
+            cancel=self._jog_cancel_event.is_set,
+        )
+        if result == "cancelled":
+            self._emit_text(self.on_log, "jog остановлен")
+        self._emit_status(session.machine)
+
+    def _jog_to_limit(self, axis: str, direction: int, feed: float | None) -> None:
+        session = self._require_session()
+        result = jog_to_limit(
+            session,
+            axis,
+            direction,
             feed,
             self._require_limits(),
             actor="gui",

@@ -10,6 +10,7 @@ from types import TracebackType
 
 from harness.common.gcode_contract import GrblResponses, load_grbl_responses
 from tools.cnc_sender.events import EventLog, read_events
+from tools.cnc_sender.limits_config import LimitsConfig
 from tools.cnc_sender.protocol import (
     ErrorResponse,
     GrblProtocol,
@@ -94,6 +95,7 @@ class Session:
         self._clearing_limit = False
         self.on_tx: Callable[[str], None] | None = None
         self.on_rx: Callable[[str], None] | None = None
+        self.limits: LimitsConfig | None = None
 
     def open(self, port: str | None = None, baud: int = DEFAULT_BAUD) -> SessionProjection:
         if self._log is not None:
@@ -502,7 +504,9 @@ class Session:
             self._log.flush()
         if not self._journal_path.is_file():
             return MachineState()
-        return project_events(read_events(self._journal_path), responses=self._responses)
+        return project_events(
+            read_events(self._journal_path), responses=self._responses, limits=self.limits
+        )
 
     @property
     def projection(self) -> SessionProjection:
@@ -511,7 +515,7 @@ class Session:
         if not self._journal_path.is_file():
             return SessionProjection(0, 0, "Unknown", {}, None)
         events = list(read_events(self._journal_path))
-        machine = project_events(events, responses=self._responses)
+        machine = project_events(events, responses=self._responses, limits=self.limits)
         return SessionProjection(
             event_count=len(events),
             last_seq=events[-1].seq if events else 0,

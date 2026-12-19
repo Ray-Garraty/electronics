@@ -227,7 +227,10 @@ class MainWindow(QMainWindow):
         max_xy, max_z = self.controller.jog_feed_limits()
         cap = max_z if axis == "Z" else max_xy
         feed = min(self.manual_panel.jog_speed(), cap)
-        self.controller.jog(axis, direction, step, feed)
+        if self.manual_panel.continuous_to_limit():
+            self.controller.jog_to_limit(axis, direction, feed)
+        else:
+            self.controller.jog(axis, direction, step, feed)
 
     def _on_start_job(self, check_mode: bool, use_map: bool) -> None:
         self.controller.start_job(check_mode=check_mode, use_map=use_map)

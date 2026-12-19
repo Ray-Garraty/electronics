@@ -1,8 +1,10 @@
 """Load the required, default-free machine limits for manual motion.
 
-Only ``safe_z``, ``max_feed_xy`` and ``max_feed_z`` are consumed here; every
-value comes from ``lib/machine/<profile>/limits.yaml`` and a missing or
-malformed field is an error, not a default (plan 006 D-10). The loader is
+Only ``safe_z``, ``max_feed_xy``, ``max_feed_z`` and the optional measured
+``travel_x_mm``/``travel_y_mm``/``travel_z_mm`` and ``limit_pulloff_mm`` are
+consumed here; every value
+comes from ``lib/machine/<profile>/limits.yaml`` and a missing or malformed
+required field is an error, not a default (plan 006 D-10). The loader is
 sender-side and mirrors ``probe_config.py``; the CAM gates keep their own
 ``harness.gates.machine`` reader.
 """
@@ -32,6 +34,10 @@ class LimitsConfig:
     max_feed_z: float
     path: Path
     sha256: str
+    travel_x_mm: float | None = None
+    travel_y_mm: float | None = None
+    travel_z_mm: float | None = None
+    limit_pulloff_mm: float | None = None
 
 
 def _number(document: Mapping[str, object], key: str) -> float:
@@ -42,6 +48,12 @@ def _number(document: Mapping[str, object], key: str) -> float:
     if not math.isfinite(parsed):
         raise LimitsConfigError(f"{key} must be finite")
     return parsed
+
+
+def _optional_number(document: Mapping[str, object], key: str) -> float | None:
+    if key not in document:
+        return None
+    return _number(document, key)
 
 
 def load_limits_config(path: Path) -> LimitsConfig:
@@ -67,6 +79,10 @@ def load_limits_config(path: Path) -> LimitsConfig:
         max_feed_z=_number(record, "max_feed_z"),
         path=path,
         sha256=sha256_bytes(raw),
+        travel_x_mm=_optional_number(record, "travel_x_mm"),
+        travel_y_mm=_optional_number(record, "travel_y_mm"),
+        travel_z_mm=_optional_number(record, "travel_z_mm"),
+        limit_pulloff_mm=_optional_number(record, "limit_pulloff_mm"),
     )
 
 

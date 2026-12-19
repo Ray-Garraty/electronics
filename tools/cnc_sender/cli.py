@@ -332,6 +332,7 @@ def _run_machine(args: argparse.Namespace) -> int:
         limits = load_limits_config(Path(limits_path)) if limits_path is not None else None
         probing = load_probe_config(Path(probing_path)) if probing_path is not None else None
         with open_session(journal, port=args.port, baud=args.baud) as session:
+            session.limits = limits
             outcome, fields = _run_machine_action(args, session, command, limits, probing)
     except (OSError, EventError, SessionError, GcodeError, ValueError) as exc:
         return _fail(exc)

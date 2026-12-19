@@ -6,6 +6,7 @@ import pytest
 
 from harness.common.gcode_contract import load_grbl_responses
 from tools.cnc_sender.events import Event, read_events
+from tools.cnc_sender.limits_config import load_limits_config
 from tools.cnc_sender.session import Session
 from tools.cnc_sender.state import BASELINE_COMMANDS, MachineState, project_events
 from tools.cnc_sender.transcript import TranscriptTransport, read_transcript
@@ -15,6 +16,7 @@ FIXTURES = Path(__file__).parent / "fixtures" / "protocol"
 JOB_FIXTURE = Path(__file__).parent / "fixtures" / "events" / "job.jsonl"
 FIXED_TS = "2026-12-14T00:00:00+00:00"
 RESPONSES = load_grbl_responses(REPO_ROOT)
+LIMITS = load_limits_config(REPO_ROOT / "lib" / "machine" / "cnc3020" / "limits.yaml")
 Action = tuple[str, str | bytes]
 
 
@@ -303,6 +305,86 @@ def test_limit_event_keeps_axis_direction_and_state() -> None:
     assert limit.direction == -1
     assert limit.state == "soft_cancelled"
     assert limit.position == (1.0, 2.0, 3.0)
+
+
+def _status_ack(seq: int, status_line: str) -> Event:
+    return Event(
+        seq=seq,
+        ts=FIXED_TS,
+        actor="sender",
+        type="ack",
+        subsystem="stream",
+        corr_id=f"c{seq}",
+        payload={"line": "?", "response": [status_line]},
+    )
+
+
+def test_limit_hit_snaps_the_axis_to_the_extreme_with_pulloff() -> None:
+    events = [
+        _status_ack(1, "<Idle|MPos:284.600,10.000,5.000|FS:0,0>"),
+        _motion_event(2, "limit_hit", {"axis": "X", "direction": 1, "state": "cancelled"}),
+        _status_ack(3, "<Idle|MPos:284.869,10.000,5.000|FS:0,0>"),
+    ]
+    machine = project_events(events, responses=RESPONSES, limits=LIMITS)
+    assert machine.position is not None
+    assert machine.position[0] == pytest.approx(-LIMITS.limit_pulloff_mm)
+    assert machine.position[1:] == (10.0, 5.0)
+    assert machine.motion.limit is not None
+    assert machine.motion.limit.position is not None
+    assert machine.motion.limit.position[0] == pytest.approx(-LIMITS.limit_pulloff_mm)
+
+
+def test_position_correction_persists_on_later_status_reports() -> None:
+    events = [
+        _status_ack(1, "<Idle|MPos:284.600,0.000,0.000|FS:0,0>"),
+        _motion_event(2, "limit_hit", {"axis": "X", "direction": 1, "state": "cancelled"}),
+        _status_ack(3, "<Idle|MPos:284.869,0.000,0.000|FS:0,0>"),
+        _status_ack(4, "<Idle|MPos:285.000,0.000,0.000|FS:0,0>"),
+    ]
+    machine = project_events(events, responses=RESPONSES, limits=LIMITS)
+    assert machine.position is not None
+    assert machine.position[0] == pytest.approx(-1.869)
+
+
+def test_negative_limit_hit_snaps_to_the_negative_extreme() -> None:
+    travel = LIMITS.travel_x_mm
+    assert travel is not None
+    events = [
+        _status_ack(1, "<Idle|MPos:-282.000,0.000,0.000|FS:0,0>"),
+        _motion_event(2, "limit_hit", {"axis": "X", "direction": -1, "state": "cancelled"}),
+        _status_ack(3, "<Idle|MPos:-284.869,0.000,0.000|FS:0,0>"),
+    ]
+    machine = project_events(events, responses=RESPONSES, limits=LIMITS)
+    assert machine.position is not None
+    assert machine.position[0] == pytest.approx(-travel + LIMITS.limit_pulloff_mm)
+
+
+def test_soft_limit_and_unknown_direction_do_not_snap() -> None:
+    for payload in (
+        {"axis": "X", "direction": -1, "state": "soft_cancelled"},
+        {"axis": "X", "direction": -1, "code": "ALARM:2"},
+        {"axis": "X", "direction": 0, "state": "idle"},
+    ):
+        events = [
+            _status_ack(1, "<Idle|MPos:10.000,20.000,30.000|FS:0,0>"),
+            _motion_event(2, "limit_hit", payload),
+            _status_ack(3, "<Idle|MPos:10.000,20.000,30.000|FS:0,0>"),
+        ]
+        machine = project_events(events, responses=RESPONSES, limits=LIMITS)
+        assert machine.position == (10.0, 20.0, 30.0)
+
+
+def test_homing_clears_the_position_correction() -> None:
+    events = [
+        _status_ack(1, "<Idle|MPos:284.869,0.000,0.000|FS:0,0>"),
+        _motion_event(2, "limit_hit", {"axis": "X", "direction": 1, "state": "cancelled"}),
+        _status_ack(3, "<Idle|MPos:284.869,0.000,0.000|FS:0,0>"),
+        _motion_event(4, "home_end", {"position": [0.0, 0.0, 0.0]}),
+        _status_ack(5, "<Idle|MPos:1.000,0.000,0.000|FS:0,0>"),
+    ]
+    machine = project_events(events, responses=RESPONSES, limits=LIMITS)
+    assert machine.position is not None
+    assert machine.position[0] == pytest.approx(1.0)
 
 
 def test_motion_events_project_into_motion_state() -> None:

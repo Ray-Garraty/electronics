@@ -6,6 +6,7 @@ from collections.abc import Callable
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QCheckBox,
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
@@ -70,7 +71,7 @@ class ManualPanel(QWidget):
         self._apply_state()
 
     def _build_macros(self) -> None:
-        group = QGroupBox("Макросы")
+        group = QGroupBox()
         grid = QGridLayout(group)
         for index, (key, label) in enumerate(_MACROS):
             button = QPushButton(label)
@@ -80,7 +81,7 @@ class ManualPanel(QWidget):
         self._outer.addWidget(group)
 
     def _build_jog(self) -> None:
-        group = QGroupBox("Jog")
+        group = QGroupBox()
         grid = QGridLayout()
         grid.setHorizontalSpacing(6)
         grid.setVerticalSpacing(6)
@@ -119,6 +120,9 @@ class ManualPanel(QWidget):
         self.speed_slider.valueChanged.connect(self._update_speed_label)
         self._update_speed_label(self.speed_slider.value())
         controls = QVBoxLayout()
+        self.continuous_checkbox = QCheckBox("К концевику")
+        self.continuous_checkbox.setToolTip("Непрерывное движение к концевику с заданной скоростью")
+        self.continuous_checkbox.toggled.connect(self.step_slider.setDisabled)
         step_col = QVBoxLayout()
         step_title = QLabel("Шаг, мм")
         step_title.setAlignment(Qt.AlignmentFlag.AlignHCenter)
@@ -135,6 +139,7 @@ class ManualPanel(QWidget):
         speed_row.addWidget(self.speed_label)
         speed_col.addWidget(speed_title)
         speed_col.addLayout(speed_row)
+        controls.addWidget(self.continuous_checkbox)
         controls.addLayout(step_col)
         controls.addLayout(speed_col)
         body = QHBoxLayout()
@@ -162,6 +167,9 @@ class ManualPanel(QWidget):
     def step_value(self) -> float:
         return JOG_STEPS[self.step_slider.value()]
 
+    def continuous_to_limit(self) -> bool:
+        return self.continuous_checkbox.isChecked()
+
     def jog_speed(self) -> float:
         return float(self.speed_slider.value())
 
@@ -185,6 +193,7 @@ class ManualPanel(QWidget):
             button.setEnabled(enabled)
         for button in self.jog_buttons.values():
             button.setEnabled(enabled)
+        self.continuous_checkbox.setEnabled(enabled)
         self.stop_button.setEnabled(self._connected)
 
     def _update_step_label(self, index: int) -> None:

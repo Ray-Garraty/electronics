@@ -14,6 +14,7 @@ from typing import cast
 
 from harness.common.gcode_contract import GrblResponses
 from tools.cnc_sender.events import Event
+from tools.cnc_sender.limits_config import LimitsConfig
 from tools.cnc_sender.protocol import (
     BufferState,
     ErrorResponse,
@@ -26,6 +27,7 @@ from tools.cnc_sender.protocol import (
 
 BASELINE_COMMANDS = frozenset({"$I", "$$", "$#", "$G", "?"})
 _HOLDING_STATES = frozenset({"Run", "Jog", "Home"})
+_POSITION_AXES = ("X", "Y", "Z")
 _ALERT_LIMIT = 64
 _JOB_RUNNING = frozenset({"running", "paused"})
 
@@ -184,6 +186,10 @@ class _Accumulator:
     substate: int | None = None
     settings: GrblSettings = field(default_factory=GrblSettings.empty)
     position: tuple[float, ...] | None = None
+    raw_position: tuple[float, ...] | None = None
+    axis_offsets: dict[int, float] = field(default_factory=dict[int, float])
+    pending_snaps: dict[int, float] = field(default_factory=dict[int, float])
+    limits: LimitsConfig | None = None
     position_kind: str | None = None
     wco: tuple[float, ...] | None = None
     pins: frozenset[str] = frozenset()
@@ -269,10 +275,52 @@ def _check_summaries(value: object) -> tuple[CheckSummary, ...] | None:
     return tuple(summaries) if summaries else None
 
 
+def _travel_mm(limits: LimitsConfig, axis: str) -> float | None:
+    travel = {
+        "X": limits.travel_x_mm,
+        "Y": limits.travel_y_mm,
+        "Z": limits.travel_z_mm,
+    }[axis]
+    if travel is None or travel <= 0:
+        return None
+    return travel
+
+
+def _limit_snap(event: Event, limits: LimitsConfig | None) -> tuple[int, float] | None:
+    if limits is None:
+        return None
+    axis = _as_str(event.payload.get("axis"))
+    direction = _as_int(event.payload.get("direction"))
+    if axis not in _POSITION_AXES or direction not in (-1, 1):
+        return None
+    if _as_str(event.payload.get("state")) == "soft_cancelled":
+        return None
+    if _as_str(event.payload.get("code")) == "ALARM:2":
+        return None
+    travel = _travel_mm(limits, axis)
+    pulloff = limits.limit_pulloff_mm
+    if travel is None or pulloff is None or pulloff <= 0:
+        return None
+    target = (0.0 if direction > 0 else -travel) - direction * pulloff
+    return (_POSITION_AXES.index(axis), target)
+
+
+def _apply_offsets(position: tuple[float, ...], offsets: Mapping[int, float]) -> tuple[float, ...]:
+    return tuple(value + offsets.get(index, 0.0) for index, value in enumerate(position))
+
+
 def _apply_status(acc: _Accumulator, status: StatusReport) -> None:
     acc.state = status.state
     acc.substate = status.substate
-    acc.position = status.position
+    acc.raw_position = status.position
+    if status.position is None:
+        acc.position = None
+    else:
+        for index, target in list(acc.pending_snaps.items()):
+            if index < len(status.position):
+                acc.axis_offsets[index] = target - status.position[index]
+            del acc.pending_snaps[index]
+        acc.position = _apply_offsets(status.position, acc.axis_offsets)
     acc.position_kind = status.position_kind
     acc.wco = status.wco
     acc.pins = status.pins
@@ -652,7 +700,19 @@ def _on_jog_cancel(
 def _on_limit_hit(
     acc: _Accumulator, protocol: GrblProtocol, event: Event, responses: GrblResponses | None
 ) -> GrblProtocol:
-    position = _motion_position(event)
+    position = acc.position if acc.position is not None else _motion_position(event)
+    snap = _limit_snap(event, acc.limits)
+    if snap is not None:
+        index, target = snap
+        if position is not None and index < len(position):
+            corrected = list(position)
+            corrected[index] = target
+            position = tuple(corrected)
+        if acc.position is not None and index < len(acc.position):
+            corrected_position = list(acc.position)
+            corrected_position[index] = target
+            acc.position = tuple(corrected_position)
+        acc.pending_snaps[index] = target
     acc.motion = replace(
         acc.motion,
         status="limit",
@@ -770,9 +830,15 @@ def _on_home_start(
     return protocol
 
 
+def _clear_position_correction(acc: _Accumulator) -> None:
+    acc.axis_offsets.clear()
+    acc.pending_snaps.clear()
+
+
 def _on_home_end(
     acc: _Accumulator, protocol: GrblProtocol, event: Event, responses: GrblResponses | None
 ) -> GrblProtocol:
+    _clear_position_correction(acc)
     acc.motion = replace(
         acc.motion,
         status="completed",
@@ -789,6 +855,7 @@ def _on_home_end(
 def _on_home_fail(
     acc: _Accumulator, protocol: GrblProtocol, event: Event, responses: GrblResponses | None
 ) -> GrblProtocol:
+    _clear_position_correction(acc)
     acc.motion = replace(
         acc.motion,
         status="failed",
@@ -820,6 +887,8 @@ def _reset_machine(acc: _Accumulator) -> None:
     acc.messages.clear()
     acc.alarms.clear()
     acc.motion = MotionState()
+    acc.raw_position = None
+    _clear_position_correction(acc)
 
 
 def _on_session_start(
@@ -885,9 +954,12 @@ _EVENT_HANDLERS: dict[str, Handler] = {
 
 
 def project_events(
-    events: Iterable[Event], *, responses: GrblResponses | None = None
+    events: Iterable[Event],
+    *,
+    responses: GrblResponses | None = None,
+    limits: LimitsConfig | None = None,
 ) -> MachineState:
-    acc = _Accumulator()
+    acc = _Accumulator(limits=limits)
     protocol = GrblProtocol(responses)
     for event in events:
         handler = _EVENT_HANDLERS.get(event.type)

@@ -68,6 +68,15 @@ min_copper_width_mm: 0.2
   sender cleared `Alarm` with `$X` immediately after observing it and continued;
   it never blocked work just because `Alarm` was latched, and it never homed or
   moved the machine implicitly.
+- 2026-12-19: operator added continuous jog to the limit switch. On contact the
+  firmware stops, performs the `limit_pulloff_mm` pull-off and finishes; the
+  sender does not add a second move. On every hard limit-switch trigger with a
+  known direction, the sender snaps the current position of that axis in the
+  program to the extreme including the pull-off: `dir=+1` gives
+  `-limit_pulloff_mm`, `dir=-1` gives `-travel_*_mm + limit_pulloff_mm` (GRBL
+  convention, positive switch at 0; `$23=0`). The correction persists across
+  later status reports until homing or a session reset; soft limits and `dir=0`
+  do not snap.
 
 ## CAM and process
 
