@@ -86,7 +86,7 @@ measured before code is written. Existing approved board designs are never overw
 
 ## Tasks
 
-- [ ] TASK-1: Freeze baseline timing, failures and golden-fidelity metrics
+- [x] TASK-1: Freeze baseline timing, failures and golden-fidelity metrics
       PRECONDITIONS: Discovery done; `git status --short` clean; `/tmp/opencode/schematic_012_recon/`.
       ACTIONS: run read-only profiling of `build_diagen_from` phases (layout search, routing,
         KiCad export, SVG render) for `ph_orp_ise` and `ecotitr_main` with a temporary wrapper
@@ -392,6 +392,6 @@ measured before code is written. Existing approved board designs are never overw
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same
 step as the work, and an unticked card is not done. `status` and `current_task` are derived from
 the boxes and never maintained independently. Do not mark the plan completed until TASK-9 is done.
-status: pending
-current_task: TASK-1
-last_updated: 2026-12-17
+status: in_progress
+current_task: TASK-2
+last_updated: 2026-12-19
