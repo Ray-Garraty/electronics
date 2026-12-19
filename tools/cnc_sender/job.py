@@ -134,7 +134,6 @@ _ACTION_ALIASES: Mapping[str, str] = {
 }
 _HOLD_POLL_SECONDS = 0.2
 _RESUME_POLL_SECONDS = 0.2
-_HOLD_TIMEOUT_SECONDS = 30.0
 
 
 class Control:
@@ -297,10 +296,7 @@ class _Runner:
         self._emit("job_resume", {"reason": "tool_change", "line_no": line.line_no})
 
     def _wait_for_hold(self) -> None:
-        deadline = time.monotonic() + _HOLD_TIMEOUT_SECONDS
         while self._session.machine.state != "Hold":
-            if time.monotonic() >= deadline:
-                raise _FailedError("M0 did not enter Hold")
             self._query()
             time.sleep(_HOLD_POLL_SECONDS)
 

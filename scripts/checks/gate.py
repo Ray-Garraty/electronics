@@ -362,6 +362,17 @@ def _run_feed_checks(files: list[str], root: Path) -> None:
     _run_check("PROC-001", [sys.executable, "-m", "scripts.checks.feeds", *files], root)
 
 
+def _run_timeout_checks(python_files: tuple[str, ...], root: Path) -> None:
+    targets = [
+        name
+        for name in python_files
+        if name.startswith("tools/cnc_sender/") and name.endswith(".py")
+    ]
+    if not targets:
+        return
+    _run_check("PROC-002", [sys.executable, "-m", "scripts.checks.timeouts", *targets], root)
+
+
 def _run_symbol_checks(files: list[str], root: Path) -> None:
     if not files:
         return
@@ -477,6 +488,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     _run_python_checks(layout, root, check_all=check_all)
     _run_shell_checks(layout, root)
     _run_architecture_checks(layout, files, root)
+    _run_timeout_checks(layout.python, root)
     _run_feed_checks(all_files, root)
     board_schematics = [
         name

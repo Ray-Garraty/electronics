@@ -8,9 +8,8 @@ from tools.cnc_sender.events import read_events
 from tools.cnc_sender.fake_grbl import FakeGrbl
 from tools.cnc_sender.limits_config import LimitsConfig, load_limits_config
 from tools.cnc_sender.motion import (
-    HOMING_TIMEOUT_SECONDS,
     JOG_STEPS,
-    RAISE_Z_TIMEOUT_SECONDS,
+    MotionCancelledError,
     MotionError,
     cancel_jog,
     goto_work_xy,
@@ -225,10 +224,10 @@ def test_jog_to_limit_fails_closed_at_the_travel_bound(tmp_path: Path) -> None:
     assert ends[-1].payload.get("outcome") == "completed"
 
 
-def test_wait_idle_times_out_on_a_stuck_machine(tmp_path: Path) -> None:
+def test_wait_idle_can_be_cancelled_without_a_timeout(tmp_path: Path) -> None:
     session, _journal, _fake = _session(tmp_path, _StuckFake())
-    with pytest.raises(MotionError, match="Jog"):
-        wait_idle(session, timeout=0.1)
+    with pytest.raises(MotionCancelledError):
+        wait_idle(session, cancel=lambda: True)
     session.release()
 
 
@@ -367,20 +366,18 @@ class _RecordingHomeSession(Session):
         return super().command(text, **kwargs)  # type: ignore[arg-type]
 
 
-def test_home_uses_the_long_timeout(tmp_path: Path) -> None:
+def test_home_sends_no_autonomous_timeout(tmp_path: Path) -> None:
     fake = FakeGrbl()
     session = _RecordingHomeSession(
         tmp_path / "home.jsonl",
         repo_root=REPO_ROOT,
         transport_factory=lambda port, baud: fake,
         clock=lambda: FIXED_TS,
-        timeout=1.0,
     )
     session.open("fake")
     home(session)
     session.release()
-    assert HOMING_TIMEOUT_SECONDS == 60.0
-    assert session.homing_timeouts == [60.0]
+    assert session.homing_timeouts == [None]
 
 
 def test_other_actions_never_home(tmp_path: Path) -> None:
@@ -462,14 +459,6 @@ def test_raise_z_stops_at_the_travel_bound(tmp_path: Path) -> None:
     session.release()
     jogs = [line for line in fake.written if line.startswith("$J=G91 Z")]
     assert len(jogs) == 3
-
-
-def test_raise_z_honours_the_time_guard(tmp_path: Path) -> None:
-    session, _journal, _fake = _session(tmp_path)
-    assert RAISE_Z_TIMEOUT_SECONDS == 60.0
-    with pytest.raises(MotionError, match="exceeded"):
-        raise_z(session, LIMITS, timeout=-1.0)
-    session.release()
 
 
 def test_jog_cancel_callback_stops_the_jog_and_records_the_event(tmp_path: Path) -> None:

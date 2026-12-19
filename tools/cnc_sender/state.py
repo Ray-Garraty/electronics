@@ -7,6 +7,7 @@ the diagnostics digest consume.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
@@ -30,6 +31,16 @@ _HOLDING_STATES = frozenset({"Run", "Jog", "Home"})
 _POSITION_AXES = ("X", "Y", "Z")
 _ALERT_LIMIT = 64
 _JOB_RUNNING = frozenset({"running", "paused"})
+_NUMBER = r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)"
+_G54_LINE = re.compile(rf"^\[G54:({_NUMBER}),({_NUMBER}),({_NUMBER})\]$")
+
+
+def parse_work_coordinates(lines: Iterable[str]) -> tuple[float, float, float] | None:
+    for line in lines:
+        match = _G54_LINE.fullmatch(line)
+        if match is not None:
+            return (float(match.group(1)), float(match.group(2)), float(match.group(3)))
+    return None
 
 
 @dataclass(frozen=True)
@@ -1009,5 +1020,6 @@ __all__ = [
     "MotionState",
     "ProbeState",
     "TransformState",
+    "parse_work_coordinates",
     "project_events",
 ]

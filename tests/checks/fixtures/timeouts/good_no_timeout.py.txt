@@ -1,0 +1,6 @@
+def wait_idle(timeout: float | None = None) -> None:
+    pass
+
+
+def probe(session: object, timeout: float | None = None) -> None:
+    session.command("G38.2 Z-1", timeout=timeout)

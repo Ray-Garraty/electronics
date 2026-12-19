@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import contextlib
 import math
-import re
 import time
 from collections.abc import Callable
 from weakref import WeakKeyDictionary
@@ -18,16 +17,11 @@ from weakref import WeakKeyDictionary
 from tools.cnc_sender.limits_config import LimitsConfig
 from tools.cnc_sender.protocol import GrblSettings
 from tools.cnc_sender.session import Session, SessionError
-from tools.cnc_sender.state import MachineState
+from tools.cnc_sender.state import MachineState, parse_work_coordinates
 
 JOG_STEPS: tuple[float, ...] = (0.01, 0.1, 1.0, 10.0)
-HOMING_TIMEOUT_SECONDS = 60.0
-RAISE_Z_TIMEOUT_SECONDS = 60.0
 _AXES = ("X", "Y", "Z")
 _DIRECTIONS = frozenset({-1, 1})
-_WAIT_TIMEOUT_SECONDS = 10.0
-_NUMBER = r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)"
-_G54_LINE = re.compile(rf"^\[G54:({_NUMBER}),({_NUMBER}),({_NUMBER})\]$")
 
 
 class MotionError(ValueError):
@@ -102,11 +96,10 @@ def _safe_z(value: float | None) -> float:
 
 
 def _g54_xy(responses: tuple[str, ...]) -> tuple[float, float]:
-    for response in responses:
-        match = _G54_LINE.fullmatch(response)
-        if match is not None:
-            return (float(match.group(1)), float(match.group(2)))
-    raise MotionError("$# did not report the G54 offset")
+    coordinates = parse_work_coordinates(responses)
+    if coordinates is None:
+        raise MotionError("$# did not report the G54 offset")
+    return (coordinates[0], coordinates[1])
 
 
 def _prepare(session: Session, axis: str, direction: int, action: str, actor: str) -> None:
@@ -159,21 +152,17 @@ def handle_limit(
 def wait_idle(
     session: Session,
     *,
-    timeout: float = _WAIT_TIMEOUT_SECONDS,
     actor: str = "motion",
     interval: float = 0.01,
     cancel: Callable[[], bool] | None = None,
 ) -> MachineState:
     """Poll ``?`` until the machine is Idle or a latched alarm was cleared."""
-    deadline = time.monotonic() + timeout
     while True:
         if cancel is not None and cancel():
             raise MotionCancelledError("motion cancelled by the operator")
         state = session.poll_status(actor=actor)
         if state.state in {"Idle", "Alarm"}:
             return state
-        if time.monotonic() >= deadline:
-            raise MotionError(f"machine stayed {state.state} for {timeout:g} s")
         time.sleep(interval)
 
 
@@ -231,7 +220,6 @@ def _send_jog(
     payload: dict[str, object],
     *,
     actor: str,
-    timeout: float,
     cancel: Callable[[], bool] | None,
 ) -> str:
     session.pop_limit_event()
@@ -260,7 +248,7 @@ def _send_jog(
         _record_end(session, actor, payload, "limit")
         return "limit"
     try:
-        state = wait_idle(session, timeout=timeout, actor=actor, cancel=cancel)
+        state = wait_idle(session, actor=actor, cancel=cancel)
     except MotionCancelledError:
         cancel_jog(session, actor=actor)
         _record_end(session, actor, payload, "cancelled")
@@ -284,7 +272,6 @@ def jog(
     limits: LimitsConfig,
     *,
     actor: str = "motion",
-    timeout: float = _WAIT_TIMEOUT_SECONDS,
     cancel: Callable[[], bool] | None = None,
 ) -> str:
     """Send one discrete relative jog and wait for Idle (plan 006 D-9)."""
@@ -308,7 +295,6 @@ def jog(
         line,
         payload,
         actor=actor,
-        timeout=timeout,
         cancel=cancel,
     )
 
@@ -337,7 +323,6 @@ def jog_to_limit(
         "feed": resolved_feed,
         "line": line,
     }
-    timeout = travel / resolved_feed * 60.0 + _WAIT_TIMEOUT_SECONDS
     outcome = _send_jog(
         session,
         resolved_axis,
@@ -345,7 +330,6 @@ def jog_to_limit(
         line,
         payload,
         actor=actor,
-        timeout=timeout,
         cancel=cancel,
     )
     if outcome == "completed":
@@ -361,7 +345,6 @@ def raise_z(
     *,
     step: float = 1.0,
     actor: str = "motion",
-    timeout: float = RAISE_Z_TIMEOUT_SECONDS,
 ) -> None:
     """Jog Z upward until the upper switch, keeping the position (plan 006 D-6)."""
     resolved_step = _step(step)
@@ -370,10 +353,7 @@ def raise_z(
     if travel is None or travel <= 0:
         raise MotionError("raise-z needs the live Z travel setting")
     max_steps = math.ceil(travel / resolved_step) + 1
-    deadline = time.monotonic() + timeout
     for _ in range(max_steps):
-        if time.monotonic() >= deadline:
-            raise MotionError(f"raise-z exceeded {timeout:g} s")
         state = session.poll_status(actor=actor)
         if "Z" in state.pins:
             handle_limit(session, "Z", 1, actor=actor)
@@ -392,12 +372,11 @@ def cancel_jog(
     session: Session,
     *,
     actor: str = "motion",
-    timeout: float = _WAIT_TIMEOUT_SECONDS,
 ) -> None:
     """Cancel an active jog with the Grbl realtime byte ``0x85``."""
     session.realtime(b"\x85", actor=actor)
     try:
-        state = wait_idle(session, timeout=timeout, actor=actor)
+        state = wait_idle(session, actor=actor)
     except MotionError:
         machine = session.machine
         session.record(
@@ -447,7 +426,6 @@ def home(
     session: Session,
     *,
     actor: str = "motion",
-    timeout: float = HOMING_TIMEOUT_SECONDS,
 ) -> None:
     """Run one explicit full homing cycle; never automatic and never retried (D-5)."""
     _require_idle(session, "home", actor)
@@ -466,7 +444,7 @@ def home(
         },
     )
     try:
-        responses = session.command("$H", actor=actor, subsystem="motion", timeout=timeout)
+        responses = session.command("$H", actor=actor, subsystem="motion")
     except SessionError as exc:
         _home_failed(session, actor, started, None, str(exc))
         raise MotionError(f"homing failed: {exc}") from exc
@@ -528,7 +506,6 @@ def goto_work_xy(
     safe_z: float | None,
     *,
     actor: str = "motion",
-    timeout: float = _WAIT_TIMEOUT_SECONDS,
 ) -> None:
     """Raise Z to ``safe_z`` and then move to the G54 X0 Y0 origin (plan 006 D-7)."""
     resolved_safe_z = _safe_z(safe_z)
@@ -557,7 +534,7 @@ def goto_work_xy(
                 },
             )
             raise MotionError(f"goto-work line '{line}' returned {error}")
-    state = wait_idle(session, timeout=timeout, actor=actor)
+    state = wait_idle(session, actor=actor)
     session.record(
         "goto_work_end",
         subsystem="motion",
@@ -572,9 +549,7 @@ def goto_work_xy(
 
 
 __all__ = [
-    "HOMING_TIMEOUT_SECONDS",
     "JOG_STEPS",
-    "RAISE_Z_TIMEOUT_SECONDS",
     "MotionCancelledError",
     "MotionError",
     "cancel_jog",

@@ -8,7 +8,12 @@ from harness.common.gcode_contract import load_grbl_responses
 from tools.cnc_sender.events import Event, read_events
 from tools.cnc_sender.limits_config import load_limits_config
 from tools.cnc_sender.session import Session
-from tools.cnc_sender.state import BASELINE_COMMANDS, MachineState, project_events
+from tools.cnc_sender.state import (
+    BASELINE_COMMANDS,
+    MachineState,
+    parse_work_coordinates,
+    project_events,
+)
 from tools.cnc_sender.transcript import TranscriptTransport, read_transcript
 
 REPO_ROOT = Path(__file__).parents[2]
@@ -192,6 +197,16 @@ def test_default_baseline_selects_mpos_without_a_buffer_field(tmp_path: Path) ->
     assert machine.settings.reports_buffer is False
     assert machine.position_kind == "MPos"
     assert machine.buffer is None
+
+
+def test_work_coordinates_parse_the_g54_line() -> None:
+    lines = (
+        "[G55:1.000,2.000,3.000]",
+        "[G54:10.000,-5.500,0.250]",
+        "[G92:0.000,0.000,2.000]",
+    )
+    assert parse_work_coordinates(lines) == (10.0, -5.5, 0.25)
+    assert parse_work_coordinates(("[G55:1.000,2.000,3.000]",)) is None
 
 
 def test_job_fixture_projects_pause_alert_and_completion() -> None:

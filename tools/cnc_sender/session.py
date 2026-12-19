@@ -77,7 +77,7 @@ class Session:
         actor: str = "sender",
         clock: Callable[[], str] | None = None,
         transport_factory: TransportFactory | None = None,
-        timeout: float = 2.0,
+        timeout: float | None = None,
         max_queue: int = 256,
     ) -> None:
         self._journal_path = journal_path
@@ -211,7 +211,8 @@ class Session:
         framer = SerialLineFramer()
         responses: list[str] = []
         parsed: list[ParsedLine | None] = []
-        deadline = time.monotonic() + (self._timeout if timeout is None else timeout)
+        resolved = self._timeout if timeout is None else timeout
+        deadline = None if resolved is None else time.monotonic() + resolved
         while True:
             if on_poll is not None:
                 on_poll()
@@ -228,7 +229,7 @@ class Session:
                     if not poll:
                         self._emit_buffer(parsed, corr_id, actor)
                     return tuple(responses)
-            if time.monotonic() >= deadline:
+            if deadline is not None and time.monotonic() >= deadline:
                 self._protocol.abandon(corr_id)
                 self._record_event(
                     "transport_error",
@@ -467,7 +468,7 @@ class Session:
     def _drain_reset(self, actor: str) -> None:
         _, transport = self._require_open()
         framer = SerialLineFramer()
-        deadline = time.monotonic() + self._timeout
+        deadline = None if self._timeout is None else time.monotonic() + self._timeout
         idle_deadline = time.monotonic() + _RESET_DRAIN_SECONDS
         while True:
             chunk = self._transport_read(transport, 0.05)
@@ -476,7 +477,7 @@ class Session:
                 for line in framer.feed(chunk):
                     self._record_reset_line(line, actor)
             now = time.monotonic()
-            if now >= deadline or (now >= idle_deadline and not chunk):
+            if (deadline is not None and now >= deadline) or (now >= idle_deadline and not chunk):
                 return
             if not chunk:
                 time.sleep(0.01)

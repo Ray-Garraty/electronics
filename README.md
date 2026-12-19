@@ -37,6 +37,14 @@ harness. Each board owns its stage, artifacts and evidence.
 The Orchestrator MUST NOT skip a gate or approve its own output where a
 deterministic checker is available.
 
+AI agents MUST NOT independently determine timeout values for machine
+operations (homing, probing, raising Z, jogging, job hold, reset recovery, long
+moves or any other CNC3020 motion). A machine operation MUST wait for its
+terminal response, error or limit event unless a timeout value comes from
+operator-approved profile data or an explicit operator decision
+(`docs/adr/0009-no-autonomous-operation-timeouts.md`). No autonomous "just in
+case" timeout literal or default is permitted in the sender core (`PROC-002`).
+
 ## 3. Pipeline (state machine)
 
 ```

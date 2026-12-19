@@ -285,10 +285,17 @@ review.
 | `CFG-004` | `uv.lock` is consistent with `pyproject.toml` | ERROR | `uv lock --check` (or equivalent locked check) |
 | `CFG-005` | No generated artifact is committed through a rename or add | ERROR | `ARCH-002` |
 | `PROC-001` | No active feed setting or G-code feed word equals the forbidden XY value; the isolation V-bit cap is 200 mm/min | ERROR | `scripts.checks.feeds` |
+| `PROC-002` | Machine-operation code in `tools/cnc_sender/` has no autonomous timeout: no numeric timeout literal/default or numeric deadline; waits end on a terminal protocol event, error, limit event, transport error or an explicit operator-supplied timeout (ADR 0009) | ERROR | `scripts.checks.timeouts` |
 
 `PROC-001` is worth its cost: a too-high isolation feed breaks the V-bit tip,
 which is an operator-owned consumable. It matches only feed words, feed settings
 and feed prose, so coordinates and hashes never trip it.
+
+`PROC-002` is worth its cost: an agent-chosen timeout can abort a real probe,
+homing or hold while the machine is still moving. The narrow AST check catches a
+new numeric timeout literal or default the moment the offending sender file is
+staged, without touching GUI thread waits, serial read polling or approved tool
+invocation timeouts.
 
 ### 6.4 Drift and single-source-of-truth checks
 
@@ -318,7 +325,7 @@ rule and the rule is named by `README.md` or this document. Then:
   delete it. Never accumulate waivers to keep a brittle rule alive.
 
 The custom checks allowed today are `ARCH-001`, the shared comment checker
-(`CMT-001` / `CMT-002`), `ARCH-004`, `ARCH-006`, `PROC-001`, the plan linter
+(`CMT-001` / `CMT-002`), `ARCH-004`, `ARCH-006`, `PROC-001`, `PROC-002`, the plan linter
 (`PLN-001`-`PLN-008`) and the `STY-009` precision filter around pinned `vulture`.
 `STY-009` keeps the heavy scan in the pinned tool and only post-processes its
 output in stdlib; it runs only when Python files are staged and stays within the

@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from tools.cnc_sender.state import MachineState
+from tools.cnc_sender.state import MachineState, parse_work_coordinates
 
 _LIMIT_PINS = frozenset({"X", "Y", "Z"})
 
@@ -37,6 +37,7 @@ class StatusPanel(QGroupBox):
         self._map_bar.setRange(0, 1)
         self._map_bar.setValue(0)
         self._map_bar.setVisible(False)
+        self._work_coords = QLabel("—")
         self._z_probe = QLabel("—")
         left = QFormLayout()
         left.addRow("Состояние", self._state)
@@ -44,6 +45,7 @@ class StatusPanel(QGroupBox):
         left.addRow("Позиция, мм", self._position)
         left.addRow("Концевики", self._pins)
         right = QFormLayout()
+        right.addRow("Раб. коорд.", self._work_coords)
         right.addRow("Z щуп", self._z_probe)
         right.addRow("Задание", self._job)
         right.addRow(self._job_bar)
@@ -65,6 +67,10 @@ class StatusPanel(QGroupBox):
         self._position.setText(_position_text(state))
         limit_pins = sorted(pin for pin in state.pins if pin in _LIMIT_PINS)
         self._pins.setText(", ".join(limit_pins) or "—")
+        coordinates = parse_work_coordinates(state.baseline.get("$#", ()))
+        self._work_coords.setText(
+            "—" if coordinates is None else ", ".join(f"{value:.3f}" for value in coordinates)
+        )
         if state.probe_triggered:
             self._z_probe.setText("✓")
             self._z_probe.setStyleSheet("color: #2e9e44;")

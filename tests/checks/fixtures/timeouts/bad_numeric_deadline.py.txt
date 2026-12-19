@@ -1,0 +1,3 @@
+import time
+
+deadline = time.monotonic() + 5.0
