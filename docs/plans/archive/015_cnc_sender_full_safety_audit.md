@@ -1,7 +1,7 @@
 # Full safety audit of cnc_sender against the pinned Candle reference (plan 015)
 
 Document type: audit plan
-Status: pending
+Status: completed
 Last updated: 2026-12-19
 Normative sources: `README.md` §2/§3/§6/§7/§8/§11; `AGENTS.md`; `docs/code_style.md`;
 `docs/adr/0007_diagnostics_first_sender.md`; `docs/adr/0009-no-autonomous-operation-timeouts.md`;
@@ -77,7 +77,7 @@ must add. No live machine move is part of this plan.
 - [x] Tree state verified 2026-12-19: `git status --short` has pre-existing modifications in
       `boards/ecotitr_main/`; cards must preserve them and write no repository file except this plan.
 - [x] Plan number taken mechanically from `docs/plans` and `docs/plans/archive`: highest was `014`;
-      this is `015`. The new plan name is `docs/plans/015_cnc_sender_full_safety_audit.md`.
+      this is `015`. The new plan name is `docs/plans/archive/015_cnc_sender_full_safety_audit.md`.
 - [x] `README.md` §2/§3/§6/§7/§8/§11, `AGENTS.md`, `docs/code_style.md`, ADR 0007, ADR 0009,
       `lib/machine/cnc3020/decisions.md`, `limits.yaml`, `probing.yaml`, plan 013 and plan 014 read.
 - [x] Sender modules read for this audit: `motion.py`, `job.py`, `probe.py`, `probe_config.py`,
@@ -111,7 +111,7 @@ must add. No live machine move is part of this plan.
       No generator/gate adversarial block (plan-authoring sec 2.3) is required; the audit probes are
       instead adversarial fault-injection scenarios in TASK-3..TASK-9.
 - [x] Card footprints measured 2026-12-19 with `.venv/bin/python .opencode/skills/plan-authoring/
-      scripts/card_context.py docs/plans/015_cnc_sender_full_safety_audit.md TASK-<n>`:
+      scripts/card_context.py docs/plans/archive/015_cnc_sender_full_safety_audit.md TASK-<n>`:
       TASK-1 79,262 B; TASK-2 97,523 B; TASK-3 58,200 B; TASK-4 91,774 B; TASK-5 41,488 B;
       TASK-6 90,828 B; TASK-7 51,150 B; TASK-8 89,082 B; TASK-9 80,873 B; TASK-10 3,944 B now
       and projected 96,104 B when nine reports are each at the 10,240-byte cap; all FITS
@@ -497,7 +497,7 @@ must add. No live machine move is part of this plan.
         `git status --short`.
       VALIDATES: D-4; D-5; AGENTS evidence-over-invention; plan 013 lesson.
 
-- [ ] TASK-10: Synthesize the prevention report and ranked remediation contract
+- [x] TASK-10: Synthesize the prevention report and ranked remediation contract
       PRECONDITIONS: TASK-1..TASK-9 done; all reports `01`..`09` exist under
         `/tmp/opencode/cnc_sender_safety_audit/` and each is at most 10,240 bytes; no serial port.
       ACTIONS: read all nine reports; verify every hazard H-01..H-14 has an audit verdict and
@@ -557,13 +557,13 @@ must add. No live machine move is part of this plan.
   remain visibly open; the safety-hold section lists affected operator actions.
 - No sender/firmware/profile/test file was edited, no live serial port or motion was used, and
   `git status --short` differs from the Discovery baseline only by this plan file.
-- The plan linter (`python -m scripts.checks.plans docs/plans/015_cnc_sender_full_safety_audit.md`)
+- The plan linter (`python -m scripts.checks.plans docs/plans/archive/015_cnc_sender_full_safety_audit.md`)
   exits 0 and no plan line exceeds 120 characters.
 
 ## Progress
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same
 step as the work, and an unticked card is not done.
-status: pending
-current_task: TASK-10
+status: completed
+current_task: none
 last_updated: 2026-12-19
 

@@ -1,7 +1,7 @@
 # Z-probe and height-map motion safety contracts (plan 014)
 
 Document type: implementation plan
-Status: pending
+Status: cancelled
 Last updated: 2026-12-19
 Normative sources: `README.md` §3/§6/§7; `AGENTS.md`; `docs/code_style.md`;
 `docs/adr/0007_diagnostics_first_sender.md`; `docs/adr/0009-no-autonomous-operation-timeouts.md`;
@@ -11,6 +11,8 @@ Related: `docs/plans/archive/013_z_probe_stepper_stop_investigation.md` (inciden
 `docs/plans/005_cnc_sender_heightmap_probe.md` (height-map contract), `firmware/grbl_cnc3020/design.md`.
 This plan is a sequencing document, not a second specification; the contracts below bind code,
 profiles, firmware and tests to one safety model.
+Superseded 2026-12-19 by plans 016/017 (operator decision): open TASK-6..TASK-13 are absorbed
+by plan 016 (probe/firmware blockers) and plan 017 (C-6 map envelope); this file is frozen history.
 
 ## Estimate
 effort: M
@@ -598,6 +600,6 @@ Every card implements and verifies one or more contracts; a card MUST NOT weaken
 ## Progress
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the
 same step as the work, and an unticked card is not done.
-status: pending
+status: cancelled
 current_task: TASK-6
 last_updated: 2026-12-19
