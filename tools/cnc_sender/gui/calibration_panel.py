@@ -44,6 +44,7 @@ class CalibrationPanel(QWidget):
         self.confirm: Callable[[str], bool] | None = None
         self._connected = False
         self._busy = False
+        self._ready = False
         self._defaults: dict[str, float | None] = {}
         self._current_steps: dict[str, float | None] = dict.fromkeys(_AXES)
         self._reference: CalibrationReference | None = None
@@ -159,6 +160,10 @@ class CalibrationPanel(QWidget):
         self._busy = busy
         self._apply_state()
 
+    def set_ready(self, ready: bool) -> None:
+        self._ready = ready
+        self._apply_state()
+
     def _set_actual_default(self, axis: str) -> None:
         default = self._defaults.get(axis)
         if default is None:
@@ -202,12 +207,15 @@ class CalibrationPanel(QWidget):
 
     def _apply_state(self) -> None:
         enabled = self._connected and not self._busy
-        self.start_button.setEnabled(enabled)
+        self.start_button.setEnabled(enabled and self._ready)
         self.actual.setEnabled(enabled)
         for radio in self.axis_buttons.values():
             radio.setEnabled(not self._busy)
         self.save_button.setEnabled(
-            enabled and self._reference is not None and self._result_steps is not None
+            enabled
+            and self._ready
+            and self._reference is not None
+            and self._result_steps is not None
         )
 
     def _on_start(self) -> None:

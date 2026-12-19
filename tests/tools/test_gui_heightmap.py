@@ -29,6 +29,7 @@ def app() -> Iterator[QApplication]:
 def _panel() -> HeightmapPanel:
     panel = HeightmapPanel()
     panel.set_connected(True)
+    panel.set_ready(True)
     panel.set_job_available(True)
     return panel
 
@@ -47,9 +48,44 @@ def test_the_table_is_filled_from_a_loaded_map(app: QApplication) -> None:
 def test_probe_requires_a_loaded_job(app: QApplication) -> None:
     panel = HeightmapPanel()
     panel.set_connected(True)
+    panel.set_ready(True)
     assert not panel.probe_button.isEnabled()
     panel.set_job_available(True)
     assert panel.probe_button.isEnabled()
+
+
+def test_probe_requires_ready_and_blocks_zero_calls_in_invalid_states(
+    app: QApplication, tmp_path: Path
+) -> None:
+    panel = HeightmapPanel()
+    panel.set_connected(True)
+    panel.set_job_available(True)
+    asked: list[str] = []
+    received: list[tuple[int, int, str]] = []
+    panel.confirm = lambda question: asked.append(question) or True
+    panel.map_path.setText(str(tmp_path / "surface.map"))
+    panel.probe_requested.connect(lambda x, y, target: received.append((x, y, target)))
+
+    assert not panel.probe_button.isEnabled()
+    assert panel.load_button.isEnabled()
+    panel.probe_button.click()
+    panel.request_probe()
+    assert asked == []
+    assert received == []
+
+    panel.set_ready(True)
+    assert panel.probe_button.isEnabled()
+    panel.set_busy(True)
+    assert not panel.probe_button.isEnabled()
+    panel.probe_button.click()
+    assert received == []
+    panel.set_busy(False)
+    panel.set_job_available(False)
+    assert not panel.probe_button.isEnabled()
+    panel.set_job_available(True)
+    panel.set_connected(False)
+    assert not panel.probe_button.isEnabled()
+    assert not panel.load_button.isEnabled()
 
 
 def test_probe_emits_the_point_counts_and_path_after_confirmation(

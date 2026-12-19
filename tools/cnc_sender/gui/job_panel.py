@@ -146,8 +146,8 @@ class JobPanel(QWidget):
         job_running = self._status in {"running", "paused"}
         self.load_button.setEnabled(base and not running)
         self.start_button.setEnabled(base and self._ready and self._loaded and not running)
-        self.pause_button.setEnabled(base and self._status == "running")
-        self.resume_button.setEnabled(base and self._status == "paused")
+        self.pause_button.setEnabled(self._connected and self._status == "running")
+        self.resume_button.setEnabled(self._connected and self._status == "paused")
         self.stop_button.setEnabled(self._connected and job_running)
         self.check_mode.setEnabled(base and self._ready and not running)
         use_map = base and self._ready and not running and self._map_available

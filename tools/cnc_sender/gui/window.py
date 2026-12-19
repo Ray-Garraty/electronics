@@ -334,7 +334,9 @@ class MainWindow(QMainWindow):
         self.log_panel.set_connected(self.controller.connected)
         self.job_panel.update_job(state.job)
         self.heightmap_panel.set_connected(self.controller.connected)
+        self.heightmap_panel.set_ready(gate.ready)
         self.calibration_panel.set_connected(self.controller.connected)
+        self.calibration_panel.set_ready(gate.ready)
         self.calibration_panel.set_current_steps(
             {
                 axis: state.settings.get_float(STEPS_SETTING_KEYS[axis])

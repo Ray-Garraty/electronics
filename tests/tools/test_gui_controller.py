@@ -9,13 +9,19 @@ from pathlib import Path
 import pytest
 
 from tools.cnc_sender.fake_grbl import FakeGrbl
-from tools.cnc_sender.gui.controller import SenderController
+from tools.cnc_sender.gui.controller import (
+    ControlGate,
+    ControllerError,
+    SenderController,
+    control_gate,
+)
 from tools.cnc_sender.gui.tasks import SerialWorker
 from tools.cnc_sender.job import JobResult
 from tools.cnc_sender.limits_config import load_limits_config
 from tools.cnc_sender.mapfile import CandleMap
+from tools.cnc_sender.protocol import GrblSettings
 from tools.cnc_sender.session import Session
-from tools.cnc_sender.state import MachineState
+from tools.cnc_sender.state import MachineState, MotionState
 
 REPO_ROOT = Path(__file__).parents[2]
 JOBS = Path(__file__).parent / "fixtures" / "jobs"
@@ -31,9 +37,15 @@ def _wait_until(predicate: Callable[[], bool], timeout: float = 3.0) -> None:
     raise AssertionError("condition was not reached before the timeout")
 
 
-def _controller(tmp_path: Path, fake: FakeGrbl | None = None) -> SenderController:
+def _controller(
+    tmp_path: Path,
+    fake: FakeGrbl | None = None,
+    *,
+    healthy: bool = True,
+) -> SenderController:
     transport = fake if fake is not None else FakeGrbl()
-    transport.set_wco((0.0, 0.0, 0.0))
+    if healthy:
+        transport.set_wco((0.0, 0.0, 0.0))
 
     def factory(journal: Path) -> Session:
         return Session(
@@ -107,7 +119,7 @@ def test_connection_loss_disconnects_once_and_stops_refresh(tmp_path: Path) -> N
     controller.on_status = statuses.append
     try:
         controller.connect("fake")
-        _wait_until(lambda: controller.connected)
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
         assert controller.worker.wait_idle()
         fake.close()
         controller.refresh()
@@ -147,7 +159,7 @@ def test_connect_uses_the_machine_profile_baud(tmp_path: Path) -> None:
     )
     try:
         controller.connect("fake")
-        _wait_until(lambda: controller.connected)
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
         assert seen == [115200]
     finally:
         controller.shutdown()
@@ -160,7 +172,7 @@ def test_jog_uses_the_core_jog_line_and_reports_status(tmp_path: Path) -> None:
     controller.on_status = statuses.append
     try:
         controller.connect("fake")
-        _wait_until(lambda: controller.connected)
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
         controller.jog("X", 1, 1.0)
         _wait_until(lambda: "$J=G91 X+1.000 F200" in fake.written)
         _wait_until(lambda: bool(statuses))
@@ -176,7 +188,7 @@ def test_jog_publishes_the_sent_command_and_machine_response_to_the_log(tmp_path
     controller.on_log = logs.append
     try:
         controller.connect("fake")
-        _wait_until(lambda: controller.connected)
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
         controller.jog("X", 1, 1.0)
         _wait_until(lambda: "> $J=G91 X+1.000 F200" in logs)
         tx_index = logs.index("> $J=G91 X+1.000 F200")
@@ -199,7 +211,7 @@ def test_jog_to_limit_sends_the_profile_travel_line_to_the_log_and_machine(
     controller.on_status = statuses.append
     try:
         controller.connect("fake")
-        _wait_until(lambda: controller.connected)
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
         controller.jog_to_limit("X", 1, 200.0)
         _wait_until(lambda: f"> $J=G91 X+{travel:.3f} F200" in logs)
         _wait_until(lambda: f"$J=G91 X+{travel:.3f} F200" in fake.written)
@@ -221,7 +233,7 @@ def test_send_command_reports_core_errors_through_the_error_callback(tmp_path: P
     controller.on_error = errors.append
     try:
         controller.connect("fake")
-        _wait_until(lambda: controller.connected)
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
         controller.send_command("G4 P0")
         _wait_until(lambda: "G4 P0" in fake.written)
         controller.send_command("M6")
@@ -239,7 +251,7 @@ def test_job_progress_reaches_the_wire_line_count(tmp_path: Path) -> None:
     controller.on_job_finished = finished.append
     try:
         controller.connect("fake")
-        _wait_until(lambda: controller.connected)
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
         controller.load_job(JOBS / "heightmap_linear.nc")
         _wait_until(lambda: controller.current_plan is not None)
         controller.start_job()
@@ -262,7 +274,7 @@ def test_heightmap_probe_reports_points_and_publishes_the_map(tmp_path: Path) ->
     map_path = tmp_path / "surface.map"
     try:
         controller.connect("fake")
-        _wait_until(lambda: controller.connected)
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
         controller.load_job(JOBS / "heightmap_linear.nc")
         _wait_until(lambda: controller.current_plan is not None)
         controller.build_heightmap(3, 2, map_path)
@@ -315,7 +327,7 @@ def test_preflight_runs_automatically_after_connect(tmp_path: Path) -> None:
     controller.on_preflight = reports.append
     try:
         controller.connect("fake")
-        _wait_until(lambda: controller.connected)
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
         _wait_until(lambda: bool(reports))
         report = reports[-1]
         assert report.ok is True
@@ -332,7 +344,7 @@ def test_status_refresh_does_not_toggle_the_busy_indicator(tmp_path: Path) -> No
     controller.on_busy = busy.append
     try:
         controller.connect("fake")
-        _wait_until(lambda: controller.connected)
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
         controller.worker.wait_idle(3.0)
         busy.clear()
         controller.refresh()
@@ -355,7 +367,7 @@ def test_calibrate_homes_then_jogs_negative_to_the_limit_without_writing(
     controller.on_calibration = references.append
     try:
         controller.connect("fake")
-        _wait_until(lambda: controller.connected)
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
         controller.calibrate("X")
         _wait_until(lambda: bool(references))
         reference = references[-1]
@@ -377,7 +389,7 @@ def test_save_calibration_writes_the_setting_and_updates_the_profile(tmp_path: P
     controller = _controller_in(root, tmp_path, fake)
     try:
         controller.connect("fake")
-        _wait_until(lambda: controller.connected)
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
         controller.save_calibration("X", 792.03, 280.0)
         _wait_until(lambda: "$100=792.030" in fake.written)
         controller.worker.wait_idle(3.0)
@@ -385,5 +397,207 @@ def test_save_calibration_writes_the_setting_and_updates_the_profile(tmp_path: P
         assert profile.travel_x_mm == pytest.approx(280.0)
         assert profile.travel_y_mm == before.travel_y_mm
         assert controller.calibration_defaults()["X"] == pytest.approx(280.0)
+    finally:
+        controller.shutdown()
+
+
+_BASELINE = {
+    "$I": ("ok",),
+    "$$": ("ok",),
+    "$#": ("[G54:0.000,0.000,0.000]", "[G92:0.000,0.000,0.000]", "ok"),
+    "$G": ("ok",),
+    "?": ("<Idle|MPos:0.000,0.000,0.000|FS:0,0|WCO:0.000,0.000,0.000>",),
+}
+
+
+def _healthy_state(**overrides: object) -> MachineState:
+    values: dict[str, object] = {
+        "state": "Idle",
+        "position": (0.0, 0.0, 0.0),
+        "wco": (0.0, 0.0, 0.0),
+        "baseline": _BASELINE,
+        "preflight_ok": True,
+        "settings": GrblSettings.from_lines(("$22=1",)),
+    }
+    values.update(overrides)
+    return MachineState(**values)  # type: ignore[arg-type]
+
+
+def test_control_gate_allows_only_a_healthy_idle_frame() -> None:
+    assert control_gate(_healthy_state(), connected=True) == ControlGate(
+        ready=True, home=True, goto_work=True
+    )
+    assert control_gate(_healthy_state(), connected=False) == ControlGate()
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"state": "Unknown"},
+        {"state": "Run"},
+        {"state": "Hold"},
+        {"state": "Alarm"},
+        {"gap_pending": True},
+        {"preflight_ok": False},
+        {"preflight_ok": None},
+        {"position": None},
+        {"position": (0.0, float("nan"), 0.0)},
+        {"wco": None},
+        {"wco": (0.0, float("inf"), 0.0)},
+        {"baseline": {"$I": ("ok",)}},
+        {"pins": frozenset({"P"})},
+    ],
+)
+def test_control_gate_refuses_invalid_state(overrides: dict[str, object]) -> None:
+    assert control_gate(_healthy_state(**overrides), connected=True) == ControlGate()
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [GrblSettings.empty(), GrblSettings.from_lines(("$22=0",))],
+)
+def test_home_control_requires_homing_enabled(settings: GrblSettings) -> None:
+    gate = control_gate(_healthy_state(settings=settings), connected=True)
+    assert gate.ready is True
+    assert gate.home is False
+
+
+def test_goto_work_requires_a_connection_scoped_z0_reference() -> None:
+    missing_g92 = dict(_BASELINE)
+    missing_g92["$#"] = ("[G54:0.000,0.000,0.000]", "ok")
+    gate = control_gate(_healthy_state(baseline=missing_g92), connected=True)
+    assert gate.ready is True
+    assert gate.goto_work is False
+    gate = control_gate(
+        _healthy_state(gaps=1, motion=MotionState(g92=None)),
+        connected=True,
+    )
+    assert gate.ready is True
+    assert gate.goto_work is False
+    gate = control_gate(
+        _healthy_state(gaps=1, motion=MotionState(g92="[G92:0.000,0.000,0.000]")),
+        connected=True,
+    )
+    assert gate.ready is True
+    assert gate.goto_work is True
+
+
+def test_controller_rejects_motion_controls_in_invalid_states_without_wire_writes(
+    tmp_path: Path,
+) -> None:
+    fake = FakeGrbl()
+    controller = _controller(tmp_path, fake)
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        assert controller.worker.wait_idle(3.0)
+        invalid_states = [
+            _healthy_state(state="Run"),
+            _healthy_state(state="Hold"),
+            _healthy_state(state="Alarm"),
+            _healthy_state(state="Unknown"),
+            _healthy_state(gap_pending=True),
+            _healthy_state(preflight_ok=False),
+            _healthy_state(wco=None),
+        ]
+        actions = [
+            lambda: controller.jog("X", 1, 1.0),
+            lambda: controller.home(),
+            lambda: controller.goto_work(),
+            lambda: controller.probe_z(),
+            lambda: controller.set_work_zero(),
+            lambda: controller.raise_z(),
+            lambda: controller.send_command("G4 P0"),
+            lambda: controller.start_job(),
+            lambda: controller.build_heightmap(2, 2, tmp_path / "map.map"),
+            lambda: controller.calibrate("X"),
+            lambda: controller.save_calibration("X", 800.0, 100.0),
+        ]
+        for state in invalid_states:
+            controller._state = state  # type: ignore[attr-defined]
+            for action in actions:
+                before = list(fake.written)
+                with pytest.raises(ControllerError):
+                    action()
+                assert fake.written == before
+        controller._state = _healthy_state(  # type: ignore[attr-defined]
+            settings=GrblSettings.from_lines(("$22=0",))
+        )
+        before = list(fake.written)
+        with pytest.raises(ControllerError):
+            controller.home()
+        assert fake.written == before
+    finally:
+        controller.shutdown()
+
+
+def test_controller_rejects_disconnected_busy_and_unhealthy_idle(tmp_path: Path) -> None:
+    fake = FakeGrbl()
+    controller = _controller(tmp_path, fake, healthy=False)
+    try:
+        before = list(fake.written)
+        with pytest.raises(ControllerError):
+            controller.jog("X", 1, 1.0)
+        assert fake.written == before
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        assert controller.worker.wait_idle(3.0)
+        assert controller.control_gate() == ControlGate()
+        before = list(fake.written)
+        with pytest.raises(ControllerError):
+            controller.probe_z()
+        assert fake.written == before
+        blocker = threading.Event()
+        controller.worker.submit(blocker.wait)
+        try:
+            _wait_until(lambda: controller.worker.busy)
+            before = list(fake.written)
+            with pytest.raises(ControllerError, match="занят"):
+                controller.jog("X", 1, 1.0)
+            assert fake.written == before
+        finally:
+            blocker.set()
+            controller.worker.wait_idle(3.0)
+    finally:
+        controller.shutdown()
+
+
+def test_controller_rejects_goto_work_without_valid_z0(tmp_path: Path) -> None:
+    fake = FakeGrbl()
+    controller = _controller(tmp_path, fake)
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        assert controller.worker.wait_idle(3.0)
+        missing_g92 = dict(_BASELINE)
+        missing_g92["$#"] = ("[G54:0.000,0.000,0.000]", "ok")
+        controller._state = _healthy_state(baseline=missing_g92)  # type: ignore[attr-defined]
+        before = list(fake.written)
+        with pytest.raises(ControllerError):
+            controller.goto_work()
+        assert fake.written == before
+        controller._state = _healthy_state(  # type: ignore[attr-defined]
+            gaps=1, motion=MotionState(g92=None)
+        )
+        before = list(fake.written)
+        with pytest.raises(ControllerError):
+            controller.goto_work()
+        assert fake.written == before
+    finally:
+        controller.shutdown()
+
+
+def test_controller_goto_work_runs_with_a_valid_connection_scoped_z0(tmp_path: Path) -> None:
+    fake = FakeGrbl()
+    controller = _controller(tmp_path, fake)
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        assert controller.worker.wait_idle(3.0)
+        assert controller.control_gate().goto_work is True
+        controller.goto_work()
+        _wait_until(lambda: "G0 X0 Y0" in fake.written)
+        controller.worker.wait_idle(3.0)
+        assert not any(line.startswith("$J") for line in fake.written)
     finally:
         controller.shutdown()

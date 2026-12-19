@@ -38,6 +38,7 @@ class HeightmapPanel(QWidget):
         self.open_dialog: Callable[[], str | None] | None = None
         self._connected = False
         self._busy = False
+        self._ready = False
         self._job_available = False
         self.x_points = QSpinBox()
         self.x_points.setRange(2, 500)
@@ -89,6 +90,10 @@ class HeightmapPanel(QWidget):
 
     def set_busy(self, busy: bool) -> None:
         self._busy = busy
+        self._apply_state()
+
+    def set_ready(self, ready: bool) -> None:
+        self._ready = ready
         self._apply_state()
 
     def set_job_available(self, available: bool) -> None:
@@ -171,7 +176,7 @@ class HeightmapPanel(QWidget):
 
     def _apply_state(self) -> None:
         enabled = self._connected and not self._busy
-        self.probe_button.setEnabled(enabled and self._job_available)
+        self.probe_button.setEnabled(enabled and self._ready and self._job_available)
         self.load_button.setEnabled(enabled)
 
 

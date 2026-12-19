@@ -318,7 +318,7 @@ plan 014 cards are absorbed here except the map-envelope guard (S2), which moves
         tests/tools/test_session.py`; `make check` on staged card files.
       VALIDATES: audit F-05/F-07..F-10; ADR 0007; ADR 0009; plan 014 C-7.
 
-- [ ] TASK-7: Gate GUI motion/job/probe controls on valid state and preflight
+- [x] TASK-7: Gate GUI motion/job/probe controls on valid state and preflight
       PRECONDITIONS: TASK-4 done; TASK-6 done; GUI tests run with
         `QT_QPA_PLATFORM=offscreen`; no live port.
       ACTIONS: update `tools/cnc_sender/gui/controller.py` and the manual, job,
@@ -604,5 +604,5 @@ plan 014 cards are absorbed here except the map-envelope guard (S2), which moves
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the
 same step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-7
+current_task: TASK-8
 last_updated: 2026-12-19

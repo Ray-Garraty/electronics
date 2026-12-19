@@ -117,6 +117,43 @@ def test_busy_disables_controls_but_keeps_stop_available(app: QApplication) -> N
     assert panel.stop_button.isEnabled()
 
 
+def test_motion_controls_require_ready_and_keep_stop_available(app: QApplication) -> None:
+    panel = ManualPanel()
+    panel.set_connected(True)
+    emitted: list[str] = []
+    asked: list[str] = []
+    panel.macro_requested.connect(emitted.append)
+    panel.confirm = lambda question: asked.append(question) or True
+    assert not panel.macro_buttons["probe_z"].isEnabled()
+    assert not panel.jog_buttons[("X", 1)].isEnabled()
+    assert not panel.continuous_checkbox.isEnabled()
+    assert panel.stop_button.isEnabled()
+    panel._on_macro("home")
+    panel.macro_buttons["probe_z"].click()
+    panel.jog_buttons[("X", 1)].click()
+    assert asked == []
+    assert emitted == []
+
+    panel.set_ready(True, home_ready=False, goto_work_ready=False)
+    assert not panel.macro_buttons["home"].isEnabled()
+    assert not panel.macro_buttons["goto_work"].isEnabled()
+    assert panel.macro_buttons["probe_z"].isEnabled()
+    assert panel.jog_buttons[("X", 1)].isEnabled()
+    assert panel.continuous_checkbox.isEnabled()
+    panel._on_macro("home")
+    assert asked == []
+    panel._on_macro("probe_z")
+    assert asked == ['Подключите щупы к заготовке и инструменту и нажмите "Да"']
+    panel.set_busy(True)
+    assert not panel.macro_buttons["probe_z"].isEnabled()
+    assert not panel.jog_buttons[("X", 1)].isEnabled()
+    assert not panel.continuous_checkbox.isEnabled()
+    assert panel.stop_button.isEnabled()
+    panel.set_busy(False)
+    panel.set_connected(False)
+    assert not panel.stop_button.isEnabled()
+
+
 def test_only_home_probe_z_and_heightmap_ask_for_confirmation(app: QApplication) -> None:
     panel = _panel()
     asked: list[str] = []
