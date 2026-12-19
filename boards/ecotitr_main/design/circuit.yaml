@@ -20,7 +20,7 @@ parts:
     local: true
     value: 100u 35V
     symbol: local:C
-    footprint: local:CP_6x5
+    footprint: local:CP_Radial_D6.3_P2.5
   C3:
     local: true
     value: 100n
@@ -285,12 +285,12 @@ parts:
     local: true
     value: 100u 16V
     symbol: local:C
-    footprint: local:CP_6x5
+    footprint: local:CP_Radial_D6.3_P2.5
   C13:
     local: true
     value: 100u 16V
     symbol: local:C
-    footprint: local:CP_6x5
+    footprint: local:CP_Radial_D6.3_P2.5
   U3:
     variant: recom_r78e5_0_1_0
     value: R-78E5.0-1.0

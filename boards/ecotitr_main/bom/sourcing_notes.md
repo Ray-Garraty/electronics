@@ -33,7 +33,9 @@ Stage 2 selection for the `ecotitr_main` power-regulator blocks.
   capacitors C13/C11 and the 3.3 V crowbar D4/Q3 remain in place.
 - Capacitive load: the R-78E datasheet limits maximum capacitive load to
   220 uF. The retained output capacitors C13/C11 are 100 uF 16 V in the
-  `local:CP_6x5` footprint (previously impossible 100 uF in `local:C_0805`);
+  `local:CP_Radial_D6.3_P2.5` through-hole radial footprint (6.3 mm body,
+  2.5 mm lead pitch, wire leads through the board; previously impossible
+  100 uF in `local:C_0805`);
   total rail capacitance including the existing local decoupling is about
   110 uF on +5V and 122 uF on +3V3, below 220 uF. Output ripple is specified
   at 120 mVp-p typ (20 MHz BW) with 100 nF MLCC; verify 3.3 V ESP32 RF and 5 V

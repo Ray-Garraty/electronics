@@ -5999,7 +5999,7 @@
         (justify left)
         (font
           (size 1.27 1.27))))
-    (property "Footprint" "local:CP_6x5"
+    (property "Footprint" "local:CP_Radial_D6.3_P2.5"
       (at 100.33 19.05 0)
       (effects
         (hide yes)
@@ -6083,7 +6083,7 @@
         (justify left)
         (font
           (size 1.27 1.27))))
-    (property "Footprint" "local:CP_6x5"
+    (property "Footprint" "local:CP_Radial_D6.3_P2.5"
       (at 63.5 52.07 0)
       (effects
         (hide yes)
@@ -6125,7 +6125,7 @@
         (justify left)
         (font
           (size 1.27 1.27))))
-    (property "Footprint" "local:CP_6x5"
+    (property "Footprint" "local:CP_Radial_D6.3_P2.5"
       (at 2.54 25.4 0)
       (effects
         (hide yes)
