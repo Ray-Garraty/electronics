@@ -84,6 +84,8 @@ def test_probe_writes_the_expected_delta_map(tmp_path: Path) -> None:
     assert result.points_done == 7
     assert result.points_total == 7
     assert sum(1 for line in fake.written if line.startswith("G38.2")) == 7
+    assert not [line for line in fake.written if line.startswith("G0 Z")]
+    assert [line for line in fake.written if line.startswith("G1 Z")] == ["G1 Z5.000 F50.000"] * 8
     events = list(read_events(journal))
     types = [event.type for event in events]
     assert types.count("probe_point") == 7

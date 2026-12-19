@@ -103,6 +103,10 @@ def _mm(value: float) -> str:
     return f"{value:.3f}"
 
 
+def _safe_z_line(config: ProbeConfig) -> str:
+    return f"G1 Z{_mm(config.safe_z_mm)} F{_mm(config.probe_feed_mm_min)}"
+
+
 def _validate_border(border: Border) -> None:
     if border.width <= 0 or border.height <= 0:
         raise ProbeError("the probing border must have a positive size")
@@ -148,20 +152,20 @@ def build_probe_plan(config: ProbeConfig, border: Border) -> ProbePlan:
     _validate_border(border)
     points = _points(config, border)
     feed = _mm(config.probe_feed_mm_min)
-    safe = _mm(config.safe_z_mm)
     depth = _mm(config.probe_depth_mm)
+    safe_line = _safe_z_line(config)
     reference = points[0]
     steps: list[ProbeStep] = [
         ProbeStep("setup", f"G21 G90 G94 F{feed}"),
         ProbeStep("move", f"G0 X{_mm(reference.x)} Y{_mm(reference.y)}"),
-        ProbeStep("move", f"G0 Z{safe}"),
+        ProbeStep("move", safe_line),
         ProbeStep("probe", f"G38.2 Z{depth}", reference),
-        ProbeStep("move", f"G0 Z{safe}"),
+        ProbeStep("move", safe_line),
     ]
     for point in points[1:]:
         steps.append(ProbeStep("move", f"G0 X{_mm(point.x)} Y{_mm(point.y)}", point))
         steps.append(ProbeStep("probe", f"G38.2 Z{depth}", point))
-        steps.append(ProbeStep("move", f"G0 Z{safe}", point))
+        steps.append(ProbeStep("move", safe_line, point))
     return ProbePlan(
         config=config,
         border=border,
@@ -436,12 +440,13 @@ def _abort_z(session: Session, actor: str, reason: str) -> None:
 
 
 def _run_z_probe(session: Session, actor: str, config: ProbeConfig) -> float:
-    safe = _mm(config.safe_z_mm)
-    _z_command(session, actor, f"G0 Z{safe}")
+    feed = _mm(config.probe_feed_mm_min)
+    safe_line = _safe_z_line(config)
+    _z_command(session, actor, safe_line)
     responses = _z_command(
         session,
         actor,
-        f"G38.2 Z{_mm(config.probe_depth_mm)} F{_mm(config.probe_feed_mm_min)}",
+        f"G38.2 Z{_mm(config.probe_depth_mm)} F{feed}",
         "probe",
     )
     result = _prb(responses)
@@ -451,7 +456,7 @@ def _run_z_probe(session: Session, actor: str, config: ProbeConfig) -> float:
     if success != 1:
         raise ProbeError("the Z probe did not contact the work")
     _z_command(session, actor, "G92 Z0", "offset")
-    _z_command(session, actor, f"G0 Z{safe}")
+    _z_command(session, actor, safe_line)
     offsets = session.command("$#", actor=actor, subsystem="probe")
     machine = session.machine
     session.record(

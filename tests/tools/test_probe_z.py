@@ -45,11 +45,13 @@ def test_successful_probe_sets_temporary_z0_and_retracts(tmp_path: Path) -> None
     lines = _lines(fake)
     probe_line = next(line for line in lines if line.startswith("G38.2"))
     assert probe_line == "G38.2 Z-1.000 F50.000"
-    first_safe = lines.index("G0 Z5.000")
+    safe_line = "G1 Z5.000 F50.000"
+    first_safe = lines.index(safe_line)
     probe_index = lines.index(probe_line)
     g92_index = lines.index("G92 Z0")
-    retract = max(index for index, line in enumerate(lines) if line == "G0 Z5.000")
+    retract = max(index for index, line in enumerate(lines) if line == safe_line)
     assert first_safe < probe_index < g92_index < retract
+    assert not [line for line in lines if line.startswith("G0 Z")]
     assert "[G92:0.000,0.000,2.000]" in session.machine.baseline["$#"]
     session.release()
     events = list(read_events(journal))
