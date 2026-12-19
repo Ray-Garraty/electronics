@@ -322,7 +322,7 @@ class SenderController:
         self._connection_lost = False
         self._emit_text(self.on_log, f"подключено: {port or 'auto'}, {projection.state}")
         self._emit_connected()
-        self._refresh_locked()
+        self._run_preflight()
 
     def _disconnect(self) -> None:
         session = self._session

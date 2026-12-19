@@ -20,7 +20,6 @@ LABELS = {
     "К рабочим координатам",
     "Проба Z",
     "Установить рабочие координаты",
-    "Поднять Z",
     "Карта высот",
 }
 
@@ -38,7 +37,7 @@ def _panel() -> ManualPanel:
     return panel
 
 
-def test_the_six_macro_labels_exist(app: QApplication) -> None:
+def test_the_five_macro_labels_exist(app: QApplication) -> None:
     panel = _panel()
     texts = {button.text() for button in panel.macro_buttons.values()}
     assert texts == LABELS
@@ -123,11 +122,11 @@ def test_only_home_probe_z_and_heightmap_ask_for_confirmation(app: QApplication)
     panel.confirm = lambda question: asked.append(question) or False
     emitted: list[str] = []
     panel.macro_requested.connect(emitted.append)
-    for key in ("goto_work", "set_work_zero", "raise_z"):
+    for key in ("goto_work", "set_work_zero"):
         panel.macro_buttons[key].click()
     assert asked == []
-    assert emitted == ["goto_work", "set_work_zero", "raise_z"]
+    assert emitted == ["goto_work", "set_work_zero"]
     for key in ("home", "probe_z", "heightmap"):
         panel.macro_buttons[key].click()
     assert len(asked) == 3
-    assert emitted == ["goto_work", "set_work_zero", "raise_z"]
+    assert emitted == ["goto_work", "set_work_zero"]

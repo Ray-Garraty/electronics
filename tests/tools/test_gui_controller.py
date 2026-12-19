@@ -306,14 +306,13 @@ def test_the_serial_worker_never_runs_two_tasks_at_once() -> None:
         worker.stop()
 
 
-def test_preflight_publishes_the_report(tmp_path: Path) -> None:
+def test_preflight_runs_automatically_after_connect(tmp_path: Path) -> None:
     controller = _controller(tmp_path)
     reports: list[object] = []
     controller.on_preflight = reports.append
     try:
         controller.connect("fake")
         _wait_until(lambda: controller.connected)
-        controller.preflight()
         _wait_until(lambda: bool(reports))
         report = reports[-1]
         assert report.ok is True

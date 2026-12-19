@@ -10,7 +10,6 @@ from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QMainWindow,
-    QMessageBox,
     QSizePolicy,
     QStackedWidget,
     QTabBar,
@@ -22,6 +21,7 @@ from tools.cnc_sender.calibration import STEPS_SETTING_KEYS, CalibrationReferenc
 from tools.cnc_sender.gui.calibration_panel import CalibrationPanel
 from tools.cnc_sender.gui.connection_panel import ConnectionPanel
 from tools.cnc_sender.gui.controller import SenderController
+from tools.cnc_sender.gui.dialogs import MessageDialog, notice_dialog, show_error
 from tools.cnc_sender.gui.heightmap_panel import HeightmapPanel
 from tools.cnc_sender.gui.job_panel import JobPanel
 from tools.cnc_sender.gui.log_panel import LogPanel
@@ -81,9 +81,9 @@ class MainWindow(QMainWindow):
         self.controller = controller
         self._settings = settings if settings is not None else QSettings()
         self.error_dialog: Callable[[str], None] | None = None
-        self.limit_dialog: QMessageBox | None = None
+        self.limit_dialog: MessageDialog | None = None
         self.limit_modal_count = 0
-        self.connection_lost_dialog: QMessageBox | None = None
+        self.connection_lost_dialog: MessageDialog | None = None
         self.connection_lost_modal_count = 0
         self._connection_lost_acknowledged = False
         self._suppress_connection_lost_ack = False
@@ -155,7 +155,6 @@ class MainWindow(QMainWindow):
         self.busy_changed.connect(self._apply_busy)
         self.connection_panel.connect_requested.connect(self._on_connect)
         self.connection_panel.disconnect_requested.connect(self.controller.disconnect)
-        self.connection_panel.preflight_requested.connect(self.controller.preflight)
         self.manual_panel.macro_requested.connect(self._on_macro)
         self.manual_panel.jog_requested.connect(self._on_jog)
         self.manual_panel.jog_cancel_requested.connect(self.controller.cancel_jog)
@@ -186,19 +185,18 @@ class MainWindow(QMainWindow):
         if self.error_dialog is not None:
             self.error_dialog(text)
         else:
-            QMessageBox.critical(self, "Ошибка", text)
+            show_error(self, text)
 
     def _show_connection_lost(self, cause: str) -> None:
         if self._connection_lost_acknowledged or self.connection_lost_dialog is not None:
             return
-        dialog = QMessageBox(self)
-        dialog.setWindowTitle("Потеряна связь со станком")  # noqa: RUF001
-        dialog.setIcon(QMessageBox.Icon.Warning)
-        dialog.setText("Потеряна связь со станком.")  # noqa: RUF001
-        if cause:
-            detail = f"Причина: {cause}. Проверьте кабель и подключитесь заново."
-            dialog.setInformativeText(detail)
-        dialog.setStandardButtons(QMessageBox.StandardButton.Ok)
+        detail = f"Причина: {cause}. Проверьте кабель и подключитесь заново." if cause else ""
+        dialog = notice_dialog(
+            self,
+            "Потеряна связь со станком",  # noqa: RUF001
+            "Потеряна связь со станком.",  # noqa: RUF001
+            detail=detail,
+        )
         dialog.setModal(False)
         dialog.finished.connect(self._on_connection_lost_closed)
         self.connection_lost_dialog = dialog
@@ -373,11 +371,7 @@ class MainWindow(QMainWindow):
             f"событие {event_state}. Движение остановлено, задание отменено. "
             "Нажмите $X для сброса блокировки."  # noqa: RUF001
         )
-        dialog = QMessageBox(self)
-        dialog.setWindowTitle("Сработал предел")
-        dialog.setIcon(QMessageBox.Icon.Warning)
-        dialog.setText(text)
-        dialog.setStandardButtons(QMessageBox.StandardButton.Ok)
+        dialog = notice_dialog(self, "Сработал предел", text)
         dialog.open()
         self.limit_dialog = dialog
         self.limit_modal_count += 1

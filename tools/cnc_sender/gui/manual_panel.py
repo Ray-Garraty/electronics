@@ -1,4 +1,4 @@
-"""Manual controls: six macros and the Candle-style jog cross."""
+"""Manual controls: five macros and the Candle-style jog cross."""
 
 from __future__ import annotations
 
@@ -30,7 +30,6 @@ _MACROS = (
     ("goto_work", "К рабочим координатам"),
     ("probe_z", "Проба Z"),
     ("set_work_zero", "Установить рабочие координаты"),
-    ("raise_z", "Поднять Z"),
     ("heightmap", "Карта высот"),
 )
 

@@ -145,7 +145,8 @@ def test_window_builds_with_connection_and_status_panels(app: QApplication, tmp_
     try:
         assert "pcb-sender" in window.windowTitle()
         buttons = {button.text() for button in window.connection_panel.findChildren(QPushButton)}
-        assert {"Подключить", "Preflight"} <= buttons
+        assert "Подключить" in buttons
+        assert "Preflight" not in buttons
         assert window.status_panel.state_text == "—"
     finally:
         window.close()

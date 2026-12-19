@@ -81,13 +81,11 @@ def test_connect_button_passes_the_selected_port(gui: Gui) -> None:
     assert controller.connect.call_args == call("/dev/ttyUSB0")
 
 
-def test_disconnect_and_preflight_buttons_call_the_controller(gui: Gui) -> None:
+def test_disconnect_button_calls_the_controller(gui: Gui) -> None:
     controller, window = gui
     _activate(controller, window)
     panel = window.connection_panel
-    panel._preflight.click()
     panel._toggle.click()
-    assert controller.preflight.called
     assert controller.disconnect.called
 
 
@@ -109,7 +107,7 @@ def test_refresh_ports_button_keeps_the_current_selection(
     assert panel.selected_port() == "/dev/ttyUSB0"
 
 
-def test_the_five_plain_macro_buttons_call_their_controller_method(gui: Gui) -> None:
+def test_the_four_plain_macro_buttons_call_their_controller_method(gui: Gui) -> None:
     controller, window = gui
     _activate(controller, window)
     window.manual_panel.confirm = lambda _question: True
@@ -118,12 +116,10 @@ def test_the_five_plain_macro_buttons_call_their_controller_method(gui: Gui) -> 
     buttons["goto_work"].click()
     buttons["probe_z"].click()
     buttons["set_work_zero"].click()
-    buttons["raise_z"].click()
     assert controller.home.called
     assert controller.goto_work.called
     assert controller.probe_z.called
     assert controller.set_work_zero.called
-    assert controller.raise_z.called
 
 
 def test_heightmap_macro_requests_a_probe_with_the_panel_grid(gui: Gui, tmp_path: Path) -> None:
