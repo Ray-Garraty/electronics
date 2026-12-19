@@ -69,6 +69,16 @@ def test_stale_reference() -> None:
     assert "PLN-009" in errors
 
 
+def test_forward_dependency_fails() -> None:
+    errors, _ = _lint("bad_forward_dependency.md")
+    assert errors.count("PLN-010") >= 2
+
+
+def test_backward_dependency_and_reverse_note_pass() -> None:
+    errors, _ = _lint("good_dependency_order.md")
+    assert "PLN-010" not in errors
+
+
 def test_pending_creation_is_not_stale() -> None:
     errors, _ = _lint("pending_reference.md")
     assert "PLN-009" not in errors

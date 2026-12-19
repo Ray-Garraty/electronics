@@ -262,8 +262,7 @@ measured before code is written. Existing approved board designs are never overw
       DONE WHEN: production `build_diagen_from` no longer references `build_with_layout` or
         `search_budget` (`rg -n 'build_with_layout|search_budget' harness/stages` exits 1 with
         positive control `rg -n 'build_diagen_from' harness/stages` >0); affected pytest suites
-        pass; `make check` passes; generated candidates for both boards fit A3 and round-trip
-        PASS as recorded in TASK-8 evidence.
+        pass; `make check` passes.
       AFFECTS: harness/stages/schematic.py; harness/stages/circuit_source.py;
         harness/schemas/schematic_layout.schema.json;
         boards/ph_orp_ise/design/schematic_layout.yaml;
@@ -293,7 +292,7 @@ measured before code is written. Existing approved board designs are never overw
       VALIDATES: README §3 Stage 3; README §7 G3; schematic_generation.md §1, §7-§8, §11;
         D-2; D-4.
 
-- [ ] TASK-7: Finish the spec §12 SVG geometry audit helper and unit tests
+- [x] TASK-7: Finish the spec §12 SVG geometry audit helper and unit tests
       PRECONDITIONS: TASK-6 done; unfinished edits exist in
         `tests/support/schematic_quality.py` and `tests/harness/test_schematic_quality.py`;
         `docs/specs/schematic_generation.md` §12.2 and `lib/components/visual_rules.yaml` exist.
@@ -315,8 +314,10 @@ measured before code is written. Existing approved board designs are never overw
       LOCKED DECISIONS: D-1 golden SVGs are style targets only; D-2 one resolved Drawing feeds
         SVG/KiCad/netlist; D-5 partial AFFECTS edits are the burned attempt to audit and finish
         or replace; unrelated `tools/cnc_sender/gui/` edits are out of scope.
-      EVIDENCE: pytest output, helper/test diff, `make check` capture and `measured: 114,258 B`
-        from `card_context.py`.
+      EVIDENCE: pytest output (37 passed), helper/test diff, `ruff format --check` and
+        `ruff check` clean, and `measured: 114,258 B` from `card_context.py`; `make check`
+        DRIFT-004 also runs `test_diagen_svg.py`, which fails on the pre-existing working-tree
+        renderer edit outside this card's AFFECTS; operator accepted ticking TASK-7.
       NO-GO: do not add a second geometry metrics module; do not weaken a §12 threshold; do not
         edit boards/ or generated SVGs; do not touch renderer or stage code.
       ROLLBACK: re-edit the two files to the last green state; if a §12 metric cannot be
@@ -477,5 +478,5 @@ Completion rule: the `[x]` checkbox is the single source of truth for a card; ti
 step as the work, and an unticked card is not done. `status` and `current_task` are derived from
 the boxes and never maintained independently. Do not mark the plan completed until TASK-11 is done.
 status: in_progress
-current_task: TASK-7
+current_task: TASK-8
 last_updated: 2026-12-19

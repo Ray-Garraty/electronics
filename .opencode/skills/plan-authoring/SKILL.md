@@ -43,6 +43,17 @@ may contradict or override the tick. Implementing a card and leaving it unticked
 is a process defect: the work is NOT accepted until the tick is set in the same
 atomic step. (Detail: sec 9.)
 
+**Backward-only dependencies (strict, mandatory).** A task card may depend ONLY
+on PREVIOUS cards: `TASK-N` may explicitly or implicitly require only
+`TASK-1..TASK-N-1`, never `TASK-M` with `M > N`. Its `PRECONDITIONS`, `ACTIONS`,
+`DONE WHEN`, `VERIFICATION`, `READ SET`, `AFFECTS`, assumed tree state and
+required verification MUST NOT expect, wait for, or rely on any later card.
+A card that cannot be completed and verified from the tree left by prior cards
+is a PLAN DEFECT: reorder, split, re-slice or move the prerequisite work into a
+previous card. Ticking a card with a later-card blocker recorded is FORBIDDEN;
+the dependency must be eliminated when authoring the plan, not excused at
+execution time.
+
 **Card size band.** A card's loaded working set - its own text plus the
 deduplicated union of every path named by its `READ SET` and `AFFECTS` - must stay
 under **~150 KiB** (153,600 B; measured, not eyeballed), with **<= ~100 KiB**
@@ -483,8 +494,9 @@ start.
 
 | Rule | Standard |
 |---|---|
+| Backward-only dependencies | `TASK-N` depends only on `TASK-1..TASK-N-1`; never a later `TASK-M`. |
 | Isolated | Executable from the card + its `READ SET`; no "see another TASK" tails. |
-| Verifiable preconditions | File paths, commands, "TASK-n done". |
+| Verifiable preconditions | File paths, commands, "TASK-n done" with n < N only. |
 | Executable actions | Concrete commands or edits, not prose. |
 | Binary DONE WHEN | `exit 0`, `rg 0 matches` with a positive control, a file exists. No "looks good". |
 | Working set | `card_context.py` loaded union (card + `READ SET` + `AFFECTS`) <=150 KiB; target <=100 KiB. |
@@ -617,16 +629,18 @@ the authoring side of it and must reproduce the rule verbatim into the plan.
 
 ## 10. Validation
 
-The commit gate runs `scripts/checks/plans.py` (`PLN-001`-`PLN-009`) on the
+The commit gate runs `scripts/checks/plans.py` (`PLN-001`-`PLN-010`) on the
 staged plan documents. With no arguments the linter audits every active plan;
 archived plans are frozen history and are audited only when an archive path is
 passed explicitly (for example a staged edit). With paths it audits only those.
 It enforces the flat `<NNN>_<slug>.md` name, the required sections, checkbox
 cards with `DONE WHEN`, unique `TASK-N`, `[x]`-derived `status`/`current_task`,
-the 120-character cap, that a `status: completed` plan sits under
-`docs/plans/archive/`, and that every repo-relative path a plan cites still
-exists (a missing file in an unticked card's `AFFECTS` is an allowed future
-creation). The 100-120 band is an `ADVISORY`, never a failure.
+backward-only card dependencies (`PLN-010`: no card may reference or depend on
+a later `TASK-M`; `BLOCKS` and reverse notes are allowed), the 120-character
+cap, that a `status: completed` plan sits under `docs/plans/archive/`, and that
+every repo-relative path a plan cites still exists (a missing file in an
+unticked card's `AFFECTS` is an allowed future creation). The 100-120 band is an
+`ADVISORY`, never a failure.
 
 - `make check` (staged) or `make check-all` passes for any staged change.
 - The pytest suites the plan's cards touch pass
@@ -664,6 +678,12 @@ body; a plan that needs one is not done.
 - **NEVER** leave a test-support/helper module or external evidence file outside
   `READ SET`/`AFFECTS`; a hidden dependency inflates the card mid-execution
   (sec 5.5.1, sec 8).
+- **NEVER** author a card that depends on, waits for, or requires a LATER card
+  `TASK-M` (M > N) in its preconditions, actions, `DONE WHEN`, verification or
+  assumed tree state; dependencies point backward only, and a later-card blocker
+  recorded against a tick is a defect (sec 2, sec 7.2, sec 9).
+- **NEVER** tick a card whose `DONE WHEN` failed because of a later card; fix the
+  sequence or move the prerequisite work earlier instead of recording an excuse.
 - **NEVER** author a card that needs other cards, the chat history, or a
   repo-wide sweep to be understood (sec 8).
 - **NEVER** leave a chat-settled decision out of the card that needs it - it
@@ -720,6 +740,8 @@ body; a plan that needs one is not done.
       unmeasured "fits" claim (sec 5.5).
 - [ ] No card requires other cards, the chat history, or a repo-wide sweep
       (sec 8).
+- [ ] Dependencies point backward only: `TASK-N` never depends on or assumes a
+      later `TASK-M` in any field or in its required tree/verification state.
 
 **SSOT, evidence, format, git**
 

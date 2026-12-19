@@ -18,11 +18,31 @@ RULE_WIDTH = "PLN-006"
 RULE_BAND = "PLN-007"
 RULE_ARCHIVE = "PLN-008"
 RULE_REF = "PLN-009"
+RULE_DEPS = "PLN-010"
 
 _NAME = re.compile(r"^docs/plans/(?:archive/)?\d{3}_[a-z0-9_]+\.md$")
 _HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
 _TASK = re.compile(r"^\s*-\s*\[([ xX])\]\s*(TASK-\d+)\b")
 _FIELD = re.compile(r"^([a-z_]+):\s*(.*?)\s*$")
+_FIELD_LABEL = re.compile(r"^\s*([A-Z][A-Z _-]*):")
+_TASK_REF = re.compile(r"\bTASK-(\d+)\b")
+_REVERSE_DEPENDENCY = re.compile(r"\bTASK-\d+\s+depends\s+on\b", re.IGNORECASE)
+_DEPENDENCY_FIELDS = frozenset({"PRECONDITIONS", "DONE WHEN", "VERIFICATION", "READ SET"})
+_DEPENDENCY_REFERENCE = (
+    re.compile(
+        r"\b(?:depends?\s+on|requires?|needs?|waits?\s+for|blocked\s+by|after|from|see|until)"
+        r"\s+TASK-(\d+)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\bTASK-(\d+)\s+(?:done|completed?|finished|evidence|results?|outputs?|artifacts?)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:recorded|documented|measured|listed|defined|created|produced)\s+in\s+TASK-(\d+)\b",
+        re.IGNORECASE,
+    ),
+)
 _LIST = re.compile(r"^(?:[-*+]|\d+\.)\s")
 _BACKTICK = re.compile(r"`([^`\n]+)`")
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -172,11 +192,53 @@ def _task_errors(path: str, lines: list[str], bounds: tuple[int, int] | None) ->
     return errors
 
 
+def _dependency_refs(scrubbed: str, field: str) -> list[int]:
+    if field in _DEPENDENCY_FIELDS:
+        return [int(match.group(1)) for match in _TASK_REF.finditer(scrubbed)]
+    refs: list[int] = []
+    for pattern in _DEPENDENCY_REFERENCE:
+        refs.extend(int(match.group(1)) for match in pattern.finditer(scrubbed))
+    return refs
+
+
+def _dependency_findings(
+    path: str, lines: list[str], bounds: tuple[int, int] | None
+) -> list[Finding]:
+    if bounds is None:
+        return []
+    tasks = _tasks(lines, bounds)
+    errors: list[Finding] = []
+    for position, (index, task_id, _ticked) in enumerate(tasks):
+        end = tasks[position + 1][0] if position + 1 < len(tasks) else bounds[1]
+        current = int(task_id.split("-", 1)[1])
+        field = ""
+        for offset in range(index, end):
+            line = lines[offset]
+            label = _FIELD_LABEL.match(line)
+            if label is not None:
+                field = label.group(1).strip()
+            if field == "BLOCKS":
+                continue
+            scrubbed = _REVERSE_DEPENDENCY.sub("", line)
+            errors.extend(
+                Finding(
+                    RULE_DEPS,
+                    path,
+                    offset + 1,
+                    f"{task_id} depends on later TASK-{referenced}",
+                )
+                for referenced in _dependency_refs(scrubbed, field)
+                if referenced > current
+            )
+    return errors
+
+
 def _content(path: str, text: str) -> tuple[list[Finding], list[Finding]]:
     lines = text.splitlines()
     bounds = {name: _section(lines, name) for name in _SECTIONS}
     errors = _section_errors(path, bounds)
     errors.extend(_task_errors(path, lines, bounds["Tasks"]))
+    errors.extend(_dependency_findings(path, lines, bounds["Tasks"]))
     progress_bounds = bounds["Progress"]
     if progress_bounds is not None:
         tasks = _tasks(lines, bounds["Tasks"]) if bounds["Tasks"] is not None else []
