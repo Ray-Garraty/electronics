@@ -118,7 +118,7 @@ must add. No live machine move is part of this plan.
       (target <=102,400 B, hard <=153,600 B); no card needs a split.
 
 ## Tasks
-- [ ] TASK-1: Pin the Candle reference and extract the safety guard matrix
+- [x] TASK-1: Pin the Candle reference and extract the safety guard matrix
       PRECONDITIONS: Discovery done; `/tmp/opencode/candle_ref` exists at the pinned commit or can
         be fetched from `https://github.com/Denvi/Candle.git`; no serial port is opened.
       ACTIONS: verify `git -C /tmp/opencode/candle_ref rev-parse HEAD` equals
@@ -564,6 +564,6 @@ must add. No live machine move is part of this plan.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same
 step as the work, and an unticked card is not done.
 status: pending
-current_task: TASK-1
+current_task: TASK-2
 last_updated: 2026-12-19
 
