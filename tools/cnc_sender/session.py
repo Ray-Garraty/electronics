@@ -13,12 +13,14 @@ from harness.common.gcode_contract import GrblResponses, load_grbl_responses
 from tools.cnc_sender.events import Event, EventLog, read_events
 from tools.cnc_sender.limits_config import LimitsConfig
 from tools.cnc_sender.protocol import (
+    Ack,
     ErrorResponse,
     GrblProtocol,
     LimitEvent,
     Message,
     ParsedLine,
     StatusReport,
+    is_reset_banner,
     load_firmware_events,
 )
 from tools.cnc_sender.serial_io import (
@@ -46,6 +48,10 @@ class ConnectionLostError(SessionError):
     """The serial link to the machine is gone (unplugged or I/O failure)."""
 
 
+class MachineResetError(SessionError):
+    """The machine reset (banner observed); the in-flight command is void."""
+
+
 @dataclass(frozen=True)
 class SessionProjection:
     event_count: int
@@ -63,6 +69,14 @@ def _is_terminal(line: str, status: bool) -> bool:
     if status:
         return line.startswith("<") and line.endswith(">")
     return line == "ok" or line.startswith(("error:", "ALARM:"))
+
+
+def _is_stale_reply(response: ParsedLine | None) -> bool:
+    if isinstance(response, Ack):
+        return response.corr_id is None
+    if isinstance(response, ErrorResponse):
+        return response.kind == "error" and response.corr_id is None
+    return False
 
 
 class Session:
@@ -98,10 +112,11 @@ class Session:
         self._status_event: Event | None = None
         self._probe_active = False
         self._corr = 0
-        self._auto_unlocking = False
         self._limit_pending: LimitEvent | None = None
         self._last_limit_event: LimitEvent | None = None
         self._clearing_limit = False
+        self._gap_open = False
+        self._resetting = False
         self.on_tx: Callable[[str], None] | None = None
         self.on_rx: Callable[[str], None] | None = None
         self.limits: LimitsConfig | None = None
@@ -124,6 +139,9 @@ class Session:
             self._live_events = list(existing)
             self._status_event = None
             self._probe_active = False
+            self._gap_open = False
+            self._resetting = False
+            self._protocol.reset()
             self._emit(
                 "session_start",
                 subsystem="session",
@@ -139,6 +157,7 @@ class Session:
         for command in _BASELINE_COMMANDS:
             self.command(command, actor=self._actor, subsystem="baseline")
         self._flush()
+        self._gap_open = False
 
     def command(
         self,
@@ -192,7 +211,6 @@ class Session:
             self._clear_limit_lock(resolved_actor)
             if subsystem == "job":
                 raise SessionError(f"limit event stopped the job: {event.raw}")
-        self._auto_unlock_alarm()
         return responses
 
     def _read(
@@ -218,16 +236,19 @@ class Session:
                 on_poll()
             chunk = self._transport_read(transport, 0.05)
             for line in framer.feed(chunk):
-                if not poll:
-                    self._notify(self.on_rx, line)
-                responses.append(line)
-                response = self._protocol.consume(line)
-                parsed.append(response)
-                self._handle_response(response, actor, poll, corr_id)
-                if _is_terminal(line, status):
-                    self._emit_terminal(tuple(responses), parsed, text, corr_id, actor, subsystem)
-                    if not poll:
-                        self._emit_buffer(parsed, corr_id, actor)
+                terminal = self._consume_read_line(
+                    line,
+                    responses,
+                    parsed,
+                    text,
+                    corr_id,
+                    actor,
+                    subsystem,
+                    poll=poll,
+                    status=status,
+                )
+                if terminal:
+                    self._drain_trailing(transport, actor, corr_id)
                     return tuple(responses)
             if deadline is not None and time.monotonic() >= deadline:
                 self._protocol.abandon(corr_id)
@@ -242,6 +263,137 @@ class Session:
                 raise SessionError(f"timeout waiting for a response to '{text}'")
             if not chunk:
                 time.sleep(0.01)
+
+    def _consume_read_line(
+        self,
+        line: str,
+        responses: list[str],
+        parsed: list[ParsedLine | None],
+        text: str,
+        corr_id: str,
+        actor: str,
+        subsystem: str,
+        *,
+        poll: bool,
+        status: bool,
+    ) -> bool:
+        if not poll:
+            self._notify(self.on_rx, line)
+        if is_reset_banner(line):
+            if status:
+                self._record_gap("reset_banner", actor)
+                return False
+            self._handle_reset_banner(actor, text)
+        response = self._protocol.consume(line)
+        if _is_stale_reply(response):
+            self._record_stale_reply(line, actor)
+            return False
+        responses.append(line)
+        parsed.append(response)
+        self._handle_response(response, actor, poll, corr_id)
+        if _is_terminal(line, status):
+            self._emit_terminal(tuple(responses), parsed, text, corr_id, actor, subsystem)
+            if not poll:
+                self._emit_buffer(parsed, corr_id, actor)
+            return True
+        return False
+
+    def _record_gap(self, reason: str, actor: str) -> None:
+        if self._log is None or self._gap_open:
+            return
+        self._gap_open = True
+        self._protocol.reset()
+        self._probe_active = False
+        self._limit_pending = None
+        self._last_limit_event = None
+        self._status_event = None
+        self._record_event(
+            "gap",
+            subsystem="session",
+            actor=actor,
+            payload={"reason": reason},
+        )
+        self._flush()
+
+    def _record_stale_reply(self, line: str, actor: str) -> None:
+        self._record_event(
+            "transport_error",
+            subsystem="transport",
+            actor=actor,
+            payload={"kind": "stale_reply", "reply": line},
+        )
+
+    def _handle_reset_banner(self, actor: str, waiting_for: str) -> None:
+        if self._resetting:
+            self._record_gap("reset_banner", actor)
+            raise MachineResetError(f"machine reset again while waiting for '{waiting_for}'")
+        self._resetting = True
+        try:
+            self._record_gap("reset_banner", actor)
+            self._drain_reset(actor)
+            self._baseline()
+        finally:
+            self._resetting = False
+        raise MachineResetError(f"machine reset while waiting for '{waiting_for}'")
+
+    def _drain_trailing(self, transport: Transport, actor: str, corr_id: str) -> None:
+        if len(self._protocol.tracker) != 0:
+            return
+        framer = SerialLineFramer()
+        while True:
+            chunk = self._transport_read(transport, 0.0)
+            if not chunk:
+                return
+            for line in framer.feed(chunk):
+                self._handle_trailing_line(line, actor, corr_id)
+
+    def _handle_trailing_line(self, line: str, actor: str, corr_id: str) -> None:
+        if is_reset_banner(line):
+            self._handle_reset_banner(actor, "trailing reply")
+        response = self._protocol.consume(line)
+        if isinstance(response, Ack):
+            if response.corr_id is None:
+                self._record_stale_reply(line, actor)
+            return
+        if isinstance(response, ErrorResponse):
+            self._handle_trailing_error(line, response, actor, corr_id)
+            return
+        if isinstance(response, LimitEvent):
+            self._record_limit_event(response, actor)
+        elif isinstance(response, StatusReport):
+            self._observe_probe(response, actor)
+        elif isinstance(response, Message):
+            self._emit(
+                "alert",
+                subsystem="session",
+                actor=actor,
+                payload={"text": response.text, "source": "firmware"},
+            )
+
+    def _handle_trailing_error(
+        self,
+        line: str,
+        response: ErrorResponse,
+        actor: str,
+        corr_id: str,
+    ) -> None:
+        if response.kind == "error" and response.corr_id is None:
+            self._record_stale_reply(line, actor)
+            return
+        diagnostic = response.diagnostic
+        self._record_event(
+            "line_error",
+            subsystem="stream",
+            actor=actor,
+            corr_id=corr_id,
+            payload={
+                "line": response.line or "",
+                "code": response.code,
+                "response": [line],
+                "cause": "unknown" if diagnostic is None else diagnostic.cause,
+                "checks": [] if diagnostic is None else list(diagnostic.checks),
+            },
+        )
 
     def _handle_response(
         self,
@@ -453,14 +605,7 @@ class Session:
         _log, _transport = self._require_open()
         resolved_actor = actor or self._actor
         self.realtime(b"\x18", actor=resolved_actor)
-        self._record_event(
-            "gap",
-            subsystem="session",
-            actor=resolved_actor,
-            payload={"reason": reason},
-        )
-        self._protocol.tracker.clear()
-        self._flush()
+        self._record_gap(reason, resolved_actor)
         self._drain_reset(resolved_actor)
         self._baseline()
         return self.projection
@@ -484,7 +629,14 @@ class Session:
 
     def _record_reset_line(self, line: str, actor: str) -> None:
         self._notify(self.on_rx, line)
+        if is_reset_banner(line):
+            return
         parsed = self._protocol.consume(line)
+        if isinstance(parsed, (Ack, ErrorResponse)) and (
+            isinstance(parsed, Ack) or parsed.kind == "error"
+        ):
+            self._record_stale_reply(line, actor)
+            return
         if isinstance(parsed, LimitEvent):
             self._record_limit_event(parsed, actor)
             return
@@ -517,13 +669,7 @@ class Session:
     def reconnect(self, port: str | None = None, baud: int = DEFAULT_BAUD) -> SessionProjection:
         _log, transport = self._require_open()
         resolved = port or resolve_port(None, os.environ.get(ENV_PORT))
-        self._record_event(
-            "gap",
-            subsystem="session",
-            actor=self._actor,
-            payload={"reason": "reconnect"},
-        )
-        self._flush()
+        self._record_gap("reconnect", self._actor)
         with contextlib.suppress(TransportError, OSError):
             transport.close()
         try:
@@ -566,29 +712,6 @@ class Session:
             baseline=machine.baseline,
             last_error=None if machine.last_error is None else machine.last_error.code,
         )
-
-    def _auto_unlock_alarm(self) -> None:
-        if self._auto_unlocking or self._clearing_limit or self._log is None:
-            return
-        machine = self.machine
-        if machine.state != "Alarm":
-            return
-        metadata: dict[str, object] = {"reason": "auto_unlock"}
-        if machine.last_error is not None:
-            metadata["alarm_code"] = machine.last_error.code
-            metadata["alarm_cause"] = machine.last_error.cause
-        else:
-            metadata["alarm_cause"] = "latched at the session baseline or a status report"
-        self._auto_unlocking = True
-        try:
-            self.command("$X", actor=self._actor, subsystem="session", metadata=metadata)
-            self.command("?", actor=self._actor, subsystem="unlock")
-        except ConnectionLostError:
-            raise
-        except SessionError:
-            return
-        finally:
-            self._auto_unlocking = False
 
     def release(self) -> None:
         if self._transport is not None:
@@ -721,18 +844,18 @@ class Session:
             raise SessionError("session is not open")
         return self._log, self._transport
 
-    @staticmethod
-    def _transport_write(transport: Transport, data: bytes) -> None:
+    def _transport_write(self, transport: Transport, data: bytes) -> None:
         try:
             transport.write(data)
         except (TransportError, OSError) as exc:
+            self._record_gap("connection_lost", self._actor)
             raise ConnectionLostError(str(exc)) from exc
 
-    @staticmethod
-    def _transport_read(transport: Transport, timeout: float | None = None) -> bytes:
+    def _transport_read(self, transport: Transport, timeout: float | None = None) -> bytes:
         try:
             return transport.read(timeout)
         except (TransportError, OSError) as exc:
+            self._record_gap("connection_lost", self._actor)
             raise ConnectionLostError(str(exc)) from exc
 
     def _acquire_lock(self) -> None:
@@ -766,4 +889,10 @@ class Session:
         self.release()
 
 
-__all__ = ["ConnectionLostError", "Session", "SessionError", "SessionProjection"]
+__all__ = [
+    "ConnectionLostError",
+    "MachineResetError",
+    "Session",
+    "SessionError",
+    "SessionProjection",
+]

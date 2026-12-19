@@ -33,7 +33,9 @@ class JobPanel(QWidget):
         self.open_dialog: Callable[[], str | None] | None = None
         self._connected = False
         self._busy = False
+        self._ready = False
         self._loaded = False
+        self._map_available = False
         self._status = "idle"
         self.file_label = QLabel("файл не загружен")
         self.sha_label = QLabel("—")
@@ -86,6 +88,10 @@ class JobPanel(QWidget):
         self._busy = busy
         self._apply_state()
 
+    def set_ready(self, ready: bool) -> None:
+        self._ready = ready
+        self._apply_state()
+
     def set_loaded(self, plan: JobPlan) -> None:
         self._loaded = True
         self.file_label.setText(str(plan.path))
@@ -94,9 +100,10 @@ class JobPanel(QWidget):
         self._apply_state()
 
     def set_map_available(self, available: bool) -> None:
-        self.use_map.setEnabled(available)
+        self._map_available = available
         if not available:
             self.use_map.setChecked(False)
+        self._apply_state()
 
     def update_job(self, job: JobState) -> None:
         self._status = job.status
@@ -134,13 +141,19 @@ class JobPanel(QWidget):
         self.start_requested.emit(self.check_mode.isChecked(), self.use_map.isChecked())
 
     def _apply_state(self) -> None:
+        base = self._connected and not self._busy
         running = self._status in {"running", "paused"} or self._busy
         job_running = self._status in {"running", "paused"}
-        self.load_button.setEnabled(self._connected and not running)
-        self.start_button.setEnabled(self._connected and self._loaded and not running)
-        self.pause_button.setEnabled(self._connected and self._status == "running")
-        self.resume_button.setEnabled(self._connected and self._status == "paused")
+        self.load_button.setEnabled(base and not running)
+        self.start_button.setEnabled(base and self._ready and self._loaded and not running)
+        self.pause_button.setEnabled(base and self._status == "running")
+        self.resume_button.setEnabled(base and self._status == "paused")
         self.stop_button.setEnabled(self._connected and job_running)
+        self.check_mode.setEnabled(base and self._ready and not running)
+        use_map = base and self._ready and not running and self._map_available
+        self.use_map.setEnabled(use_map)
+        if not use_map:
+            self.use_map.setChecked(False)
 
 
 __all__ = ["JobPanel"]

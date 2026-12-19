@@ -16,8 +16,21 @@ def _plan() -> JobPlan:
     return JobPlan.from_path(JOBS / "runner.nc", repo_root=REPO_ROOT)
 
 
-def _session(tmp_path: Path, name: str = "job") -> tuple[Session, Path, FakeGrbl]:
-    fake = FakeGrbl()
+class _WcoFake(FakeGrbl):
+    def _status(self) -> None:
+        if self._m0_resumed:
+            self._m0_resumed = False
+            self._send("ok")
+        self._advance_jog()
+        wco = self._g92
+        line = (
+            f"<{self._state}|MPos:{self._x:.3f},{self._y:.3f},{self._z:.3f}"
+            f"|FS:0,0|WCO:{wco[0]:.3f},{wco[1]:.3f},{wco[2]:.3f}>"
+        )
+        self._send(line)
+
+
+def _session_with(tmp_path: Path, fake: FakeGrbl, name: str = "job") -> tuple[Session, Path]:
     journal = tmp_path / f"{name}.jsonl"
     session = Session(
         journal,
@@ -27,6 +40,12 @@ def _session(tmp_path: Path, name: str = "job") -> tuple[Session, Path, FakeGrbl
         timeout=1.0,
     )
     session.open("fake")
+    return session, journal
+
+
+def _session(tmp_path: Path, name: str = "job") -> tuple[Session, Path, FakeGrbl]:
+    fake = _WcoFake()
+    session, journal = _session_with(tmp_path, fake, name)
     return session, journal, fake
 
 
@@ -266,3 +285,148 @@ def test_progress_reports_each_sent_line_through_to_the_end(tmp_path: Path) -> N
     assert [sent for sent, _ in seen] == list(range(1, total + 1))
     assert {count for _, count in seen} == {total}
     assert seen[-1] == (total, total)
+
+
+class _RejectCheckMode(_WcoFake):
+    def _command(self, line: str) -> bool:
+        if line == "$C":
+            self._send("error:20")
+            return True
+        return super()._command(line)
+
+
+def _job_lines_sent(events: list[Event]) -> list[str]:
+    return [
+        str(event.payload.get("line"))
+        for event in events
+        if event.type == "line_sent"
+        and event.subsystem == "job"
+        and event.payload.get("line_no") is not None
+    ]
+
+
+def test_check_mode_rejects_when_c_fails(tmp_path: Path) -> None:
+    fake = _RejectCheckMode()
+    session, journal = _session_with(tmp_path, fake)
+    plan = _plan()
+    result = run_job(session, plan, actor="job", check_mode=True)
+    session.release()
+    assert result.outcome == "failed"
+    assert "error:20" in result.reason
+    assert result.lines_sent == 0
+    events = list(read_events(journal))
+    assert _job_lines_sent(events) == []
+    assert "$C" in fake.written
+    assert not any(line.text in fake.written for line in plan.wire_lines)
+    ends = [event for event in events if event.type == "job_end"]
+    assert ends[0].payload.get("outcome") == "failed"
+
+
+def test_check_mode_failure_exits_check_mode_and_rebaselines(tmp_path: Path) -> None:
+    path = tmp_path / "check_fail.nc"
+    path.write_text("G21\nM6\nG1 X1 F100\n", encoding="utf-8")
+    session, journal, fake = _session(tmp_path)
+    plan = JobPlan.from_path(path, repo_root=REPO_ROOT)
+    result = run_job(session, plan, actor="job", check_mode=True)
+    projection = session.projection
+    session.release()
+    assert result.outcome == "failed"
+    assert "error:20" in result.reason
+    assert fake._check_mode is False
+    assert projection.state == "Idle"
+    assert set(projection.baseline) == {"$I", "$$", "$#", "$G", "?"}
+    events = list(read_events(journal))
+    assert _job_lines_sent(events) == ["G21", "M6"]
+    realtime = [event.payload.get("byte") for event in events if event.type == "realtime_cmd"]
+    assert realtime == ["21", "18"]
+    reset = next(
+        index
+        for index, event in enumerate(events)
+        if event.type == "realtime_cmd" and event.payload.get("byte") == "18"
+    )
+    gap = next(index for index, event in enumerate(events) if event.type == "gap")
+    baseline = next(
+        index
+        for index, event in enumerate(events)
+        if index > gap and event.type == "line_sent" and event.payload.get("line") == "$I"
+    )
+    assert reset < gap < baseline
+
+
+def test_resume_while_running_is_ignored_and_pause_holds(tmp_path: Path) -> None:
+    path = tmp_path / "resume.nc"
+    path.write_text(
+        "G1 X1 F100\nG1 X2 F100\nG1 X3 F100\nG1 X4 F100\n",
+        encoding="utf-8",
+    )
+    session, journal, _fake = _session(tmp_path)
+    plan = JobPlan.from_path(path, repo_root=REPO_ROOT)
+    state = {"early_resume": False, "pause_sent": False, "resume_sent": False}
+
+    def poll() -> str | None:
+        job = session.machine.job
+        if not state["early_resume"]:
+            state["early_resume"] = True
+            return "resume"
+        if not state["pause_sent"] and job.line_no >= 1:
+            state["pause_sent"] = True
+            return "pause"
+        if state["pause_sent"] and not state["resume_sent"] and job.status == "paused":
+            state["resume_sent"] = True
+            return "resume"
+        return None
+
+    result = run_job(session, plan, control=Control(poll), actor="job")
+    session.release()
+    assert result.outcome == "completed"
+    assert state["resume_sent"] is True
+    events = list(read_events(journal))
+    pause = next(index for index, event in enumerate(events) if event.type == "job_pause")
+    resume_cmd = next(
+        index
+        for index, event in enumerate(events)
+        if event.type == "realtime_cmd" and event.payload.get("byte") == "7e"
+    )
+    resume = next(index for index, event in enumerate(events) if event.type == "job_resume")
+    assert pause < resume_cmd < resume
+    assert not any(
+        event.type == "line_sent" and event.subsystem == "job" for event in events[pause:resume_cmd]
+    )
+
+
+def test_line_error_feed_holds_and_does_not_auto_resume(tmp_path: Path) -> None:
+    path = tmp_path / "line_error.nc"
+    path.write_text("G1 X1 F100\nM6\nG1 X2 F100\n", encoding="utf-8")
+    session, journal, fake = _session(tmp_path)
+    plan = JobPlan.from_path(path, repo_root=REPO_ROOT)
+    result = run_job(session, plan, actor="job")
+    session.release()
+    assert result.outcome == "failed"
+    assert result.reason == "error:20"
+    assert "G1 X2 F100" not in fake.written
+    events = list(read_events(journal))
+    assert _job_lines_sent(events) == ["G1 X1 F100", "M6"]
+    realtime = [event.payload.get("byte") for event in events if event.type == "realtime_cmd"]
+    assert realtime == ["21"]
+
+
+def test_alarm_during_job_does_not_auto_unlock(tmp_path: Path) -> None:
+    path = tmp_path / "alarm.nc"
+    path.write_text("G1 X1 F100\nG1 X2 F100\n", encoding="utf-8")
+    session, journal, fake = _session(tmp_path)
+    fake.alarm_next(4)
+    plan = JobPlan.from_path(path, repo_root=REPO_ROOT)
+    result = run_job(session, plan, actor="job")
+    projection = session.projection
+    session.release()
+    assert result.outcome == "failed"
+    assert result.reason == "ALARM:4"
+    assert projection.state == "Alarm"
+    assert "G1 X2 F100" not in fake.written
+    events = list(read_events(journal))
+    assert _job_lines_sent(events) == ["G1 X1 F100"]
+    realtime = [event.payload.get("byte") for event in events if event.type == "realtime_cmd"]
+    assert realtime == ["21"]
+    assert not any(
+        event.type == "line_sent" and event.payload.get("line") == "$X" for event in events
+    )

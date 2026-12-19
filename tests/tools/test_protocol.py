@@ -267,3 +267,22 @@ def test_limit_event_control_line_still_parses_with_probe_events_loaded() -> Non
 def test_probe_event_contract_missing_fails_closed(tmp_path: Path) -> None:
     with pytest.raises(ProtocolError, match="probe-event contract"):
         load_probe_events(tmp_path)
+
+
+def test_reset_banner_is_detected() -> None:
+    from tools.cnc_sender.protocol import is_reset_banner
+
+    assert is_reset_banner("Grbl 1.1h ['$' for help]")
+    assert is_reset_banner("Grbl 1.1f ['$' for help]\r")
+    assert not is_reset_banner("ok")
+    assert not is_reset_banner("Grbl")
+
+
+def test_protocol_reset_clears_tracker_and_settings() -> None:
+    protocol = _protocol()
+    protocol.consume("$6=1")
+    assert protocol.settings.get_int(6) == 1
+    protocol.push_sent("c1", "G4 P0")
+    protocol.reset()
+    assert len(protocol.tracker) == 0
+    assert protocol.settings.get_int(6) is None

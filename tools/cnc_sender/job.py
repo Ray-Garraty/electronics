@@ -9,6 +9,7 @@ send-response protocol, pausing on ``M0`` and stopping on operator request.
 
 from __future__ import annotations
 
+import contextlib
 import re
 import time
 from collections.abc import Callable, Mapping
@@ -208,6 +209,7 @@ class _Runner:
         self._on_alert = on_alert
         self._alert_index = 0
         self._paused = False
+        self._pause_active = False
         self._stopping = False
         self._resume_requested = False
         self._lines_sent = 0
@@ -230,21 +232,46 @@ class _Runner:
         )
         outcome = "completed"
         reason = ""
+        check_active = False
         try:
             if self._check_mode:
-                self._session.command("$C", actor=self._actor, subsystem="job")
+                self._enter_check_mode()
+                check_active = True
             self._stream()
-            if self._check_mode:
+            if check_active:
                 self._session.soft_reset("check_done", actor=self._actor)
+                check_active = False
         except _InterruptError:
             self._session.soft_reset("job_stop", actor=self._actor)
+            check_active = False
             self._emit("job_abort", {"reason": "operator_stop"})
             outcome, reason = "aborted", "operator_stop"
         except _FailedError as exc:
             outcome, reason = "failed", str(exc)
+            if check_active:
+                self._session.soft_reset("check_failed", actor=self._actor)
+                check_active = False
         if outcome == "completed":
             self._emit_alerts(self._plan.line_count + 1)
         return self._finish(outcome, reason)
+
+    def _enter_check_mode(self) -> None:
+        try:
+            responses = self._session.command(
+                "$C",
+                actor=self._actor,
+                subsystem="job",
+            )
+        except SessionError as exc:
+            raise _FailedError(str(exc)) from exc
+        error = next(
+            (response for response in responses if response.startswith(("error:", "ALARM:"))),
+            None,
+        )
+        if error is not None:
+            raise _FailedError(f"$C rejected: {error}")
+        if "ok" not in responses:
+            raise _FailedError("$C was not acknowledged with ok")
 
     def _stream(self) -> None:
         for line in self._plan.wire_lines:
@@ -266,6 +293,7 @@ class _Runner:
                 on_poll=self._on_poll,
             )
         except SessionError as exc:
+            self._feed_hold()
             raise _FailedError(str(exc)) from exc
         self._lines_sent += 1
         self._last_line_no = line.line_no
@@ -275,10 +303,16 @@ class _Runner:
             None,
         )
         if error is not None:
+            self._feed_hold()
             raise _FailedError(error)
+
+    def _feed_hold(self) -> None:
+        with contextlib.suppress(SessionError):
+            self._session.realtime(b"!", actor=self._actor)
 
     def _pause_for_tool_change(self, line: JobLine) -> None:
         self._paused = False
+        self._resume_requested = False
         self._session.send_unacked(
             line.text,
             actor=self._actor,
@@ -289,8 +323,10 @@ class _Runner:
         self._last_line_no = line.line_no
         self._control.progress(self._lines_sent, len(self._plan.wire_lines))
         self._wait_for_hold()
+        self._pause_active = True
         self._emit("job_pause", {"reason": "tool_change", "line_no": line.line_no})
         self._wait_for_resume()
+        self._pause_active = False
         self._session.realtime(b"~", actor=self._actor)
         self._query()
         self._emit("job_resume", {"reason": "tool_change", "line_no": line.line_no})
@@ -304,8 +340,11 @@ class _Runner:
         if not self._paused:
             return
         self._paused = False
+        self._resume_requested = False
+        self._pause_active = True
         self._emit("job_pause", {"reason": "operator"})
         self._wait_for_resume()
+        self._pause_active = False
         self._session.realtime(b"~", actor=self._actor)
         self._query()
         self._emit("job_resume", {"reason": "operator"})
@@ -337,11 +376,12 @@ class _Runner:
         if action is None:
             return
         if action == "pause":
-            if not self._paused:
+            if not self._paused and not self._pause_active:
                 self._session.realtime(b"!", actor=self._actor)
                 self._paused = True
         elif action == "resume":
-            self._resume_requested = True
+            if self._pause_active:
+                self._resume_requested = True
         elif action == "status":
             self._control.status()
         elif action == "stop":

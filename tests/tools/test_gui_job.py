@@ -30,6 +30,7 @@ def app() -> Iterator[QApplication]:
 def _panel() -> JobPanel:
     panel = JobPanel()
     panel.set_connected(True)
+    panel.set_ready(True)
     return panel
 
 

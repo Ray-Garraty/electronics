@@ -89,6 +89,7 @@ class FakeGrbl:
         self._settings: dict[int, float] = dict(_DEFAULT_SETTINGS)
         self._offsets: list[tuple[float, float, float]] = [(0.0, 0.0, 0.0) for _ in range(6)]
         self._g92: tuple[float, float, float] = (0.0, 0.0, 0.0)
+        self._wco: tuple[float, float, float] | None = None
         self._jog_target: tuple[float, float, float] | None = None
         self._jog_polls = 0
         self._limit_event_next: tuple[str, int, str] | None = None
@@ -114,6 +115,9 @@ class FakeGrbl:
 
     def set_pins(self, pins: str) -> None:
         self._pins = pins
+
+    def set_wco(self, wco: tuple[float, float, float] | None) -> None:
+        self._wco = wco
 
     def set_state(self, state: str) -> None:
         self._state = state
@@ -230,6 +234,9 @@ class FakeGrbl:
             self._send("ok")
         self._advance_jog()
         line = f"<{self._state}|MPos:{self._x:.3f},{self._y:.3f},{self._z:.3f}|FS:0,0"
+        if self._wco is not None:
+            wco = self._wco
+            line += f"|WCO:{wco[0]:.3f},{wco[1]:.3f},{wco[2]:.3f}"
         if self._pins:
             line += f"|Pn:{self._pins}"
         self._send(line + ">")

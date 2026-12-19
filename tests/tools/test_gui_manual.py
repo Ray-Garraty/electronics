@@ -34,6 +34,7 @@ def app() -> Iterator[QApplication]:
 def _panel() -> ManualPanel:
     panel = ManualPanel()
     panel.set_connected(True)
+    panel.set_ready(True)
     return panel
 
 

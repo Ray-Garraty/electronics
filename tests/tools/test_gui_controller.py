@@ -33,6 +33,7 @@ def _wait_until(predicate: Callable[[], bool], timeout: float = 3.0) -> None:
 
 def _controller(tmp_path: Path, fake: FakeGrbl | None = None) -> SenderController:
     transport = fake if fake is not None else FakeGrbl()
+    transport.set_wco((0.0, 0.0, 0.0))
 
     def factory(journal: Path) -> Session:
         return Session(
@@ -65,6 +66,8 @@ def _profile_repo(tmp_path: Path) -> Path:
 
 
 def _controller_in(root: Path, tmp_path: Path, fake: FakeGrbl) -> SenderController:
+    fake.set_wco((0.0, 0.0, 0.0))
+
     def factory(journal: Path) -> Session:
         return Session(
             journal,

@@ -8,11 +8,12 @@ the rest of the session.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Protocol
 
-from tools.cnc_sender.state import BASELINE_COMMANDS, MachineState
+from tools.cnc_sender.state import BASELINE_COMMANDS, MachineState, parse_work_coordinates
 
 REQUIRED_BASELINE = BASELINE_COMMANDS
 _REQUIRED_SETTINGS: Mapping[int, tuple[int | None, int | None]] = {
@@ -99,6 +100,41 @@ def _baseline(machine: MachineState) -> CheckResult:
     return CheckResult("baseline", ok, detail)
 
 
+def _finite_triplet(value: tuple[float, ...] | None) -> bool:
+    return (
+        value is not None
+        and len(value) >= 3
+        and all(math.isfinite(float(item)) for item in value[:3])
+    )
+
+
+def _position(machine: MachineState) -> CheckResult:
+    if machine.position is None:
+        return CheckResult("position", False, "position is missing from status reports")
+    if not _finite_triplet(machine.position):
+        return CheckResult("position", False, "position is non-finite or incomplete")
+    return CheckResult(
+        "position", True, f"position is {[float(item) for item in machine.position[:3]]}"
+    )
+
+
+def _wco(machine: MachineState) -> CheckResult:
+    if machine.wco is None:
+        return CheckResult("wco", False, "WCO is missing from status reports")
+    if not _finite_triplet(machine.wco):
+        return CheckResult("wco", False, "WCO is non-finite or incomplete")
+    return CheckResult("wco", True, f"WCO is {[float(item) for item in machine.wco[:3]]}")
+
+
+def _g54(machine: MachineState) -> CheckResult:
+    coordinates = parse_work_coordinates(machine.baseline.get("$#", ()))
+    if coordinates is None:
+        return CheckResult("g54", False, "$# did not report the G54 offset")
+    if not _finite_triplet(coordinates):
+        return CheckResult("g54", False, "G54 offset is non-finite")
+    return CheckResult("g54", True, f"G54 offset is {list(coordinates)}")
+
+
 def _idle(machine: MachineState) -> CheckResult:
     ok = machine.state == "Idle"
     return CheckResult("idle", ok, f"state is {machine.state}; expected Idle")
@@ -160,6 +196,9 @@ def _numeric_parameters(machine: MachineState) -> CheckResult:
 _CHECKS = (
     _connection,
     _baseline,
+    _position,
+    _wco,
+    _g54,
     _idle,
     _homing,
     _soft_limits,

@@ -205,3 +205,30 @@ FLASH: comparison skipped (no --flash-image)
   0004 to a scratch copy of the vendor `config.h` and asserts the config
   contract.
 - No flash, no EEPROM write, no sudo.
+
+## Probe no-XY lock patch build (plan 016 TASK-2)
+
+`patches/0006-probe-lock.patch` appends the probe lock on top of 0001-0005 and
+is covered by `tests/firmware/test_probe_lock.py` and the design table in
+`design.md`.
+
+```
+bash firmware/grbl_cnc3020/build.sh --out-dir /tmp/opencode/probe_lock_build
+Grbl 1.1f.20170801
+BUILD: hex=/tmp/opencode/probe_lock_build/build-a/grbl.hex sha256=d703039530cecbc3a0fcd4409704849763f5221c2f2eb43b25aa282698ca94b7
+BUILD: bin=/tmp/opencode/probe_lock_build/build-a/grbl.bin bytes=30458 sha256=3ab6375276bc27aec5bd826453524d162b1c43c7bd32aa114b2c66c5bd6317dc
+BUILD: deterministic (two independent trees are byte-identical)
+BUILD: patched (6 patches), image=30458 limit=30720 margin=262
+FLASH: comparison skipped (no --flash-image)
+```
+
+- 5-patch base: 30154 bytes, margin 566. 6-patch image: 30458 bytes, margin 262
+  (fit, deterministic, no `vendor/grbl` edit).
+- `lib/sender/probe_lock.yaml` is the `$P=1`/`$P=0` contract SSOT; the sender
+  tests and host model assert `error:9` for locked/non-Idle refusal, `error:3`
+  for malformed `$P`, zero X/Y steps while locked/pin-active/probe-cycle-active,
+  Z-only allowance subject to the existing probe guard, reset clearing the lock
+  and no `$X`/Alarm added.
+- Probe-lock scenario table lives in `design.md`; `tests/firmware/test_probe_lock.py`
+  maps every row to a host-model assertion.
+- No flash, no EEPROM write, no sudo; hardware acceptance stays in plan 016 TASK-13.

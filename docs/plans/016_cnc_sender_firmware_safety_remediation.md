@@ -113,7 +113,7 @@ plan 014 cards are absorbed here except the map-envelope guard (S2), which moves
       recorded here before hand-off (target <=102,400 B; hard <=153,600 B).
 
 ## Tasks
-- [ ] TASK-1: Prototype and contract the firmware probe no-XY lock
+- [x] TASK-1: Prototype and contract the firmware probe no-XY lock
       PRECONDITIONS: Discovery done; `/tmp/opencode/probe_lock_recon/` absent or empty;
         no serial port opened and no repository write.
       ACTIONS: build the current 5-patch firmware to `/tmp/opencode/probe_lock_recon/base`;
@@ -151,7 +151,7 @@ plan 014 cards are absorbed here except the map-envelope guard (S2), which moves
         `git status --short`.
       VALIDATES: operator Z Probe no-XY requirement; D-1..D-4; plan 014 C-3.
 
-- [ ] TASK-2: Implement firmware probe no-XY lock patch 0006 and host model
+- [x] TASK-2: Implement firmware probe no-XY lock patch 0006 and host model
       PRECONDITIONS: TASK-1 done; TASK-1 `RESULTS.md` records a FIT decision and the
         exact `$P` contract; no live port.
       ACTIONS: add `firmware/grbl_cnc3020/patches/0006-probe-lock.patch` on top of
@@ -191,7 +191,7 @@ plan 014 cards are absorbed here except the map-envelope guard (S2), which moves
         `git diff --name-status`; `test -s lib/sender/probe_lock.yaml`.
       VALIDATES: operator Z Probe no-XY requirement; D-1..D-4; D-7; plan 014 C-3.
 
-- [ ] TASK-3: Guard motion frame, clearance, work-zero and goto-work Alarm continuation
+- [x] TASK-3: Guard motion frame, clearance, work-zero and goto-work Alarm continuation
       PRECONDITIONS: Discovery done; no live port; audit probe outputs are baseline
         evidence only, not a substitute for new RED tests.
       ACTIONS: in `tools/cnc_sender/motion.py` make `goto_work_xy` fail closed unless
@@ -226,7 +226,7 @@ plan 014 cards are absorbed here except the map-envelope guard (S2), which moves
         'goto_work or work_zero or alarm'`; `make check` on staged card files.
       VALIDATES: audit F-01..F-04; D-8; plan 006 D-7; plan 014 C-4/C-7.
 
-- [ ] TASK-4: Add position/WCO preflight and keep probe preconditions fail closed
+- [x] TASK-4: Add position/WCO preflight and keep probe preconditions fail closed
       PRECONDITIONS: TASK-3 done; no live port; existing preflight checks remain intact.
       ACTIONS: extend `tools/cnc_sender/preflight.py` with explicit finite position and
         known work-coordinate reference (WCO/G54) checks and expose details in the
@@ -250,7 +250,7 @@ plan 014 cards are absorbed here except the map-envelope guard (S2), which moves
         `make check` on staged card files.
       VALIDATES: audit F-06; plan 014 C-4; H-05.
 
-- [ ] TASK-5: Make reset, connection loss and stale replies fail closed in session
+- [x] TASK-5: Make reset, connection loss and stale replies fail closed in session
       PRECONDITIONS: TASK-4 done; no live port.
       ACTIONS: in `tools/cnc_sender/session.py` and `protocol.py` detect the Grbl reset
         banner as a gap event, clear tracker/queue/modal/offsets, invalidate cached
@@ -283,7 +283,7 @@ plan 014 cards are absorbed here except the map-envelope guard (S2), which moves
         tests/tools/test_protocol.py`; `make check` on staged card files.
       VALIDATES: audit F-13..F-15; plan 004 D-3; ADR 0007.
 
-- [ ] TASK-6: Make job check mode, pause/resume and line errors stop safely
+- [x] TASK-6: Make job check mode, pause/resume and line errors stop safely
       PRECONDITIONS: TASK-5 done; no live port.
       ACTIONS: in `tools/cnc_sender/job.py` require `ok` from `$C` before streaming and
         fail with no job lines on rejection; exit check mode with soft reset/re-baseline
@@ -603,6 +603,6 @@ plan 014 cards are absorbed here except the map-envelope guard (S2), which moves
 ## Progress
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the
 same step as the work, and an unticked card is not done.
-status: pending
-current_task: TASK-1
+status: in_progress
+current_task: TASK-7
 last_updated: 2026-12-19

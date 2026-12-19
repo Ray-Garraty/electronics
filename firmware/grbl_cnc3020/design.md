@@ -224,3 +224,46 @@ D-1) and removes it before spindle rotation.
 
 The host model is `tests/firmware/test_probe_guard.py`; each row maps to one
 test or assertion.
+
+## Probe no-XY lock (plan 016 D-3/D-4)
+
+`patches/0006-probe-lock.patch` adds a probe-lock flag and an always-on X/Y
+suppression after patches 0001-0005. `lib/sender/probe_lock.yaml` is the wire
+contract SSOT:
+
+- `$P=1` acquires the lock (Idle only; non-Idle returns `error:9`).
+- `$P=0` releases the lock (Idle only; non-Idle returns `error:9`).
+- Malformed `$P` commands return `error:3` (`STATUS_INVALID_STATEMENT`).
+- While locked, any motion block with an X or Y component (G0/G1/G2/G3, `$J`,
+  homing X/Y, parking) is refused before any X/Y step with `error:9`
+  (`STATUS_SYSTEM_GC_LOCK`). Z moves remain allowed subject to the existing
+  Z-down probe guard and `G38.x` probe monitor.
+- Active probe pin or active `G38.x` probe cycle suppresses X/Y steps even
+  without `$P=1`.
+- ASCII reset clears the lock (`sys` is memset on reset); `$X` does not clear it.
+- The sender releases only after confirmed Idle, Z at `safe_z_mm` within
+  0.001 mm and the probe pin inactive, and never writes an X/Y line while locked.
+
+Hook locations: `system.h` (`sys.probe_lock`), `system.c` (`$P` parsing and `$H`
+refusal), `gcode.c` (parser refusal before execution), `motion_control.c`
+(`mc_line` refusal for X/Y target steps), `stepper.c` (ISR `no_xy` suppresses
+X/Y step bits and `sys_position` changes while locked, pin active or
+`probe_cycle` active). No new Alarm, `$X`, reset, pull-off or coordinate change
+is introduced.
+
+### Probe-lock scenario table
+
+| # | Scenario | Trigger | Expected |
+|---|---|---|---|
+| 1 | Locked XY G-code | G0/G1/G2/G3 with X/Y while `$P=1` | `error:9`; zero X/Y steps; position unchanged |
+| 2 | Locked XY jog | `$J` with X/Y while `$P=1` | `error:9`; zero X/Y steps |
+| 3 | Locked homing | `$H` while `$P=1` | `error:9`; zero X/Y steps |
+| 4 | Z moves allowed | Z-up/Z-down while `$P=1`, pin inactive | allowed; probe guard unchanged |
+| 5 | Locked Z-down guard | Z-down while `$P=1` and pin active | blocked; zero Z steps; `PROBE_EVENT blocked` |
+| 6 | Pin active without lock | XY while probe pin active | refused/suppressed; zero X/Y steps |
+| 7 | Probe cycle without lock | X/Y with active `G38.x` `probe_cycle` | ISR suppresses X/Y; Z unaffected |
+| 8 | Release | `$P=0` outside Idle; then at Idle | `error:9` while non-Idle; ok at Idle; XY allowed after |
+| 9 | Acquire/validation | `$P=1` non-Idle; malformed `$P=2`/`$P` | `error:9`; `error:3` |
+| 10 | Reset clears lock | reset after `$P=1` | lock false; XY allowed |
+| 11 | G38.2 exemption | `G38.2 Z` with pin active | existing probe path; no `PROBE_EVENT` |
+| 12 | Contract/patch sync | `lib/sender/probe_lock.yaml` vs patch/model | exact constants and hooks match |

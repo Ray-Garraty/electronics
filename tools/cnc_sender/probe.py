@@ -217,11 +217,12 @@ def _command(
 
 def _recover(session: Session, actor: str) -> None:
     with contextlib.suppress(SessionError):
+        alarm = session.machine.state == "Alarm"
         if session.machine.state in _MOVING:
             session.realtime(b"!", actor=actor)
-        session.soft_reset("probe_fail", actor=actor)
-        if session.machine.state == "Alarm":
+        if alarm:
             session.command("$X", actor=actor, subsystem="probe")
+        session.soft_reset("probe_fail", actor=actor)
 
 
 def _abort(session: Session, actor: str, map_path: Path, reason: str, done: int) -> None:

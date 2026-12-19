@@ -321,9 +321,16 @@ class MainWindow(QMainWindow):
         self.controller.connect(port or None)
 
     def _apply_status(self, state: MachineState) -> None:
+        gate = self.controller.control_gate()
         self.connection_panel.set_connected(self.controller.connected)
         self.manual_panel.set_connected(self.controller.connected)
+        self.manual_panel.set_ready(
+            gate.ready,
+            home_ready=gate.home,
+            goto_work_ready=gate.goto_work,
+        )
         self.job_panel.set_connected(self.controller.connected)
+        self.job_panel.set_ready(gate.ready)
         self.log_panel.set_connected(self.controller.connected)
         self.job_panel.update_job(state.job)
         self.heightmap_panel.set_connected(self.controller.connected)

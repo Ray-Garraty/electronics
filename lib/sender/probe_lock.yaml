@@ -1,0 +1,18 @@
+# Probe no-XY lock wire contract for the diagnostics-first sender (plan 016 D-4).
+# The CNC3020 firmware accepts '$P=1' (acquire) and '$P=0' (release) only in Idle.
+# While locked, any motion block with an X or Y component is refused before any
+# X/Y step with error:9; Z moves remain allowed subject to the Z-down probe guard.
+# Reset clears the lock and requires a fresh sender baseline/preflight. The Z-down
+# probe guard event stays in probe_events.yaml; $X never clears the probe lock.
+source: "docs/plans/016_cnc_sender_firmware_safety_remediation.md D-4; firmware/grbl_cnc3020/design.md"
+contract: probe_lock
+version: 1
+commands:
+  acquire: "$P=1"
+  release: "$P=0"
+accepted_state: "Idle"
+error: "error:9"
+malformed_error: "error:3"
+locked_refuses: ["X", "Y"]
+allowed_axes: ["Z"]
+reset_clears_lock: true

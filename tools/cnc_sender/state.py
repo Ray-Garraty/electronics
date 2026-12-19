@@ -897,6 +897,8 @@ def _reset_machine(acc: _Accumulator) -> None:
     acc.last_error = None
     acc.messages.clear()
     acc.alarms.clear()
+    acc.preflight = None
+    acc.preflight_ok = None
     acc.motion = MotionState()
     acc.raw_position = None
     _clear_position_correction(acc)

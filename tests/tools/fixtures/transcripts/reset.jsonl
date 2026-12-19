@@ -23,11 +23,6 @@
 {"data":"[VER:1.1h.20190825:]\r\n","direction":"rx"}
 {"data":"[OPT:V,15,128]\r\n","direction":"rx"}
 {"data":"ok\r\n","direction":"rx"}
-{"data":"$X","direction":"tx"}
-{"data":"[MSG:Caution: Unlocked]\r\n","direction":"rx"}
-{"data":"ok\r\n","direction":"rx"}
-{"data":"?","direction":"tx"}
-{"data":"<Idle|MPos:0.000,0.000,0.000|FS:0,0>\r\n","direction":"rx"}
 {"data":"$$","direction":"tx"}
 {"data":"$0=10\r\n","direction":"rx"}
 {"data":"$6=0\r\n","direction":"rx"}

@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QApplication, QPushButton
 
 from tools.cnc_sender.calibration import CalibrationReference
 from tools.cnc_sender.fake_grbl import FakeGrbl
-from tools.cnc_sender.gui.controller import SenderController
+from tools.cnc_sender.gui.controller import ControlGate, SenderController
 from tools.cnc_sender.gui.window import MainWindow
 from tools.cnc_sender.job import JobPlan
 from tools.cnc_sender.mapfile import load_map
@@ -119,6 +119,9 @@ class FakeController:
     def calibration_defaults(self) -> dict[str, float | None]:
         return {"X": 284.869, "Y": 158.406, "Z": 39.491}
 
+    def control_gate(self) -> ControlGate:
+        return ControlGate(ready=True, home=True, goto_work=True)
+
 
 def _settings(tmp_path: Path) -> QSettings:
     return QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
@@ -126,6 +129,7 @@ def _settings(tmp_path: Path) -> QSettings:
 
 def _controller(tmp_path: Path) -> SenderController:
     fake = FakeGrbl()
+    fake.set_wco((0.0, 0.0, 0.0))
 
     def factory(journal: Path) -> Session:
         return Session(

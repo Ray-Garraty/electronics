@@ -18,6 +18,12 @@ PROBING = Path(__file__).parent / "fixtures" / "probing" / "probing.yaml"
 SIMPLE_MAP = MAPS / "candle_v3_3x2_lf.map"
 
 
+def _fake() -> FakeGrbl:
+    fake = FakeGrbl()
+    fake.set_wco((0.0, 0.0, 0.0))
+    return fake
+
+
 def test_digest_prints_the_golden_digest(capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.main(["diag", "digest", str(GOLDEN)]) == 0
     payload = json.loads(capsys.readouterr().out)
@@ -142,7 +148,7 @@ def test_status_reports_a_malformed_journal(
 def test_preflight_passes_and_records_the_event(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    fake = FakeGrbl()
+    fake = _fake()
     monkeypatch.setattr(session_module, "_default_transport", lambda port, baud: fake)
     journal = tmp_path / "journal.jsonl"
     assert cli.main(["preflight", "--journal", str(journal), "--port", "fake"]) == 0
@@ -157,7 +163,7 @@ def test_preflight_passes_and_records_the_event(
 def test_preflight_failure_exits_3(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    fake = FakeGrbl()
+    fake = _fake()
     fake.set_state("Run")
     monkeypatch.setattr(session_module, "_default_transport", lambda port, baud: fake)
     journal = tmp_path / "journal.jsonl"
@@ -185,7 +191,7 @@ class _Stdin:
 def test_job_run_completes_and_prints_alerts(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    fake = FakeGrbl()
+    fake = _fake()
     monkeypatch.setattr(session_module, "_default_transport", lambda port, baud: fake)
     nc = tmp_path / "simple.nc"
     nc.write_text(
@@ -206,7 +212,7 @@ def test_job_run_completes_and_prints_alerts(
 def test_job_run_q_aborts_with_exit_2(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    fake = FakeGrbl()
+    fake = _fake()
     monkeypatch.setattr(session_module, "_default_transport", lambda port, baud: fake)
     calls = {"count": 0}
 
@@ -283,7 +289,7 @@ def test_map_check_rejects_a_bad_map(tmp_path: Path, capsys: pytest.CaptureFixtu
 def test_probe_run_writes_a_map(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    fake = FakeGrbl()
+    fake = _fake()
     fake.set_probe_surface(lambda x, y: 0.0)
     monkeypatch.setattr(session_module, "_default_transport", lambda port, baud: fake)
     out = tmp_path / "heightmap.map"
@@ -341,7 +347,7 @@ def test_probe_run_requires_exactly_one_border_source(
 def test_job_run_with_map_pretransforms(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    fake = FakeGrbl()
+    fake = _fake()
     monkeypatch.setattr(session_module, "_default_transport", lambda port, baud: fake)
     nc = tmp_path / "map_job.nc"
     nc.write_text(
@@ -387,7 +393,7 @@ def test_job_run_with_map_pretransforms(
 def test_job_run_rejects_an_invalid_map(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    fake = FakeGrbl()
+    fake = _fake()
     monkeypatch.setattr(session_module, "_default_transport", lambda port, baud: fake)
     nc = tmp_path / "simple.nc"
     nc.write_text("G21 G90\nG0 X0 Y0 Z5\nM2\n", encoding="utf-8")
@@ -417,7 +423,7 @@ def test_job_run_rejects_an_invalid_map(
 def test_probe_run_borders_the_job_with_the_profile_margin(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    fake = FakeGrbl()
+    fake = _fake()
     fake.set_probe_surface(lambda x, y: 0.0)
     monkeypatch.setattr(session_module, "_default_transport", lambda port, baud: fake)
     nc = tmp_path / "border_job.nc"
@@ -457,7 +463,7 @@ def _machine_payload(capsys: pytest.CaptureFixture[str]) -> dict[str, object]:
 def test_machine_home_runs_and_prints_json(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    fake = FakeGrbl()
+    fake = _fake()
     monkeypatch.setattr(session_module, "_default_transport", lambda port, baud: fake)
     journal = tmp_path / "journal.jsonl"
     assert cli.main(["machine", "home", "--journal", str(journal), "--port", "fake"]) == 0
@@ -474,7 +480,7 @@ def test_machine_home_runs_and_prints_json(
 def test_machine_jog_runs_and_prints_json(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    fake = FakeGrbl()
+    fake = _fake()
     monkeypatch.setattr(session_module, "_default_transport", lambda port, baud: fake)
     journal = tmp_path / "journal.jsonl"
     argv = [
@@ -499,7 +505,7 @@ def test_machine_jog_runs_and_prints_json(
     assert "$J=G91 X+1.000 F200" in fake.written
     negative = list(argv)
     negative[negative.index("1")] = "-0.1"
-    fake_negative = FakeGrbl()
+    fake_negative = _fake()
     monkeypatch.setattr(session_module, "_default_transport", lambda port, baud: fake_negative)
     assert cli.main(negative) == 0
     capsys.readouterr()
@@ -509,7 +515,7 @@ def test_machine_jog_runs_and_prints_json(
 def test_machine_work_zero_runs_and_prints_json(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    fake = FakeGrbl()
+    fake = _fake()
     fake.write(b"G0 X10 Y5\n")
     fake.read()
     monkeypatch.setattr(session_module, "_default_transport", lambda port, baud: fake)
@@ -525,7 +531,7 @@ def test_machine_work_zero_runs_and_prints_json(
 def test_machine_goto_work_runs_and_prints_json(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    fake = FakeGrbl()
+    fake = _fake()
     monkeypatch.setattr(session_module, "_default_transport", lambda port, baud: fake)
     journal = tmp_path / "journal.jsonl"
     argv = [
@@ -549,7 +555,7 @@ def test_machine_goto_work_runs_and_prints_json(
 def test_machine_probe_z_runs_and_prints_contact(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    fake = FakeGrbl()
+    fake = _fake()
     fake.set_probe_surface(lambda x, y: 2.0)
     monkeypatch.setattr(session_module, "_default_transport", lambda port, baud: fake)
     journal = tmp_path / "journal.jsonl"
@@ -574,7 +580,7 @@ def test_machine_probe_z_runs_and_prints_contact(
 def test_machine_raise_z_runs_and_records_the_limit(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    fake = FakeGrbl()
+    fake = _fake()
     fake.set_pins("Z")
     monkeypatch.setattr(session_module, "_default_transport", lambda port, baud: fake)
     journal = tmp_path / "journal.jsonl"
@@ -598,7 +604,7 @@ def test_machine_raise_z_runs_and_records_the_limit(
 def test_machine_rejects_a_non_idle_state(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    fake = FakeGrbl()
+    fake = _fake()
     fake.set_state("Hold")
     monkeypatch.setattr(session_module, "_default_transport", lambda port, baud: fake)
     journal = tmp_path / "journal.jsonl"

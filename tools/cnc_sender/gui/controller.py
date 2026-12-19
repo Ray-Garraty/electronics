@@ -9,10 +9,11 @@ calls :class:`tools.cnc_sender.session.Session` directly (plan 007 D-9).
 from __future__ import annotations
 
 import contextlib
+import math
 import queue
 import threading
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from tools.cnc_sender import preflight as preflight_checks
@@ -31,6 +32,8 @@ from tools.cnc_sender.job import Control, JobPlan, JobResult, run_job
 from tools.cnc_sender.limits_config import LimitsConfig, load_limits_config
 from tools.cnc_sender.mapfile import CandleMap, load_map
 from tools.cnc_sender.motion import (
+    MotionError,
+    check_work_frame,
     goto_work_xy,
     home,
     jog,
@@ -52,7 +55,7 @@ from tools.cnc_sender.probe_config import load_probe_config
 from tools.cnc_sender.protocol import GrblSettings
 from tools.cnc_sender.serial_config import SerialConfig, load_serial_config
 from tools.cnc_sender.session import ConnectionLostError, Session, SessionError
-from tools.cnc_sender.state import MachineState
+from tools.cnc_sender.state import BASELINE_COMMANDS, MachineState
 
 SessionFactory = Callable[[Path], Session]
 StatusCallback = Callable[[MachineState], None]
@@ -72,6 +75,47 @@ class ControllerError(RuntimeError):
     """A GUI request cannot run against the current sender state."""
 
 
+@dataclass(frozen=True)
+class ControlGate:
+    """Which motion-adjacent controls the current machine state permits."""
+
+    ready: bool = False
+    home: bool = False
+    goto_work: bool = False
+
+
+def _finite_triplet(value: tuple[float, ...] | None) -> bool:
+    return (
+        value is not None
+        and len(value) >= 3
+        and all(math.isfinite(float(item)) for item in value[:3])
+    )
+
+
+def control_gate(state: MachineState | None, *, connected: bool) -> ControlGate:
+    """Compute the GUI control gate from a cached machine projection."""
+    if not connected or state is None:
+        return ControlGate()
+    if not state.known or state.state != "Idle" or state.gap_pending:
+        return ControlGate()
+    if not set(BASELINE_COMMANDS).issubset(state.baseline):
+        return ControlGate()
+    if not _finite_triplet(state.position) or not _finite_triplet(state.wco):
+        return ControlGate()
+    if state.preflight_ok is not True or state.probe_triggered:
+        return ControlGate()
+    try:
+        check_work_frame(state, "goto-work")
+        goto_work = True
+    except MotionError:
+        goto_work = False
+    return ControlGate(
+        ready=True,
+        home=state.settings.get_int(22) == 1,
+        goto_work=goto_work,
+    )
+
+
 class SenderController:
     """The one owner of the session for the desktop adapter."""
 
@@ -87,6 +131,7 @@ class SenderController:
         self._session_factory = session_factory or self._default_session
         self._worker = SerialWorker()
         self._session: Session | None = None
+        self._state = MachineState()
         self._plan: JobPlan | None = None
         self._map: CandleMap | None = None
         self._machine_profile: MachineProfile | None = None
@@ -120,6 +165,9 @@ class SenderController:
     @property
     def connected(self) -> bool:
         return self._session is not None
+
+    def control_gate(self) -> ControlGate:
+        return control_gate(self._state, connected=self._session is not None)
 
     @property
     def current_plan(self) -> JobPlan | None:
@@ -155,27 +203,27 @@ class SenderController:
         self._submit("preflight", self._run_preflight)
 
     def home(self) -> None:
-        self._submit("homing", self._home)
+        self._submit("homing", self._home, gate="home")
 
     def goto_work(self) -> None:
-        self._submit("к рабочим координатам", self._goto_work)
+        self._submit("к рабочим координатам", self._goto_work, gate="goto_work")
 
     def probe_z(self) -> None:
-        self._submit("проба Z", self._probe_z)
+        self._submit("проба Z", self._probe_z, gate="ready")
 
     def set_work_zero(self) -> None:
-        self._submit("установка рабочих координат", self._set_work_zero)
+        self._submit("установка рабочих координат", self._set_work_zero, gate="ready")
 
     def raise_z(self) -> None:
-        self._submit("подъём Z", self._raise_z)
+        self._submit("подъём Z", self._raise_z, gate="ready")
 
     def jog(self, axis: str, direction: int, step: float, feed: float | None = None) -> None:
         self._jog_cancel_event.clear()
-        self._submit("jog", self._jog, axis, direction, step, feed)
+        self._submit("jog", self._jog, axis, direction, step, feed, gate="ready")
 
     def jog_to_limit(self, axis: str, direction: int, feed: float | None = None) -> None:
         self._jog_cancel_event.clear()
-        self._submit("jog к концевику", self._jog_to_limit, axis, direction, feed)
+        self._submit("jog к концевику", self._jog_to_limit, axis, direction, feed, gate="ready")
 
     def cancel_jog(self) -> None:
         self._jog_cancel_event.set()
@@ -188,14 +236,15 @@ class SenderController:
         command = text.strip()
         if not command:
             raise ControllerError("пустая команда")
-        self._submit("команда", self._send_command, command)
+        self._submit("команда", self._send_command, command, gate="ready")
 
     def load_job(self, path: Path) -> None:
         self._submit("загрузка NC", self._load_job, path)
 
     def start_job(self, *, check_mode: bool = False, use_map: bool = False) -> None:
+        self._require_gate("запуск задания", "ready")
         self._control_queue = queue.SimpleQueue()
-        self._submit("запуск задания", self._start_job, check_mode, use_map)
+        self._submit("запуск задания", self._start_job, check_mode, use_map, gate="ready")
 
     def pause_job(self) -> None:
         self._control_queue.put("pause")
@@ -207,7 +256,14 @@ class SenderController:
         self._control_queue.put("stop")
 
     def build_heightmap(self, grid_x: int, grid_y: int, map_path: Path) -> None:
-        self._submit("карта высот", self._build_heightmap, grid_x, grid_y, map_path)
+        self._submit(
+            "карта высот",
+            self._build_heightmap,
+            grid_x,
+            grid_y,
+            map_path,
+            gate="ready",
+        )
 
     def load_map_file(self, path: Path) -> None:
         self._submit("загрузка карты", self._load_map_file, path)
@@ -217,7 +273,7 @@ class SenderController:
         return {axis: profile_travel(limits, axis) for axis in ("X", "Y", "Z")}
 
     def calibrate(self, axis: str) -> None:
-        self._submit("калибровка", self._calibrate, axis_letter(axis))
+        self._submit("калибровка", self._calibrate, axis_letter(axis), gate="ready")
 
     def save_calibration(self, axis: str, steps_per_mm: float, actual_mm: float) -> None:
         self._submit(
@@ -226,10 +282,37 @@ class SenderController:
             axis_letter(axis),
             steps_per_mm,
             actual_mm,
+            gate="ready",
         )
 
     def _default_session(self, journal: Path) -> Session:
         return Session(journal, repo_root=self.repo_root)
+
+    def _require_gate(self, label: str, requirement: str) -> None:
+        if self._closing:
+            raise ControllerError(f"{label}: приложение закрывается")
+        if self._session is None:
+            raise ControllerError(f"{label}: нет подключения к станку")
+        if self._worker.busy:
+            raise ControllerError(f"{label}: контроллер занят")
+        gate = self.control_gate()
+        allowed = {
+            "ready": gate.ready,
+            "home": gate.ready and gate.home,
+            "goto_work": gate.ready and gate.goto_work,
+        }[requirement]
+        if not allowed:
+            raise ControllerError(f"{label}: состояние станка не готово к движению")
+
+    def _require_session_gate(self, session: Session, label: str, requirement: str) -> None:
+        gate = control_gate(session.machine, connected=True)
+        allowed = {
+            "ready": gate.ready,
+            "home": gate.ready and gate.home,
+            "goto_work": gate.ready and gate.goto_work,
+        }[requirement]
+        if not allowed:
+            raise ControllerError(f"{label}: состояние станка не готово к движению")
 
     def _submit(
         self,
@@ -237,7 +320,10 @@ class SenderController:
         func: Callable[..., object],
         *args: object,
         announce_busy: bool = True,
+        gate: str | None = None,
     ) -> None:
+        if gate is not None:
+            self._require_gate(label, gate)
         if announce_busy:
             self._emit_busy(True)
 
@@ -318,11 +404,12 @@ class SenderController:
             with contextlib.suppress(Exception):
                 session.release()
             raise
+        report = self._preflight_report(session)
         self._session = session
         self._connection_lost = False
         self._emit_text(self.on_log, f"подключено: {port or 'auto'}, {projection.state}")
+        self._publish_preflight(session, report)
         self._emit_connected()
-        self._run_preflight()
 
     def _disconnect(self) -> None:
         session = self._session
@@ -369,7 +456,13 @@ class SenderController:
 
     def _run_preflight(self) -> None:
         session = self._require_session()
-        report = preflight_checks.run(session, actor="gui")
+        report = self._preflight_report(session)
+        self._publish_preflight(session, report)
+
+    def _preflight_report(self, session: Session) -> PreflightReport:
+        return preflight_checks.run(session, actor="gui")
+
+    def _publish_preflight(self, session: Session, report: PreflightReport) -> None:
         for check in report.checks:
             verdict = "OK" if check.ok else "FAIL"
             detail = f" ({check.detail})" if check.detail else ""
@@ -380,32 +473,38 @@ class SenderController:
 
     def _home(self) -> None:
         session = self._require_session()
+        self._require_session_gate(session, "homing", "home")
         home(session, actor="gui")
         self._emit_status(session.machine)
 
     def _goto_work(self) -> None:
         session = self._require_session()
+        self._require_session_gate(session, "к рабочим координатам", "goto_work")
         goto_work_xy(session, self._require_limits().safe_z, actor="gui")
         self._emit_status(session.machine)
 
     def _probe_z(self) -> None:
         session = self._require_session()
+        self._require_session_gate(session, "проба Z", "ready")
         contact = probe_z(session, self._require_probe_config(), actor="gui")
         self._emit_text(self.on_log, f"Z0 на контакте: {contact:.3f} мм")
         self._emit_status(session.machine)
 
     def _set_work_zero(self) -> None:
         session = self._require_session()
+        self._require_session_gate(session, "установка рабочих координат", "ready")
         set_work_xy_zero(session, actor="gui")
         self._emit_status(session.machine)
 
     def _raise_z(self) -> None:
         session = self._require_session()
+        self._require_session_gate(session, "подъём Z", "ready")
         raise_z(session, self._require_limits(), actor="gui")
         self._emit_status(session.machine)
 
     def _jog(self, axis: str, direction: int, step: float, feed: float | None) -> None:
         session = self._require_session()
+        self._require_session_gate(session, "jog", "ready")
         result = jog(
             session,
             axis,
@@ -422,6 +521,7 @@ class SenderController:
 
     def _jog_to_limit(self, axis: str, direction: int, feed: float | None) -> None:
         session = self._require_session()
+        self._require_session_gate(session, "jog к концевику", "ready")
         result = jog_to_limit(
             session,
             axis,
@@ -437,6 +537,7 @@ class SenderController:
 
     def _send_command(self, text: str) -> None:
         session = self._require_session()
+        self._require_session_gate(session, "команда", "ready")
         responses = session.command(text, actor="gui")
         for response in responses:
             if response.startswith(("error:", "ALARM:")):
@@ -461,6 +562,7 @@ class SenderController:
 
     def _start_job(self, check_mode: bool, use_map: bool) -> None:
         session = self._require_session()
+        self._require_session_gate(session, "запуск задания", "ready")
         plan = self._require_plan()
         if use_map:
             if self._map is None:
@@ -498,6 +600,7 @@ class SenderController:
 
     def _build_heightmap(self, grid_x: int, grid_y: int, map_path: Path) -> None:
         session = self._require_session()
+        self._require_session_gate(session, "карта высот", "ready")
         job = self._require_plan()
         config = replace(
             self._require_probe_config(),
@@ -539,6 +642,7 @@ class SenderController:
 
     def _calibrate(self, axis: str) -> None:
         session = self._require_session()
+        self._require_session_gate(session, "калибровка", "ready")
         limits = self._require_limits()
         commanded = travel_for_axis(limits, axis)
         home(session, actor="gui")
@@ -566,6 +670,7 @@ class SenderController:
         steps = validate_steps_per_mm(steps_per_mm)
         actual = validate_travel_mm(actual_mm)
         session = self._require_session()
+        self._require_session_gate(session, "сохранение калибровки", "ready")
         key = STEPS_SETTING_KEYS[axis]
         responses = session.command(f"${key}={steps:.3f}", actor="gui", subsystem="motion")
         for response in responses:
@@ -587,6 +692,7 @@ class SenderController:
         self._emit_status(session.machine)
 
     def _emit_status(self, state: MachineState) -> None:
+        self._state = state
         if self.on_status is not None:
             self.on_status(state)
 

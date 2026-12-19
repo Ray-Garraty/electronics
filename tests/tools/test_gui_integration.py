@@ -24,7 +24,7 @@ from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
 
 from tools.cnc_sender.calibration import CalibrationReference
-from tools.cnc_sender.gui.controller import SenderController
+from tools.cnc_sender.gui.controller import ControlGate, SenderController
 from tools.cnc_sender.gui.window import MainWindow
 from tools.cnc_sender.job import JobPlan
 from tools.cnc_sender.mapfile import load_map
@@ -50,7 +50,15 @@ def _settings(tmp_path: Path) -> QSettings:
 
 
 @pytest.fixture
-def gui(app: QApplication, tmp_path: Path) -> Iterator[Gui]:
+def gui(app: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Gui]:
+    from tools.cnc_sender.gui import connection_panel as panel_module
+
+    class _Port:
+        def __init__(self, device: str) -> None:
+            self.device = device
+
+    monkeypatch.setattr(panel_module.list_ports, "comports", lambda: [_Port("/dev/ttyUSB0")])
+    monkeypatch.setattr(panel_module, "detect_port", lambda: "/dev/ttyUSB0")
     controller = create_autospec(SenderController, instance=True)
     controller.connected = False
     controller.jog_feed_limits.return_value = (200.0, 200.0)
@@ -59,6 +67,7 @@ def gui(app: QApplication, tmp_path: Path) -> Iterator[Gui]:
         "Y": 158.406,
         "Z": 39.491,
     }
+    controller.control_gate.return_value = ControlGate(ready=True, home=True, goto_work=True)
     window = MainWindow(controller, settings=_settings(tmp_path))
     try:
         yield controller, window

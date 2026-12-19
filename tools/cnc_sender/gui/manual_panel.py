@@ -62,6 +62,9 @@ class ManualPanel(QWidget):
         self.confirm: Callable[[str], bool] | None = None
         self._connected = False
         self._busy = False
+        self._ready = False
+        self._home_ready = False
+        self._goto_work_ready = False
         self._macro_buttons: dict[str, QPushButton] = {}
         self.jog_buttons: dict[tuple[str, int], QPushButton] = {}
         self._outer = QVBoxLayout(self)
@@ -186,10 +189,28 @@ class ManualPanel(QWidget):
         self._busy = busy
         self._apply_state()
 
+    def set_ready(
+        self,
+        ready: bool,
+        *,
+        home_ready: bool | None = None,
+        goto_work_ready: bool | None = None,
+    ) -> None:
+        self._ready = ready
+        self._home_ready = ready if home_ready is None else home_ready
+        self._goto_work_ready = ready if goto_work_ready is None else goto_work_ready
+        self._apply_state()
+
     def _apply_state(self) -> None:
-        enabled = self._connected and not self._busy
-        for button in self._macro_buttons.values():
-            button.setEnabled(enabled)
+        base = self._connected and not self._busy
+        enabled = base and self._ready
+        for key, button in self._macro_buttons.items():
+            allowed = enabled
+            if key == "home":
+                allowed = enabled and self._home_ready
+            elif key == "goto_work":
+                allowed = enabled and self._goto_work_ready
+            button.setEnabled(allowed)
         for button in self.jog_buttons.values():
             button.setEnabled(enabled)
         self.continuous_checkbox.setEnabled(enabled)
@@ -202,6 +223,9 @@ class ManualPanel(QWidget):
         self.speed_label.setText(f"{speed}")
 
     def _on_macro(self, key: str) -> None:
+        button = self._macro_buttons.get(key)
+        if button is not None and not button.isEnabled():
+            return
         question = _CONFIRM.get(key)
         if question is not None and not self._ask(question):
             return

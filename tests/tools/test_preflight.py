@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from tools.cnc_sender.events import read_events
 from tools.cnc_sender.fake_grbl import FakeGrbl
 from tools.cnc_sender.preflight import PreflightReport, evaluate, refresh, run
@@ -23,7 +25,9 @@ GOOD_VALUES: dict[int, float] = {
 
 
 def _baseline() -> dict[str, tuple[str, ...]]:
-    return dict.fromkeys(BASELINE_COMMANDS, ("ok",))
+    baseline = dict.fromkeys(BASELINE_COMMANDS, ("ok",))
+    baseline["$#"] = ("[G54:0.000,0.000,0.000]",)
+    return baseline
 
 
 def _machine(
@@ -33,6 +37,8 @@ def _machine(
     baseline: dict[str, tuple[str, ...]] | None = None,
     pins: frozenset[str] = frozenset(),
     gap_pending: bool = False,
+    position: tuple[float, ...] | None = (0.0, 0.0, 0.0),
+    wco: tuple[float, ...] | None = (0.0, 0.0, 0.0),
 ) -> MachineState:
     settings = GrblSettings(GOOD_VALUES if values is None else values)
     return MachineState(
@@ -41,6 +47,8 @@ def _machine(
         baseline=_baseline() if baseline is None else baseline,
         pins=pins,
         gap_pending=gap_pending,
+        position=position,
+        wco=wco,
     )
 
 
@@ -55,6 +63,9 @@ def test_healthy_machine_passes_every_check() -> None:
     assert {check.name for check in report.checks} == {
         "connection",
         "baseline",
+        "position",
+        "wco",
+        "g54",
         "idle",
         "homing",
         "soft_limits",
@@ -150,6 +161,20 @@ def _session(tmp_path: Path) -> tuple[Session, Path]:
     return session, journal
 
 
+def _wco_session(tmp_path: Path) -> tuple[Session, Path, FakeGrbl]:
+    journal = tmp_path / "events.jsonl"
+    fake = FakeGrbl()
+    fake.set_wco((0.0, 0.0, 0.0))
+    session = Session(
+        journal,
+        repo_root=REPO_ROOT,
+        transport_factory=lambda port, baud: fake,
+        clock=lambda: FIXED_TS,
+        timeout=1.0,
+    )
+    return session, journal, fake
+
+
 def test_refresh_query_is_not_recorded(tmp_path: Path) -> None:
     session, journal = _session(tmp_path)
     session.open("fake")
@@ -165,11 +190,21 @@ def test_refresh_query_is_not_recorded(tmp_path: Path) -> None:
 
 
 def test_run_passes_on_a_healthy_session(tmp_path: Path) -> None:
-    session, _journal = _session(tmp_path)
+    session, _journal, _fake = _wco_session(tmp_path)
     session.open("fake")
     report = run(session)
     session.release()
     assert report.ok is True
+
+
+def test_fake_grbl_preflight_fails_closed_without_wco(tmp_path: Path) -> None:
+    session, _journal = _session(tmp_path)
+    session.open("fake")
+    report = run(session)
+    session.release()
+    assert report.ok is False
+    assert _check(report, "wco") is False
+    assert session.machine  # projection remains inspectable without assuming a WCO
 
 
 def test_run_fails_closed_when_the_session_is_closed(tmp_path: Path) -> None:
@@ -180,7 +215,7 @@ def test_run_fails_closed_when_the_session_is_closed(tmp_path: Path) -> None:
 
 
 def test_run_records_a_preflight_event(tmp_path: Path) -> None:
-    session, journal = _session(tmp_path)
+    session, journal, _fake = _wco_session(tmp_path)
     session.open("fake")
     report = run(session, actor="preflight")
     session.release()
@@ -191,4 +226,64 @@ def test_run_records_a_preflight_event(tmp_path: Path) -> None:
     assert recorded[0].actor == "preflight"
     assert recorded[0].subsystem == "preflight"
     assert recorded[0].payload.get("ok") is True
-    assert isinstance(recorded[0].payload.get("checks"), list)
+    checks = recorded[0].payload.get("checks")
+    assert isinstance(checks, list)
+    names = {check["name"] for check in checks}
+    assert {"position", "wco", "g54"} <= names
+
+
+def test_preflight_emits_no_motion_or_homing(tmp_path: Path) -> None:
+    session, _journal, fake = _wco_session(tmp_path)
+    session.open("fake")
+    start = len(fake.written)
+    report = run(session)
+    added = fake.written[start:]
+    session.release()
+    assert report.ok is True
+    assert added == ["?"]
+    assert not any(line.startswith(("$H", "$J", "G0", "G1", "G10", "G92")) for line in added)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "failed_check"),
+    [
+        ({"position": None}, "position"),
+        ({"position": (0.0, float("nan"), 0.0)}, "position"),
+        ({"position": (0.0, float("inf"), 0.0)}, "position"),
+        ({"wco": None}, "wco"),
+        ({"wco": (0.0, float("nan"), 0.0)}, "wco"),
+        ({"wco": (0.0, float("inf"), 0.0)}, "wco"),
+        ({"position": None, "wco": None}, "position"),
+        ({"position": None, "wco": None}, "wco"),
+    ],
+)
+def test_position_and_wco_fail_closed(kwargs: dict[str, object], failed_check: str) -> None:
+    report = evaluate(_machine(**kwargs))  # type: ignore[arg-type]
+    assert report.ok is False
+    assert _check(report, failed_check) is False
+
+
+def test_missing_or_nonfinite_g54_fails_closed() -> None:
+    missing = _baseline()
+    missing["$#"] = ("ok",)
+    report = evaluate(_machine(baseline=missing))
+    assert report.ok is False
+    assert _check(report, "g54") is False
+
+    baseline = _baseline()
+    baseline["$#"] = ("[G54:nan,0.000,0.000]",)
+    report = evaluate(_machine(baseline=baseline))
+    assert report.ok is False
+    assert _check(report, "g54") is False
+
+
+def test_gap_pending_unknown_and_run_fail_position_and_frame_checks() -> None:
+    for machine in (
+        _machine(gap_pending=True),
+        _machine(state="Unknown"),
+        _machine(state="Run"),
+    ):
+        report = evaluate(machine)
+        assert report.ok is False
+        assert _check(report, "position") is True
+        assert _check(report, "wco") is True

@@ -5,9 +5,17 @@ from pathlib import Path
 
 import pytest
 
+from harness.common.gcode_contract import load_grbl_responses
 from tools.cnc_sender.events import read_events
 from tools.cnc_sender.fake_grbl import FakeGrbl
-from tools.cnc_sender.session import ConnectionLostError, Session, SessionError
+from tools.cnc_sender.preflight import evaluate as evaluate_preflight
+from tools.cnc_sender.session import (
+    ConnectionLostError,
+    MachineResetError,
+    Session,
+    SessionError,
+)
+from tools.cnc_sender.state import project_events
 
 REPO_ROOT = Path(__file__).parents[2]
 CORE = REPO_ROOT / "tools" / "cnc_sender"
@@ -226,40 +234,37 @@ def test_no_adapter_opens_the_serial_port() -> None:
             assert "SerialTransport" not in text
 
 
-def test_open_clears_a_connection_time_alarm(tmp_path: Path) -> None:
+def test_open_does_not_auto_unlock_a_connection_time_alarm(tmp_path: Path) -> None:
     session, journal, fake = _session(tmp_path)
     fake.set_state("Alarm")
     projection = session.open("fake")
     session.release()
-    assert projection.state == "Idle"
+    assert projection.state == "Alarm"
     events = list(read_events(journal))
     sent = [
         event for event in events if event.type == "line_sent" and event.payload.get("line") == "$X"
     ]
-    assert len(sent) == 1
-    assert sent[0].actor == "sender"
-    assert any(event.type == "ack" and event.payload.get("line") == "$X" for event in events)
+    assert sent == []
 
 
-def test_command_alarm_is_cleared_immediately(tmp_path: Path) -> None:
+def test_command_alarm_is_not_auto_unlocked(tmp_path: Path) -> None:
     session, journal, fake = _session(tmp_path)
     session.open("fake")
     fake.alarm_next(4)
     session.command("G38.2 Z-1", actor="cli")
     projection = session.projection
     session.release()
-    assert projection.state == "Idle"
+    assert projection.state == "Alarm"
     events = list(read_events(journal))
     errors = [event for event in events if event.type == "line_error"]
     assert [event.payload.get("code") for event in errors] == ["ALARM:4"]
     unlocked = [
         event for event in events if event.type == "line_sent" and event.payload.get("line") == "$X"
     ]
-    assert len(unlocked) == 1
-    assert events.index(errors[0]) < events.index(unlocked[0])
+    assert unlocked == []
 
 
-def test_reconnect_clears_an_alarm_on_the_new_transport(tmp_path: Path) -> None:
+def test_reconnect_does_not_auto_unlock_a_generic_alarm(tmp_path: Path) -> None:
     fakes: list[FakeGrbl] = []
 
     def factory(port: str, baud: int) -> FakeGrbl:
@@ -281,9 +286,11 @@ def test_reconnect_clears_an_alarm_on_the_new_transport(tmp_path: Path) -> None:
     projection = session.reconnect("fake")
     session.release()
     assert len(fakes) == 2
-    assert projection.state == "Idle"
+    assert projection.state == "Alarm"
     events = list(read_events(journal))
-    assert any(event.type == "line_sent" and event.payload.get("line") == "$X" for event in events)
+    assert not any(
+        event.type == "line_sent" and event.payload.get("line") == "$X" for event in events
+    )
 
 
 class _DelayedAckTransport:
@@ -406,7 +413,7 @@ def test_soft_reset_in_run_records_gap_before_the_baseline(tmp_path: Path) -> No
     fake.set_state("Run")
     projection = session.soft_reset("job_stop", actor="cli")
     session.release()
-    assert projection.state == "Idle"
+    assert projection.state == "Alarm"
     events = list(read_events(journal))
     resets = [
         i
@@ -429,9 +436,10 @@ def test_soft_reset_in_run_records_gap_before_the_baseline(tmp_path: Path) -> No
         for i, event in enumerate(events)
         if event.type == "line_sent" and event.payload.get("line") == "$I"
     ]
-    reset, gap, alarm, unlock = (resets[0], gaps[0], alarms[0], unlocks[0])
+    reset, gap, alarm = (resets[0], gaps[0], alarms[0])
     baseline = next(i for i in baselines if i > gap)
-    assert reset < gap < alarm < unlock
+    assert unlocks == []
+    assert reset < gap < alarm
     assert gap < baseline
 
 
@@ -467,11 +475,6 @@ class _AlarmSilentFake(FakeGrbl):
         if self._state == "Alarm":
             return
         super()._status()
-
-
-class _NoAutoUnlock(Session):
-    def _auto_unlock_alarm(self) -> None:
-        return
 
 
 def test_realtime_jog_cancel_is_forwarded(tmp_path: Path) -> None:
@@ -523,24 +526,24 @@ def test_default_timeout_still_applies(tmp_path: Path) -> None:
     session.release()
 
 
-def test_poll_status_does_not_repeat_the_unlock(tmp_path: Path) -> None:
+def test_poll_status_does_not_auto_unlock_a_generic_alarm(tmp_path: Path) -> None:
     session, journal, fake = _session(tmp_path)
     session.open("fake")
     fake.alarm_next(4)
     session.command("G38.2 Z-1", actor="cli")
     state = session.poll_status(actor="cli")
     session.release()
-    assert state.state == "Idle"
+    assert state.state == "Alarm"
     events = list(read_events(journal))
     unlocked = [
         event for event in events if event.type == "line_sent" and event.payload.get("line") == "$X"
     ]
-    assert len(unlocked) == 1
+    assert unlocked == []
 
 
 def test_poll_status_reports_an_ignored_status_during_alarm(tmp_path: Path) -> None:
     fake = _AlarmSilentFake()
-    session = _NoAutoUnlock(
+    session = Session(
         tmp_path / "alarm.jsonl",
         repo_root=REPO_ROOT,
         transport_factory=lambda port, baud: fake,
@@ -640,3 +643,150 @@ def test_limit_event_on_a_status_query_does_not_raise_but_unlocks(tmp_path: Path
     assert transport.written.count("$X") == 1
     events = list(read_events(journal))
     assert len([event for event in events if event.type == "limit_hit"]) == 1
+
+
+def _scripted_session(
+    tmp_path: Path, extra: dict[str, list[str]], name: str = "scripted"
+) -> tuple[Session, Path, _ScriptedTransport]:
+    transport = _ScriptedTransport({**_BASELINE_SCRIPT, **extra})
+    journal = tmp_path / f"{name}.jsonl"
+    session = Session(
+        journal,
+        repo_root=REPO_ROOT,
+        transport_factory=lambda port, baud: transport,
+        clock=lambda: FIXED_TS,
+        timeout=1.0,
+    )
+    session.open("fake")
+    return session, journal, transport
+
+
+def test_reset_banner_during_command_records_one_gap_and_rebaselines(tmp_path: Path) -> None:
+    session, journal, transport = _scripted_session(
+        tmp_path,
+        {"G1 X1": ["Grbl 1.1h ['$' for help]", "ok", "error:1"]},
+    )
+    with pytest.raises(MachineResetError, match="reset"):
+        session.command("G1 X1", actor="cli")
+    projection = session.projection
+    session.release()
+
+    assert projection.state == "Idle"
+    assert set(projection.baseline) == BASELINE
+    events = list(read_events(journal))
+    gaps = [event for event in events if event.type == "gap"]
+    assert len(gaps) == 1
+    assert gaps[0].payload.get("reason") == "reset_banner"
+    assert transport.written.count("G1 X1") == 1
+    assert not [
+        event for event in events if event.type == "ack" and event.payload.get("line") == "G1 X1"
+    ]
+    assert not [
+        event
+        for event in events
+        if event.type == "line_error" and event.payload.get("line") == "G1 X1"
+    ]
+    stale = [
+        event
+        for event in events
+        if event.type == "transport_error" and event.payload.get("kind") == "stale_reply"
+    ]
+    assert [event.payload.get("reply") for event in stale] == ["ok", "error:1"]
+
+    responses = load_grbl_responses(REPO_ROOT)
+    gap_index = next(index for index, event in enumerate(events) if event.type == "gap")
+    at_gap = project_events(events[: gap_index + 1], responses=responses)
+    assert at_gap.state == "Unknown"
+    assert at_gap.gap_pending is True
+    assert set(at_gap.baseline) == set()
+    report = evaluate_preflight(at_gap)
+    assert report.ok is False
+    assert next(check.ok for check in report.checks if check.name == "connection") is False
+
+
+class _LossyFake(FakeGrbl):
+    def __init__(self) -> None:
+        super().__init__()
+        self.fail_io = False
+
+    def write(self, data: bytes) -> None:
+        if self.fail_io:
+            raise OSError(5, "Input/output error")
+        super().write(data)
+
+    def read(self, timeout: float | None = None) -> bytes:
+        if self.fail_io:
+            raise OSError(5, "Input/output error")
+        return super().read(timeout)
+
+
+def test_connection_loss_records_one_gap_and_requires_reconnect(tmp_path: Path) -> None:
+    fakes: list[_LossyFake] = []
+
+    def factory(port: str, baud: int) -> _LossyFake:
+        fake = _LossyFake()
+        fakes.append(fake)
+        return fake
+
+    journal = tmp_path / "loss.jsonl"
+    session = Session(
+        journal,
+        repo_root=REPO_ROOT,
+        transport_factory=factory,
+        clock=lambda: FIXED_TS,
+        timeout=1.0,
+    )
+    session.open("fake")
+    fakes[0].fail_io = True
+    with pytest.raises(ConnectionLostError):
+        session.command("G4 P0", actor="cli")
+    with pytest.raises(ConnectionLostError):
+        session.command("G4 P1", actor="cli")
+    projection = session.projection
+    assert projection.state == "Unknown"
+    assert set(projection.baseline) == set()
+    reconnected = session.reconnect("fake")
+    session.release()
+
+    assert reconnected.state == "Idle"
+    assert set(reconnected.baseline) == BASELINE
+    assert len(fakes) == 2
+    events = list(read_events(journal))
+    gaps = [event for event in events if event.type == "gap"]
+    assert len(gaps) == 1
+    assert gaps[0].payload.get("reason") == "connection_lost"
+    assert any(event.type == "reconnect" for event in events)
+
+
+def test_extra_replies_after_a_command_never_ack_the_next_command(tmp_path: Path) -> None:
+    session, journal, _transport = _scripted_session(
+        tmp_path,
+        {"G4 P0": ["ok", "ok", "error:1"]},
+    )
+    assert session.command("G4 P0", actor="cli") == ("ok",)
+    assert session.command("G4 P1", actor="cli") == ("ok",)
+    session.release()
+
+    events = list(read_events(journal))
+    stale = [
+        event
+        for event in events
+        if event.type == "transport_error" and event.payload.get("kind") == "stale_reply"
+    ]
+    assert [event.payload.get("reply") for event in stale] == ["ok", "error:1"]
+    sent_p1 = [
+        event
+        for event in events
+        if event.type == "line_sent" and event.payload.get("line") == "G4 P1"
+    ]
+    acks_p1 = [
+        event for event in events if event.type == "ack" and event.payload.get("line") == "G4 P1"
+    ]
+    assert len(sent_p1) == 1
+    assert len(acks_p1) == 1
+    assert acks_p1[0].corr_id == sent_p1[0].corr_id
+    assert not [
+        event
+        for event in events
+        if event.type == "line_error" and event.payload.get("line") == "G4 P0"
+    ]

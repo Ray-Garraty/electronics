@@ -27,6 +27,7 @@ _FIRMWARE_CONTRACT = "limit_events"
 _PROBE_CONTRACT = "probe_events"
 
 ERROR_CODE = re.compile(r"^(error|ALARM):([0-9]+)$")
+RESET_BANNER = re.compile(r"^Grbl\s+[0-9]")
 SETTING_LINE = re.compile(r"^\$([0-9]+)=(.+)$")
 VERSION_LINE = re.compile(r"^\[VER:([^\]]*)\]$")
 OPTION_LINE = re.compile(r"^\[OPT:([^\]]*)\]$")
@@ -456,6 +457,11 @@ def is_comment_or_empty(line: str) -> bool:
     return not stripped or stripped.startswith(("(", ";"))
 
 
+def is_reset_banner(line: str) -> bool:
+    """True for the Grbl startup banner emitted after a reset."""
+    return RESET_BANNER.match(line.strip()) is not None
+
+
 @dataclass(frozen=True)
 class PendingCommand:
     corr_id: str
@@ -511,6 +517,11 @@ class GrblProtocol:
 
     def push_sent(self, corr_id: str, line: str) -> None:
         self._tracker.push(corr_id, line)
+
+    def reset(self) -> None:
+        """Drop queued replies and cached modal/settings state after a gap."""
+        self._tracker.clear()
+        self._settings = GrblSettings.empty()
 
     def complete(self, corr_id: str) -> PendingCommand | None:
         return self._tracker.complete(corr_id)
@@ -597,6 +608,7 @@ __all__ = [
     "StatusReport",
     "VersionInfo",
     "is_comment_or_empty",
+    "is_reset_banner",
     "load_firmware_events",
     "load_probe_events",
     "parse_limit_event",

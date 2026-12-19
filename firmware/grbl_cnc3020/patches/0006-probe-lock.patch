@@ -1,0 +1,111 @@
+diff --git a/grbl/gcode.c b/grbl/gcode.c
+--- a/grbl/gcode.c
++++ b/grbl/gcode.c
+@@ -835,6 +835,12 @@
+   if (axis_command) { bit_false(value_words,(bit(WORD_X)|bit(WORD_Y)|bit(WORD_Z))); } // Remove axis words.
+   if (value_words) { FAIL(STATUS_GCODE_UNUSED_WORDS); } // [Unused words]
+ 
++  // Z Probe no-XY lock: refuse any X/Y block before motion (plan 016 D-3/D-4).
++  if ((axis_words & ((1<<X_AXIS)|(1<<Y_AXIS))) &&
++      (sys.probe_lock || sys.probe_cycle || probe_get_state())) {
++    FAIL(STATUS_SYSTEM_GC_LOCK);
++  }
++
+   /* -------------------------------------------------------------------------------------
+      STEP 4: EXECUTE!!
+      Assumes that all error-checking has been completed and no failure modes exist. We just
+diff --git a/grbl/motion_control.c b/grbl/motion_control.c
+--- a/grbl/motion_control.c
++++ b/grbl/motion_control.c
+@@ -43,6 +43,12 @@
+   // Refuse motion back into a limit whose pin is still engaged (plan 008 D-F4).
+   if (limits_is_blocked(target)) { return; }
+ 
++  // Z Probe no-XY lock: suppress any planned X/Y motion (plan 016 D-3).
++  if (sys.probe_lock || sys.probe_cycle || probe_get_state()) {
++    if (lround(target[X_AXIS]*settings.steps_per_mm[X_AXIS]) != sys_position[X_AXIS] ||
++        lround(target[Y_AXIS]*settings.steps_per_mm[Y_AXIS]) != sys_position[Y_AXIS]) { return; }
++  }
++
+   // If in check gcode mode, prevent motion by blocking planner. Soft limits still work.
+   if (sys.state == STATE_CHECK_MODE) { return; }
+ 
+diff --git a/grbl/stepper.c b/grbl/stepper.c
+--- a/grbl/stepper.c
++++ b/grbl/stepper.c
+@@ -402,6 +402,7 @@
+ 
+   // Reset step out bits.
+   st.step_outbits = 0;
++  uint8_t no_xy = sys.probe_lock || sys.probe_cycle || probe_get_state();
+ 
+   // Execute step displacement profile by Bresenham line algorithm
+   #ifdef ADAPTIVE_MULTI_AXIS_STEP_SMOOTHING
+@@ -410,10 +411,12 @@
+     st.counter_x += st.exec_block->steps[X_AXIS];
+   #endif
+   if (st.counter_x > st.exec_block->step_event_count) {
+-    st.step_outbits |= (1<<X_STEP_BIT);
+     st.counter_x -= st.exec_block->step_event_count;
+-    if (st.exec_block->direction_bits & (1<<X_DIRECTION_BIT)) { sys_position[X_AXIS]--; }
+-    else { sys_position[X_AXIS]++; }
++    if (!no_xy) { // Zero X/Y steps while probe-locked, pin active or G38 cycle (plan 016 D-3).
++      st.step_outbits |= (1<<X_STEP_BIT);
++      if (st.exec_block->direction_bits & (1<<X_DIRECTION_BIT)) { sys_position[X_AXIS]--; }
++      else { sys_position[X_AXIS]++; }
++    }
+   }
+   #ifdef ADAPTIVE_MULTI_AXIS_STEP_SMOOTHING
+     st.counter_y += st.steps[Y_AXIS];
+@@ -421,10 +424,12 @@
+     st.counter_y += st.exec_block->steps[Y_AXIS];
+   #endif
+   if (st.counter_y > st.exec_block->step_event_count) {
+-    st.step_outbits |= (1<<Y_STEP_BIT);
+     st.counter_y -= st.exec_block->step_event_count;
+-    if (st.exec_block->direction_bits & (1<<Y_DIRECTION_BIT)) { sys_position[Y_AXIS]--; }
+-    else { sys_position[Y_AXIS]++; }
++    if (!no_xy) {
++      st.step_outbits |= (1<<Y_STEP_BIT);
++      if (st.exec_block->direction_bits & (1<<Y_DIRECTION_BIT)) { sys_position[Y_AXIS]--; }
++      else { sys_position[Y_AXIS]++; }
++    }
+   }
+   #ifdef ADAPTIVE_MULTI_AXIS_STEP_SMOOTHING
+     st.counter_z += st.steps[Z_AXIS];
+diff --git a/grbl/system.c b/grbl/system.c
+--- a/grbl/system.c
++++ b/grbl/system.c
+@@ -170,6 +170,13 @@
+           break;
+       }
+       break;
++    case 'P' : // Z Probe no-XY lock '$P=1'/'$P=0' [IDLE only] (plan 016 D-4).
++      if (sys.state != STATE_IDLE) { return(STATUS_SYSTEM_GC_LOCK); }
++      if (line[2] != '=' || line[4] != 0) { return(STATUS_INVALID_STATEMENT); }
++      if (line[3] == '1') { sys.probe_lock = true; }
++      else if (line[3] == '0') { sys.probe_lock = false; }
++      else { return(STATUS_INVALID_STATEMENT); }
++      break;
+     default :
+       // Block any system command that requires the state as IDLE/ALARM. (i.e. EEPROM, homing)
+       if ( !(sys.state == STATE_IDLE || sys.state == STATE_ALARM) ) { return(STATUS_IDLE_ERROR); }
+@@ -179,6 +186,7 @@
+           else { report_ngc_parameters(); }
+           break;
+         case 'H' : // Perform homing cycle [IDLE/ALARM]
++          if (sys.probe_lock) { return(STATUS_SYSTEM_GC_LOCK); } // No homing XY while probe-locked (plan 016 D-4).
+           if (bit_isfalse(settings.flags,BITFLAG_HOMING_ENABLE)) {return(STATUS_SETTING_DISABLED); }
+           if (system_check_safety_door_ajar()) { return(STATUS_CHECK_DOOR); } // Block if safety door is ajar.
+           sys.state = STATE_HOMING; // Set system state variable
+diff --git a/grbl/system.h b/grbl/system.h
+--- a/grbl/system.h
++++ b/grbl/system.h
+@@ -131,6 +131,7 @@
+   uint8_t limit_stop;          // A limit event is stopping the active cycle (plan 008).
+   uint8_t probe_guard;         // Pending Z-down probe-guard event: 1=blocked, 2=stopped (plan 014).
+   uint8_t probe_cycle;         // A G38.x probe cycle owns its stop (plan 014 C-3).
++  uint8_t probe_lock;          // Probe no-XY lock: 1=locked, cleared by reset (plan 016 D-4).
+   uint8_t step_control;        // Governs the step segment generator depending on system state.
+   uint8_t probe_succeeded;     // Tracks if last probing cycle was successful.
+   uint8_t homing_axis_lock;    // Locks axes when limits engage. Used as an axis motion mask in the stepper ISR.
