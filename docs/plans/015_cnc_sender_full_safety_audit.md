@@ -412,7 +412,7 @@ must add. No live machine move is part of this plan.
         `git status --short`.
       VALIDATES: D-4; D-6; plan 014 C-2/C-4; plan 006 D-10; AGENTS no-silent-assumptions.
 
-- [ ] TASK-8: Audit GUI worker, operator controls and interlock surface
+- [x] TASK-8: Audit GUI worker, operator controls and interlock surface
       PRECONDITIONS: TASK-1 and TASK-2 done; reports exist; no serial port is opened; GUI tests
         run with `QT_QPA_PLATFORM=offscreen`.
       ACTIONS: read `gui/controller.py`, `gui/window.py`, `gui/manual_panel.py`, `gui/job_panel.py`,
@@ -564,6 +564,6 @@ must add. No live machine move is part of this plan.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same
 step as the work, and an unticked card is not done.
 status: pending
-current_task: TASK-8
+current_task: TASK-9
 last_updated: 2026-12-19
 
