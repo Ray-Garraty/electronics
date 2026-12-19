@@ -111,6 +111,22 @@ def test_realtime_is_emitted_and_forwarded(tmp_path: Path) -> None:
     assert "!" in fake.written
 
 
+def test_io_observers_report_lines_and_hide_automatic_status_polls(tmp_path: Path) -> None:
+    session, _journal, _fake = _session(tmp_path)
+    sent: list[str] = []
+    received: list[str] = []
+    session.on_tx = sent.append
+    session.on_rx = received.append
+    session.open("fake")
+    session.command("G4 P0", actor="cli")
+    session.poll_status(actor="cli")
+    session.release()
+    assert "G4 P0" in sent
+    assert "ok" in received
+    assert sent.count("?") == 1
+    assert len([line for line in received if line.startswith("<")]) == 1
+
+
 def test_reconnect_emits_gap_and_rebaselines(tmp_path: Path) -> None:
     fakes: list[FakeGrbl] = []
 

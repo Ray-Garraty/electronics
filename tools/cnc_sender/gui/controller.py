@@ -253,6 +253,8 @@ class SenderController:
         self._require_probe_config()
         baud = self._require_serial_config().serial_baud
         session = self._session_factory(self.journal_path)
+        session.on_tx = self._log_tx
+        session.on_rx = self._log_rx
         try:
             projection = session.open(port, baud)
         except Exception:
@@ -446,6 +448,12 @@ class SenderController:
     def _emit_text(callback: TextCallback | None, text: str) -> None:
         if callback is not None:
             callback(text)
+
+    def _log_tx(self, text: str) -> None:
+        self._emit_text(self.on_log, f"> {text}")
+
+    def _log_rx(self, text: str) -> None:
+        self._emit_text(self.on_log, f"< {text}")
 
 
 __all__ = ["ControllerError", "SenderController"]

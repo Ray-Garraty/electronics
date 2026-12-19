@@ -92,6 +92,8 @@ class Session:
         self._limit_pending: LimitEvent | None = None
         self._last_limit_event: LimitEvent | None = None
         self._clearing_limit = False
+        self.on_tx: Callable[[str], None] | None = None
+        self.on_rx: Callable[[str], None] | None = None
 
     def open(self, port: str | None = None, baud: int = DEFAULT_BAUD) -> SessionProjection:
         if self._log is not None:
@@ -149,6 +151,8 @@ class Session:
             corr_id=corr_id,
             payload=sent_payload,
         )
+        if not (status and subsystem == "session"):
+            self._notify(self.on_tx, text)
         if not status:
             self._protocol.push_sent(corr_id, text)
         transport.write(wire_bytes)
@@ -195,6 +199,8 @@ class Session:
                 on_poll()
             chunk = transport.read(0.05)
             for line in framer.feed(chunk):
+                if not (status and subsystem == "session"):
+                    self._notify(self.on_rx, line)
                 responses.append(line)
                 response = self._protocol.consume(line)
                 parsed.append(response)
@@ -367,6 +373,7 @@ class Session:
             actor=actor or self._actor,
             payload={"byte": byte.hex()},
         )
+        self._notify(self.on_tx, f"0x{byte.hex()}")
         transport.write(byte)
 
     def send_unacked(
@@ -397,6 +404,7 @@ class Session:
             corr_id=corr_id,
             payload=sent_payload,
         )
+        self._notify(self.on_tx, text)
         self._protocol.push_sent(corr_id, text)
         transport.write(wire_bytes)
         return corr_id
@@ -440,6 +448,7 @@ class Session:
                 time.sleep(0.01)
 
     def _record_reset_line(self, line: str, actor: str) -> None:
+        self._notify(self.on_rx, line)
         parsed = self._protocol.consume(line)
         if isinstance(parsed, LimitEvent):
             self._record_limit_event(parsed, actor)
@@ -587,6 +596,11 @@ class Session:
             corr_id=corr_id,
             payload=payload,
         )
+
+    @staticmethod
+    def _notify(callback: Callable[[str], None] | None, text: str) -> None:
+        if callback is not None:
+            callback(text)
 
     def _flush(self) -> None:
         if self._log is not None:

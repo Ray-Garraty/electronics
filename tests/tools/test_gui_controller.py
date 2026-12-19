@@ -108,6 +108,22 @@ def test_jog_uses_the_core_jog_line_and_reports_status(tmp_path: Path) -> None:
         controller.shutdown()
 
 
+def test_jog_publishes_the_sent_command_and_machine_response_to_the_log(tmp_path: Path) -> None:
+    fake = FakeGrbl()
+    controller = _controller(tmp_path, fake)
+    logs: list[str] = []
+    controller.on_log = logs.append
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected)
+        controller.jog("X", 1, 1.0)
+        _wait_until(lambda: "> $J=G91 X+1.000 F200" in logs)
+        tx_index = logs.index("> $J=G91 X+1.000 F200")
+        _wait_until(lambda: "< ok" in logs[tx_index + 1 :])
+    finally:
+        controller.shutdown()
+
+
 def test_send_command_reports_core_errors_through_the_error_callback(tmp_path: Path) -> None:
     fake = FakeGrbl()
     controller = _controller(tmp_path, fake)
