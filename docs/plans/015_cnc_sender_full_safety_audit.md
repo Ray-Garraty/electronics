@@ -249,7 +249,7 @@ must add. No live machine move is part of this plan.
         `git status --short`.
       VALIDATES: D-3; D-5; plan 013; plan 006 D-5/D-6/D-7; plan 008 limit contract.
 
-- [ ] TASK-4: Audit probing, height-map and transform safety against plan 014 and Candle
+- [x] TASK-4: Audit probing, height-map and transform safety against plan 014 and Candle
       PRECONDITIONS: TASK-1 and TASK-2 done; reports exist; no serial port is opened; plan 014
         status at execution is recorded in the report.
       ACTIONS: read `probe.py`, `probe_config.py`, `heightmap.py`, `mapfile.py`, plan 014 and the
@@ -564,6 +564,6 @@ must add. No live machine move is part of this plan.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same
 step as the work, and an unticked card is not done.
 status: pending
-current_task: TASK-4
+current_task: TASK-5
 last_updated: 2026-12-19
 
