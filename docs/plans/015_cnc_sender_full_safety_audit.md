@@ -457,7 +457,7 @@ must add. No live machine move is part of this plan.
         `git status --short`.
       VALIDATES: plan 007 D-9; D-3; D-5; D-6.
 
-- [ ] TASK-9: Audit test-harness fidelity and hazard coverage
+- [x] TASK-9: Audit test-harness fidelity and hazard coverage
       PRECONDITIONS: TASK-2 done and TASK-3..TASK-8 done; their reports and probe scripts exist;
         no serial port is opened.
       ACTIONS: read `fake_grbl.py`, `tests/tools/test_motion.py`, `tests/tools/test_session.py`,
@@ -564,6 +564,6 @@ must add. No live machine move is part of this plan.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same
 step as the work, and an unticked card is not done.
 status: pending
-current_task: TASK-9
+current_task: TASK-10
 last_updated: 2026-12-19
 
