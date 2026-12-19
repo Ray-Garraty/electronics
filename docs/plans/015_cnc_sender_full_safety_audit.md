@@ -329,7 +329,7 @@ must add. No live machine move is part of this plan.
         `git status --short`.
       VALIDATES: ADR 0007 D-4/D-6/D-7; ADR 0009; D-3; D-6.
 
-- [ ] TASK-6: Audit session, protocol, state projection and recovery boundaries
+- [x] TASK-6: Audit session, protocol, state projection and recovery boundaries
       PRECONDITIONS: TASK-1 and TASK-2 done; reports exist; no serial port is opened.
       ACTIONS: read `session.py`, `protocol.py`, `state.py`, `events.py`, and the recovery/
         connection rows of the Candle matrix; write and run `probes/session_probes.py` with a
@@ -564,6 +564,6 @@ must add. No live machine move is part of this plan.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same
 step as the work, and an unticked card is not done.
 status: pending
-current_task: TASK-6
+current_task: TASK-7
 last_updated: 2026-12-19
 
