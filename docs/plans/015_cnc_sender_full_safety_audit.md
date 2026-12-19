@@ -369,7 +369,7 @@ must add. No live machine move is part of this plan.
         `git status --short`.
       VALIDATES: ADR 0007 D-4; D-3; D-4; D-6; plan 008/014 event contracts.
 
-- [ ] TASK-7: Audit profiles, limits, preflight and CLI entry-point safety
+- [x] TASK-7: Audit profiles, limits, preflight and CLI entry-point safety
       PRECONDITIONS: TASK-1 and TASK-2 done; reports exist; no serial port is opened.
       ACTIONS: read `preflight.py`, `limits_config.py`, `probe_config.py`, `calibration.py`,
         `serial_config.py`, `runtime.py`, `cli.py`, `gui/profiles.py`, `tests/tools/test_preflight.py`
@@ -564,6 +564,6 @@ must add. No live machine move is part of this plan.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same
 step as the work, and an unticked card is not done.
 status: pending
-current_task: TASK-7
+current_task: TASK-8
 last_updated: 2026-12-19
 
