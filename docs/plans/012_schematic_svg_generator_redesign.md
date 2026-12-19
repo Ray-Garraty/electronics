@@ -397,7 +397,7 @@ measured before code is written. Existing approved board designs are never overw
         docs/plans/012_schematic_svg_generator_redesign.md TASK-9`.
       VALIDATES: README §7 G3; schematic_generation.md §1, §7-§8, §12; D-1; D-2.
 
-- [ ] TASK-10: Prove the 600 s SVG-only budget and two-board acceptance evidence
+- [x] TASK-10: Prove the 600 s SVG-only budget and two-board acceptance evidence
       PRECONDITIONS: TASK-9 done; both boards pass candidate fidelity tests; spec §12.1 owns
         the 600 s cap.
       ACTIONS: add `tests/harness/test_schematic_generator_perf.py` timing the SVG-only path
@@ -421,8 +421,9 @@ measured before code is written. Existing approved board designs are never overw
         `tests/harness/test_schematic_layout_deterministic.py`.
       LOCKED DECISIONS: D-1; D-2; D-3 timing scope is one board, SVG-only, 600 s; D-4 harness
         placement with diagen router; existing `tools/cnc_sender/gui/` edits out of scope.
-      EVIDENCE: pytest/perf output, per-board timing JSON under ignored output and
-        `/tmp/opencode/schematic_012_recon/PERF.md`; `measured: 88,688 B` via `card_context.py`.
+      EVIDENCE: pytest output (2 passed), per-board timing JSON under ignored output and
+        `/tmp/opencode/schematic_012_recon/PERF.md`; SVG-only 0.6714 s / 4.2900 s;
+        `measured: 107,324 B` via `card_context.py`.
       NO-GO: do not count KiCad export/round-trip in the SVG-only timer; do not skip a slow board;
         do not overwrite committed `schematic.kicad_sch`; do not loosen timeouts.
       ROLLBACK: delete the new performance test and scratch evidence; re-edit any timing seam in
@@ -483,5 +484,5 @@ Completion rule: the `[x]` checkbox is the single source of truth for a card; ti
 step as the work, and an unticked card is not done. `status` and `current_task` are derived from
 the boxes and never maintained independently. Do not mark the plan completed until TASK-11 is done.
 status: in_progress
-current_task: TASK-10
+current_task: TASK-11
 last_updated: 2026-12-19
