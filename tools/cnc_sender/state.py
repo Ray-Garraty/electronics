@@ -333,7 +333,8 @@ def _apply_status(acc: _Accumulator, status: StatusReport) -> None:
             del acc.pending_snaps[index]
         acc.position = _apply_offsets(status.position, acc.axis_offsets)
     acc.position_kind = status.position_kind
-    acc.wco = status.wco
+    if status.wco is not None:
+        acc.wco = status.wco
     acc.pins = status.pins
     acc.buffer = status.buffer or acc.buffer
     acc.overrides = status.overrides or acc.overrides

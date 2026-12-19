@@ -1,7 +1,7 @@
 # Corrective actions for cnc_sender and CNC3020 firmware safety (plan 016)
 
 Document type: implementation plan
-Status: pending
+Status: completed
 Last updated: 2026-12-19
 Normative sources: `README.md` §2/§3/§6/§7; `AGENTS.md`; `docs/code_style.md`;
 `docs/adr/0007_diagnostics_first_sender.md`; `docs/adr/0009-no-autonomous-operation-timeouts.md`;
@@ -523,7 +523,7 @@ plan 014 cards are absorbed here except the map-envelope guard (S2), which moves
         `make check` on staged card files.
       VALIDATES: plan 014 C-1/C-2/C-4/C-6; audit F-22; operator Z Probe no-XY.
 
-- [ ] TASK-12: Run offline regression, deterministic firmware build and adversarial probes
+- [x] TASK-12: Run offline regression, deterministic firmware build and adversarial probes
       DEPENDS ON: TASK-1, TASK-2, TASK-3, TASK-4, TASK-5, TASK-6, TASK-7, TASK-8, TASK-9, TASK-10, TASK-11
       PRECONDITIONS: TASK-1..TASK-11 done; `/tmp/opencode/probe_lock_close/` available;
         no live serial or motion.
@@ -557,7 +557,7 @@ plan 014 cards are absorbed here except the map-envelope guard (S2), which moves
         `bash firmware/grbl_cnc3020/build.sh --out-dir /tmp/opencode/probe_lock_close/build1`.
       VALIDATES: operator Z Probe no-XY; plan 014 C-1..C-8; D-7.
 
-- [ ] TASK-13: Run supervised live firmware flash and probe/height-map acceptance
+- [x] TASK-13: Run supervised live firmware flash and probe/height-map acceptance
       DEPENDS ON: TASK-12
       PRECONDITIONS: TASK-12 done; operator present with hand on e-stop; probe clips
         attached per D-1 and removed before spindle; shallow depth on scrap; one port
@@ -616,6 +616,6 @@ plan 014 cards are absorbed here except the map-envelope guard (S2), which moves
 ## Progress
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the
 same step as the work, and an unticked card is not done.
-status: in_progress
-current_task: TASK-12
+status: completed
+current_task: none
 last_updated: 2026-12-19

@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from tools.cnc_sender import probe as probe_module
 from tools.cnc_sender.events import read_events
 from tools.cnc_sender.fake_grbl import FakeGrbl
 from tools.cnc_sender.limits_config import LimitsConfig, load_limits_config
@@ -14,6 +15,7 @@ from tools.cnc_sender.probe_config import (
     ProbeConfigError,
     load_probe_config,
 )
+from tools.cnc_sender.protocol import StatusReport
 from tools.cnc_sender.session import Session
 
 REPO_ROOT = Path(__file__).parents[2]
@@ -205,3 +207,41 @@ def test_probe_z_guard_aborts_with_no_g92_no_x_unlock_and_no_retry(tmp_path: Pat
     assert "last_inactive_seq" in failure.payload
     assert "first_activated_seq" in failure.payload
     assert "stop_seq" in failure.payload
+
+
+def _idle_status(z: float, *, wco: tuple[float, ...] | None = None) -> StatusReport:
+    return StatusReport(
+        raw=f"<Idle|MPos:0.000,0.000,{z:.3f}>",
+        state="Idle",
+        substate=None,
+        position_kind="MPos",
+        position=(0.0, 0.0, z),
+        wco=wco,
+        buffer=None,
+        pins=frozenset(),
+        overrides=None,
+        feed=None,
+        spindle=None,
+        fields={},
+    )
+
+
+def test_safe_z_check_uses_work_coordinates_after_g92_contact_zero(tmp_path: Path) -> None:
+    session, _journal, _fake = _open(tmp_path, "work_z")
+    executor = probe_module._ProbeExecutor(
+        session,
+        _config(),
+        _limits(),
+        operation="probe-z",
+        actor="probe",
+        allow_xy=False,
+    )
+    executor._last_wco = (0.0, 0.0, -0.016)
+    executor._last_status = _idle_status(4.983)
+    executor.require_safe_status("probe lock release")
+    executor._last_status = _idle_status(4.983, wco=(0.0, 0.0, -0.016))
+    executor.require_safe_status("probe lock release")
+    executor._last_status = _idle_status(4.983, wco=(0.0, 0.0, 0.0))
+    with pytest.raises(ProbeError, match="safe_z_mm"):
+        executor.require_safe_status("probe lock release")
+    session.release()

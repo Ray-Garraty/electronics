@@ -33,6 +33,7 @@ _PRB = re.compile(
 )
 _MOVING = frozenset({"Run", "Jog", "Home"})
 _SAFE_Z_TOLERANCE = 0.001
+_WCO_REFRESH_POLLS = 12
 _TELEMETRY_INTERVAL = 1.0 / PROBE_TELEMETRY_HZ
 _AXIS_VALUE = re.compile(r"([XYZ])\s*([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))", re.IGNORECASE)
 _FEED_VALUE = re.compile(r"(?<![A-Za-z])F\s*([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))", re.IGNORECASE)
@@ -343,6 +344,7 @@ class _ProbeExecutor:
         self._allow_xy = allow_xy
         self._locked = False
         self._last_status: StatusReport | None = None
+        self._last_wco: tuple[float, ...] | None = None
         self.telemetry = _TelemetryStats()
 
     @property
@@ -418,6 +420,8 @@ class _ProbeExecutor:
             )
         except SessionError as exc:
             raise ProbeError(f"probe status failed: {exc}") from exc
+        if status.wco is not None:
+            self._last_wco = status.wco
         self.telemetry.observe(status)
         self._last_status = status
         return status
@@ -431,6 +435,13 @@ class _ProbeExecutor:
             status = self._poll_telemetry(step, point_index)
             next_sample = time.monotonic() + _TELEMETRY_INTERVAL
             if status.state == "Idle":
+                if self._last_wco is None:
+                    for _ in range(_WCO_REFRESH_POLLS):
+                        status = self._poll_telemetry(step, point_index)
+                        if status.state != "Idle":
+                            raise ProbeError(f"probe motion restarted in state {status.state}")
+                        if self._last_wco is not None:
+                            break
                 return status
             if status.state not in _MOVING:
                 raise ProbeError(f"probe motion stopped in state {status.state}")
@@ -450,6 +461,8 @@ class _ProbeExecutor:
         error = _error_line(responses)
         if error is not None:
             raise ProbeError(f"probe line '{line}' returned {error}")
+        if line_kind == "g92":
+            self._last_wco = None
         return responses
 
     def send_motion(
@@ -492,8 +505,17 @@ class _ProbeExecutor:
             or not all(math.isfinite(float(item)) for item in position[:3])
         ):
             raise ProbeError(f"{context} requires a finite position")
-        z_value = float(position[2])
-        if abs(z_value - self._config.safe_z_mm) > _SAFE_Z_TOLERANCE:
+        z_machine = float(position[2])
+        wco = status.wco
+        if wco is None:
+            wco = self._last_wco
+        if wco is None:
+            wco = self._session.machine.wco
+        if wco is not None and len(wco) >= 3 and math.isfinite(float(wco[2])):
+            z_value = z_machine - float(wco[2])
+        else:
+            z_value = z_machine
+        if abs(z_value - self._config.safe_z_mm) > _SAFE_Z_TOLERANCE + 1e-9:
             raise ProbeError(
                 f"{context} requires Z at safe_z_mm {self._config.safe_z_mm:g}, "
                 f"observed {z_value:g}"
