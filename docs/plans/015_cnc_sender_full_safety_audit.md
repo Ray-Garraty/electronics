@@ -292,7 +292,7 @@ must add. No live machine move is part of this plan.
         `git status --short`.
       VALIDATES: plan 014 C-1..C-8; D-3; D-6; plan 013 incident contract.
 
-- [ ] TASK-5: Audit job streaming, pause/stop, check mode and tool-change safety
+- [x] TASK-5: Audit job streaming, pause/stop, check mode and tool-change safety
       PRECONDITIONS: TASK-1 and TASK-2 done; reports exist; no serial port is opened.
       ACTIONS: read `job.py`, `fake_grbl.py`, `tests/tools/test_job_runner.py` and the
         job/streaming rows of `01_candle_matrix.md`; write and run `probes/job_probes.py` for
@@ -564,6 +564,6 @@ must add. No live machine move is part of this plan.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same
 step as the work, and an unticked card is not done.
 status: pending
-current_task: TASK-5
+current_task: TASK-6
 last_updated: 2026-12-19
 
