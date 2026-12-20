@@ -318,7 +318,7 @@ def _content(path: str, text: str) -> tuple[list[Finding], list[Finding]]:
     return errors, _band_findings(path, lines)
 
 
-def _status(lines: list[str]) -> str | None:
+def plan_status(lines: list[str]) -> str | None:
     bounds = _section(lines, "Progress")
     if bounds is None:
         return None
@@ -396,7 +396,7 @@ def check_plan(path: str, text: str, root: Path = Path(".")) -> tuple[list[Findi
     naming = check_naming(path)
     if naming is not None:
         errors.insert(0, naming)
-    if _status(lines) == "completed" and not path.startswith("docs/plans/archive/"):
+    if plan_status(lines) == "completed" and not path.startswith("docs/plans/archive/"):
         errors.append(
             Finding(RULE_ARCHIVE, path, 1, "completed plan must live in docs/plans/archive/")
         )

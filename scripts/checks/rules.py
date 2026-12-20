@@ -39,6 +39,13 @@ IMPLEMENTED: dict[str, str] = {
     "PLN-009": "scripts.checks.plans",
     "PLN-010": "scripts.checks.plans",
     "PLN-011": "scripts.checks.plans",
+    "ISS-001": "scripts.checks.issues",
+    "ISS-002": "scripts.checks.issues",
+    "ISS-003": "scripts.checks.issues",
+    "ISS-004": "scripts.checks.issues",
+    "ISS-005": "scripts.checks.issues",
+    "ISS-006": "scripts.checks.issues",
+    "ISS-007": "scripts.checks.issues",
 }
 
 CUSTOM_RULES: frozenset[str] = frozenset(

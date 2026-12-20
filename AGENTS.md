@@ -126,6 +126,10 @@ gaps; never mask a missing critical dependency.
   operator interview and brainstorming. Expensive-to-change decisions first, via
   the Question Tool; cheap-to-fix details second or skipped. NEVER load it to
   execute an approved TS (Stage 1+) or to rework a committed board.
+- `bug-reporting` (`.opencode/skills/bug-reporting/SKILL.md`): load when creating or
+  editing a bug report under `docs/issues/`. SSOT for the issue format (frontmatter,
+  the seven sections, status/accepted/plan_ref state machine); enforced by
+  `scripts/checks/issues.py` (`ISS-001`–`ISS-007`) in the commit gate.
 
 ## Repo shape
 

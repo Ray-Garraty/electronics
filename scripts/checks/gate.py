@@ -14,6 +14,7 @@ from typing import cast
 IN_SCOPE_ROOTS = ("harness/", "lib/", "scripts/", "tests/", "tools/")
 IN_SCOPE_FILES = frozenset({"pyproject.toml", "uv.lock", "opencode.json"})
 PLAN_PREFIX = "docs/plans/"
+ISSUE_PREFIX = "docs/issues/"
 PYTHON_SUFFIXES = (".py", ".pyi")
 SHELL_SUFFIXES = (".sh", ".bash")
 DATA_SUFFIXES = (".yaml", ".yml", ".json")
@@ -89,6 +90,10 @@ def in_scope(path: str) -> bool:
 
 def is_plan(path: str) -> bool:
     return path.startswith(PLAN_PREFIX) and path.endswith(".md")
+
+
+def is_issue(path: str) -> bool:
+    return path.startswith(ISSUE_PREFIX) and path.endswith(".md")
 
 
 def is_python(path: str) -> bool:
@@ -469,6 +474,14 @@ def _run_plan_checks(plans: list[str], check_all: bool, root: Path) -> None:
         _run_check("PLN-001/PLN-008", [*base, *plans], root)
 
 
+def _run_issue_checks(issues: list[str], check_all: bool, root: Path) -> None:
+    base = [sys.executable, "-m", "scripts.checks.issues", "--root", str(root)]
+    if check_all:
+        _run_check("ISS-001/ISS-007", base, root)
+    elif issues:
+        _run_check("ISS-001/ISS-007", [*base, *issues], root)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     check_all = _parse_mode(argv)
     root = repo_root()
@@ -478,9 +491,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         if check_all
         else [name for name in all_files if is_plan(name) and (root / name).is_file()]
     )
+    issues = (
+        []
+        if check_all
+        else [name for name in all_files if is_issue(name) and (root / name).is_file()]
+    )
     if not check_all:
         _fail_if_partially_staged(plans, dirty)
+        _fail_if_partially_staged(issues, dirty)
     _run_plan_checks(plans, check_all, root)
+    _run_issue_checks(issues, check_all, root)
     files = [name for name in all_files if in_scope(name) and (root / name).is_file()]
     if not check_all:
         _fail_if_partially_staged(files, dirty)

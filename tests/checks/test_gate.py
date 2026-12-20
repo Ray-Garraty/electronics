@@ -9,6 +9,7 @@ from scripts.checks.gate import (
     _board_has_circuit_inputs,
     classify,
     in_scope,
+    is_issue,
     is_plan,
     is_shell,
     pyright_targets,
@@ -35,6 +36,13 @@ def test_plan_detection() -> None:
     assert is_plan("docs/plans/archive/024_sample.md")
     assert not is_plan("docs/plans/024_sample.txt")
     assert not is_plan("docs/specs/schematic_generation.md")
+
+
+def test_issue_detection() -> None:
+    assert is_issue("docs/issues/26_12_20_sample.md")
+    assert is_issue("docs/issues/archive/26_12_20_sample.md")
+    assert not is_issue("docs/issues/26_12_20_sample.txt")
+    assert not is_issue("docs/plans/024_sample.md")
 
 
 def test_classify() -> None:

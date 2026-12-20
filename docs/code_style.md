@@ -326,7 +326,8 @@ rule and the rule is named by `README.md` or this document. Then:
 
 The custom checks allowed today are `ARCH-001`, the shared comment checker
 (`CMT-001` / `CMT-002`), `ARCH-004`, `ARCH-006`, `PROC-001`, `PROC-002`, the plan linter
-(`PLN-001`-`PLN-011`) and the `STY-009` precision filter around pinned `vulture`.
+(`PLN-001`-`PLN-011`), the issue linter (`ISS-001`-`ISS-007`) and the `STY-009`
+precision filter around pinned `vulture`.
 `STY-009` keeps the heavy scan in the pinned tool and only post-processes its
 output in stdlib; it runs only when Python files are staged and stays within the
 §4.3 commit budget. `ARCH-004` is added before the first harness layer exists
@@ -354,6 +355,27 @@ explicitly staged archive path, never by the automatic full audit.
 | `PLN-009` | A repo-relative path cited in a plan exists, unless it is a planned file in an unticked card's `AFFECTS` | ERROR | `scripts.checks.plans` |
 | `PLN-010` | A `TASK-N` card does not depend on or reference a later `TASK-M`; dependencies are backward-only (`BLOCKS` and reverse notes are allowed) | ERROR | `scripts.checks.plans` |
 | `PLN-011` | Every active-plan card declares `DEPENDS ON:` with existing earlier `TASK-M` ids or `none`; archived plans are frozen | ERROR | `scripts.checks.plans` |
+
+### 6.7 Issue documents
+
+The authoring rules live in `.opencode/skills/bug-reporting/`; this catalog owns only
+what a linter can enforce. `scripts.checks.issues` accepts explicit issue paths (the
+commit hook passes the staged set) or, with no arguments, discovers every active
+`docs/issues/*.md` for a full audit. Archived issues are frozen history: they are
+checked only when the commit hook passes an explicitly staged archive path, never by
+the automatic full audit. The issue linter is worth its maintenance cost because a
+bug report is the SSOT for a defect's problem, evidence and validation; a missing
+section or a faked `resolved` status makes the record unusable for the next reader.
+
+| ID | Rule | Level | Enforced by |
+|---|---|---|---|
+| `ISS-001` | An issue is `docs/issues/<YY_MM_DD>_<slug>.md` or `docs/issues/archive/<YY_MM_DD>_<slug>.md` | ERROR | `scripts.checks.issues` |
+| `ISS-002` | The YAML frontmatter carries the required fields and allowed enums only | ERROR | `scripts.checks.issues` |
+| `ISS-003` | The body carries the seven required `##` sections in exact order | ERROR | `scripts.checks.issues` |
+| `ISS-004` | The single `#` heading matches the frontmatter `title` | ERROR | `scripts.checks.issues` |
+| `ISS-005` | `resolved` requires `accepted: true` and `accepted: true` requires `resolved` | ERROR | `scripts.checks.issues` |
+| `ISS-006` | `plan_ref` resolves to an existing plan, and plan status and issue status agree | ERROR | `scripts.checks.issues` |
+| `ISS-007` | No line exceeds 120 characters | ERROR | `scripts.checks.issues` |
 
 ## 7. Semgrep policy
 
