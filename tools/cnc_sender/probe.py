@@ -358,6 +358,10 @@ class _ProbeExecutor:
             raise ProbeError(f"{action} precondition failed: {exc}") from exc
         if state.state != "Idle":
             raise ProbeError(f"{action} requires Idle, machine is {state.state}")
+        if not self._session.position_homed:
+            raise ProbeError(
+                f"{action} requires a referenced position frame after a reset; run homing first"
+            )
         if state.probe_triggered:
             raise ProbeError(f"{action} requires an inactive probe pin")
 

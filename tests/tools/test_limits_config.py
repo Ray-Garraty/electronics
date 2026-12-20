@@ -38,8 +38,8 @@ def test_cnc3020_profile_loads_with_its_hash() -> None:
     config = load_limits_config(CNC3020)
     raw = yaml.safe_load(CNC3020.read_text(encoding="utf-8"))
     assert config.safe_z == 3.0
-    assert config.max_feed_xy == 200
-    assert config.max_feed_z == 200
+    assert config.max_feed_xy == 500
+    assert config.max_feed_z == 500
     assert config.max_probe_feed_z_mm_min == 20
     assert config.travel_x_mm == pytest.approx(raw["travel_x_mm"])
     assert config.travel_y_mm == pytest.approx(raw["travel_y_mm"])

@@ -739,7 +739,7 @@ class SenderController:
     def _goto_work(self) -> None:
         session = self._require_session()
         self._require_session_gate(session, "к рабочим координатам", "goto_work")
-        goto_work_xy(session, self._require_limits().safe_z, actor="gui")
+        goto_work_xy(session, actor="gui")
         self._emit_status(session.machine)
 
     def _probe_z(self) -> None:
@@ -952,8 +952,7 @@ class SenderController:
         limits = self._require_limits()
         commanded = travel_for_axis(limits, axis)
         home(session, actor="gui")
-        feed = limits.max_feed_z if axis == "Z" else limits.max_feed_xy
-        jog_to_limit(session, axis, -1, feed, limits, actor="gui")
+        jog_to_limit(session, axis, -1, None, limits, actor="gui")
         settings = GrblSettings.from_lines(session.command("$$", actor="gui", subsystem="motion"))
         key = STEPS_SETTING_KEYS[axis]
         old = settings.get_float(key)

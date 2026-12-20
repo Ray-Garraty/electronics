@@ -105,3 +105,19 @@ def test_staged_hook_does_not_run_gate_self_tests_when_nothing_selects_them(
     labels = {label for label, _ in calls}
     assert "DRIFT-004" not in labels
     assert "STY-003" in labels
+
+
+def test_staged_hook_lints_only_staged_issue_reports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _repo(tmp_path)
+    issue = "docs/issues/26_12_20_bad_issue.md"
+    unstaged = "docs/issues/26_12_20_unstaged_issue.md"
+    _write(root, issue, "---\ntype: Known Issue\n---\n")
+    _write(root, unstaged, "---\ntype: Known Issue\n---\n")
+    _git(root, "add", issue)
+
+    calls = _record(root, monkeypatch)
+    args = dict(calls)["ISS-001/ISS-007"]
+    assert issue in args
+    assert unstaged not in args

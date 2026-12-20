@@ -62,6 +62,15 @@ def test_the_speed_slider_is_in_mm_per_min(app: QApplication) -> None:
     assert panel.jog_speed() == 75.0
 
 
+def test_the_default_speed_is_200_mm_per_min(app: QApplication) -> None:
+    panel = ManualPanel()
+    assert panel.jog_speed() == 200.0
+    panel.set_jog_speed_max(1000.0)
+    assert panel.jog_speed() == 200.0
+    panel.set_jog_speed_max(150.0)
+    assert panel.jog_speed() == 150.0
+
+
 def test_each_jog_button_emits_axis_direction_and_the_selected_step(app: QApplication) -> None:
     panel = _panel()
     panel.step_slider.setValue(2)

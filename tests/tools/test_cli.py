@@ -561,8 +561,6 @@ def test_machine_goto_work_runs_and_prints_json(
     argv = [
         "machine",
         "goto-work",
-        "--limits",
-        str(LIMITS),
         "--journal",
         str(journal),
         "--port",
@@ -572,8 +570,8 @@ def test_machine_goto_work_runs_and_prints_json(
     payload = _machine_payload(capsys)
     assert payload["command"] == "goto-work"
     assert payload["motion"]["action"] == "goto-work"
-    assert "G0 Z3.000" in fake.written
     assert "G0 X0 Y0" in fake.written
+    assert not any("G0 Z" in line for line in fake.written)
 
 
 def test_machine_probe_z_runs_and_prints_contact(

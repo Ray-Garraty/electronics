@@ -247,6 +247,7 @@ class Session:
         self._probe_guard_pending: ProbeGuardEvent | None = None
         self._probe_lock_failure: ProbeLockFailure | None = None
         self._probe_locked = False
+        self._position_frame_valid = True
         self._last_telemetry_monotonic: float | None = None
         self._cancel_event = threading.Event()
         self._framer = SerialLineFramer()
@@ -261,6 +262,15 @@ class Session:
         if self._profile_hashes is None:
             self._profile_hashes = active_profile_hashes(self._repo_root)
         return dict(self._profile_hashes)
+
+    @property
+    def position_homed(self) -> bool:
+        """True when the machine position frame is referenced (not lost by a reset)."""
+        return self._position_frame_valid
+
+    def mark_position_homed(self) -> None:
+        """Record a completed homing cycle that re-established the machine frame."""
+        self._position_frame_valid = True
 
     def bind_cancel_event(self, event: threading.Event | None) -> None:
         """Bind a caller-owned cancellation flag observed by active waits."""
@@ -317,6 +327,7 @@ class Session:
             self._probe_guard_pending = None
             self._probe_lock_failure = None
             self._probe_locked = False
+            self._position_frame_valid = True
             self._last_telemetry_monotonic = None
             self._protocol.reset()
             self._reset_framing()
@@ -337,6 +348,8 @@ class Session:
             self.command(command, actor=self._actor, subsystem="baseline")
         self._flush()
         self._gap_open = False
+        if self.machine.state == "Alarm":
+            self._position_frame_valid = False
 
     def command(
         self,

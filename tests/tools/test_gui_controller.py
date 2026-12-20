@@ -517,23 +517,26 @@ def test_home_control_requires_homing_enabled(settings: GrblSettings) -> None:
     assert gate.home is False
 
 
-def test_goto_work_requires_a_connection_scoped_z0_reference() -> None:
+def test_goto_work_gate_ignores_z_and_g92_offsets() -> None:
     missing_g92 = dict(_BASELINE)
     missing_g92["$#"] = ("[G54:0.000,0.000,0.000]", "ok")
     gate = control_gate(_healthy_state(baseline=missing_g92), connected=True)
     assert gate.ready is True
-    assert gate.goto_work is False
+    assert gate.goto_work is True
     gate = control_gate(
         _healthy_state(gaps=1, motion=MotionState(g92=None)),
         connected=True,
     )
     assert gate.ready is True
-    assert gate.goto_work is False
-    gate = control_gate(
-        _healthy_state(gaps=1, motion=MotionState(g92="[G92:0.000,0.000,0.000]")),
-        connected=True,
+    assert gate.goto_work is True
+    high_work_z = _healthy_state(
+        position=(0.0, 0.0, 30.0),
+        baseline={
+            **_BASELINE,
+            "$#": ("[G54:0.000,0.000,-30.730]", "[G92:0.000,0.000,1.530]", "ok"),
+        },
     )
-    assert gate.ready is True
+    gate = control_gate(high_work_z, connected=True)
     assert gate.goto_work is True
 
 
@@ -617,7 +620,7 @@ def test_controller_rejects_disconnected_busy_and_unhealthy_idle(tmp_path: Path)
         controller.shutdown()
 
 
-def test_controller_rejects_goto_work_without_valid_z0(tmp_path: Path) -> None:
+def test_controller_goto_work_runs_without_g92_reference(tmp_path: Path) -> None:
     fake = FakeGrbl()
     controller = _controller(tmp_path, fake)
     try:
@@ -627,33 +630,13 @@ def test_controller_rejects_goto_work_without_valid_z0(tmp_path: Path) -> None:
         missing_g92 = dict(_BASELINE)
         missing_g92["$#"] = ("[G54:0.000,0.000,0.000]", "ok")
         controller._state = _healthy_state(baseline=missing_g92)  # type: ignore[attr-defined]
-        before = list(fake.written)
-        with pytest.raises(ControllerError):
-            controller.goto_work()
-        assert fake.written == before
-        controller._state = _healthy_state(  # type: ignore[attr-defined]
-            gaps=1, motion=MotionState(g92=None)
-        )
-        before = list(fake.written)
-        with pytest.raises(ControllerError):
-            controller.goto_work()
-        assert fake.written == before
-    finally:
-        controller.shutdown()
-
-
-def test_controller_goto_work_runs_with_a_valid_connection_scoped_z0(tmp_path: Path) -> None:
-    fake = FakeGrbl()
-    controller = _controller(tmp_path, fake)
-    try:
-        controller.connect("fake")
-        _wait_until(lambda: controller.connected and not controller.worker.busy)
-        assert controller.worker.wait_idle(3.0)
         assert controller.control_gate().goto_work is True
+        before = list(fake.written)
         controller.goto_work()
         _wait_until(lambda: "G0 X0 Y0" in fake.written)
         controller.worker.wait_idle(3.0)
-        assert not any(line.startswith("$J") for line in fake.written)
+        added = fake.written[len(before) :]
+        assert not any("Z" in line for line in added if line != "?")
     finally:
         controller.shutdown()
 
@@ -904,6 +887,63 @@ def test_probe_z_guard_abort_alerts_and_keeps_zero_xy(tmp_path: Path) -> None:
         assert fake.probe_lock is False
         assert "G92 Z0" not in fake.written
         assert not [line for line in fake.written if _wire_has_xy(line)]
+    finally:
+        controller.shutdown()
+
+
+def test_probe_z_refuses_a_lost_position_frame_after_a_reset_until_homed(
+    tmp_path: Path,
+) -> None:
+    fake = FakeGrbl()
+    fake.write(b"G10 L2 P1 Z-25.000\n")
+    fake.read()
+    fake.set_probe_surface(lambda x, y: -5.0)
+    fake.set_state("Alarm")
+    controller = _controller(tmp_path, fake)
+    errors: list[str] = []
+    alerts: list[str] = []
+    controller.on_error = errors.append
+    controller.on_alert = alerts.append
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        assert fake.state == "Idle"
+        assert "$X" in fake.written
+        before = len(fake.written)
+        controller.probe_z()
+        _wait_until(lambda: not controller.worker.busy)
+        sent = fake.written[before:]
+        assert not [line for line in sent if line.startswith(("$P=1", "G1 Z", "G38.2", "G92"))], (
+            "the Z probe moved in a frame whose position the reset had lost"
+        )
+        assert errors, "the refused probe must be reported"
+    finally:
+        controller.shutdown()
+
+
+def test_probe_z_runs_after_an_explicit_home_restores_the_position_frame(
+    tmp_path: Path,
+) -> None:
+    fake = FakeGrbl()
+    fake.write(b"G10 L2 P1 Z-25.000\n")
+    fake.read()
+    fake.set_probe_surface(lambda x, y: -5.0)
+    fake.set_state("Alarm")
+    controller = _controller(tmp_path, fake)
+    errors: list[str] = []
+    controller.on_error = errors.append
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        controller.home()
+        _wait_until(lambda: "$H" in fake.written and not controller.worker.busy)
+        fake.set_probe_surface(lambda x, y: -25.0)
+        controller.probe_z()
+        _wait_until(
+            lambda: not controller.worker.busy and (bool(errors) or "G92 Z0" in fake.written)
+        )
+        assert errors == []
+        assert "G92 Z0" in fake.written
     finally:
         controller.shutdown()
 

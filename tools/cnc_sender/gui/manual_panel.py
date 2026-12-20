@@ -20,6 +20,8 @@ from PySide6.QtWidgets import (
 from tools.cnc_sender.gui.dialogs import ask_confirmation
 from tools.cnc_sender.motion import JOG_STEPS
 
+DEFAULT_JOG_SPEED = 200
+
 _CONFIRM = {
     "home": "Запустить процедуру homing?",
     "probe_z": 'Подключите щупы к заготовке и инструменту и нажмите "ОК"',
@@ -111,8 +113,8 @@ class ManualPanel(QWidget):
         self.step_slider.valueChanged.connect(self._update_step_label)
         self._update_step_label(self.step_slider.value())
         self.speed_slider = QSlider(Qt.Orientation.Horizontal)
-        self.speed_slider.setRange(1, 1)
-        self.speed_slider.setValue(1)
+        self.speed_slider.setRange(1, DEFAULT_JOG_SPEED)
+        self.speed_slider.setValue(DEFAULT_JOG_SPEED)
         self.speed_slider.setTickPosition(QSlider.TickPosition.TicksBelow)
         self.speed_slider.setTickInterval(10)
         self.speed_slider.setStyleSheet(_SLIDER_STYLE)
@@ -178,7 +180,7 @@ class ManualPanel(QWidget):
         maximum = max(1, round(max_feed))
         current = self.speed_slider.value()
         self.speed_slider.setRange(1, maximum)
-        self.speed_slider.setValue(maximum if current <= 1 else min(current, maximum))
+        self.speed_slider.setValue(min(current, maximum))
 
     def set_connected(self, connected: bool) -> None:
         self._connected = connected

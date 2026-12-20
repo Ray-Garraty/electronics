@@ -14,6 +14,16 @@ from tools.cnc_sender.gui.appearance import scale_application_font
 from tools.cnc_sender.gui.controller import SenderController
 from tools.cnc_sender.gui.window import MainWindow
 from tools.cnc_sender.runtime import default_journal_path, find_repo_root
+from tools.cnc_sender.serial_io import FALLBACK_PORT
+
+
+def auto_connect_once(window: MainWindow, port: str = FALLBACK_PORT) -> bool:
+    """Submit one connect attempt at startup when the port node exists."""
+    if not Path(port).exists():
+        return False
+    window.connection_panel.set_selection(port)
+    window.controller.connect(port)
+    return True
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -42,6 +52,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if temp_dir is not None:
             temp_dir.cleanup()
         return 0
+    auto_connect_once(window)
     return app.exec()
 
 

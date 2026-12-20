@@ -451,6 +451,44 @@ def test_connection_panel_shows_an_empty_field_when_no_usb_port(
     assert panel._port.count() == 0
 
 
+def test_startup_auto_connect_makes_one_attempt_when_the_port_node_exists(
+    app: QApplication, tmp_path: Path
+) -> None:
+    from tools.cnc_sender.gui import __main__ as gui_main
+
+    class _Recorder(FakeController):
+        def __init__(self) -> None:
+            super().__init__()
+            self.ports: list[str] = []
+
+        def connect(self, port: str) -> None:
+            self.ports.append(port)
+
+    port = tmp_path / "ttyUSB0"
+    port.touch()
+    controller = _Recorder()
+    window = MainWindow(controller, settings=_settings(tmp_path))
+    try:
+        assert gui_main.auto_connect_once(window, str(port)) is True
+        assert controller.ports == [str(port)]
+    finally:
+        window.close()
+
+
+def test_startup_auto_connect_is_skipped_when_the_port_node_is_absent(
+    app: QApplication, tmp_path: Path
+) -> None:
+    from tools.cnc_sender.gui import __main__ as gui_main
+
+    controller = FakeController()
+    window = MainWindow(controller, settings=_settings(tmp_path))
+    try:
+        assert gui_main.auto_connect_once(window, str(tmp_path / "ttyUSB0")) is False
+        assert controller.calls == []
+    finally:
+        window.close()
+
+
 def test_calibration_tab_routes_defaults_actions_and_save(
     app: QApplication, tmp_path: Path
 ) -> None:

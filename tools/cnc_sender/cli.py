@@ -295,7 +295,7 @@ def _machine_request_error(
     axis: str | None,
     step: float | None,
 ) -> str | None:
-    if command in {"jog", "goto-work", "raise-z", "probe-z"} and limits_path is None:
+    if command in {"jog", "raise-z", "probe-z"} and limits_path is None:
         return f"machine {command} requires --limits"
     if command == "probe-z" and probing_path is None:
         return "machine probe-z requires --probing"
@@ -321,12 +321,8 @@ def _machine_jog(args: argparse.Namespace, session: Session, limits: LimitsConfi
     )
 
 
-def _machine_goto_work(
-    args: argparse.Namespace, session: Session, limits: LimitsConfig | None
-) -> None:
-    if limits is None:
-        raise ValueError("machine goto-work requires --limits")
-    goto_work_xy(session, limits.safe_z, actor=args.actor)
+def _machine_goto_work(args: argparse.Namespace, session: Session) -> None:
+    goto_work_xy(session, actor=args.actor)
 
 
 def _machine_probe_z(
@@ -371,7 +367,7 @@ def _run_machine_action(
         set_work_xy_zero(session, actor=args.actor)
         return "completed", {}
     if command == "goto-work":
-        _machine_goto_work(args, session, limits)
+        _machine_goto_work(args, session)
         return "completed", {}
     if command == "probe-z":
         return "completed", _machine_probe_z(args, session, limits, probing)
@@ -634,9 +630,8 @@ def _parser() -> argparse.ArgumentParser:
     work_zero = machine_commands.add_parser("work-zero", help="set G54 X0 Y0 at the current point")
     _add_connection_options(work_zero, actor="motion")
     goto_work = machine_commands.add_parser(
-        "goto-work", help="raise Z and move to the G54 X0 Y0 origin"
+        "goto-work", help="move to the G54 X0 Y0 origin without touching Z"
     )
-    goto_work.add_argument("--limits", default=None, help="machine limits YAML")
     _add_connection_options(goto_work, actor="motion")
     probe_z_parser = machine_commands.add_parser(
         "probe-z", help="probe one Z contact and set a temporary Z0"
