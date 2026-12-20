@@ -48,7 +48,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     window.show()
     if self_check:
         app.processEvents()
-        window.close()
+        window.close_programmatically()
         if temp_dir is not None:
             temp_dir.cleanup()
         return 0

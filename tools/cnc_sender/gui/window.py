@@ -23,11 +23,17 @@ from tools.cnc_sender.calibration import STEPS_SETTING_KEYS, CalibrationReferenc
 from tools.cnc_sender.gui.calibration_panel import CalibrationPanel
 from tools.cnc_sender.gui.connection_panel import ConnectionPanel
 from tools.cnc_sender.gui.controller import (
+    JOG_TO_LIMIT_LABEL,
     ControllerError,
     SenderController,
     validate_raw_command,
 )
-from tools.cnc_sender.gui.dialogs import MessageDialog, notice_dialog, show_error
+from tools.cnc_sender.gui.dialogs import (
+    MessageDialog,
+    ask_confirmation,
+    notice_dialog,
+    show_error,
+)
 from tools.cnc_sender.gui.heightmap_panel import HeightmapPanel
 from tools.cnc_sender.gui.job_panel import JobPanel
 from tools.cnc_sender.gui.log_panel import LogPanel
@@ -101,6 +107,8 @@ class MainWindow(QMainWindow):
         self._suppress_connection_lost_ack = False
         self._limit_hits_seen: int | None = None
         self._last_firmware_alert_seq = 0
+        self._active_operation: str | None = None
+        self._skip_close_confirmation = False
         self.setWindowTitle("pcb-sender — CNC control panel")
         self.resize(1000, 720)
         self.connection_panel = ConnectionPanel()
@@ -439,6 +447,8 @@ class MainWindow(QMainWindow):
         if hits <= self._limit_hits_seen:
             return
         self._limit_hits_seen = hits
+        if self._active_operation == JOG_TO_LIMIT_LABEL:
+            return
         self._show_limit_modal(state.motion.limit)
 
     def _show_limit_modal(self, limit: MotionLimit | None) -> None:
@@ -449,7 +459,7 @@ class MainWindow(QMainWindow):
         if limit is not None and limit.direction:
             direction = f"{limit.direction:+d}"
         event_state = "?" if limit is None or limit.state is None else limit.state
-        text = f"Предел {axis} {direction} ({event_state}). Нажмите $X."
+        text = f"Предел {axis} {direction} ({event_state})."
         dialog = notice_dialog(self, "Сработал предел", text)
         dialog.open()
         self.limit_dialog = dialog
@@ -467,6 +477,7 @@ class MainWindow(QMainWindow):
         self.log_panel.set_busy(busy)
 
     def _apply_operation(self, label: str | None) -> None:
+        self._active_operation = label
         self.status_panel.set_operation(label)
 
     def _apply_job_loaded(self, plan: JobPlan) -> None:
@@ -479,7 +490,22 @@ class MainWindow(QMainWindow):
         self.heightmap_panel.show_map(heightmap)
         self.log_panel.append(f"карта: {heightmap.grid_x}x{heightmap.grid_y}")
 
+    def close_programmatically(self) -> None:
+        self._skip_close_confirmation = True
+        self.close()
+
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt override
+        if (
+            not self._skip_close_confirmation
+            and self.isVisible()
+            and not ask_confirmation(
+                self,
+                "Выйти из программы?",
+                "Подтверждение выхода",
+            )
+        ):
+            event.ignore()
+            return
         self._timer.stop()
         self._save_settings()
         self.controller.shutdown()

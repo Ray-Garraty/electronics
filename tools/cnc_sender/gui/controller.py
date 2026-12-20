@@ -84,6 +84,7 @@ CalibrationSavedCallback = Callable[[str, float], None]
 
 
 _JOB_LABEL = "запуск задания"
+JOG_TO_LIMIT_LABEL = "jog к концевику"
 
 
 class ControllerError(RuntimeError):
@@ -448,7 +449,7 @@ class SenderController:
 
     def jog_to_limit(self, axis: str, direction: int, feed: float | None = None) -> None:
         self._jog_cancel_event.clear()
-        self._submit("jog к концевику", self._jog_to_limit, axis, direction, feed, gate="ready")
+        self._submit(JOG_TO_LIMIT_LABEL, self._jog_to_limit, axis, direction, feed, gate="ready")
 
     def emergency_stop(self) -> None:
         self._jog_cancel_event.set()
@@ -890,7 +891,7 @@ class SenderController:
 
     def _jog_to_limit(self, axis: str, direction: int, feed: float | None) -> None:
         session = self._require_session()
-        self._require_session_gate(session, "jog к концевику", "ready")
+        self._require_session_gate(session, JOG_TO_LIMIT_LABEL, "ready")
         result = jog_to_limit(
             session,
             axis,
