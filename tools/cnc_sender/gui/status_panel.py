@@ -21,8 +21,8 @@ class StatusPanel(QGroupBox):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setAlignment(Qt.AlignmentFlag.AlignHCenter)
-        self._state = QLabel("—")
-        self._busy = QLabel("—")
+        self._status = QLabel("—")
+        self._machine_state = "Unknown"
         self._connected = False
         self._busy_active = False
         self._operation: str | None = None
@@ -39,15 +39,16 @@ class StatusPanel(QGroupBox):
         self._map_bar.setValue(0)
         self._map_bar.setVisible(False)
         self._work_coords = QLabel("—")
+        self._workpiece_z = QLabel("—")
         self._z_probe = QLabel("—")
         left = QFormLayout()
-        left.addRow("Состояние", self._state)
-        left.addRow("Статус", self._busy)
+        left.addRow("Статус", self._status)
         left.addRow("Текущ. поз.", self._position)
         left.addRow("Концевики", self._pins)
+        left.addRow("Z щуп", self._z_probe)
         right = QFormLayout()
         right.addRow("Раб. коорд.", self._work_coords)
-        right.addRow("Z щуп", self._z_probe)
+        right.addRow("Z заготовки", self._workpiece_z)
         right.addRow("Задание", self._job)
         right.addRow(self._job_bar)
         right.addRow("Карта высот", self._map)
@@ -59,7 +60,7 @@ class StatusPanel(QGroupBox):
 
     @property
     def state_text(self) -> str:
-        return self._state.text()
+        return "—" if not self._connected else self._machine_state
 
     @property
     def position_text(self) -> str:
@@ -71,8 +72,8 @@ class StatusPanel(QGroupBox):
 
     def update_state(self, state: MachineState, *, homed: bool) -> None:
         self._connected = state.state != "Unknown"
-        self._state.setText("—" if not self._connected else state.state)
-        self._render_busy()
+        self._machine_state = state.state
+        self._render_status()
         self._position.setText(_position_text(state, homed=homed))
         limit_pins = sorted(pin for pin in state.pins if pin in _LIMIT_PINS)
         self._pins.setText(", ".join(limit_pins) or "—")
@@ -80,6 +81,8 @@ class StatusPanel(QGroupBox):
         self._work_coords.setText(
             "—" if coordinates is None else ", ".join(f"{value:.3f}" for value in coordinates[:2])
         )
+        contact = state.motion.contact
+        self._workpiece_z.setText("—" if contact is None else f"{contact[2]:.3f}")
         if state.probe_triggered:
             self._z_probe.setText("✓")
             self._z_probe.setStyleSheet("color: #2e9e44;")
@@ -112,20 +115,22 @@ class StatusPanel(QGroupBox):
         self._busy_active = busy
         if not busy:
             self._operation = None
-        self._render_busy()
+        self._render_status()
 
     def set_operation(self, label: str | None) -> None:
         self._operation = label
-        self._render_busy()
+        self._render_status()
 
-    def _render_busy(self) -> None:
+    def _render_status(self) -> None:
         if not self._connected:
             text = "—"
+        elif self._machine_state == "Alarm":
+            text = self._machine_state
         elif self._busy_active:
             text = self._operation or "выполняет операцию"
         else:
-            text = "свободен"
-        self._busy.setText(text)
+            text = "свободен" if self._machine_state == "Idle" else self._machine_state
+        self._status.setText(text)
 
     def set_progress(self, kind: str, done: int, total: int) -> None:
         if kind == "job":
