@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import pytest
@@ -643,3 +644,44 @@ def test_goto_work_alarm_stops_before_next_line(tmp_path: Path) -> None:
     assert len(ends) == 1
     assert ends[0].payload.get("outcome") == "error"
     assert "ALARM:1" in str(ends[0].payload.get("reason"))
+
+
+@pytest.mark.parametrize(
+    "feed",
+    [
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+        0,
+        -1,
+        LIMITS.max_feed_xy + 1,
+    ],
+)
+def test_invalid_feeds_raise_without_any_jog_wire_write(tmp_path: Path, feed: float) -> None:
+    session, _journal, fake = _session(tmp_path)
+    start = len(fake.written)
+    with pytest.raises(MotionError, match="feed"):
+        jog(session, "X", 1, 1.0, feed, LIMITS)
+    assert not any(line.startswith("$J") for line in fake.written[start:])
+    assert fake.written[start:] == []
+    session.release()
+
+
+@pytest.mark.parametrize("feed", [LIMITS.max_feed_xy, LIMITS.max_feed_xy / 2])
+def test_at_cap_and_lower_feeds_still_send_the_jog(tmp_path: Path, feed: float) -> None:
+    session, _journal, fake = _session(tmp_path)
+    start = len(fake.written)
+    jog(session, "X", 1, 1.0, feed, LIMITS)
+    added = fake.written[start:]
+    assert any(line.startswith("$J=G91 X+1.000") for line in added)
+    assert any(f"F{feed:g}" in line for line in added if line.startswith("$J"))
+    session.release()
+
+
+def test_jog_to_limit_rejects_nonfinite_feed_before_any_write(tmp_path: Path) -> None:
+    session, _journal, fake = _session(tmp_path)
+    start = len(fake.written)
+    with pytest.raises(MotionError, match="feed"):
+        jog_to_limit(session, "X", 1, math.nan, LIMITS)
+    assert fake.written[start:] == []
+    session.release()

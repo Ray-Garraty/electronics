@@ -63,7 +63,12 @@ def _feed(axis: str, value: float | None, limits: LimitsConfig) -> float:
         return cap
     if isinstance(value, bool):
         raise MotionError("feed must be a number")
-    feed = float(value)
+    try:
+        feed = float(value)
+    except (TypeError, ValueError) as exc:
+        raise MotionError("feed must be a number") from exc
+    if not math.isfinite(feed):
+        raise MotionError("feed must be a finite number")
     if feed <= 0:
         raise MotionError("feed must be positive")
     if feed > cap:

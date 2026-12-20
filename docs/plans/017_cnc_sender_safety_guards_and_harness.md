@@ -227,7 +227,7 @@ adds permanent regression tests.
         `make check` on staged card files.
       VALIDATES: audit F-20/F-23/F-24; AGENTS owner table.
 
-- [ ] TASK-5: Reject non-finite motion feed before any comparison or wire write
+- [x] TASK-5: Reject non-finite motion feed before any comparison or wire write
       DEPENDS ON: TASK-4
       PRECONDITIONS: TASK-4 done; plan 016 all `[x]`; no live port.
       ACTIONS: in `tools/cnc_sender/motion.py:_feed` reject non-finite feed values
@@ -523,5 +523,5 @@ adds permanent regression tests.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the
 same step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-5
+current_task: TASK-6
 last_updated: 2026-12-20
