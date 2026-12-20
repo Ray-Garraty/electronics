@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -250,6 +251,7 @@ class EventLog:
         self._seq = _last_seq(path)
         self._queue: list[Event] = []
         self._stream: TextIO | None = None
+        self._lock = threading.RLock()
 
     @property
     def path(self) -> Path:
@@ -308,6 +310,17 @@ class EventLog:
         actor: str | None = None,
         corr_id: str | None = None,
     ) -> Event:
+        with self._lock:
+            return self._append_locked(event_type, subsystem, payload, actor, corr_id)
+
+    def _append_locked(
+        self,
+        event_type: str,
+        subsystem: str,
+        payload: Mapping[str, object] | None,
+        actor: str | None,
+        corr_id: str | None,
+    ) -> Event:
         if len(self._queue) >= self._max_queue:
             self._queue.append(
                 self._next(
@@ -324,21 +337,23 @@ class EventLog:
         return event
 
     def flush(self) -> None:
-        if not self._queue:
-            return
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        if self._stream is None:
-            self._stream = self._path.open("a", encoding="utf-8")
-        for event in self._queue:
-            self._stream.write(event.to_json() + "\n")
-        self._stream.flush()
-        self._queue.clear()
+        with self._lock:
+            if not self._queue:
+                return
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            if self._stream is None:
+                self._stream = self._path.open("a", encoding="utf-8")
+            for event in self._queue:
+                self._stream.write(event.to_json() + "\n")
+            self._stream.flush()
+            self._queue.clear()
 
     def close(self) -> None:
-        self.flush()
-        if self._stream is not None:
-            self._stream.close()
-            self._stream = None
+        with self._lock:
+            self.flush()
+            if self._stream is not None:
+                self._stream.close()
+                self._stream = None
 
     def __enter__(self) -> EventLog:
         return self

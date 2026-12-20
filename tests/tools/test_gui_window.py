@@ -86,6 +86,9 @@ class FakeController:
     def jog_feed_limits(self) -> tuple[float, float]:
         return (200.0, 200.0)
 
+    def emergency_stop(self) -> None:
+        self.calls.append("emergency_stop")
+
     def cancel_jog(self) -> None:
         self.calls.append("cancel_jog")
 
@@ -213,6 +216,23 @@ def test_position_is_hidden_until_homing_references_the_machine(
         window.status_received.emit(MachineState(state="Idle", position=(1.5, 2.25, -3.0)))
         app.processEvents()
         assert window.status_panel.position_text == "1.500, 2.250, -3.000"
+    finally:
+        window.close()
+
+
+def test_work_coordinates_show_xy_without_z(app: QApplication, tmp_path: Path) -> None:
+    controller = FakeController()
+    controller.connected = True
+    window = MainWindow(controller, settings=_settings(tmp_path))
+    try:
+        window.status_received.emit(
+            MachineState(
+                state="Idle",
+                baseline={"$#": ("[G54:1.000,2.000,3.000]",)},
+            )
+        )
+        app.processEvents()
+        assert window.status_panel.work_coords_text == "1.000, 2.000"
     finally:
         window.close()
 

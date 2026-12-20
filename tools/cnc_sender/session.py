@@ -52,6 +52,7 @@ from tools.cnc_sender.transport import SerialTransport, Transport, TransportErro
 TransportFactory = Callable[[str, int], Transport]
 _BASELINE_COMMANDS = ("$I", "$$", "$#", "$G", "?")
 _REALTIME_BYTES = frozenset({b"!", b"~", b"\x18", b"\x85"})
+EMERGENCY_STOP_BYTES = b"\x85!\x18"
 _SERIAL_SETTLE_SECONDS = 1.5
 _RESET_DRAIN_SECONDS = 0.2
 PROBE_LOCK_PATH = Path("lib") / "sender" / "probe_lock.yaml"
@@ -252,6 +253,7 @@ class Session:
         self._reset_pending = False
         self._last_telemetry_monotonic: float | None = None
         self._cancel_event = threading.Event()
+        self._write_lock = threading.RLock()
         self._framer = SerialLineFramer()
         self._line_queue: deque[str] = deque()
         self.on_tx: Callable[[str], None] | None = None
@@ -1142,6 +1144,26 @@ class Session:
             raise
         return self.machine
 
+    def emergency_stop(self, *, actor: str = "emergency") -> None:
+        """Stop any machine operation immediately on any axis, unconditionally.
+
+        Writes the jog-cancel, feed-hold and soft-reset realtime bytes directly
+        to the transport; no state, busy, homing or probe precheck applies
+        (docs/specs/cnc_sender_emergency_stop.md).
+        """
+        _log, transport = self._require_open()
+        with self._write_lock:
+            transport.write(EMERGENCY_STOP_BYTES)
+        with contextlib.suppress(Exception):
+            self._record_event(
+                "realtime_cmd",
+                subsystem="realtime",
+                actor=actor,
+                payload={"byte": EMERGENCY_STOP_BYTES.hex(), "kind": "emergency_stop"},
+            )
+            self._flush()
+        self._notify(self.on_tx, f"0x{EMERGENCY_STOP_BYTES.hex()}")
+
     def realtime(self, byte: bytes, *, actor: str | None = None) -> None:
         self._ensure_not_cancelled()
         _log, transport = self._require_open()
@@ -1467,7 +1489,8 @@ class Session:
 
     def _transport_write(self, transport: Transport, data: bytes) -> None:
         try:
-            transport.write(data)
+            with self._write_lock:
+                transport.write(data)
         except (TransportError, OSError) as exc:
             self._reset_framing()
             self._record_gap("connection_lost", self._actor)

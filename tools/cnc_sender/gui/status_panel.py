@@ -64,6 +64,10 @@ class StatusPanel(QGroupBox):
     def position_text(self) -> str:
         return self._position.text()
 
+    @property
+    def work_coords_text(self) -> str:
+        return self._work_coords.text()
+
     def update_state(self, state: MachineState, *, homed: bool) -> None:
         self._connected = state.state != "Unknown"
         self._state.setText("—" if not self._connected else state.state)
@@ -73,7 +77,7 @@ class StatusPanel(QGroupBox):
         self._pins.setText(", ".join(limit_pins) or "—")
         coordinates = parse_work_coordinates(state.baseline.get("$#", ()))
         self._work_coords.setText(
-            "—" if coordinates is None else ", ".join(f"{value:.3f}" for value in coordinates)
+            "—" if coordinates is None else ", ".join(f"{value:.3f}" for value in coordinates[:2])
         )
         if state.probe_triggered:
             self._z_probe.setText("✓")

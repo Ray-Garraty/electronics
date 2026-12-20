@@ -439,8 +439,19 @@ class SenderController:
         self._jog_cancel_event.clear()
         self._submit("jog к концевику", self._jog_to_limit, axis, direction, feed, gate="ready")
 
-    def cancel_jog(self) -> None:
+    def emergency_stop(self) -> None:
         self._jog_cancel_event.set()
+        self._control_queue.put("stop")
+        with self._cancel_lock:
+            self._cancel_event.set()
+        session = self._session
+        if session is not None:
+            with contextlib.suppress(Exception):
+                session.emergency_stop(actor="gui")
+        self._emit_text(self.on_log, "ОСТАНОВКА: команда оператора")  # noqa: RUF001
+
+    def cancel_jog(self) -> None:
+        self.emergency_stop()
 
     def jog_feed_limits(self) -> tuple[float, float]:
         limits = self._require_limits()
@@ -557,6 +568,7 @@ class SenderController:
                 self._operations -= 1
 
         def task() -> object:
+            self._begin_task()
             self._active_label = label
             try:
                 return func(*args)
@@ -576,6 +588,17 @@ class SenderController:
 
         self._enqueue(task, done, failed, announce_busy)
 
+    def _begin_task(self) -> None:
+        if not self._closing:
+            self._cancel_event.clear()
+            self._jog_cancel_event.clear()
+
+    def _emit_stopped_failure(self, label: str) -> None:
+        self._emit_text(self.on_log, f"{label}: остановлено оператором")
+        if self._session is not None and not self._worker.busy:
+            with contextlib.suppress(Exception):
+                self.refresh()
+
     def _enqueue(
         self,
         task: Callable[[], object],
@@ -592,7 +615,10 @@ class SenderController:
             raise
 
     def _report_failure(self, label: str, exc: Exception) -> None:
-        if self._closing or self._cancel_event.is_set():
+        if self._closing:
+            return
+        if self._cancel_event.is_set():
+            self._emit_stopped_failure(label)
             return
         if isinstance(exc, ConnectionLostError):
             if self._handle_connection_loss(exc):

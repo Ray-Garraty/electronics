@@ -166,11 +166,11 @@ def test_each_jog_arrow_calls_jog_with_axis_direction_and_step(gui: Gui) -> None
     assert {args for args, _kwargs in controller.jog.call_args_list} == expected
 
 
-def test_jog_stop_button_calls_cancel_jog(gui: Gui) -> None:
+def test_stop_button_calls_emergency_stop(gui: Gui) -> None:
     controller, window = gui
     _activate(controller, window)
     window.manual_panel.stop_button.click()
-    assert controller.cancel_jog.called
+    assert controller.emergency_stop.called
 
 
 def test_command_send_button_calls_send_command(gui: Gui) -> None:

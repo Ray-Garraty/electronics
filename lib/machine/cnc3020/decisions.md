@@ -185,3 +185,12 @@ a project needs something else.
   non-responding port. The baud is machine data owned by
   `lib/machine/cnc3020/serial.yaml`, not a process limit, so `limits.yaml` and
   its CAM gates are unchanged. The CLI keeps `--baud` for other firmware builds.
+
+## Sender emergency stop
+
+- 2026-12-20: operator required the GUI stop button to immediately stop ANY
+  operation on ANY axis, unconditionally, with no preconditions or state/axis/
+  operation checks (`docs/specs/cnc_sender_emergency_stop.md`,
+  `lib/sender/emergency_stop.yaml`). It writes jog-cancel `0x85`, feed-hold `!`
+  and soft-reset `^X` directly under the session write lock and aborts the
+  running operation; contract tests are in `tests/tools/test_emergency_stop.py`.

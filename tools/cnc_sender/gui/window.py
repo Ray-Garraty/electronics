@@ -164,7 +164,7 @@ class MainWindow(QMainWindow):
         self.connection_panel.disconnect_requested.connect(self.controller.disconnect)
         self.manual_panel.macro_requested.connect(self._on_macro)
         self.manual_panel.jog_requested.connect(self._on_jog)
-        self.manual_panel.jog_cancel_requested.connect(self.controller.cancel_jog)
+        self.manual_panel.jog_cancel_requested.connect(self.controller.emergency_stop)
         self.log_panel.command_requested.connect(self._on_command)
         self.job_panel.load_requested.connect(lambda path: self.controller.load_job(Path(path)))
         self.job_panel.start_requested.connect(self._on_start_job)
