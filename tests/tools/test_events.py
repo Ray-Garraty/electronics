@@ -197,3 +197,32 @@ def test_every_reserved_type_round_trips() -> None:
     ):
         event = _event(event_type)
         assert Event.from_json(event.to_json()) == event
+
+
+def test_non_monotonic_replay_fails_closed(tmp_path: Path) -> None:
+    path = tmp_path / "replay.jsonl"
+    path.write_text(
+        _event("session_start", seq=2).to_json() + "\n" + _event("ack", seq=1).to_json() + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(EventError, match="strictly increasing"):
+        list(read_events(path))
+
+
+def test_duplicate_seq_fails_closed_on_reopen(tmp_path: Path) -> None:
+    path = tmp_path / "duplicate.jsonl"
+    path.write_text(
+        _event("session_start", seq=2).to_json() + "\n" + _event("ack", seq=2).to_json() + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(EventError, match="strictly increasing"):
+        list(read_events(path))
+    with pytest.raises(EventError, match="strictly increasing"):
+        EventLog(path, clock=_clock)
+
+
+def test_corrupt_json_control_fails_closed(tmp_path: Path) -> None:
+    path = tmp_path / "corrupt.jsonl"
+    path.write_text('{"seq": 1, "type": \n', encoding="utf-8")
+    with pytest.raises(EventError, match=r"line 1.*invalid JSON"):
+        list(read_events(path))

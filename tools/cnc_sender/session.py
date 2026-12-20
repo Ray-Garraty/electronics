@@ -1274,16 +1274,17 @@ class Session:
 
     def release(self) -> None:
         if self._transport is not None:
-            if self._log is not None:
-                self._record_event(
-                    "transport_error",
-                    subsystem="transport",
-                    actor=self._actor,
-                    payload={"kind": "close"},
-                )
-                self._flush()
-            with contextlib.suppress(TransportError, OSError):
+            try:
                 self._transport.close()
+            except (TransportError, OSError) as exc:
+                if self._log is not None:
+                    self._record_event(
+                        "transport_error",
+                        subsystem="transport",
+                        actor=self._actor,
+                        payload={"kind": "close_error", "error": str(exc)},
+                    )
+                    self._flush()
             self._transport = None
         if self._log is not None:
             self._log.close()

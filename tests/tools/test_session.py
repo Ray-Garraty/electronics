@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from harness.common.gcode_contract import load_grbl_responses
-from tools.cnc_sender.events import read_events
+from tools.cnc_sender.events import EventError, read_events
 from tools.cnc_sender.fake_grbl import FakeGrbl
 from tools.cnc_sender.preflight import evaluate as evaluate_preflight
 from tools.cnc_sender.session import (
@@ -1263,3 +1263,75 @@ def test_partial_line_is_retained_across_commands(tmp_path: Path) -> None:
         for event in events
         if event.type == "transport_error" and event.payload.get("kind") == "protocol_error"
     ]
+
+
+def test_clean_release_records_no_transport_error(tmp_path: Path) -> None:
+    session, journal, _fake = _session(tmp_path, name="clean_release")
+    session.open("fake")
+    session.command("G4 P0", actor="cli")
+    session.release()
+    events = list(read_events(journal))
+    assert not [event for event in events if event.type == "transport_error"]
+
+
+def test_genuine_transport_timeout_error_remains_recorded(tmp_path: Path) -> None:
+    transport = _ChunkedTransport(_baseline_chunks({"G4 P0": []}))
+    journal = tmp_path / "timeout_error.jsonl"
+    session = Session(
+        journal,
+        repo_root=REPO_ROOT,
+        transport_factory=lambda port, baud: transport,
+        clock=lambda: FIXED_TS,
+        timeout=0.05,
+    )
+    session.open("fake")
+    with pytest.raises(SessionError, match="timeout"):
+        session.command("G4 P0", actor="cli")
+    session.release()
+    errors = [event for event in list(read_events(journal)) if event.type == "transport_error"]
+    assert len(errors) == 1
+    assert errors[0].payload.get("kind") == "timeout"
+    assert errors[0].payload.get("line") == "G4 P0"
+
+
+def test_transport_close_failure_is_recorded_but_clean_close_is_not(tmp_path: Path) -> None:
+    class _CloseErrorFake(FakeGrbl):
+        def close(self) -> None:
+            raise OSError(5, "close failed")
+
+    journal = tmp_path / "close_error.jsonl"
+    session = Session(
+        journal,
+        repo_root=REPO_ROOT,
+        transport_factory=lambda port, baud: _CloseErrorFake(),
+        clock=lambda: FIXED_TS,
+        timeout=1.0,
+    )
+    session.open("fake")
+    session.release()
+    errors = [event for event in list(read_events(journal)) if event.type == "transport_error"]
+    assert len(errors) == 1
+    assert errors[0].payload.get("kind") == "close_error"
+    assert "close failed" in str(errors[0].payload.get("error"))
+
+
+def test_duplicate_seq_journal_fails_closed_on_open(tmp_path: Path) -> None:
+    journal = tmp_path / "duplicate_open.jsonl"
+    journal.write_text(
+        '{"actor":"sender","corr_id":null,"payload":{},"schema_version":1,"seq":1,'
+        '"subsystem":"session","ts":"2026-12-14T00:00:00+00:00","type":"session_start"}\n'
+        '{"actor":"sender","corr_id":null,"payload":{},"schema_version":1,"seq":1,'
+        '"subsystem":"session","ts":"2026-12-14T00:00:00+00:00","type":"session_start"}\n',
+        encoding="utf-8",
+    )
+    session = Session(
+        journal,
+        repo_root=REPO_ROOT,
+        transport_factory=lambda port, baud: FakeGrbl(),
+        clock=lambda: FIXED_TS,
+        timeout=1.0,
+    )
+    with pytest.raises(EventError, match="strictly increasing"):
+        session.open("fake")
+    assert session._transport is None
+    assert session._log is None

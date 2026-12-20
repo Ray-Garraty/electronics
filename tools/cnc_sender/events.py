@@ -179,12 +179,19 @@ class Event:
 
 
 def read_events(path: Path) -> Iterator[Event]:
+    previous = 0
     with path.open("r", encoding="utf-8") as stream:
         for lineno, line in enumerate(stream, start=1):
             text = line.strip()
             if not text:
                 continue
-            yield Event.from_json(text, lineno=lineno)
+            event = Event.from_json(text, lineno=lineno)
+            if event.seq <= previous:
+                raise EventError(
+                    f"line {lineno}: seq {event.seq} is not strictly increasing after {previous}"
+                )
+            previous = event.seq
+            yield event
 
 
 _PROBE_TERMINAL_TYPES = frozenset({"probe_end", "probe_fail", "z_probe_end", "z_probe_fail"})

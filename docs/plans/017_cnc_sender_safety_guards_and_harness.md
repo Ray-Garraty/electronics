@@ -125,7 +125,7 @@ adds permanent regression tests.
         `make check` on staged card files.
       VALIDATES: audit F-16/F-17; plan 016 session guards.
 
-- [ ] TASK-2: Enforce journal sequence monotonicity and clean-release semantics
+- [x] TASK-2: Enforce journal sequence monotonicity and clean-release semantics
       DEPENDS ON: TASK-1
       PRECONDITIONS: TASK-1 done; plan 016 all `[x]`; no live port.
       ACTIONS: in `tools/cnc_sender/events.py` and `session.py` validate strictly
@@ -523,5 +523,5 @@ adds permanent regression tests.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the
 same step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-2
+current_task: TASK-3
 last_updated: 2026-12-20
