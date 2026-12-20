@@ -20,8 +20,8 @@ external USB-UART adapter, and supplies power (24 V input, on-board 5 V and
   on the board; BOOT/RESET buttons and EN reset network; power-on indicator LED.
 - TMC2209 stepstick socket (step/dir only) and 4-wire motor connector.
 - Solenoid valve driver (24 V, 0.1 A coil) and stirrer driver (5 V, 0.2 A DC).
-- Two limit-switch inputs, DS18B20 input, UART2 (RPi) and UART0 (external
-  USB-UART adapter) connectors.
+- Two active limit-sensor inputs (NPN open collector), DS18B20 input, UART2
+  (RPi) and UART0 (external USB-UART adapter) connectors.
 - I2C + power connector to `boards/ph_orp_ise/` (5 V, 3.3 V, GND, SDA, SCL).
 - Single 24 V DC input with fuse and reverse-polarity protection; on-board
   step-down converters for 5 V and 3.3 V; rail overcurrent/short-circuit and
@@ -45,7 +45,10 @@ external USB-UART adapter, and supplies power (24 V input, on-board 5 V and
   pin 3 `GND`, pin 4 `SDA`, pin 5 `SCL` (`boards/ph_orp_ise/spec/ts.md`
   §3.1–3.3 and `design/circuit.yaml`).
 - **stepstick** — TMC2209 stepper driver module in a 2x8, 2.54 mm socket.
-- **full/empty limit** — normally-open switch to GND, active LOW.
+- **full/empty limit** — active NPN open-collector photomicrosensor (Omron
+  EE-SX95x-R) powered from +3V3 (operator bench-verified; datasheet range
+  5–24 V, deviation in `spec/decisions.md`); output sinks to GND at the
+  limit; ESP32 input active LOW.
 - **valve input/output** — GPIO14 LOW = input (default, de-energised);
   HIGH = output (energised).
 - **stirrer** — 5 V DC load; ON = MOSFET conducts (GPIO23 active HIGH).
@@ -95,8 +98,8 @@ external USB-UART adapter, and supplies power (24 V input, on-board 5 V and
   unused. Module pins 17–22 and 32 are NC.
 - **Input-only pins**: GPIO34–39 have no output driver and no internal
   pull-up/pull-down (ESP32 Series Datasheet §2.3.1); EMPTY on GPIO35
-  therefore requires the external pull-up, while FULL on GPIO32 is an I/O pin
-  and supports the firmware internal pull-up.
+  therefore requires the external pull-up R7. FULL on GPIO32 also has the
+  external pull-up R18 (the sensor output is open-collector).
 - **GPIO1/GPIO3 (UART0 console)**: GPIO3 must not be configured by firmware;
   no pull-up, pull-down or load is placed on GPIO3 on the board (`hardware.md`
   §2.3).
@@ -107,8 +110,8 @@ external USB-UART adapter, and supplies power (24 V input, on-board 5 V and
 | Stepper STEP (TMC2209) | GPIO25 | output pulse | — |
 | Stepper DIR (TMC2209) | GPIO26 | output | — |
 | Stepper EN (TMC2209) | GPIO27 | output, active LOW | external 10 kΩ to 3V3 |
-| Limit FULL | GPIO32 | input, active LOW, falling | firmware internal pull-up; NO to GND |
-| Limit EMPTY | GPIO35 | input, active LOW, falling | external 4.5–20 kΩ to 3V3 (use 10 kΩ); NO to GND |
+| Limit FULL | GPIO32 | input, active LOW, falling | 10 kΩ to 3V3 (R18), 220 Ω series (R5); NPN OC sensor |
+| Limit EMPTY | GPIO35 | input, active LOW, falling | 10 kΩ to 3V3 (R7), 220 Ω series (R6); NPN OC sensor |
 | Solenoid valve | GPIO14 | output, LOW=input, HIGH=output | gate pull-down 10 kΩ to GND |
 | Stirrer relay/MOSFET | GPIO23 | output, active HIGH | external 10 kΩ to GND |
 | DS18B20 temperature | GPIO33 | bidirectional 1-Wire | external pull-up to 3V3 (4.7 kΩ typical); firmware internal pull-up enabled |
@@ -150,17 +153,25 @@ external USB-UART adapter, and supplies power (24 V input, on-board 5 V and
   gate series resistor; MOSFET and diode rated for 5 V / 0.2 A with margin.
 - Stirrer branch is protected against overload/short (see §2.9, §3.2).
 
-### 2.5 Limit switches
-- Two normally-open switches to GND, active LOW, falling edge:
-  - **FULL** on GPIO32: firmware internal `INPUT_PULLUP`; no external pull-up
-    required (`hardware.md` §3.3).
-  - **EMPTY** on GPIO35: input-only pin with no internal pull; external
-    10 kΩ pull-up to 3V3 (allowed range 4.5–20 kΩ, `hardware.md` §3.3).
-- Each switch has its own 2-pin JST-XH connector (signal + GND). Idle (open)
-  level HIGH ≥ VIH; actuated (closed) level LOW ≤ VIL. Wire-break reads
-  "not at limit" and is an accepted limitation (`hardware.md` §3.3); the
-  design does not change the NO-to-GND polarity. Basic series protection is
-  allowed only if the idle/active levels remain within the stated bands.
+### 2.5 Limit sensors
+- Two active NPN open-collector photomicrosensors (Omron EE-SX95x-R) powered
+  from `+3V3` (operator bench-verified; the datasheet range is 5–24 VDC — the
+  deviation and risk are recorded in `spec/decisions.md`). The sensor output
+  sinks to GND when the flag is at the limit; the unused output is isolated at
+  the cable.
+- One 4-pin JST-XH connector J5: pin 1 `+3V3`, pin 2 `GND`, pin 3
+  `LIMIT_EMPTY`, pin 4 `LIMIT_FULL`; both sensors share the supply and ground
+  pair.
+- **FULL** on GPIO32: external 10 kΩ pull-up R18 to 3V3 and 220 Ω series R5.
+- **EMPTY** on GPIO35: input-only pin with no internal pull; external 10 kΩ
+  pull-up R7 to 3V3 and 220 Ω series R6.
+- Idle (sensor output off) level HIGH ≥ VIH; active (output sinking) level
+  LOW ≤ VIL. The 10 kΩ pull-ups are retained by operator decision after bench
+  measurement at 3.3 V (the datasheet 0.5 mA OFF current applies to the
+  5–24 V load range and is not representative at 3.3 V). Wire-break on the
+  signal reads idle HIGH; no hardware detection.
+- Basic series protection is allowed only if the idle/active levels remain
+  within the stated bands.
 
 ### 2.6 Temperature sensor
 - DS18B20 on GPIO33, 1-Wire via the firmware UART1 backend (`hardware.md`
@@ -203,7 +214,7 @@ external USB-UART adapter, and supplies power (24 V input, on-board 5 V and
   - The 3.3 V rail must be fail-safe against a converter input-to-output
     short (24 V pass-through) per §3.3 — do not rely on a lone linear
     regulator.
-  - Exposed inputs (limit switches, DS18B20, UARTs) include basic series
+  - Exposed inputs (limit sensors, DS18B20, UARTs) include basic series
     protection/clamps consistent with the logic bands in §2.1; pull-up and
     polarity requirements in §2.5–§2.8 are preserved.
   - 24 V is never routed to a 3.3 V logic net; keep the machine's derived
@@ -233,7 +244,8 @@ external USB-UART adapter, and supplies power (24 V input, on-board 5 V and
 ### 3.3 3.3 V rail and fault protection
 - On-board step-down converter from the 24 V input produces `+3V3`
   (`REQ-010`), sized for the ESP32-WROOM-32E plus logic loads (DS18B20, limit
-  pull-ups, power LED, TMC2209 logic interface, `ph_orp_ise` digital 3.3 V).
+  sensors 2 × 15 mA max, limit pull-ups, power LED, TMC2209 logic interface,
+  `ph_orp_ise` digital 3.3 V).
   The module datasheet requires the external supply to deliver at least
   0.5 A (WROOM datasheet Table 14) and the peak RF current is 379 mA in
   802.11b TX (Table 16); the 3.3 V converter and traces are sized for at
@@ -288,8 +300,7 @@ fixed at Stage 3 and protected by invariants.
 | J2 | Stepper motor | 4 | coil A pair (1, 2), coil B pair (3, 4) to TMC2209 module motor outputs |
 | J3 | Solenoid valve | 2 | 1 `+24V`, 2 switched low side (MOSFET drain) |
 | J4 | Stirrer (5 V DC) | 2 | 1 `+5V`, 2 switched low side (MOSFET drain) |
-| J5 | Limit FULL | 2 | 1 `LIMIT_FULL`, 2 `GND` |
-| J6 | Limit EMPTY | 2 | 1 `LIMIT_EMPTY`, 2 `GND` |
+| J5 | Limit FULL+EMPTY (powered) | 4 | 1 `+3V3`, 2 `GND`, 3 `LIMIT_EMPTY`, 4 `LIMIT_FULL` |
 | J7 | DS18B20 | 3 | 1 `+3V3`, 2 `DS18B20_DATA`, 3 `GND` |
 | J8 | UART2 to RPi | 3 | 1 `U2RXD`, 2 `U2TXD`, 3 `GND` |
 | J9 | UART0 adapter | 3 | 1 `U0TXD`, 2 `U0RXD`, 3 `GND` |
@@ -354,8 +365,8 @@ selected MOSFET datasheet at Stage 2.
 | id | ts_clause | measured quantity | band |
 |---|---|---|---|
 | SIM-001 | TS §2.2 | `v_en_idle` — STEP_EN pulled-high idle level | 3.0–3.6 V |
-| SIM-002 | TS §2.5 | `v_empty_idle` — EMPTY limit idle level | 3.0–3.6 V |
-| SIM-003 | TS §2.5 | `v_empty_active` — EMPTY limit closed to GND | 0–0.825 V |
+| SIM-002 | TS §2.5 | `v_empty_idle` — EMPTY limit idle level, sensor output off | 3.0–3.6 V |
+| SIM-003 | TS §2.5 | `v_empty_active` — EMPTY limit output sinking (Vce ≤ 0.4 V) | 0–0.825 V |
 | SIM-004 | TS §2.8 | `v_u2rx_idle` — U2RXD idle level, client absent | 3.0–3.6 V |
 | SIM-005 | TS §2.8 | `i_u2tx_short` — U2TXD short current via series R | ≤ 0.033 A |
 | SIM-006 | TS §2.6 | `v_ds_data_idle` — DS18B20 data idle level | 3.0–3.6 V |
@@ -422,7 +433,8 @@ simulation:
     unit: V
   - id: SIM-002
     ts_clause: TS §2.5
-    statement: EMPTY limit idle level is pulled HIGH through 10 kOhm to 3V3
+    statement: EMPTY limit idle level is pulled HIGH through 10 kOhm to 3V3 with
+      the sensor output off
     analysis: dc
     measure: v_empty_idle
     min: 3.0
@@ -430,7 +442,7 @@ simulation:
     unit: V
   - id: SIM-003
     ts_clause: TS §2.5
-    statement: EMPTY limit closed to GND reads below ESP32 VIL
+    statement: EMPTY limit output sinking to GND (Vce <= 0.4 V) reads below ESP32 VIL
     analysis: dc
     measure: v_empty_active
     min: 0.0
@@ -558,7 +570,8 @@ simulation:
     STEP/DIR/EN to GPIO25/26/27; no 24 V net on logic pins (`net_isolation`).
   - §2.3, §2.4 — valve/stirrer gate pull-down resistors to `GND`; J3/J4 pin
     nets; `+24V` only on valve/TMC2209/buck nets, never on 3.3 V logic.
-  - §2.5 — J5/J6 pin nets; EMPTY pull-up to `+3V3`; FULL on GPIO32.
+  - §2.5 — J5 4-pin pin nets (`+3V3`, `GND`, `LIMIT_EMPTY`, `LIMIT_FULL`);
+    EMPTY/FULL pull-ups to `+3V3`; NPN OC sensors on GPIO35/GPIO32.
   - §2.6 — J7 pin nets; DS18B20 pull-up to `+3V3`.
   - §2.7 — J10 pin membership and order matching `ph_orp_ise` J1; SDA/SCL on
     GPIO18/19; no I2C pull-ups on the controller board.

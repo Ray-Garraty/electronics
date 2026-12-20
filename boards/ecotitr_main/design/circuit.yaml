@@ -133,14 +133,9 @@ parts:
     footprint: local:JST-XH-2
   J5:
     local: true
-    value: JST-XH 1x02
-    symbol: local:CONN_1X02
-    footprint: local:JST-XH-2
-  J6:
-    local: true
-    value: JST-XH 1x02
-    symbol: local:CONN_1X02
-    footprint: local:JST-XH-2
+    value: JST-XH 1x04
+    symbol: local:CONN_1X04
+    footprint: local:JST-XH-4
   J7:
     local: true
     value: JST-XH 1x03
@@ -341,6 +336,8 @@ nets:
     pin: '2'
   - ref: J7
     pin: '1'
+  - ref: J5
+    pin: '1'
   - ref: J10
     pin: '2'
   - ref: R1
@@ -445,8 +442,6 @@ nets:
     pin: '2'
   - ref: J5
     pin: '2'
-  - ref: J6
-    pin: '2'
   - ref: J7
     pin: '3'
   - ref: J8
@@ -540,8 +535,8 @@ nets:
   LIMIT_EMPTY_CONN:
   - ref: R6
     pin: '1'
-  - ref: J6
-    pin: '1'
+  - ref: J5
+    pin: '3'
   LIMIT_FULL:
   - ref: U1
     pin: '8'
@@ -553,7 +548,7 @@ nets:
   - ref: R5
     pin: '1'
   - ref: J5
-    pin: '1'
+    pin: '4'
   MOTOR_1A:
   - ref: J2
     pin: '1'

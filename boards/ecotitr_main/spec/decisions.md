@@ -151,4 +151,10 @@ decisions:
     topic: symbol_glyphs
     decision: "Use official KiCad snapshots as the glyph source for the board-local placeholder symbols FUSE, LED, NMOS, SCR, SW and ZENER3, matching docs/reference/circuit_diagram_symbols_library.svg; keep the board-canonical pin numbers (SCR: K=1, G=2, A=3; NMOS: G=1, S=2, D=3)."
     rationale: "Operator chose official KiCad snapshots as the glyph source and the local placeholder set as the scope. The SCR physical TO-92 footprint fixes K=1/G=2/A=3 (MCR100-3), while the official BT169B geometry numbers G=2/A=1/K=3; the snapshot takes only the official triangle/cathode-bar/gate geometry and keeps the canonical pin map."
+  - id: REQ-021
+    date: 2026-12-20
+    actor: operator+agent
+    topic: limit_sensors
+    decision: "The burette full/empty limit sensors are active Omron EE-SX95x-R NPN open-collector photomicrosensors powered from +3V3 (operator bench-verified; the datasheet supply range is 5-24 VDC). One 4-pin JST-XH connector J5 carries +3V3, GND, LIMIT_EMPTY and LIMIT_FULL; J6 is removed. The 10 kOhm pull-ups R7/R18 and 220 Ohm series resistors R5/R6 are retained."
+    rationale: "Operator: «они активные - им требуется добавить питание +3.3В»; bench test at 3.3 V «прекрасно работает»; multimeter test confirmed an NPN open-collector output (no change signal-to-GND, 0..3.3 V signal-to-+3V3) and negligible OFF leakage at 3.3 V, so the 10 kOhm pull-ups are adequate. Operator declined +5V sensor supply as apparently risky for the ESP32 GPIO; +3.3V retained. Deviation from the datasheet 5-24 V supply range is accepted by the operator; risk: no vendor guarantee at 3.3 V."
 ```

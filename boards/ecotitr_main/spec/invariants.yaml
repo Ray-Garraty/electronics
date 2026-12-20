@@ -148,8 +148,8 @@ invariants:
 - id: INV-009
   ts_clause: "TS \xA73.3"
   statement: The 3.3 V converter U4 output is fused by F3 and the protected +3V3 rail
-    supplies the ESP32 VDD, TMC2209 VIO (socket pin 10), connector J7 pin 1 and J10
-    pin 2.
+    supplies the ESP32 VDD, TMC2209 VIO (socket pin 10), connector J7 pin 1, the
+    limit-sensor connector J5 pin 1 and J10 pin 2.
   phase: netlist
   check: net_membership
   target:
@@ -163,6 +163,8 @@ invariants:
     - ref: U2
       pin: '10'
     - ref: J7
+      pin: '1'
+    - ref: J5
       pin: '1'
     - ref: J10
       pin: '2'
@@ -402,7 +404,7 @@ invariants:
 - id: INV-021
   ts_clause: "TS \xA72.5"
   statement: FULL is GPIO32 (U1 pin 8) through series resistor R5 and pulled up by
-    R18 to +3V3; switch connector J5 pin 1 is on LIMIT_FULL_CONN.
+    R18 to +3V3; sensor connector J5 pin 4 is on LIMIT_FULL_CONN.
   phase: netlist
   check: net_membership
   target:
@@ -422,7 +424,8 @@ invariants:
 - id: INV-022
   ts_clause: "TS \xA72.5"
   statement: EMPTY is GPIO35 (U1 pin 7) through series resistor R6; R7 pulls the EMPTY
-    input up to +3V3 because GPIO35 has no internal pull.
+    input up to +3V3 because GPIO35 has no internal pull; sensor connector J5 pin 3
+    is on LIMIT_EMPTY_CONN.
   phase: netlist
   check: net_membership
   target:
@@ -502,8 +505,6 @@ invariants:
     - ref: J1
       pin: '2'
     - ref: J5
-      pin: '2'
-    - ref: J6
       pin: '2'
     - ref: J7
       pin: '3'
@@ -611,3 +612,35 @@ invariants:
   target: {}
   params:
     min_clearance_mm: 1.0
+- id: INV-033
+  ts_clause: "TS \xA72.5"
+  statement: Limit connector J5 pin 3 is on LIMIT_EMPTY_CONN through series resistor
+    R6.
+  phase: netlist
+  check: net_membership
+  target:
+    net: LIMIT_EMPTY_CONN
+  params:
+    includes:
+    - ref: J5
+      pin: '3'
+    - ref: R6
+      pin: '1'
+    excludes: []
+    allow_extra: true
+- id: INV-034
+  ts_clause: "TS \xA72.5"
+  statement: Limit connector J5 pin 4 is on LIMIT_FULL_CONN through series resistor
+    R5.
+  phase: netlist
+  check: net_membership
+  target:
+    net: LIMIT_FULL_CONN
+  params:
+    includes:
+    - ref: J5
+      pin: '4'
+    - ref: R5
+      pin: '1'
+    excludes: []
+    allow_extra: true
