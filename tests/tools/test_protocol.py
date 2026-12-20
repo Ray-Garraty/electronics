@@ -6,7 +6,9 @@ import pytest
 
 from harness.common.gcode_contract import load_grbl_responses
 from tools.cnc_sender.protocol import (
+    MAX_PENDING_COMMANDS,
     Ack,
+    CommandTracker,
     ErrorResponse,
     GrblProtocol,
     GrblSettings,
@@ -337,3 +339,24 @@ def test_valid_control_lines_still_parse_after_hardening() -> None:
     assert protocol.consume("[MSG:Caution: Unlocked]") == Message("Caution: Unlocked")
     assert isinstance(protocol.consume("[GC:G0 G54]"), ModalState)
     assert protocol.consume("$100=800.5").value == 800.5
+
+
+def test_command_tracker_enforces_its_cap() -> None:
+    tracker = CommandTracker(max_pending=2)
+    tracker.push("c1", "G0 X1")
+    tracker.push("c2", "G0 X2")
+    with pytest.raises(ProtocolError, match="full"):
+        tracker.push("c3", "G0 X3")
+    assert len(tracker) == 2
+    assert tracker.max_pending == 2
+
+
+def test_protocol_tracker_is_bounded_by_default() -> None:
+    protocol = _protocol()
+    for index in range(MAX_PENDING_COMMANDS):
+        protocol.push_sent(f"c{index}", "G4 P0")
+    with pytest.raises(ProtocolError, match="full"):
+        protocol.push_sent("overflow", "G4 P0")
+    assert len(protocol.tracker) == MAX_PENDING_COMMANDS
+    protocol.reset()
+    assert len(protocol.tracker) == 0

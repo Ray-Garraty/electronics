@@ -2,8 +2,12 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
+
 from tools.cnc_sender import serial_io
 from tools.cnc_sender.serial_io import (
+    MAX_LINE_BYTES,
+    SerialFramingError,
     SerialLineFramer,
     detect_port,
     open_serial,
@@ -41,9 +45,11 @@ def test_framer_accumulates_partial_frames() -> None:
     assert framer.feed(b"-1\n") == ["partial-1"]
 
 
-def test_framer_decodes_utf8_with_replacement() -> None:
+def test_framer_rejects_invalid_utf8() -> None:
     framer = SerialLineFramer()
-    assert framer.feed(b"line \xff\xfe\n") == ["line \ufffd\ufffd"]
+    with pytest.raises(SerialFramingError, match="UTF-8"):
+        framer.feed(b"line \xff\xfe\n")
+    assert framer.feed(b"ok\n") == ["ok"]
 
 
 def test_framer_ignores_empty_lines() -> None:
@@ -129,3 +135,32 @@ def test_framer_retains_partial_bytes_across_empty_feeds() -> None:
     ]
     assert framer.feed(b"<Idle|MPos:0,0,0|") == []
     assert framer.feed(b"FS:0,0>\n") == ["<Idle|MPos:0,0,0|FS:0,0>"]
+
+
+def test_framer_rejects_overlong_partial_without_retaining_bytes() -> None:
+    framer = SerialLineFramer()
+    with pytest.raises(SerialFramingError, match="exceeds"):
+        framer.feed(b"x" * 100_000)
+    assert framer.feed(b"ok\n") == ["ok"]
+
+
+def test_framer_line_cap_boundary() -> None:
+    framer = SerialLineFramer()
+    assert framer.feed(b"x" * MAX_LINE_BYTES + b"\n") == ["x" * MAX_LINE_BYTES]
+    with pytest.raises(SerialFramingError, match="exceeds"):
+        framer.feed(b"x" * (MAX_LINE_BYTES + 1) + b"\n")
+
+
+def test_framer_accepts_cr_only_and_mixed_terminators() -> None:
+    framer = SerialLineFramer()
+    assert framer.feed(b"line1\rline2\r\nline3\n") == ["line1", "line2", "line3"]
+    assert framer.feed(b"part") == []
+    assert framer.feed(b"ial\r") == ["partial"]
+
+
+def test_framer_keeps_valid_utf8_control_lines() -> None:
+    framer = SerialLineFramer()
+    assert framer.feed(b"ok\r\n<Idle|MPos:0,0,0|FS:0,0>\r\n") == [
+        "ok",
+        "<Idle|MPos:0,0,0|FS:0,0>",
+    ]

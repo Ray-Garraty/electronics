@@ -9,6 +9,7 @@ from harness.common.gcode_contract import load_grbl_responses
 from tools.cnc_sender.events import EventError, read_events
 from tools.cnc_sender.fake_grbl import FakeGrbl
 from tools.cnc_sender.preflight import evaluate as evaluate_preflight
+from tools.cnc_sender.protocol import MAX_PENDING_COMMANDS
 from tools.cnc_sender.session import (
     PROBE_TELEMETRY_HZ,
     ConnectionLostError,
@@ -1335,3 +1336,80 @@ def test_duplicate_seq_journal_fails_closed_on_open(tmp_path: Path) -> None:
         session.open("fake")
     assert session._transport is None
     assert session._log is None
+
+
+@pytest.mark.parametrize(
+    ("chunk", "kind"),
+    [
+        (b"\xff\xfe\r\n", "framing_error"),
+        (b"x" * 100_000 + b"\r\n", "framing_error"),
+    ],
+)
+def test_malformed_framing_fails_closed_with_journal_event(
+    tmp_path: Path, chunk: bytes, kind: str
+) -> None:
+    session, journal, _transport = _chunked_session(
+        tmp_path,
+        {"G4 P0": [chunk], "G4 P1": [b"ok\r\n"]},
+        name=f"framing_{kind}",
+    )
+    with pytest.raises(SessionError, match="malformed protocol"):
+        session.command("G4 P0", actor="cli")
+    assert len(session._protocol.tracker) == 0
+    assert session.command("G4 P1", actor="cli") == ("ok",)
+    session.release()
+    events = list(read_events(journal))
+    errors = [
+        event
+        for event in events
+        if event.type == "transport_error" and event.payload.get("kind") == kind
+    ]
+    assert len(errors) == 1
+    assert errors[0].payload.get("line") == "G4 P0"
+
+
+def test_cr_only_response_framing_is_accepted(tmp_path: Path) -> None:
+    session, _journal, _transport = _chunked_session(
+        tmp_path,
+        {"G4 P0": [b"ok\r"]},
+        name="cr_only",
+    )
+    assert session.command("G4 P0", actor="cli") == ("ok",)
+    session.release()
+
+
+def test_unknown_status_state_is_unknown_in_session_projection(tmp_path: Path) -> None:
+    session, _journal, _transport = _chunked_session(
+        tmp_path,
+        {"?": [b"<Bogus:7|MPos:0,0,0|FS:0,0>\r\n"]},
+        name="unknown_state",
+    )
+    machine = session.machine
+    assert machine.state == "Unknown"
+    assert machine.known is False
+    session.release()
+
+
+def test_command_tracker_backpressure_refuses_before_write(tmp_path: Path) -> None:
+    session, journal, transport = _chunked_session(
+        tmp_path,
+        {"G4 P0": [b"ok\r\n"]},
+        name="tracker_backpressure",
+    )
+    for _ in range(MAX_PENDING_COMMANDS):
+        session.send_unacked("M0", actor="job")
+    assert len(session._protocol.tracker) == MAX_PENDING_COMMANDS
+    with pytest.raises(SessionError, match="tracker"):
+        session.command("G4 P0", actor="cli")
+    assert "G4 P0" not in transport.written
+    session.release()
+    events = list(read_events(journal))
+    assert not [
+        event
+        for event in events
+        if event.type == "line_sent" and event.payload.get("line") == "G4 P0"
+    ]
+    assert any(
+        event.type == "transport_error" and event.payload.get("kind") == "tracker_full"
+        for event in events
+    )

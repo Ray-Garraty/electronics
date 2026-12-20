@@ -37,6 +37,7 @@ from tools.cnc_sender.protocol import (
 from tools.cnc_sender.serial_io import (
     DEFAULT_BAUD,
     ENV_PORT,
+    SerialFramingError,
     SerialLineFramer,
     open_serial,
     resolve_port,
@@ -364,6 +365,8 @@ class Session:
         sent_payload: dict[str, object] = {"line": text, "bytes": len(wire_bytes)}
         if metadata is not None:
             sent_payload.update(metadata)
+        if not status:
+            self._push_pending(corr_id, text, actor=resolved_actor)
         if not poll:
             self._record_event(
                 "line_sent",
@@ -373,8 +376,6 @@ class Session:
                 payload=sent_payload,
             )
             self._notify(self.on_tx, text)
-        if not status:
-            self._protocol.push_sent(corr_id, text)
         self._transport_write(transport, wire_bytes)
         responses = self._read_guarded(
             text,
@@ -436,15 +437,16 @@ class Session:
                 on_poll=on_poll,
                 timeout=timeout,
             )
-        except ProtocolError as exc:
+        except (ProtocolError, SerialFramingError) as exc:
             self._protocol.abandon(corr_id)
             self._reset_framing()
+            kind = "framing_error" if isinstance(exc, SerialFramingError) else "protocol_error"
             self._record_event(
                 "transport_error",
                 subsystem="transport",
                 actor=actor,
                 corr_id=corr_id,
-                payload={"kind": "protocol_error", "line": text, "error": str(exc)},
+                payload={"kind": kind, "line": text, "error": str(exc)},
             )
             self._flush()
             if self._limit_pending is not None:
@@ -454,6 +456,20 @@ class Session:
             if self._limit_pending is not None:
                 self._clear_limit_lock(actor)
             raise
+
+    def _push_pending(self, corr_id: str, text: str, *, actor: str) -> None:
+        try:
+            self._protocol.push_sent(corr_id, text)
+        except ProtocolError as exc:
+            self._record_event(
+                "transport_error",
+                subsystem="transport",
+                actor=actor,
+                corr_id=corr_id,
+                payload={"kind": "tracker_full", "line": text, "error": str(exc)},
+            )
+            self._flush()
+            raise SessionError(f"command tracker refused '{text}': {exc}") from exc
 
     def _read(
         self,
@@ -1137,6 +1153,7 @@ class Session:
         sent_payload: dict[str, object] = {"line": text, "bytes": len(wire_bytes)}
         if metadata is not None:
             sent_payload.update(metadata)
+        self._push_pending(corr_id, text, actor=resolved_actor)
         self._record_event(
             "line_sent",
             subsystem=subsystem,
@@ -1145,7 +1162,6 @@ class Session:
             payload=sent_payload,
         )
         self._notify(self.on_tx, text)
-        self._protocol.push_sent(corr_id, text)
         self._transport_write(transport, wire_bytes)
         return corr_id
 

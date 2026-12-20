@@ -19,6 +19,7 @@ from serial.tools import list_ports
 
 FALLBACK_PORT = "/dev/ttyUSB0"
 DEFAULT_BAUD = 115200
+MAX_LINE_BYTES = 4096
 USB_SERIAL_PREFIXES = ("/dev/ttyUSB", "/dev/ttyACM")
 ENV_PORT = "PCB_SENDER_PORT"
 OPERATOR_CH340 = (0x1A86, 0x7523)
@@ -33,20 +34,47 @@ PREFERRED_USB_SERIAL = frozenset(
 )
 
 
+class SerialFramingError(Exception):
+    """The serial byte stream cannot be framed into valid lines."""
+
+
 class SerialLineFramer:
     """Frame a raw serial byte stream into complete decoded lines."""
 
-    def __init__(self) -> None:
+    def __init__(self, max_line_bytes: int = MAX_LINE_BYTES) -> None:
+        if max_line_bytes < 1:
+            raise SerialFramingError("line-length cap must be at least 1 byte")
+        self._max_line_bytes = max_line_bytes
         self._partial = b""
 
     def feed(self, data: bytes) -> list[str]:
         self._partial += data
         lines: list[str] = []
-        while b"\n" in self._partial:
-            raw, self._partial = self._partial.split(b"\n", 1)
-            line = raw.decode("utf-8", errors="replace").strip("\r")
-            if line:
-                lines.append(line)
+        try:
+            while True:
+                newline = self._partial.find(b"\n")
+                carriage = self._partial.find(b"\r")
+                positions = [pos for pos in (newline, carriage) if pos != -1]
+                if not positions:
+                    break
+                index = min(positions)
+                raw = self._partial[:index]
+                self._partial = self._partial[index + 1 :]
+                if self._partial.startswith(b"\n") and index == carriage:
+                    self._partial = self._partial[1:]
+                if len(raw) > self._max_line_bytes:
+                    raise SerialFramingError(f"serial line exceeds {self._max_line_bytes} bytes")
+                try:
+                    line = raw.decode("utf-8")
+                except UnicodeDecodeError as exc:
+                    raise SerialFramingError(f"serial line is not valid UTF-8: {exc}") from exc
+                if line:
+                    lines.append(line)
+            if len(self._partial) > self._max_line_bytes:
+                raise SerialFramingError(f"serial line exceeds {self._max_line_bytes} bytes")
+        except SerialFramingError:
+            self._partial = b""
+            raise
         return lines
 
 

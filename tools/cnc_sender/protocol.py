@@ -37,6 +37,9 @@ MESSAGE_LINE = re.compile(r"^\[MSG:([^\]]*)\]$")
 STATUS_LINE = re.compile(r"^<([^>]*)>$")
 
 
+MAX_PENDING_COMMANDS = 128
+
+
 class ProtocolError(Exception):
     """A received line of a known type is malformed."""
 
@@ -477,10 +480,19 @@ class PendingCommand:
 class CommandTracker:
     """FIFO of sent lines awaiting an ``ok`` or error response."""
 
-    def __init__(self) -> None:
+    def __init__(self, max_pending: int = MAX_PENDING_COMMANDS) -> None:
+        if max_pending < 1:
+            raise ProtocolError("command tracker cap must be at least 1")
+        self._max_pending = max_pending
         self._pending: deque[PendingCommand] = deque()
 
+    @property
+    def max_pending(self) -> int:
+        return self._max_pending
+
     def push(self, corr_id: str, line: str) -> None:
+        if len(self._pending) >= self._max_pending:
+            raise ProtocolError(f"command tracker is full ({self._max_pending} pending)")
         self._pending.append(PendingCommand(corr_id=corr_id, line=line))
 
     def pop(self) -> PendingCommand | None:
@@ -603,6 +615,7 @@ class GrblProtocol:
 
 __all__ = [
     "FIRMWARE_EVENTS_PATH",
+    "MAX_PENDING_COMMANDS",
     "PROBE_EVENTS_PATH",
     "Ack",
     "BufferState",

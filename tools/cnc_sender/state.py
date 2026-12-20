@@ -28,6 +28,7 @@ from tools.cnc_sender.protocol import (
 
 BASELINE_COMMANDS = frozenset({"$I", "$$", "$#", "$G", "?"})
 _HOLDING_STATES = frozenset({"Run", "Jog", "Home"})
+_KNOWN_STATES = frozenset({"Idle", "Run", "Hold", "Jog", "Alarm", "Door", "Check", "Home", "Sleep"})
 _POSITION_AXES = ("X", "Y", "Z")
 _ALERT_LIMIT = 64
 _JOB_RUNNING = frozenset({"running", "paused"})
@@ -321,8 +322,12 @@ def _apply_offsets(position: tuple[float, ...], offsets: Mapping[int, float]) ->
 
 
 def _apply_status(acc: _Accumulator, status: StatusReport) -> None:
-    acc.state = status.state
-    acc.substate = status.substate
+    if status.state in _KNOWN_STATES:
+        acc.state = status.state
+        acc.substate = status.substate
+    else:
+        acc.state = "Unknown"
+        acc.substate = None
     acc.raw_position = status.position
     if status.position is None:
         acc.position = None

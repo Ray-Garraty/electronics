@@ -155,7 +155,7 @@ adds permanent regression tests.
         tests/tools/test_session.py`; `make check` on staged card files.
       VALIDATES: audit F-12/F-18; ADR 0007.
 
-- [ ] TASK-3: Reject unknown state/framer abuse and bound the command tracker
+- [x] TASK-3: Reject unknown state/framer abuse and bound the command tracker
       DEPENDS ON: TASK-2
       PRECONDITIONS: TASK-2 done; plan 016 all `[x]`; no live port.
       ACTIONS: in `state.py` map unknown status states to fail-closed Unknown (never
@@ -523,5 +523,5 @@ adds permanent regression tests.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the
 same step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-3
+current_task: TASK-4
 last_updated: 2026-12-20

@@ -454,3 +454,22 @@ def test_motion_events_project_into_motion_state() -> None:
     assert after_home.action == "home"
     assert after_home.duration_s == 1.5
     assert after_home.homes == 1
+
+
+def test_unknown_status_state_maps_to_fail_closed_unknown() -> None:
+    event = Event(
+        seq=1,
+        ts=FIXED_TS,
+        actor="sender",
+        type="ack",
+        subsystem="stream",
+        payload={
+            "line": "?",
+            "response": ["<Bogus:7|MPos:1.000,2.000,3.000|FS:0,0>"],
+        },
+    )
+    machine = project_events([event], responses=RESPONSES)
+    assert machine.state == "Unknown"
+    assert machine.known is False
+    assert machine.substate is None
+    assert machine.position == (1.0, 2.0, 3.0)
