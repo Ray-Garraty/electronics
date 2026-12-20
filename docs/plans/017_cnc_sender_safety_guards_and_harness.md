@@ -360,7 +360,7 @@ adds permanent regression tests.
         `make check` on staged card files.
       VALIDATES: audit F-30/F-32/F-34/F-35; plan 007 D-9; plan 014 C-4.
 
-- [ ] TASK-9: Gate and make calibration save transactional
+- [x] TASK-9: Gate and make calibration save transactional
       DEPENDS ON: TASK-8, TASK-6
       PRECONDITIONS: TASK-8 done; TASK-6 done; plan 016 all `[x]`; no live port.
       ACTIONS: prevent calibration start/save unless connected+Idle+preflight ok; make
@@ -523,5 +523,5 @@ adds permanent regression tests.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the
 same step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-9
+current_task: TASK-10
 last_updated: 2026-12-20

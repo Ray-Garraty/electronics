@@ -250,3 +250,30 @@ def test_calibration_start_and_save_buttons_call_the_controller(gui: Gui) -> Non
     assert controller.save_calibration.call_args == call(
         "Z", pytest.approx(800.0 * 39.491 / 40.0), 40.0
     )
+
+
+def test_calibration_controls_are_disabled_in_hold_alarm_and_gap(
+    gui: Gui, app: QApplication
+) -> None:
+    controller, window = gui
+    panel = window.calibration_panel
+    for state in (
+        MachineState(state="Hold"),
+        MachineState(state="Alarm"),
+        MachineState(state="Idle", gap_pending=True),
+    ):
+        controller.connected = True
+        controller.control_gate.return_value = ControlGate()
+        window.status_received.emit(state)
+        app.processEvents()
+        assert not panel.start_button.isEnabled()
+        assert not panel.save_button.isEnabled()
+    controller.connected = True
+    controller.control_gate.return_value = ControlGate(ready=True, home=True, goto_work=True)
+    window.status_received.emit(MachineState(state="Idle"))
+    app.processEvents()
+    assert panel.start_button.isEnabled()
+    reference = CalibrationReference(axis="X", commanded_mm=284.869, old_steps_per_mm=800.0)
+    window.calibration_ready.emit(reference)
+    app.processEvents()
+    assert panel.save_button.isEnabled()

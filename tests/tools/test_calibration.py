@@ -9,7 +9,10 @@ import pytest
 from tools.cnc_sender import calibration
 from tools.cnc_sender.calibration import (
     CalibrationError,
+    apply_travel_profile_update,
     compute_steps_per_mm,
+    prepare_travel_profile_update,
+    restore_travel_profile,
     update_travel_profile,
     validate_steps_per_mm,
 )
@@ -118,4 +121,25 @@ def test_update_travel_profile_reload_is_stable_and_leaves_no_temp(tmp_path: Pat
     assert second.travel_x_mm == first.travel_x_mm == pytest.approx(280.5)
     assert second.travel_y_mm == pytest.approx(285.25)
     assert second.sha256 == load_limits_config(path).sha256
+    assert list(tmp_path.glob(".*.tmp")) == []
+
+
+def test_prepared_profile_update_is_isolated_until_applied_and_can_roll_back(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "limits.yaml"
+    shutil.copy2(LIMITS, path)
+    prior = path.read_bytes()
+    prepared = prepare_travel_profile_update(path, "X", 280.5)
+    assert path.read_bytes() == prior
+    assert prepared.prior == prior
+    assert list(tmp_path.glob(".*.check")) == []
+    apply_travel_profile_update(prepared)
+    assert load_limits_config(path).travel_x_mm == pytest.approx(280.5)
+    assert list(tmp_path.glob(".*.tmp")) == []
+    restore_travel_profile(prepared)
+    assert path.read_bytes() == prior
+    assert load_limits_config(path).travel_x_mm == pytest.approx(
+        load_limits_config(LIMITS).travel_x_mm or 0.0
+    )
     assert list(tmp_path.glob(".*.tmp")) == []

@@ -34,6 +34,16 @@ class CalibrationReference:
     old_steps_per_mm: float
 
 
+@dataclass(frozen=True)
+class PreparedTravelProfile:
+    """Validated profile update bytes with the prior state for rollback."""
+
+    path: Path
+    prior: bytes
+    updated: bytes
+    mode: int
+
+
 def axis_letter(value: str) -> str:
     axis = value.strip().upper()
     if axis not in STEPS_SETTING_KEYS:
@@ -89,11 +99,7 @@ def _restore_bytes(path: Path, prior: bytes, mode: int) -> None:
     _write_atomic_bytes(path, prior, mode)
 
 
-def update_travel_profile(path: Path, axis: str, actual_mm: float) -> None:
-    """Atomically write the measured travel to ``travel_<axis>_mm`` and reload-validate."""
-    resolved = axis_letter(axis)
-    actual = validate_travel_mm(actual_mm)
-    key = f"travel_{resolved.lower()}_mm"
+def _profile_prior(path: Path) -> tuple[bytes, int]:
     try:
         prior = path.read_bytes()
         prior_mode = stat.S_IMODE(path.stat().st_mode)
@@ -101,6 +107,10 @@ def update_travel_profile(path: Path, axis: str, actual_mm: float) -> None:
         raise CalibrationError(f"cannot read machine profile '{path}': {exc}") from exc
     if prior_mode & (stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH) == 0:
         raise CalibrationError(f"cannot write machine profile '{path}': profile is read-only")
+    return prior, prior_mode
+
+
+def _render_travel_profile(path: Path, prior: bytes, key: str, actual: float) -> bytes:
     try:
         raw = prior.decode("utf-8")
     except UnicodeDecodeError as exc:
@@ -112,22 +122,74 @@ def update_travel_profile(path: Path, axis: str, actual_mm: float) -> None:
     updated, count = pattern.subn(lambda match: f"{match.group(1)}{actual:.3f}", raw, count=1)
     if count != 1:
         raise CalibrationError(f"machine profile '{path}' has no single {key} value")
-    _write_atomic_bytes(path, updated.encode("utf-8"), prior_mode)
+    return updated.encode("utf-8")
+
+
+def _validate_profile_bytes(path: Path, data: bytes) -> None:
+    temp_path: Path | None = None
     try:
-        load_limits_config(path)
+        descriptor, temp_name = tempfile.mkstemp(
+            prefix=f".{path.name}.", suffix=".check", dir=path.parent
+        )
+        temp_path = Path(temp_name)
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(data)
+        load_limits_config(temp_path)
+    except CalibrationError:
+        raise
     except Exception as exc:
-        _restore_bytes(path, prior, prior_mode)
         raise CalibrationError(
             f"machine profile '{path}' failed reload validation and was rolled back: {exc}"
         ) from exc
+    finally:
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
+
+
+def prepare_travel_profile_update(path: Path, axis: str, actual_mm: float) -> PreparedTravelProfile:
+    """Validate the profile and render updated bytes without touching the target."""
+    resolved = axis_letter(axis)
+    actual = validate_travel_mm(actual_mm)
+    key = f"travel_{resolved.lower()}_mm"
+    prior, prior_mode = _profile_prior(path)
+    updated = _render_travel_profile(path, prior, key, actual)
+    _validate_profile_bytes(path, updated)
+    return PreparedTravelProfile(path=path, prior=prior, updated=updated, mode=prior_mode)
+
+
+def apply_travel_profile_update(prepared: PreparedTravelProfile) -> None:
+    """Atomically replace the profile with the prepared bytes and reload-validate."""
+    _write_atomic_bytes(prepared.path, prepared.updated, prepared.mode)
+    try:
+        load_limits_config(prepared.path)
+    except Exception as exc:
+        _restore_bytes(prepared.path, prepared.prior, prepared.mode)
+        raise CalibrationError(
+            f"machine profile '{prepared.path}' failed reload validation and was rolled back: {exc}"
+        ) from exc
+
+
+def restore_travel_profile(prepared: PreparedTravelProfile) -> None:
+    """Atomically restore the prior profile bytes captured before the update."""
+    _write_atomic_bytes(prepared.path, prepared.prior, prepared.mode)
+
+
+def update_travel_profile(path: Path, axis: str, actual_mm: float) -> None:
+    """Atomically write the measured travel to ``travel_<axis>_mm`` and reload-validate."""
+    prepared = prepare_travel_profile_update(path, axis, actual_mm)
+    apply_travel_profile_update(prepared)
 
 
 __all__ = [
     "STEPS_SETTING_KEYS",
     "CalibrationError",
     "CalibrationReference",
+    "PreparedTravelProfile",
+    "apply_travel_profile_update",
     "axis_letter",
     "compute_steps_per_mm",
+    "prepare_travel_profile_update",
+    "restore_travel_profile",
     "update_travel_profile",
     "validate_steps_per_mm",
     "validate_travel_mm",

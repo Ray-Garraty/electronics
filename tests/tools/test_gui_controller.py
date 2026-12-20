@@ -1231,3 +1231,135 @@ def test_probe_guard_journals_events_and_surfaces_firmware_alert(tmp_path: Path)
         )
     finally:
         controller.shutdown()
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [{"state": "Hold"}, {"state": "Alarm"}, {"gap_pending": True}],
+)
+def test_calibration_start_and_save_are_rejected_when_not_ready(
+    tmp_path: Path, overrides: dict[str, object]
+) -> None:
+    root = _profile_repo(tmp_path)
+    limits_path = root / "lib" / "machine" / "cnc3020" / "limits.yaml"
+    before = limits_path.read_bytes()
+    fake = FakeGrbl()
+    controller = _controller_in(root, tmp_path, fake)
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        assert controller.worker.wait_idle(3.0)
+        controller._state = _healthy_state(**overrides)  # type: ignore[attr-defined]
+        written = list(fake.written)
+        with pytest.raises(ControllerError):
+            controller.calibrate("X")
+        with pytest.raises(ControllerError):
+            controller.save_calibration("X", 792.03, 280.0)
+        assert fake.written == written
+        assert limits_path.read_bytes() == before
+    finally:
+        controller.shutdown()
+
+
+def test_save_calibration_with_read_only_profile_leaves_eeprom_and_profile_unchanged(
+    tmp_path: Path,
+) -> None:
+    root = _profile_repo(tmp_path)
+    limits_path = root / "lib" / "machine" / "cnc3020" / "limits.yaml"
+    before = limits_path.read_bytes()
+    fake = FakeGrbl()
+    controller = _controller_in(root, tmp_path, fake)
+    errors: list[str] = []
+    controller.on_error = errors.append
+    limits_path.chmod(0o444)
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        assert controller.worker.wait_idle(3.0)
+        written = list(fake.written)
+        controller.save_calibration("X", 792.03, 280.0)
+        _wait_until(lambda: bool(errors) and not controller.worker.busy)
+        assert any("read-only" in error for error in errors)
+        assert fake.written == written
+        assert "$100=" not in "\n".join(fake.written)
+        assert limits_path.read_bytes() == before
+    finally:
+        limits_path.chmod(0o644)
+        controller.shutdown()
+
+
+class _RejectSettingGrbl(FakeGrbl):
+    def __init__(self, prefix: str) -> None:
+        super().__init__()
+        self.prefix = prefix
+        self.rejected: list[str] = []
+
+    def _respond(self, line: str) -> None:
+        if line.startswith(self.prefix):
+            self.rejected.append(line)
+            self._send("error:7")
+            return
+        super()._respond(line)
+
+
+def test_save_calibration_eeprom_rejection_rolls_back_the_profile(tmp_path: Path) -> None:
+    root = _profile_repo(tmp_path)
+    limits_path = root / "lib" / "machine" / "cnc3020" / "limits.yaml"
+    before = limits_path.read_bytes()
+    fake = _RejectSettingGrbl("$100=")
+    controller = _controller_in(root, tmp_path, fake)
+    errors: list[str] = []
+    saved: list[str] = []
+    controller.on_error = errors.append
+    controller.on_calibration_saved = lambda axis, actual: saved.append(axis)
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        assert controller.worker.wait_idle(3.0)
+        controller.save_calibration("X", 792.03, 280.0)
+        _wait_until(lambda: bool(errors) and not controller.worker.busy)
+        assert fake.rejected == ["$100=792.030"]
+        assert any("error:7" in error for error in errors)
+        assert saved == []
+        assert limits_path.read_bytes() == before
+        assert list(limits_path.parent.glob(".*.tmp")) == []
+        assert list(limits_path.parent.glob(".*.check")) == []
+    finally:
+        controller.shutdown()
+
+
+class _IgnoreSettingGrbl(FakeGrbl):
+    def __init__(self, prefix: str) -> None:
+        super().__init__()
+        self.prefix = prefix
+        self.settings_written: list[str] = []
+
+    def _respond(self, line: str) -> None:
+        if line.startswith(self.prefix):
+            self.settings_written.append(line)
+            self._send("ok")
+            return
+        super()._respond(line)
+
+
+def test_save_calibration_readback_mismatch_rolls_back_eeprom_and_profile(
+    tmp_path: Path,
+) -> None:
+    root = _profile_repo(tmp_path)
+    limits_path = root / "lib" / "machine" / "cnc3020" / "limits.yaml"
+    before = limits_path.read_bytes()
+    fake = _IgnoreSettingGrbl("$100=")
+    controller = _controller_in(root, tmp_path, fake)
+    errors: list[str] = []
+    controller.on_error = errors.append
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        assert controller.worker.wait_idle(3.0)
+        controller.save_calibration("X", 792.03, 280.0)
+        _wait_until(lambda: bool(errors) and not controller.worker.busy)
+        assert any("readback mismatch" in error for error in errors)
+        assert fake.settings_written == ["$100=792.030", "$100=800.000"]
+        assert limits_path.read_bytes() == before
+    finally:
+        controller.shutdown()

@@ -21,8 +21,11 @@ from tools.cnc_sender import preflight as preflight_checks
 from tools.cnc_sender.calibration import (
     STEPS_SETTING_KEYS,
     CalibrationReference,
+    PreparedTravelProfile,
+    apply_travel_profile_update,
     axis_letter,
-    update_travel_profile,
+    prepare_travel_profile_update,
+    restore_travel_profile,
     validate_steps_per_mm,
     validate_travel_mm,
 )
@@ -941,29 +944,76 @@ class SenderController:
         self._emit_status(session.machine)
 
     def _save_calibration(self, axis: str, steps_per_mm: float, actual_mm: float) -> None:
+        resolved = axis_letter(axis)
         steps = validate_steps_per_mm(steps_per_mm)
         actual = validate_travel_mm(actual_mm)
         session = self._require_session()
         self._require_session_gate(session, "сохранение калибровки", "ready")
-        key = STEPS_SETTING_KEYS[axis]
-        responses = session.command(f"${key}={steps:.3f}", actor="gui", subsystem="motion")
-        for response in responses:
-            if response.startswith(("error:", "ALARM:")):
-                raise ControllerError(response)
+        key = STEPS_SETTING_KEYS[resolved]
+        prepared = prepare_travel_profile_update(
+            self._profile().limits_path,
+            resolved,
+            actual,
+        )
+        settings = GrblSettings.from_lines(session.command("$$", actor="gui", subsystem="motion"))
+        old = settings.get_float(key)
+        if old is None or not math.isfinite(old) or old <= 0:
+            raise ControllerError(f"$$ did not report a positive ${key} steps/mm")
+        apply_travel_profile_update(prepared)
+        wrote = False
+        try:
+            responses = session.command(f"${key}={steps:.3f}", actor="gui", subsystem="motion")
+            error = next(
+                (response for response in responses if response.startswith(("error:", "ALARM:"))),
+                None,
+            )
+            if error is not None:
+                raise ControllerError(error)
+            wrote = True
+            self._verify_calibration_setting(session, key, steps)
+        except Exception as exc:
+            self._rollback_calibration(session, key, old, prepared, wrote=wrote, cause=exc)
+            raise
+        self._limits = None
+        self._emit_text(
+            self.on_log,
+            f"калибровка {resolved}: ${key}={steps:.3f}, travel_{resolved.lower()}_mm={actual:.3f}",
+        )
+        if self.on_calibration_saved is not None:
+            self.on_calibration_saved(resolved, actual)
+        self._emit_status(session.machine)
+
+    def _verify_calibration_setting(self, session: Session, key: int, steps: float) -> None:
         stored = GrblSettings.from_lines(
             session.command("$$", actor="gui", subsystem="motion")
         ).get_float(key)
         if stored is None or abs(stored - steps) > 0.0005:
             raise ControllerError(f"${key} readback mismatch: expected {steps:.3f}, got {stored}")
-        update_travel_profile(self._profile().limits_path, axis, actual)
-        self._limits = None
-        self._emit_text(
-            self.on_log,
-            f"калибровка {axis}: ${key}={steps:.3f}, travel_{axis.lower()}_mm={actual:.3f}",
-        )
-        if self.on_calibration_saved is not None:
-            self.on_calibration_saved(axis, actual)
-        self._emit_status(session.machine)
+
+    def _rollback_calibration(
+        self,
+        session: Session,
+        key: int,
+        old: float,
+        prepared: PreparedTravelProfile,
+        *,
+        wrote: bool,
+        cause: Exception,
+    ) -> None:
+        rollback_errors: list[str] = []
+        if wrote:
+            try:
+                session.command(f"${key}={old:.3f}", actor="gui", subsystem="motion")
+            except Exception as rollback_exc:
+                rollback_errors.append(f"EEPROM: {rollback_exc}")
+        try:
+            restore_travel_profile(prepared)
+        except Exception as rollback_exc:
+            rollback_errors.append(f"profile: {rollback_exc}")
+        if rollback_errors:
+            raise ControllerError(
+                f"калибровка не сохранена: {cause}; откат неполный: " + "; ".join(rollback_errors)
+            ) from cause
 
     def _emit_status(self, state: MachineState) -> None:
         self._state = state
