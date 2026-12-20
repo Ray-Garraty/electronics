@@ -8,10 +8,12 @@ from pathlib import Path
 from PySide6.QtCore import QByteArray, QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
+    QDialog,
     QHBoxLayout,
     QMainWindow,
     QSizePolicy,
     QStackedWidget,
+    QStyle,
     QTabBar,
     QVBoxLayout,
     QWidget,
@@ -85,6 +87,8 @@ class MainWindow(QMainWindow):
         self.controller = controller
         self._settings = settings if settings is not None else QSettings()
         self.error_dialog: Callable[[str], None] | None = None
+        self.homing_prompt: Callable[[], bool] | None = None
+        self.homing_modal_count = 0
         self.limit_dialog: MessageDialog | None = None
         self.limit_modal_count = 0
         self.connection_lost_dialog: MessageDialog | None = None
@@ -220,6 +224,39 @@ class MainWindow(QMainWindow):
             self.connection_lost_dialog = None
             self._suppress_connection_lost_ack = True
             dialog.close()
+        if not self.controller.homed_in_session:
+            QTimer.singleShot(0, self._offer_homing)
+
+    def _offer_homing(self) -> None:
+        if not self.controller.connected or self.controller.homed_in_session:
+            return
+        accepted = self.homing_prompt() if self.homing_prompt is not None else self._ask_homing()
+        if not accepted:
+            return
+        try:
+            self.controller.home()
+        except ControllerError as exc:
+            self._on_error(str(exc))
+
+    def _ask_homing(self) -> bool:
+        dialog = MessageDialog(
+            self,
+            "Homing не выполнен",
+            QStyle.StandardPixmap.SP_MessageBoxWarning,
+            "Станок ещё не выполнил homing в этой сессии.",
+            (
+                "Без homing невозможна нормальная работа по координатам: "
+                "«К рабочим координатам», задание, проба Z и установка рабочих "  # noqa: RUF001
+                "координат заблокированы. Выполнить homing сейчас?"
+            ),
+        )
+        dialog.add_button("Выполнить homing", dialog.accept, default=True)
+        dialog.add_button("Отмена", dialog.reject)
+        dialog.setModal(True)
+        self.homing_modal_count += 1
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        dialog.deleteLater()
+        return accepted
 
     def _restore_settings(self) -> None:
         geometry = self._settings.value("window/geometry")
@@ -342,16 +379,17 @@ class MainWindow(QMainWindow):
             gate.ready,
             home_ready=gate.home,
             goto_work_ready=gate.goto_work,
+            coordinate_ready=gate.coordinates,
         )
         self.job_panel.set_connected(connected)
-        self.job_panel.set_ready(gate.ready)
+        self.job_panel.set_ready(gate.coordinates)
         if not connected:
             self.job_panel.reset()
             self.heightmap_panel.set_job_available(False)
         self.log_panel.set_connected(connected)
         self.job_panel.update_job(state.job)
         self.heightmap_panel.set_connected(connected)
-        self.heightmap_panel.set_ready(gate.ready)
+        self.heightmap_panel.set_ready(gate.coordinates)
         self.calibration_panel.set_connected(connected)
         self.calibration_panel.set_ready(gate.ready)
         self.calibration_panel.set_current_steps(

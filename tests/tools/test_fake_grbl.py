@@ -138,13 +138,22 @@ def test_locked_xy_is_refused_with_error9_and_zero_xy_steps() -> None:
     assert fake.xy_steps == []
 
 
-def test_active_probe_pin_blocks_xy_without_lock() -> None:
+def test_active_probe_pin_allows_xy_and_homing_without_lock() -> None:
     fake = FakeGrbl()
     fake.set_pins("P")
-    assert "error:9" in _drive(fake, "G0 X1 Y1")
+    assert "ok" in _drive(fake, "G0 X1 Y1")
+    assert fake.position[:2] == (1.0, 1.0)
+    assert fake.xy_steps == [("X", 1.0), ("Y", 1.0)]
+    assert "ok" in _drive(fake, "$H")
     assert fake.position == (0.0, 0.0, 0.0)
-    assert fake.xy_steps == []
-    assert fake.refused_xy_lines == ["G0 X1 Y1"]
+
+
+def test_active_probe_pin_still_blocks_z_down() -> None:
+    fake = FakeGrbl()
+    fake.set_pins("P")
+    reply = _drive(fake, "G1 Z-1 F20")
+    assert "[MSG:PROBE_EVENT axis=Z dir=-1 state=blocked]" in reply
+    assert fake.position == (0.0, 0.0, 0.0)
 
 
 def test_reset_clears_probe_lock_and_allows_xy() -> None:
@@ -381,7 +390,7 @@ def test_probe_guard_blocks_z_down_and_g38_is_exempt() -> None:
     assert "|Pn:" not in _drive(fake, "?")
 
 
-def test_injected_probe_stopped_event_and_homing_blocked() -> None:
+def test_injected_probe_stopped_event_and_homing_allowed_with_active_pin() -> None:
     fake = FakeGrbl()
     fake.emit_probe_guard_next("stopped", on="G1")
     reply = _drive(fake, "G1 Z-1 F20")
@@ -402,7 +411,7 @@ def test_injected_probe_stopped_event_and_homing_blocked() -> None:
     _drive(homing, "G0 Z5")
     homing.set_pins("P")
     reply = _drive(homing, "$H")
-    assert "[MSG:PROBE_EVENT axis=Z dir=-1 state=blocked]" in reply
+    assert "PROBE_EVENT" not in reply
     assert "ok" in reply
     assert homing.state == "Idle"
 

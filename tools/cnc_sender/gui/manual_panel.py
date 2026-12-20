@@ -66,6 +66,7 @@ class ManualPanel(QWidget):
         self._ready = False
         self._home_ready = False
         self._goto_work_ready = False
+        self._coordinate_ready = False
         self._macro_buttons: dict[str, QPushButton] = {}
         self.jog_buttons: dict[tuple[str, int], QPushButton] = {}
         self._outer = QVBoxLayout(self)
@@ -196,10 +197,12 @@ class ManualPanel(QWidget):
         *,
         home_ready: bool | None = None,
         goto_work_ready: bool | None = None,
+        coordinate_ready: bool | None = None,
     ) -> None:
         self._ready = ready
         self._home_ready = ready if home_ready is None else home_ready
         self._goto_work_ready = ready if goto_work_ready is None else goto_work_ready
+        self._coordinate_ready = ready if coordinate_ready is None else coordinate_ready
         self._apply_state()
 
     def _apply_state(self) -> None:
@@ -211,6 +214,8 @@ class ManualPanel(QWidget):
                 allowed = enabled and self._home_ready
             elif key == "goto_work":
                 allowed = enabled and self._goto_work_ready
+            elif key in {"probe_z", "set_work_zero", "heightmap"}:
+                allowed = enabled and self._coordinate_ready
             button.setEnabled(allowed)
         for button in self.jog_buttons.values():
             button.setEnabled(enabled)

@@ -238,8 +238,9 @@ contract SSOT:
   homing X/Y, parking) is refused before any X/Y step with `error:9`
   (`STATUS_SYSTEM_GC_LOCK`). Z moves remain allowed subject to the existing
   Z-down probe guard and `G38.x` probe monitor.
-- Active probe pin or active `G38.x` probe cycle suppresses X/Y steps even
-  without `$P=1`.
+- An active `G38.x` probe cycle suppresses X/Y steps. An active probe pin alone
+  never locks X/Y or homing: it only blocks Z-down through the existing probe
+  guard (`lib/sender/probe_events.yaml`).
 - ASCII reset clears the lock (`sys` is memset on reset); `$X` does not clear it.
 - The sender releases only after confirmed Idle, Z at `safe_z_mm` within
   0.001 mm and the probe pin inactive, and never writes an X/Y line while locked.
@@ -247,9 +248,8 @@ contract SSOT:
 Hook locations: `system.h` (`sys.probe_lock`), `system.c` (`$P` parsing and `$H`
 refusal), `gcode.c` (parser refusal before execution), `motion_control.c`
 (`mc_line` refusal for X/Y target steps), `stepper.c` (ISR `no_xy` suppresses
-X/Y step bits and `sys_position` changes while locked, pin active or
-`probe_cycle` active). No new Alarm, `$X`, reset, pull-off or coordinate change
-is introduced.
+X/Y step bits and `sys_position` changes while locked or in a `G38.x` probe
+cycle). No new Alarm, `$X`, reset, pull-off or coordinate change is introduced.
 
 ### Probe-lock scenario table
 
@@ -260,7 +260,7 @@ is introduced.
 | 3 | Locked homing | `$H` while `$P=1` | `error:9`; zero X/Y steps |
 | 4 | Z moves allowed | Z-up/Z-down while `$P=1`, pin inactive | allowed; probe guard unchanged |
 | 5 | Locked Z-down guard | Z-down while `$P=1` and pin active | blocked; zero Z steps; `PROBE_EVENT blocked` |
-| 6 | Pin active without lock | XY while probe pin active | refused/suppressed; zero X/Y steps |
+| 6 | Pin active without lock | XY or homing while probe pin active | allowed; no probe lock; Z-down still guarded |
 | 7 | Probe cycle without lock | X/Y with active `G38.x` `probe_cycle` | ISR suppresses X/Y; Z unaffected |
 | 8 | Release | `$P=0` outside Idle; then at Idle | `error:9` while non-Idle; ok at Idle; XY allowed after |
 | 9 | Acquire/validation | `$P=1` non-Idle; malformed `$P=2`/`$P` | `error:9`; `error:3` |

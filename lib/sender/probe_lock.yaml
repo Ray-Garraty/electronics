@@ -2,6 +2,8 @@
 # The CNC3020 firmware accepts '$P=1' (acquire) and '$P=0' (release) only in Idle.
 # While locked, any motion block with an X or Y component is refused before any
 # X/Y step with error:9; Z moves remain allowed subject to the Z-down probe guard.
+# An active G38.x probe cycle suppresses X/Y steps, but an active probe pin alone
+# does not lock X/Y or homing; it only blocks Z-down through the probe guard.
 # Reset clears the lock and requires a fresh sender baseline/preflight. The Z-down
 # probe guard event stays in probe_events.yaml; $X never clears the probe lock.
 source: "docs/plans/016_cnc_sender_firmware_safety_remediation.md D-4; firmware/grbl_cnc3020/design.md"

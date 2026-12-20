@@ -194,3 +194,14 @@ def test_multiline_raw_input_is_rejected_without_emitting(app: QApplication) -> 
     assert emitted == []
     assert "ОШИБКА" in panel.text()
     assert panel.command_field.findText("G0 X1\nG1 Y2") == -1
+
+
+def test_coordinate_macros_require_coordinate_ready(app: QApplication) -> None:
+    panel = _panel()
+    panel.set_ready(True, home_ready=True, goto_work_ready=False, coordinate_ready=False)
+    assert panel.macro_buttons["home"].isEnabled()
+    for key in ("goto_work", "probe_z", "set_work_zero", "heightmap"):
+        assert not panel.macro_buttons[key].isEnabled()
+    assert all(button.isEnabled() for button in panel.jog_buttons.values())
+    panel.set_ready(True, home_ready=True, goto_work_ready=True, coordinate_ready=True)
+    assert all(button.isEnabled() for button in panel.macro_buttons.values())

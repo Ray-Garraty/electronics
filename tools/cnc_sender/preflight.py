@@ -159,22 +159,6 @@ def _soft_limits(machine: MachineState) -> CheckResult:
     return CheckResult("soft_limits", True, detail)
 
 
-def _probe_pin(machine: MachineState) -> CheckResult:
-    polarity = _int_setting(machine, 6)
-    if polarity is None:
-        return CheckResult("probe_pin", False, "$6 is missing or not numeric")
-    if not machine.known:
-        return CheckResult("probe_pin", False, "no fresh status report for Pn")
-    if machine.probe_triggered:
-        return CheckResult(
-            "probe_pin",
-            False,
-            "probe is already triggered; expected the initial (inactive) state",
-        )
-    mode = "inverted" if polarity else "normal"
-    return CheckResult("probe_pin", True, f"probe is inactive; $6={polarity} ({mode})")
-
-
 def _numeric_parameters(machine: MachineState) -> CheckResult:
     missing: list[str] = []
     invalid: list[str] = []
@@ -204,7 +188,6 @@ _CHECKS = (
     _idle,
     _homing,
     _soft_limits,
-    _probe_pin,
     _numeric_parameters,
 )
 

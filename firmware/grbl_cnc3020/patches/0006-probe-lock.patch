@@ -7,7 +7,7 @@ diff --git a/grbl/gcode.c b/grbl/gcode.c
  
 +  // Z Probe no-XY lock: refuse any X/Y block before motion (plan 016 D-3/D-4).
 +  if ((axis_words & ((1<<X_AXIS)|(1<<Y_AXIS))) &&
-+      (sys.probe_lock || sys.probe_cycle || probe_get_state())) {
++      (sys.probe_lock || sys.probe_cycle)) {
 +    FAIL(STATUS_SYSTEM_GC_LOCK);
 +  }
 +
@@ -22,7 +22,7 @@ diff --git a/grbl/motion_control.c b/grbl/motion_control.c
    if (limits_is_blocked(target)) { return; }
  
 +  // Z Probe no-XY lock: suppress any planned X/Y motion (plan 016 D-3).
-+  if (sys.probe_lock || sys.probe_cycle || probe_get_state()) {
++  if (sys.probe_lock || sys.probe_cycle) {
 +    if (lround(target[X_AXIS]*settings.steps_per_mm[X_AXIS]) != sys_position[X_AXIS] ||
 +        lround(target[Y_AXIS]*settings.steps_per_mm[Y_AXIS]) != sys_position[Y_AXIS]) { return; }
 +  }
@@ -37,7 +37,7 @@ diff --git a/grbl/stepper.c b/grbl/stepper.c
  
    // Reset step out bits.
    st.step_outbits = 0;
-+  uint8_t no_xy = sys.probe_lock || sys.probe_cycle || probe_get_state();
++  uint8_t no_xy = sys.probe_lock || sys.probe_cycle;
  
    // Execute step displacement profile by Bresenham line algorithm
    #ifdef ADAPTIVE_MULTI_AXIS_STEP_SMOOTHING
@@ -49,7 +49,7 @@ diff --git a/grbl/stepper.c b/grbl/stepper.c
      st.counter_x -= st.exec_block->step_event_count;
 -    if (st.exec_block->direction_bits & (1<<X_DIRECTION_BIT)) { sys_position[X_AXIS]--; }
 -    else { sys_position[X_AXIS]++; }
-+    if (!no_xy) { // Zero X/Y steps while probe-locked, pin active or G38 cycle (plan 016 D-3).
++    if (!no_xy) { // Zero X/Y steps while probe-locked or in a G38 cycle (plan 016 D-3).
 +      st.step_outbits |= (1<<X_STEP_BIT);
 +      if (st.exec_block->direction_bits & (1<<X_DIRECTION_BIT)) { sys_position[X_AXIS]--; }
 +      else { sys_position[X_AXIS]++; }

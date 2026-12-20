@@ -92,6 +92,24 @@ min_copper_width_mm: 0.2
   later status reports until homing or a session reset; soft limits and `dir=0`
   do not snap.
 
+## Position reference and probe pin
+
+- 2026-12-20: operator defined the known-position reference: a position is known
+  only after a successful homing cycle in the current connection (from connect
+  until connection loss; a reset/gap inside the same connection does not clear
+  it). On connect the GUI offers homing in a modal dialog with a warning that
+  refusal blocks coordinate work; until homing succeeds, goto-work, job start,
+  Z probe, height-map build and setting work zero stay locked, while relative
+  jog, raise-Z and homing remain available. Homing is allowed as recovery even
+  when preflight is not ok (for example an active probe pin).
+- 2026-12-20: operator made the Z probe pin affect only Z-down motion. An active
+  probe pin blocks Z probing and height-map building and refuses new Z-down
+  moves at the sender before any wire write; an ongoing Z-down is stopped by the
+  existing firmware probe guard. XY moves, Z-up, goto-work, job start, work-zero
+  and homing are unaffected. Patch 0006 now keeps the explicit `$P` probe lock
+  and the `G38.x` cycle X/Y suppression, but no longer suppresses X/Y or homing
+  from the probe pin alone.
+
 ## CAM and process
 
 - Outline through-cut: 1.5 mm stock in 3 passes; `max_z_cut: -1.6`,

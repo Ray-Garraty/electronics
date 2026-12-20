@@ -724,3 +724,47 @@ def test_jog_to_limit_rejects_nonfinite_feed_before_any_write(tmp_path: Path) ->
         jog_to_limit(session, "X", 1, math.nan, LIMITS)
     assert fake.written[start:] == []
     session.release()
+
+
+def test_homed_in_session_starts_false_and_turns_true_only_after_successful_home(
+    tmp_path: Path,
+) -> None:
+    session, _journal, _fake = _session(tmp_path)
+    assert session.homed_in_session is False
+    home(session)
+    assert session.homed_in_session is True
+    assert session.position_homed is True
+    session.release()
+
+
+def test_homed_in_session_survives_a_reset_but_not_a_new_connection(tmp_path: Path) -> None:
+    session, _journal, fake = _session(tmp_path)
+    home(session)
+    assert session.homed_in_session is True
+    fake.write(b"\x18")
+    with pytest.raises(SessionError):
+        session.poll_status(actor="gui")
+    assert session.homed_in_session is True
+    assert session.position_homed is True
+    session.release()
+
+    next_session, _journal2, _next_fake = _session(tmp_path / "next")
+    assert next_session.homed_in_session is False
+    next_session.release()
+
+
+def test_probe_active_blocks_only_z_down_before_wire(tmp_path: Path) -> None:
+    session, _journal, fake = _session(tmp_path)
+    fake.set_pins("P")
+    before = len(fake.written)
+    with pytest.raises(MotionError, match="probe is active"):
+        jog(session, "Z", -1, 1.0, None, LIMITS)
+    with pytest.raises(MotionError, match="probe is active"):
+        jog_to_limit(session, "Z", -1, None, LIMITS)
+    assert not any(line.startswith("$J") for line in fake.written[before:])
+
+    assert jog(session, "X", 1, 1.0, None, LIMITS) == "completed"
+    assert jog(session, "Y", -1, 1.0, None, LIMITS) == "completed"
+    assert jog(session, "Z", 1, 1.0, None, LIMITS) == "completed"
+    assert fake.state == "Idle"
+    session.release()

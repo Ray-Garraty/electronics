@@ -73,7 +73,6 @@ def test_healthy_machine_passes_every_check() -> None:
         "idle",
         "homing",
         "soft_limits",
-        "probe_pin",
         "numeric_parameters",
     }
 
@@ -127,16 +126,10 @@ def test_soft_limits_disabled_passes_with_hard_limits() -> None:
     assert _check(report, "soft_limits") is True
 
 
-def test_active_probe_pin_fails() -> None:
+def test_active_probe_pin_does_not_fail_preflight() -> None:
     report = evaluate(_machine(pins=frozenset({"P"})))
-    assert report.ok is False
-    assert _check(report, "probe_pin") is False
-
-
-def test_inactive_probe_pin_passes() -> None:
-    report = evaluate(_machine(pins=frozenset()))
     assert report.ok is True
-    assert _check(report, "probe_pin") is True
+    assert "probe_pin" not in {check.name for check in report.checks}
 
 
 def test_missing_numeric_parameter_fails() -> None:

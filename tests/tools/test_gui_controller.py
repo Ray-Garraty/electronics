@@ -65,6 +65,12 @@ def _controller(
     )
 
 
+def _mark_homed(controller: SenderController) -> None:
+    session = controller._session
+    assert session is not None
+    session.mark_position_homed()
+
+
 def _profile_repo(tmp_path: Path) -> Path:
     root = tmp_path / "profile_repo"
     machine_dir = root / "lib" / "machine" / "cnc3020"
@@ -255,6 +261,7 @@ def test_job_progress_reaches_the_wire_line_count(tmp_path: Path) -> None:
     try:
         controller.connect("fake")
         _wait_until(lambda: controller.connected and not controller.worker.busy)
+        _mark_homed(controller)
         controller.load_job(JOBS / "heightmap_linear.nc")
         _wait_until(lambda: controller.current_plan is not None)
         controller.start_job()
@@ -278,6 +285,7 @@ def test_heightmap_probe_reports_points_and_publishes_the_map(tmp_path: Path) ->
     try:
         controller.connect("fake")
         _wait_until(lambda: controller.connected and not controller.worker.busy)
+        _mark_homed(controller)
         controller.load_job(JOBS / "heightmap_linear.nc")
         _wait_until(lambda: controller.current_plan is not None)
         controller.build_heightmap(3, 2, map_path)
@@ -479,10 +487,11 @@ def _healthy_state(**overrides: object) -> MachineState:
 
 
 def test_control_gate_allows_only_a_healthy_idle_frame() -> None:
-    assert control_gate(_healthy_state(), connected=True) == ControlGate(
-        ready=True, home=True, goto_work=True
+    assert control_gate(_healthy_state(), connected=True, homed=True) == ControlGate(
+        ready=True, home=True, goto_work=True, coordinates=True
     )
-    assert control_gate(_healthy_state(), connected=False) == ControlGate()
+    assert control_gate(_healthy_state(), connected=True) == ControlGate(ready=True, home=True)
+    assert control_gate(_healthy_state(), connected=False, homed=True) == ControlGate()
 
 
 @pytest.mark.parametrize(
@@ -493,18 +502,37 @@ def test_control_gate_allows_only_a_healthy_idle_frame() -> None:
         {"state": "Hold"},
         {"state": "Alarm"},
         {"gap_pending": True},
+        {"baseline": {"$I": ("ok",)}},
+    ],
+)
+def test_control_gate_refuses_invalid_state(overrides: dict[str, object]) -> None:
+    assert control_gate(_healthy_state(**overrides), connected=True, homed=True) == ControlGate()
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
         {"preflight_ok": False},
         {"preflight_ok": None},
         {"position": None},
         {"position": (0.0, float("nan"), 0.0)},
         {"wco": None},
         {"wco": (0.0, float("inf"), 0.0)},
-        {"baseline": {"$I": ("ok",)}},
-        {"pins": frozenset({"P"})},
     ],
 )
-def test_control_gate_refuses_invalid_state(overrides: dict[str, object]) -> None:
-    assert control_gate(_healthy_state(**overrides), connected=True) == ControlGate()
+def test_control_gate_blocks_ready_and_coordinates_but_keeps_homing(
+    overrides: dict[str, object],
+) -> None:
+    assert control_gate(_healthy_state(**overrides), connected=True, homed=True) == ControlGate(
+        home=True
+    )
+
+
+def test_active_probe_pin_does_not_block_control_gate() -> None:
+    state = _healthy_state(pins=frozenset({"P"}))
+    assert control_gate(state, connected=True, homed=True) == ControlGate(
+        ready=True, home=True, goto_work=True, coordinates=True
+    )
 
 
 @pytest.mark.parametrize(
@@ -520,12 +548,13 @@ def test_home_control_requires_homing_enabled(settings: GrblSettings) -> None:
 def test_goto_work_gate_ignores_z_and_g92_offsets() -> None:
     missing_g92 = dict(_BASELINE)
     missing_g92["$#"] = ("[G54:0.000,0.000,0.000]", "ok")
-    gate = control_gate(_healthy_state(baseline=missing_g92), connected=True)
+    gate = control_gate(_healthy_state(baseline=missing_g92), connected=True, homed=True)
     assert gate.ready is True
     assert gate.goto_work is True
     gate = control_gate(
         _healthy_state(gaps=1, motion=MotionState(g92=None)),
         connected=True,
+        homed=True,
     )
     assert gate.ready is True
     assert gate.goto_work is True
@@ -536,7 +565,7 @@ def test_goto_work_gate_ignores_z_and_g92_offsets() -> None:
             "$#": ("[G54:0.000,0.000,-30.730]", "[G92:0.000,0.000,1.530]", "ok"),
         },
     )
-    gate = control_gate(high_work_z, connected=True)
+    gate = control_gate(high_work_z, connected=True, homed=True)
     assert gate.goto_work is True
 
 
@@ -549,18 +578,19 @@ def test_controller_rejects_motion_controls_in_invalid_states_without_wire_write
         controller.connect("fake")
         _wait_until(lambda: controller.connected and not controller.worker.busy)
         assert controller.worker.wait_idle(3.0)
-        invalid_states = [
+        blocking_states = [
             _healthy_state(state="Run"),
             _healthy_state(state="Hold"),
             _healthy_state(state="Alarm"),
             _healthy_state(state="Unknown"),
             _healthy_state(gap_pending=True),
+        ]
+        ready_blocking_states = [
             _healthy_state(preflight_ok=False),
             _healthy_state(wco=None),
         ]
         actions = [
             lambda: controller.jog("X", 1, 1.0),
-            lambda: controller.home(),
             lambda: controller.goto_work(),
             lambda: controller.probe_z(),
             lambda: controller.set_work_zero(),
@@ -571,13 +601,19 @@ def test_controller_rejects_motion_controls_in_invalid_states_without_wire_write
             lambda: controller.calibrate("X"),
             lambda: controller.save_calibration("X", 800.0, 100.0),
         ]
-        for state in invalid_states:
+        for state in [*blocking_states, *ready_blocking_states]:
             controller._state = state  # type: ignore[attr-defined]
             for action in actions:
                 before = list(fake.written)
                 with pytest.raises(ControllerError):
                     action()
                 assert fake.written == before
+        for state in blocking_states:
+            controller._state = state  # type: ignore[attr-defined]
+            before = list(fake.written)
+            with pytest.raises(ControllerError):
+                controller.home()
+            assert fake.written == before
         controller._state = _healthy_state(  # type: ignore[attr-defined]
             settings=GrblSettings.from_lines(("$22=0",))
         )
@@ -600,7 +636,7 @@ def test_controller_rejects_disconnected_busy_and_unhealthy_idle(tmp_path: Path)
         controller.connect("fake")
         _wait_until(lambda: controller.connected and not controller.worker.busy)
         assert controller.worker.wait_idle(3.0)
-        assert controller.control_gate() == ControlGate()
+        assert controller.control_gate() == ControlGate(home=True)
         before = list(fake.written)
         with pytest.raises(ControllerError):
             controller.probe_z()
@@ -627,6 +663,7 @@ def test_controller_goto_work_runs_without_g92_reference(tmp_path: Path) -> None
         controller.connect("fake")
         _wait_until(lambda: controller.connected and not controller.worker.busy)
         assert controller.worker.wait_idle(3.0)
+        _mark_homed(controller)
         missing_g92 = dict(_BASELINE)
         missing_g92["$#"] = ("[G54:0.000,0.000,0.000]", "ok")
         controller._state = _healthy_state(baseline=missing_g92)  # type: ignore[attr-defined]
@@ -672,6 +709,7 @@ def test_shutdown_cancels_blocked_probe_worker(tmp_path: Path) -> None:
     try:
         controller.connect("fake")
         _wait_until(lambda: controller.connected and not controller.worker.busy)
+        _mark_homed(controller)
         controller.load_job(JOBS / "heightmap_linear.nc")
         _wait_until(lambda: controller.current_plan is not None and not controller.worker.busy)
         controller.build_heightmap(2, 2, map_path)
@@ -706,6 +744,7 @@ def test_shutdown_during_m0_paused_job_aborts_cleanly(tmp_path: Path) -> None:
     try:
         controller.connect("fake")
         _wait_until(lambda: controller.connected and not controller.worker.busy)
+        _mark_homed(controller)
         controller.load_job(JOBS / "runner.nc")
         _wait_until(lambda: controller.current_plan is not None and not controller.worker.busy)
         controller.start_job()
@@ -877,6 +916,7 @@ def test_probe_z_guard_abort_alerts_and_keeps_zero_xy(tmp_path: Path) -> None:
     try:
         controller.connect("fake")
         _wait_until(lambda: controller.connected and not controller.worker.busy)
+        _mark_homed(controller)
         controller.probe_z()
         _wait_until(lambda: bool(alerts) and not controller.worker.busy)
         assert any(
@@ -919,7 +959,15 @@ def test_home_alarm8_reset_silence_surfaces_error_unknown_and_clears_busy(
         _wait_until(lambda: controller.connected and not controller.worker.busy)
         assert controller.worker.wait_idle(3.0)
         controller.home()
-        _wait_until(lambda: bool(errors) and not controller.worker.busy, 3.0)
+        _wait_until(
+            lambda: (
+                bool(errors)
+                and bool(statuses)
+                and statuses[-1].state == "Unknown"
+                and not controller.worker.busy
+            ),
+            3.0,
+        )
         assert controller.worker.wait_idle(1.0)
         assert "reset" in errors[-1]
         assert statuses[-1].state == "Unknown"
@@ -958,13 +1006,13 @@ def test_probe_z_refuses_a_lost_position_frame_after_a_reset_until_homed(
         assert fake.state == "Idle"
         assert "$X" in fake.written
         before = len(fake.written)
-        controller.probe_z()
-        _wait_until(lambda: not controller.worker.busy)
+        with pytest.raises(ControllerError, match="не готово"):
+            controller.probe_z()
         sent = fake.written[before:]
         assert not [line for line in sent if line.startswith(("$P=1", "G1 Z", "G38.2", "G92"))], (
             "the Z probe moved in a frame whose position the reset had lost"
         )
-        assert errors, "the refused probe must be reported"
+        assert errors == []
     finally:
         controller.shutdown()
 
@@ -1007,6 +1055,7 @@ def test_probe_z_reports_telemetry_and_zero_xy(tmp_path: Path) -> None:
     try:
         controller.connect("fake")
         _wait_until(lambda: controller.connected and not controller.worker.busy)
+        _mark_homed(controller)
         controller.probe_z()
         _wait_until(
             lambda: any("телеметрия" in line for line in logs) and not controller.worker.busy
@@ -1038,6 +1087,7 @@ def test_heightmap_guard_abort_alerts_and_leaves_no_map(tmp_path: Path) -> None:
     try:
         controller.connect("fake")
         _wait_until(lambda: controller.connected and not controller.worker.busy)
+        _mark_homed(controller)
         controller.load_job(JOBS / "heightmap_linear.nc")
         _wait_until(lambda: controller.current_plan is not None and not controller.worker.busy)
         controller.build_heightmap(2, 2, map_path)
@@ -1075,6 +1125,7 @@ def test_heightmap_build_reports_telemetry_and_lock_serialized_xy(tmp_path: Path
     try:
         controller.connect("fake")
         _wait_until(lambda: controller.connected and not controller.worker.busy)
+        _mark_homed(controller)
         controller.load_job(JOBS / "heightmap_linear.nc")
         _wait_until(lambda: controller.current_plan is not None and not controller.worker.busy)
         controller.build_heightmap(2, 2, map_path)
@@ -1281,6 +1332,7 @@ def test_disconnect_clears_loaded_job_map_and_blocks_stale_start(tmp_path: Path)
         controller.connect("fake")
         _wait_until(lambda: controller.connected and not controller.worker.busy)
         assert controller.worker.wait_idle(3.0)
+        _mark_homed(controller)
         written = list(fake.written)
         with pytest.raises(ControllerError, match="NC-файл не загружен"):
             controller.start_job()
@@ -1313,6 +1365,7 @@ def test_connection_loss_mid_job_records_lost_result_and_one_modal(tmp_path: Pat
     try:
         controller.connect("fake")
         _wait_until(lambda: controller.connected and not controller.worker.busy)
+        _mark_homed(controller)
         controller.load_job(JOBS / "runner.nc")
         _wait_until(lambda: controller.current_plan is not None and not controller.worker.busy)
         controller.start_job()
@@ -1351,8 +1404,17 @@ def test_probe_guard_journals_events_and_surfaces_firmware_alert(tmp_path: Path)
     try:
         controller.connect("fake")
         _wait_until(lambda: controller.connected and not controller.worker.busy)
+        _mark_homed(controller)
         controller.probe_z()
-        _wait_until(lambda: bool(alerts) and bool(errors) and not controller.worker.busy)
+        _wait_until(
+            lambda: (
+                bool(alerts)
+                and bool(errors)
+                and bool(statuses)
+                and any(alert.source == "firmware" for alert in statuses[-1].alerts)
+                and not controller.worker.busy
+            )
+        )
         assert any("проба прервана" in alert for alert in alerts)
         events = list(read_events(journal))
         guards = [event for event in events if event.type == "probe_guard"]
@@ -1502,5 +1564,83 @@ def test_save_calibration_readback_mismatch_rolls_back_eeprom_and_profile(
         assert any("readback mismatch" in error for error in errors)
         assert fake.settings_written == ["$100=792.030", "$100=800.000"]
         assert limits_path.read_bytes() == before
+    finally:
+        controller.shutdown()
+
+
+def test_coordinate_actions_wait_for_homing_in_the_current_connection(tmp_path: Path) -> None:
+    fake = FakeGrbl()
+    controller = _controller(tmp_path, fake)
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        assert controller.homed_in_session is False
+        gate = controller.control_gate()
+        assert gate.ready is True
+        assert gate.home is True
+        assert gate.coordinates is False
+        assert gate.goto_work is False
+        before = list(fake.written)
+        for action in (
+            controller.goto_work,
+            controller.probe_z,
+            controller.set_work_zero,
+            controller.start_job,
+            lambda: controller.build_heightmap(2, 2, tmp_path / "map.map"),
+        ):
+            with pytest.raises(ControllerError, match="не готово"):
+                action()
+        assert fake.written == before
+
+        controller.home()
+        assert controller.worker.wait_idle(3.0)
+        assert controller.homed_in_session is True
+        assert controller.control_gate().coordinates is True
+        assert controller.control_gate().goto_work is True
+
+    finally:
+        controller.shutdown()
+    next_controller = _controller(tmp_path / "next", FakeGrbl())
+    try:
+        next_controller.connect("fake")
+        _wait_until(lambda: next_controller.connected and not next_controller.worker.busy)
+        assert next_controller.homed_in_session is False
+        assert next_controller.control_gate().coordinates is False
+    finally:
+        next_controller.shutdown()
+
+
+def test_active_probe_allows_homing_and_xy_but_refuses_z_down_and_probe(
+    tmp_path: Path,
+) -> None:
+    fake = FakeGrbl()
+    fake.set_pins("P")
+    controller = _controller(tmp_path, fake)
+    errors: list[str] = []
+    controller.on_error = errors.append
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        controller.home()
+        assert controller.worker.wait_idle(3.0)
+        assert controller.homed_in_session is True
+        assert controller.control_gate().coordinates is True
+
+        controller.jog("X", 1, 1.0)
+        _wait_until(lambda: any("$J=G91 X+1.000" in line for line in fake.written))
+        assert controller.worker.wait_idle(3.0)
+
+        controller.jog("Z", -1, 1.0)
+        _wait_until(lambda: bool(errors) and not controller.worker.busy)
+        assert any("probe is active" in error for error in errors)
+        assert not any("Z-1.000" in line for line in fake.written)
+
+        errors.clear()
+        before = list(fake.written)
+        controller.probe_z()
+        _wait_until(lambda: bool(errors) and not controller.worker.busy)
+        assert not any(
+            line.startswith(("$P=1", "G38.2", "G1 Z")) for line in fake.written[len(before) :]
+        )
     finally:
         controller.shutdown()

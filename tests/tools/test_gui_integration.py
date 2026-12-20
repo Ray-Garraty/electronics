@@ -61,13 +61,16 @@ def gui(app: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> I
     monkeypatch.setattr(panel_module, "detect_port", lambda: "/dev/ttyUSB0")
     controller = create_autospec(SenderController, instance=True)
     controller.connected = False
+    controller.homed_in_session = True
     controller.jog_feed_limits.return_value = (200.0, 200.0)
     controller.calibration_defaults.return_value = {
         "X": 284.869,
         "Y": 158.406,
         "Z": 39.491,
     }
-    controller.control_gate.return_value = ControlGate(ready=True, home=True, goto_work=True)
+    controller.control_gate.return_value = ControlGate(
+        ready=True, home=True, goto_work=True, coordinates=True
+    )
     window = MainWindow(controller, settings=_settings(tmp_path))
     try:
         yield controller, window
@@ -269,7 +272,9 @@ def test_calibration_controls_are_disabled_in_hold_alarm_and_gap(
         assert not panel.start_button.isEnabled()
         assert not panel.save_button.isEnabled()
     controller.connected = True
-    controller.control_gate.return_value = ControlGate(ready=True, home=True, goto_work=True)
+    controller.control_gate.return_value = ControlGate(
+        ready=True, home=True, goto_work=True, coordinates=True
+    )
     window.status_received.emit(MachineState(state="Idle"))
     app.processEvents()
     assert panel.start_button.isEnabled()

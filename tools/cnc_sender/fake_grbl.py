@@ -587,13 +587,7 @@ class FakeGrbl:
             self.refused_xy_lines.append(line)
             self._send("error:9")
             return True
-        if not (self._probe_pin_active or "P" in self.pins):
-            return False
-        if not _has_xy_words(line):
-            return False
-        self.refused_xy_lines.append(line)
-        self._send("error:9")
-        return True
+        return False
 
     def _special(self, line: str) -> bool:
         if line.startswith("$"):
@@ -1172,12 +1166,6 @@ class FakeGrbl:
             self._send(f"ALARM:{number}")
             self._send("ok")
             self._send("Grbl 1.1f ['$' for help]")
-            return
-        if self._probe_down_axis([self._x, self._y, 0.0]) is not None:
-            self._send("[MSG:PROBE_EVENT axis=Z dir=-1 state=blocked]")
-            self._state = "Idle"
-            self._substate = None
-            self._send("ok")
             return
         self._limit_pins = ""
         self._probe_pin_active = False

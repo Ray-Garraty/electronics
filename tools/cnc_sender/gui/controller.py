@@ -251,6 +251,7 @@ class ControlGate:
     ready: bool = False
     home: bool = False
     goto_work: bool = False
+    coordinates: bool = False
 
 
 def _finite_triplet(value: tuple[float, ...] | None) -> bool:
@@ -261,7 +262,9 @@ def _finite_triplet(value: tuple[float, ...] | None) -> bool:
     )
 
 
-def control_gate(state: MachineState | None, *, connected: bool) -> ControlGate:
+def control_gate(
+    state: MachineState | None, *, connected: bool, homed: bool = False
+) -> ControlGate:
     """Compute the GUI control gate from a cached machine projection."""
     if not connected or state is None:
         return ControlGate()
@@ -269,20 +272,21 @@ def control_gate(state: MachineState | None, *, connected: bool) -> ControlGate:
         return ControlGate()
     if not set(BASELINE_COMMANDS).issubset(state.baseline):
         return ControlGate()
-    if not _finite_triplet(state.position) or not _finite_triplet(state.wco):
-        return ControlGate()
-    if state.preflight_ok is not True or state.probe_triggered:
-        return ControlGate()
-    try:
-        check_work_frame(state, "goto-work")
-        goto_work = True
-    except MotionError:
-        goto_work = False
-    return ControlGate(
-        ready=True,
-        home=state.settings.get_int(22) == 1,
-        goto_work=goto_work,
+    home = state.settings.get_int(22) == 1
+    ready = (
+        _finite_triplet(state.position)
+        and _finite_triplet(state.wco)
+        and state.preflight_ok is True
     )
+    coordinates = ready and homed
+    goto_work = False
+    if coordinates:
+        try:
+            check_work_frame(state, "goto-work")
+            goto_work = True
+        except MotionError:
+            goto_work = False
+    return ControlGate(ready=ready, home=home, goto_work=goto_work, coordinates=coordinates)
 
 
 class SenderController:
@@ -340,8 +344,16 @@ class SenderController:
     def connected(self) -> bool:
         return self._session is not None
 
+    @property
+    def homed_in_session(self) -> bool:
+        return self._session is not None and self._session.homed_in_session
+
     def control_gate(self) -> ControlGate:
-        return control_gate(self._state, connected=self._session is not None)
+        return control_gate(
+            self._state,
+            connected=self._session is not None,
+            homed=self.homed_in_session,
+        )
 
     @property
     def current_plan(self) -> JobPlan | None:
@@ -411,10 +423,10 @@ class SenderController:
         self._submit("к рабочим координатам", self._goto_work, gate="goto_work")
 
     def probe_z(self) -> None:
-        self._submit("проба Z", self._probe_z, gate="ready")
+        self._submit("проба Z", self._probe_z, gate="coordinates")
 
     def set_work_zero(self) -> None:
-        self._submit("установка рабочих координат", self._set_work_zero, gate="ready")
+        self._submit("установка рабочих координат", self._set_work_zero, gate="coordinates")
 
     def raise_z(self) -> None:
         self._submit("подъём Z", self._raise_z, gate="ready")
@@ -442,12 +454,12 @@ class SenderController:
         self._submit("загрузка NC", self._load_job, path)
 
     def start_job(self, *, check_mode: bool = False, use_map: bool = False) -> None:
-        self._require_gate(_JOB_LABEL, "ready")
+        self._require_gate(_JOB_LABEL, "coordinates")
         self._require_plan()
         if use_map and self._map is None:
             raise ControllerError("карта высот не загружена")
         self._control_queue = queue.SimpleQueue()
-        self._submit(_JOB_LABEL, self._start_job, check_mode, use_map, gate="ready")
+        self._submit(_JOB_LABEL, self._start_job, check_mode, use_map, gate="coordinates")
 
     def pause_job(self) -> None:
         self._control_queue.put("pause")
@@ -465,7 +477,7 @@ class SenderController:
             grid_x,
             grid_y,
             map_path,
-            gate="ready",
+            gate="coordinates",
         )
 
     def load_map_file(self, path: Path) -> None:
@@ -503,18 +515,24 @@ class SenderController:
         gate = self.control_gate()
         allowed = {
             "ready": gate.ready,
-            "home": gate.ready and gate.home,
-            "goto_work": gate.ready and gate.goto_work,
+            "home": gate.home,
+            "goto_work": gate.goto_work,
+            "coordinates": gate.coordinates,
         }[requirement]
         if not allowed:
             raise ControllerError(f"{label}: состояние станка не готово к движению")
 
     def _require_session_gate(self, session: Session, label: str, requirement: str) -> None:
-        gate = control_gate(session.machine, connected=True)
+        gate = control_gate(
+            session.machine,
+            connected=True,
+            homed=session.homed_in_session,
+        )
         allowed = {
             "ready": gate.ready,
-            "home": gate.ready and gate.home,
-            "goto_work": gate.ready and gate.goto_work,
+            "home": gate.home,
+            "goto_work": gate.goto_work,
+            "coordinates": gate.coordinates,
         }[requirement]
         if not allowed:
             raise ControllerError(f"{label}: состояние станка не готово к движению")
@@ -746,7 +764,7 @@ class SenderController:
 
     def _probe_z(self) -> None:
         session = self._require_session()
-        self._require_session_gate(session, "проба Z", "ready")
+        self._require_session_gate(session, "проба Z", "coordinates")
         limits = self._require_limits()
         config = self._require_probe_config()
         validate_probe_limits(config, limits)
@@ -760,7 +778,7 @@ class SenderController:
 
     def _set_work_zero(self) -> None:
         session = self._require_session()
-        self._require_session_gate(session, "установка рабочих координат", "ready")
+        self._require_session_gate(session, "установка рабочих координат", "coordinates")
         set_work_xy_zero(session, actor="gui")
         self._emit_status(session.machine)
 
@@ -834,7 +852,7 @@ class SenderController:
 
     def _start_job(self, check_mode: bool, use_map: bool) -> None:
         session = self._require_session()
-        self._require_session_gate(session, _JOB_LABEL, "ready")
+        self._require_session_gate(session, _JOB_LABEL, "coordinates")
         plan = self._require_plan()
         if use_map:
             if self._map is None:
@@ -903,7 +921,7 @@ class SenderController:
 
     def _build_heightmap(self, grid_x: int, grid_y: int, map_path: Path) -> None:
         session = self._require_session()
-        self._require_session_gate(session, "карта высот", "ready")
+        self._require_session_gate(session, "карта высот", "coordinates")
         job = self._require_plan()
         limits = self._require_limits()
         config = replace(

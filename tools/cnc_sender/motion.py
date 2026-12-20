@@ -146,6 +146,8 @@ def _work_frame(
 
 def _prepare(session: Session, axis: str, direction: int, action: str, actor: str) -> None:
     state = _require_idle(session, action, actor)
+    if axis == "Z" and direction < 0 and state.probe_triggered:
+        raise MotionError(f"{action} refused: probe is active; Z-down is blocked")
     block = _blocked(session)
     if axis not in state.pins:
         block.pop(axis, None)

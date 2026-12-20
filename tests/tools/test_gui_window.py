@@ -46,6 +46,7 @@ def app() -> Iterator[QApplication]:
 class FakeController:
     def __init__(self) -> None:
         self.connected = False
+        self.homed_in_session = True
         self.refresh_calls = 0
         self.calls: list[str] = []
 
@@ -122,7 +123,7 @@ class FakeController:
         return {"X": 284.869, "Y": 158.406, "Z": 39.491}
 
     def control_gate(self) -> ControlGate:
-        return ControlGate(ready=True, home=True, goto_work=True)
+        return ControlGate(ready=True, home=True, goto_work=True, coordinates=True)
 
 
 def _settings(tmp_path: Path) -> QSettings:
@@ -573,6 +574,7 @@ def test_preflight_clears_alarm_and_unlocks_the_macro_buttons(
     fake.set_state("Alarm")
     controller = _controller(tmp_path, fake)
     window = MainWindow(controller)
+    window.homing_prompt = lambda: False
     try:
         controller.connect("fake")
         _wait_until(lambda: controller.connected and not controller.worker.busy)
@@ -585,7 +587,16 @@ def test_preflight_clears_alarm_and_unlocks_the_macro_buttons(
         assert fake.state == "Idle"
         assert "$X" in fake.written
         assert window.manual_panel.macro_buttons["home"].isEnabled()
-        assert window.manual_panel.macro_buttons["probe_z"].isEnabled()
+        assert not window.manual_panel.macro_buttons["probe_z"].isEnabled()
+        assert not window.manual_panel.macro_buttons["goto_work"].isEnabled()
+        controller.home()
+        _wait_until(lambda: controller.homed_in_session and not controller.worker.busy)
+
+        def probe_enabled() -> bool:
+            app.processEvents()
+            return window.manual_panel.macro_buttons["probe_z"].isEnabled()
+
+        _wait_until(probe_enabled)
     finally:
         window.close()
 
@@ -598,6 +609,8 @@ def test_window_close_cancels_blocked_probe_worker(app: QApplication, tmp_path: 
     try:
         controller.connect("fake")
         _wait_until(lambda: controller.connected and not controller.worker.busy)
+        assert controller._session is not None
+        controller._session.mark_position_homed()
         controller.load_job(JOBS / "heightmap_linear.nc")
         _wait_until(lambda: controller.current_plan is not None and not controller.worker.busy)
         controller.build_heightmap(2, 2, map_path)
@@ -805,5 +818,101 @@ def test_confirmations_occur_once_per_required_action(app: QApplication, tmp_pat
         window.heightmap_panel.probe_button.click()
         assert len(heightmap_questions) == 2
         assert controller.calls.count("heightmap") == 2
+    finally:
+        window.close()
+
+
+def test_connected_offers_homing_modal_and_homes_when_accepted(
+    app: QApplication, tmp_path: Path
+) -> None:
+    controller = FakeController()
+    controller.connected = True
+    controller.homed_in_session = False
+    window = MainWindow(controller, settings=_settings(tmp_path))
+    prompts: list[str] = []
+    window.homing_prompt = lambda: prompts.append("prompt") or True
+    try:
+        window.connected_received.emit()
+
+        def prompted() -> bool:
+            app.processEvents()
+            return bool(prompts)
+
+        _wait_until(prompted)
+        assert controller.calls.count("home") == 1
+    finally:
+        window.close()
+
+
+def test_homing_offer_refusal_leaves_coordinate_controls_locked(
+    app: QApplication, tmp_path: Path
+) -> None:
+    controller = FakeController()
+    controller.connected = True
+    controller.homed_in_session = False
+    controller.control_gate = lambda: ControlGate(
+        ready=True, home=True, goto_work=False, coordinates=False
+    )
+    window = MainWindow(controller, settings=_settings(tmp_path))
+    prompts: list[str] = []
+    window.homing_prompt = lambda: prompts.append("prompt") or False
+    try:
+        window.connected_received.emit()
+
+        def prompted() -> bool:
+            app.processEvents()
+            return bool(prompts)
+
+        _wait_until(prompted)
+        assert "home" not in controller.calls
+        window.status_received.emit(MachineState(state="Idle"))
+        app.processEvents()
+        assert not window.manual_panel.macro_buttons["goto_work"].isEnabled()
+        assert not window.manual_panel.macro_buttons["probe_z"].isEnabled()
+        assert window.manual_panel.macro_buttons["home"].isEnabled()
+    finally:
+        window.close()
+
+
+def test_connected_does_not_offer_homing_after_it_is_already_performed(
+    app: QApplication, tmp_path: Path
+) -> None:
+    controller = FakeController()
+    controller.connected = True
+    window = MainWindow(controller, settings=_settings(tmp_path))
+    prompts: list[str] = []
+    window.homing_prompt = lambda: prompts.append("prompt") or False
+    try:
+        window.connected_received.emit()
+        app.processEvents()
+        assert prompts == []
+    finally:
+        window.close()
+
+
+def test_homing_modal_has_russian_buttons_and_calls_home_when_accepted(
+    app: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QDialog
+
+    controller = FakeController()
+    controller.connected = True
+    controller.homed_in_session = False
+    window = MainWindow(controller, settings=_settings(tmp_path))
+    seen: list[list[str]] = []
+    texts: list[str] = []
+
+    def fake_exec(self: QDialog) -> int:
+        seen.append([button.text() for button in self.findChildren(QPushButton)])
+        texts.append(self.windowTitle())
+        return int(QDialog.DialogCode.Accepted)
+
+    monkeypatch.setattr(QDialog, "exec", fake_exec)
+    try:
+        window._offer_homing()
+        assert controller.calls.count("home") == 1
+        assert seen == [["Выполнить homing", "Отмена"]]
+        assert texts == ["Homing не выполнен"]
+        assert window.homing_modal_count == 1
     finally:
         window.close()

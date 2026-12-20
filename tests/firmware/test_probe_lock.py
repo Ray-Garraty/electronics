@@ -2,7 +2,8 @@
 
 The model mirrors `firmware/grbl_cnc3020/design.md`: parser refusal, motion
 control refusal and stepper ISR suppression for X/Y while the firmware probe
-lock, active probe pin or G38.x probe cycle is active. Each test maps to one
+lock or a G38.x probe cycle is active. An active probe pin alone does not lock
+X/Y or homing; it only feeds the Z-down probe guard. Each test maps to one
 scenario row of the probe-lock scenario table.
 """
 
@@ -61,7 +62,7 @@ class Controller:
             if self.probe_lock:
                 return "error:9"
             self.state = State.HOMING
-            self.run_block({"X": 1.0, "Y": 1.0, "Z": -0.5}, state=State.HOMING)
+            self.run_block({"X": 1.0, "Y": 1.0, "Z": 0.5}, state=State.HOMING)
             self.state = State.IDLE
             return "ok"
         return "ok"
@@ -83,7 +84,7 @@ class Controller:
             delta = moves.get(axis, 0.0)
             sign = 1 if delta > 0 else -1
             for _ in range(round(abs(delta) * 10)):
-                no_xy = self.probe_lock or self.probe_cycle or self.probe_triggered
+                no_xy = self.probe_lock or self.probe_cycle
                 if axis in ("X", "Y") and no_xy:
                     continue
                 self.position[axis] += sign * 0.1
@@ -100,7 +101,7 @@ class Controller:
         probe_cycle: bool = False,
     ) -> tuple[str | None, list[tuple[str, int]]]:
         xy_words = any(axis in moves for axis in ("X", "Y"))
-        if xy_words and (self.probe_lock or self.probe_cycle or self.probe_triggered):
+        if xy_words and (self.probe_lock or self.probe_cycle):
             self.state = State.IDLE
             return "error:9", []
         self.state = state
@@ -179,14 +180,24 @@ def test_locked_z_down_still_uses_existing_probe_guard() -> None:
     assert controller.alarms == 0
 
 
-def test_active_probe_pin_blocks_xy_without_lock() -> None:
+def test_active_probe_pin_allows_xy_without_lock() -> None:
     controller = Controller(probe_triggered=True)
-    before = dict(controller.position)
 
-    assert controller.gcode("G0 X1 Y1") == "error:9"
-    assert controller.position == before
-    assert controller.xy_steps() == []
+    assert controller.gcode("G0 X1 Y1") == "ok"
+    assert controller.position["X"] == pytest.approx(1.0)
+    assert controller.position["Y"] == pytest.approx(1.0)
+    assert controller.xy_steps()
     assert controller.pn() == "Z"
+
+
+def test_active_probe_pin_allows_homing_without_lock() -> None:
+    controller = Controller(probe_triggered=True)
+
+    assert controller.system("$H") == "ok"
+    assert controller.position["X"] == pytest.approx(1.0)
+    assert controller.position["Y"] == pytest.approx(1.0)
+    assert controller.position["Z"] == pytest.approx(0.5)
+    assert controller.guard_events == []
 
 
 def test_probe_cycle_suppresses_xy_steps_in_isr_without_lock() -> None:
@@ -266,7 +277,7 @@ def test_contract_matches_patch_and_model_constants() -> None:
     assert "STATUS_SYSTEM_GC_LOCK" in added
     assert "sys.probe_lock" in added
     assert "sys.probe_cycle" in added
-    assert "probe_get_state()" in added
+    assert "probe_get_state()" not in added
     assert "no_xy" in added
     assert "sys_position[X_AXIS]" in added
     assert "sys_position[Y_AXIS]" in added

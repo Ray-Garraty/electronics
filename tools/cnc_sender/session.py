@@ -248,6 +248,7 @@ class Session:
         self._probe_lock_failure: ProbeLockFailure | None = None
         self._probe_locked = False
         self._position_frame_valid = True
+        self._homed_in_session = False
         self._reset_pending = False
         self._last_telemetry_monotonic: float | None = None
         self._cancel_event = threading.Event()
@@ -265,13 +266,19 @@ class Session:
         return dict(self._profile_hashes)
 
     @property
+    def homed_in_session(self) -> bool:
+        """True after a successful homing cycle in this connection; reset does not clear it."""
+        return self._homed_in_session
+
+    @property
     def position_homed(self) -> bool:
-        """True when the machine position frame is referenced (not lost by a reset)."""
-        return self._position_frame_valid
+        """True when the machine position frame is referenced or homed in this connection."""
+        return self._position_frame_valid or self._homed_in_session
 
     def mark_position_homed(self) -> None:
         """Record a completed homing cycle that re-established the machine frame."""
         self._position_frame_valid = True
+        self._homed_in_session = True
 
     def bind_cancel_event(self, event: threading.Event | None) -> None:
         """Bind a caller-owned cancellation flag observed by active waits."""
@@ -329,6 +336,7 @@ class Session:
             self._probe_lock_failure = None
             self._probe_locked = False
             self._position_frame_valid = True
+            self._homed_in_session = False
             self._reset_pending = False
             self._last_telemetry_monotonic = None
             self._protocol.reset()
