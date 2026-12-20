@@ -487,6 +487,71 @@ def test_calibration_tab_routes_defaults_actions_and_save(
         window.close()
 
 
+def test_modal_dialog_buttons_use_russian_labels(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QDialog
+
+    from tools.cnc_sender.gui import dialogs
+
+    seen: list[list[str]] = []
+
+    def fake_exec(self: QDialog) -> int:
+        seen.append([button.text() for button in self.findChildren(QPushButton)])
+        return int(QDialog.DialogCode.Accepted)
+
+    monkeypatch.setattr(QDialog, "exec", fake_exec)
+    assert dialogs.ask_confirmation(None, "Вопрос?") is True
+    dialogs.show_error(None, "Ошибка")
+    assert seen == [["ОК", "Отмена"], ["ОК"]]
+
+
+def test_a_rejected_macro_is_reported_instead_of_disappearing(
+    app: QApplication, tmp_path: Path
+) -> None:
+    class _RefusingController(FakeController):
+        def home(self) -> None:
+            raise ControllerError("homing: контроллер занят")
+
+    controller = _RefusingController()
+    controller.connected = True
+    window = MainWindow(controller, settings=_settings(tmp_path))
+    errors: list[str] = []
+    window.error_dialog = errors.append
+    try:
+        window.status_received.emit(MachineState(state="Idle"))
+        app.processEvents()
+        window.manual_panel.confirm = lambda _question: True
+        window.manual_panel.macro_buttons["home"].click()
+        assert errors == ["homing: контроллер занят"]
+    finally:
+        window.close()
+
+
+def test_preflight_clears_alarm_and_unlocks_the_macro_buttons(
+    app: QApplication, tmp_path: Path
+) -> None:
+    fake = FakeGrbl()
+    fake.set_state("Alarm")
+    controller = _controller(tmp_path, fake)
+    window = MainWindow(controller)
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+
+        def home_enabled() -> bool:
+            app.processEvents()
+            return window.manual_panel.macro_buttons["home"].isEnabled()
+
+        _wait_until(home_enabled)
+        assert fake.state == "Idle"
+        assert "$X" in fake.written
+        assert window.manual_panel.macro_buttons["home"].isEnabled()
+        assert window.manual_panel.macro_buttons["probe_z"].isEnabled()
+    finally:
+        window.close()
+
+
 def test_window_close_cancels_blocked_probe_worker(app: QApplication, tmp_path: Path) -> None:
     fake = _BlockedProbeGrbl()
     controller = _controller(tmp_path, fake)

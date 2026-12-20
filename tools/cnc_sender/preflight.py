@@ -55,6 +55,7 @@ class PreflightSession(Protocol):
         *,
         actor: str | None = None,
         subsystem: str = "stream",
+        metadata: Mapping[str, object] | None = None,
     ) -> tuple[str, ...]: ...
 
     def record(
@@ -217,9 +218,21 @@ def refresh(session: PreflightSession, *, actor: str = "preflight") -> MachineSt
     return session.machine
 
 
+def clear_alarm(session: PreflightSession, *, actor: str = "preflight") -> MachineState:
+    session.command(
+        "$X",
+        actor=actor,
+        subsystem="preflight",
+        metadata={"reason": "preflight_alarm_clear"},
+    )
+    return refresh(session, actor=actor)
+
+
 def run(session: PreflightSession, *, actor: str = "preflight") -> PreflightReport:
     try:
         machine = refresh(session, actor=actor)
+        if machine.state == "Alarm":
+            machine = clear_alarm(session, actor=actor)
         report = evaluate(machine)
     except Exception as exc:
         report = PreflightReport((CheckResult("connection", False, f"cannot query status: {exc}"),))

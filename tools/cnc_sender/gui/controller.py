@@ -299,6 +299,8 @@ class SenderController:
         self.journal_path = journal_path
         self._session_factory = session_factory or self._default_session
         self._worker = SerialWorker()
+        self._operations_lock = threading.Lock()
+        self._operations = 0
         self._session: Session | None = None
         self._state = MachineState()
         self._plan: JobPlan | None = None
@@ -494,7 +496,9 @@ class SenderController:
             raise ControllerError(f"{label}: приложение закрывается")
         if self._session is None:
             raise ControllerError(f"{label}: нет подключения к станку")
-        if self._worker.busy:
+        with self._operations_lock:
+            busy = self._operations > 0
+        if busy:
             raise ControllerError(f"{label}: контроллер занят")
         gate = self.control_gate()
         allowed = {
@@ -526,7 +530,13 @@ class SenderController:
         if gate is not None:
             self._require_gate(label, gate)
         if announce_busy:
+            with self._operations_lock:
+                self._operations += 1
             self._emit_busy(True)
+
+        def release() -> None:
+            with self._operations_lock:
+                self._operations -= 1
 
         def task() -> object:
             self._active_label = label
@@ -534,6 +544,8 @@ class SenderController:
                 return func(*args)
             finally:
                 self._active_label = None
+                if announce_busy:
+                    release()
 
         def done(_result: object) -> None:
             if announce_busy:
@@ -544,7 +556,22 @@ class SenderController:
                 self._emit_busy(self._worker.busy)
             self._report_failure(label, exc)
 
-        self._worker.submit(task, on_done=done, on_error=failed)
+        self._enqueue(task, done, failed, announce_busy)
+
+    def _enqueue(
+        self,
+        task: Callable[[], object],
+        done: Callable[[object], None] | None,
+        failed: Callable[[Exception], None],
+        announce_busy: bool,
+    ) -> None:
+        try:
+            self._worker.submit(task, on_done=done, on_error=failed)
+        except Exception:
+            if announce_busy:
+                with self._operations_lock:
+                    self._operations -= 1
+            raise
 
     def _report_failure(self, label: str, exc: Exception) -> None:
         if self._closing or self._cancel_event.is_set():

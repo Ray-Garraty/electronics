@@ -201,6 +201,61 @@ def test_run_passes_on_a_healthy_session(tmp_path: Path) -> None:
     assert report.ok is True
 
 
+def test_alarm_state_is_cleared_before_evaluation(tmp_path: Path) -> None:
+    fake = FakeGrbl()
+    fake.set_wco((0.0, 0.0, 0.0))
+    fake.set_state("Alarm")
+    journal = tmp_path / "events.jsonl"
+    session = Session(
+        journal,
+        repo_root=REPO_ROOT,
+        transport_factory=lambda port, baud: fake,
+        clock=lambda: FIXED_TS,
+        timeout=1.0,
+    )
+    session.open("fake")
+    assert session.machine.state == "Alarm"
+    start = len(fake.written)
+    report = run(session, actor="preflight")
+    added = fake.written[start:]
+    session.release()
+    assert report.ok is True
+    assert _check(report, "idle") is True
+    assert added == ["?", "$X", "?"]
+    events = list(read_events(journal))
+    sent = [
+        event
+        for event in events
+        if event.type == "line_sent"
+        and event.actor == "preflight"
+        and event.payload.get("line") == "$X"
+    ]
+    assert len(sent) == 1
+    assert sent[0].payload.get("reason") == "preflight_alarm_clear"
+
+
+def test_non_alarm_state_failure_is_not_unlocked(tmp_path: Path) -> None:
+    fake = FakeGrbl()
+    fake.set_wco((0.0, 0.0, 0.0))
+    session = Session(
+        tmp_path / "events.jsonl",
+        repo_root=REPO_ROOT,
+        transport_factory=lambda port, baud: fake,
+        clock=lambda: FIXED_TS,
+        timeout=1.0,
+    )
+    session.open("fake")
+    fake.set_state("Run")
+    start = len(fake.written)
+    report = run(session)
+    added = fake.written[start:]
+    session.release()
+    assert report.ok is False
+    assert _check(report, "idle") is False
+    assert "$X" not in added
+    assert added == ["?"]
+
+
 def test_fake_grbl_preflight_fails_closed_without_wco(tmp_path: Path) -> None:
     session, _journal = _session(tmp_path)
     session.open("fake")

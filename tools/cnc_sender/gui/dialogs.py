@@ -80,7 +80,7 @@ def notice_dialog(
     icon: QStyle.StandardPixmap = QStyle.StandardPixmap.SP_MessageBoxWarning,
 ) -> MessageDialog:
     dialog = MessageDialog(parent, title, icon, text, detail)
-    dialog.add_button("OK", dialog.accept, default=True)
+    dialog.add_button("ОК", dialog.accept, default=True)  # noqa: RUF001
     return dialog
 
 
@@ -108,8 +108,8 @@ def ask_confirmation(
         question,
     )
     dialog.setModal(True)
-    dialog.add_button("&Yes", dialog.accept, default=True)
-    dialog.add_button("&No", dialog.reject)
+    dialog.add_button("ОК", dialog.accept, default=True)  # noqa: RUF001
+    dialog.add_button("Отмена", dialog.reject)
     accepted = dialog.exec() == QDialog.DialogCode.Accepted
     dialog.deleteLater()
     return accepted

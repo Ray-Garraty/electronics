@@ -22,7 +22,7 @@ from tools.cnc_sender.motion import JOG_STEPS
 
 _CONFIRM = {
     "home": "Запустить процедуру homing?",
-    "probe_z": 'Подключите щупы к заготовке и инструменту и нажмите "Да"',
+    "probe_z": 'Подключите щупы к заготовке и инструменту и нажмите "ОК"',
 }
 _MACROS = (
     ("home", "Домой"),

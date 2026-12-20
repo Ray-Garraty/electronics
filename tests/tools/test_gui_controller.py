@@ -238,6 +238,7 @@ def test_send_command_reports_core_errors_through_the_error_callback(tmp_path: P
         _wait_until(lambda: controller.connected and not controller.worker.busy)
         controller.send_command("G4 P0")
         _wait_until(lambda: "G4 P0" in fake.written)
+        _wait_until(lambda: not controller.worker.busy)
         controller.send_command("M6")
         _wait_until(lambda: bool(errors))
         assert "error:20" in errors[-1]
@@ -336,6 +337,58 @@ def test_preflight_runs_automatically_after_connect(tmp_path: Path) -> None:
         names = {check.name for check in report.checks}
         assert "connection" in names
     finally:
+        controller.shutdown()
+
+
+def test_connect_clears_alarm_during_preflight_and_readies_the_gate(tmp_path: Path) -> None:
+    fake = FakeGrbl()
+    fake.set_state("Alarm")
+    controller = _controller(tmp_path, fake)
+    reports: list[object] = []
+    controller.on_preflight = reports.append
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        _wait_until(lambda: bool(reports))
+        report = reports[-1]
+        assert report.ok is True
+        assert "$X" in fake.written
+        gate = controller.control_gate()
+        assert gate.ready is True
+        assert gate.home is True
+    finally:
+        controller.shutdown()
+
+
+class _SlowStatusGrbl(FakeGrbl):
+    def __init__(self) -> None:
+        super().__init__()
+        self.slow_status = False
+        self.status_started = threading.Event()
+        self.release_status = threading.Event()
+
+    def write(self, data: bytes) -> None:
+        if self.slow_status and data == b"?":
+            self.status_started.set()
+            self.release_status.wait(2.0)
+        super().write(data)
+
+
+def test_macro_action_is_accepted_while_a_status_refresh_is_in_flight(tmp_path: Path) -> None:
+    fake = _SlowStatusGrbl()
+    controller = _controller(tmp_path, fake)
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        fake.slow_status = True
+        controller.refresh()
+        assert fake.status_started.wait(2.0)
+        controller.home()
+        fake.release_status.set()
+        _wait_until(lambda: "$H" in fake.written)
+        _wait_until(lambda: not controller.worker.busy)
+    finally:
+        fake.release_status.set()
         controller.shutdown()
 
 
@@ -550,7 +603,7 @@ def test_controller_rejects_disconnected_busy_and_unhealthy_idle(tmp_path: Path)
             controller.probe_z()
         assert fake.written == before
         blocker = threading.Event()
-        controller.worker.submit(blocker.wait)
+        controller._submit("блокировка", blocker.wait)
         try:
             _wait_until(lambda: controller.worker.busy)
             before = list(fake.written)
@@ -970,7 +1023,7 @@ def test_busy_worker_rejects_motion_jog_raw_and_start_submissions_without_queue_
         _wait_until(lambda: controller.connected and not controller.worker.busy)
         assert controller.worker.wait_idle(3.0)
         blocker = threading.Event()
-        controller.worker.submit(blocker.wait)
+        controller._submit("блокировка", blocker.wait)
         try:
             _wait_until(lambda: controller.worker.busy)
             pending = controller.worker.pending

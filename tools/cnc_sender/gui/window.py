@@ -314,18 +314,21 @@ class MainWindow(QMainWindow):
             self._on_error(str(exc))
 
     def _on_macro(self, key: str) -> None:
-        if key == "home":
-            self.controller.home()
-        elif key == "goto_work":
-            self.controller.goto_work()
-        elif key == "probe_z":
-            self.controller.probe_z()
-        elif key == "set_work_zero":
-            self.controller.set_work_zero()
-        elif key == "raise_z":
-            self.controller.raise_z()
-        elif key == "heightmap":
-            self.heightmap_requested.emit()
+        try:
+            if key == "home":
+                self.controller.home()
+            elif key == "goto_work":
+                self.controller.goto_work()
+            elif key == "probe_z":
+                self.controller.probe_z()
+            elif key == "set_work_zero":
+                self.controller.set_work_zero()
+            elif key == "raise_z":
+                self.controller.raise_z()
+            elif key == "heightmap":
+                self.heightmap_requested.emit()
+        except ControllerError as exc:
+            self._on_error(str(exc))
 
     def _on_connect(self, port: str) -> None:
         self.controller.connect(port or None)
