@@ -270,6 +270,19 @@ labels touch neither lines nor each other. The schematic reads at 100 % zoom.
 - Use the functional floorplan: input, then AFE, then ADC left to right; the
   reference block beside the AFE; I/O at the right edge; power in a band above and
   ground below. Keep units of one package together.
+- Derive the block floorplan from signal connectivity. The hub block - the one
+  incident to the largest number of cross-region signal nets - sits at the centre
+  of the sheet on both axes: placement records the hub centre and the renderer
+  maps that focus point to the sheet centre. Signal-connected blocks surround the
+  hub on all four sides: they are distributed into left/right/top/bottom stacks
+  that minimise the distance from each connecting hub pin to its slot and keep
+  each stack compact within the hub side length plus the two corner gaps; the
+  blocks within a side are ordered by the connecting hub-pin position. Blocks
+  wired only through power or ground rails are auxiliary and sit in outer
+  columns outside the connected cluster.
+  When no block dominates (the hub degree is at most twice the next region's
+  degree) the declared region order and rows are kept. Without a dominant hub the
+  content bounding box is centred in the frame on both axes.
 - Input on the left, output on the right. Feedback loops run below or above the
   amplifier.
 - Draw paired nets (differential inputs, symmetric dividers) symmetrically.
@@ -403,7 +416,7 @@ This section maps the rules above to the code and data that enforce them.
 | --- | --- | --- |
 | Netlist source of truth | `harness/gates/schematic.py`, `harness/gates/netlist.py` | G3 netlist and invariant results |
 | Netlist and symbol import | `harness/stages/diagen_adapter.py` | unit tests, diagen report |
-| Deterministic placement and floorplan | `harness/stages/schematic_layout.py` (ADR 0008) | placement unit tests, one resolved `Drawing` |
+| Deterministic placement and connectivity floorplan | `harness/stages/schematic_layout.py` (ADR 0008) | placement unit tests, one resolved `Drawing` |
 | Routing and `Drawing` assembly | vendored diagen router/geometry under `vendor/diagen/` | one resolved `Drawing` |
 | KiCad export | `harness/stages/diagen_kicad.py` | generated `.kicad_sch`, netlist equality |
 | Functional block grouping | `design/schematic_layout.yaml: sheets` (candidate only) | candidate layout evidence |

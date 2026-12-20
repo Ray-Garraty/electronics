@@ -134,6 +134,54 @@ def test_region_rows_are_aligned_and_packed_in_order() -> None:
     assert row_boxes["b"][0] - row_boxes["a"][2] >= 3 - 1e-9
 
 
+def test_connectivity_floorplan_centers_hub_and_surrounds_it() -> None:
+    circuit = parse_diagen(
+        "\n".join(
+            [
+                "title connectivity floorplan fixture",
+                "option regions=aux,left,hub,right,top",
+                "option region_layout=aux:1,left:1,hub:0,right:1,top:1",
+                "option region_gap=4",
+                "option region_row_gap=6",
+                "rail VCC",
+                "ground GND",
+                "R1 res a=VCC b=GND 10k region=aux",
+                "R2 res a=SL b=GND 10k region=left",
+                "R3 res a=SR b=GND 10k region=right",
+                "R4 res a=ST b=GND 10k region=top",
+                "U1 block L1=SL R1=SR T1=ST left=L1 right=R1 top=T1 text=MCU region=hub",
+            ]
+        )
+    )
+    layout = build_deterministic_layout(circuit)
+    boxes: dict[str, tuple[float, float, float, float]] = {}
+    for node in layout.nodes:
+        region = str(node.anchor.comp.attrs["region"])
+        left = node.x + node.box[0]
+        top = node.y + node.box[1]
+        right = node.x + node.box[2]
+        bottom = node.y + node.box[3]
+        current = boxes.get(region)
+        boxes[region] = (
+            min(left, current[0]) if current else left,
+            min(top, current[1]) if current else top,
+            max(right, current[2]) if current else right,
+            max(bottom, current[3]) if current else bottom,
+        )
+    center_x = {name: (box[0] + box[2]) / 2.0 for name, box in boxes.items()}
+    center_y = {name: (box[1] + box[3]) / 2.0 for name, box in boxes.items()}
+    hub_x = (boxes["hub"][0] + boxes["hub"][2]) / 2.0
+    hub_y = (boxes["hub"][1] + boxes["hub"][3]) / 2.0
+    assert layout.focus is not None
+    assert abs(layout.focus[0] - hub_x) <= 1.0
+    assert abs(layout.focus[1] - hub_y) <= 1.0
+    assert center_x["left"] < center_x["hub"] < center_x["right"]
+    assert center_y["top"] < center_y["hub"]
+    aux_distance = abs(center_x["aux"] - center_x["hub"])
+    assert aux_distance > abs(center_x["left"] - center_x["hub"])
+    assert aux_distance > abs(center_x["right"] - center_x["hub"])
+
+
 def test_series_pin_row_aligns_to_downstream_pin() -> None:
     layout = build_deterministic_layout(_fixture_circuit())
     resistor = layout.node_of["R1"]

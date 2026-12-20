@@ -315,6 +315,7 @@ def _build_artifacts(
         regions=regions,
         notes=notes,
         value_map=_value_map(table),
+        focus=getattr(layout, "focus", None),
     )
     return kicad_text, svg, sidecar
 

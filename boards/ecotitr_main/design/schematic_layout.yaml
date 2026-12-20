@@ -14,6 +14,10 @@ sheets:
   comm: [R3, R4, R11, J8, J9, J10]
 
 diagen:
+  # A dominant cross-region signal hub (MCU CORE) switches the floorplan to the
+  # connectivity rule (hub centred, connected blocks in a compact ring around
+  # all four sides, rail-only blocks at the periphery); this list still breaks
+  # ties and is the fallback order.
   regions: [pwr_in, reg5, reg3, crowbar, mcu_core, mcu_boot, stepper, valve, stirrer, limits, temp, comm]
   region_layout: "pwr_in:0,reg5:0,reg3:0,crowbar:0,mcu_core:0,mcu_boot:0,stepper:1,valve:1,stirrer:1,limits:1,temp:1,comm:1"
   region_gap: 10

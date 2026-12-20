@@ -10,10 +10,14 @@ from diagen import geom as dgeom
 
 from harness.render.schematic import (
     BODY_FONT_MM,
+    GRID_MM,
+    PAGE_HEIGHT_MM,
+    PAGE_WIDTH_MM,
     SchematicRenderError,
     SemanticPin,
     SemanticPort,
     _overlaps,
+    _SheetScale,
     _text_box_mm,
     build_sidecar,
     render_diagen_svg,
@@ -90,6 +94,23 @@ def test_render_uses_a_fixed_a3_landscape_canvas() -> None:
     assert 'viewBox="0 0 420 297"' in rendered
     assert 'class="frame"' in rendered
     assert 'class="title"' in rendered
+
+
+def test_sheet_scale_centers_content_on_both_axes() -> None:
+    scale = _SheetScale((0.0, 0.0, 80.0, 40.0))
+    left = scale((0.0, 0.0))[0]
+    right = scale((80.0, 0.0))[0]
+    top = scale((0.0, 0.0))[1]
+    bottom = scale((0.0, 40.0))[1]
+    assert abs(left - (PAGE_WIDTH_MM - right)) <= GRID_MM
+    assert abs(top - (PAGE_HEIGHT_MM - bottom)) <= GRID_MM
+
+
+def test_sheet_scale_maps_focus_to_sheet_centre() -> None:
+    scale = _SheetScale((0.0, 0.0, 80.0, 40.0), focus=(30.0, 10.0))
+    x, y = scale((30.0, 10.0))
+    assert abs(x - PAGE_WIDTH_MM / 2.0) <= GRID_MM
+    assert abs(y - PAGE_HEIGHT_MM / 2.0) <= GRID_MM
 
 
 def test_render_is_deterministic() -> None:

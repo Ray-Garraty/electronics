@@ -960,6 +960,11 @@ def _grid_up(value: float) -> float:
     return math.ceil(value / GRID_MM - 1e-9) * GRID_MM
 
 
+def _grid_round(value: float) -> float:
+    """Nearest 1.27 mm multiple to `value`."""
+    return round(value / GRID_MM) * GRID_MM
+
+
 class _SheetScale:
     """Map drawing grid coordinates into the fixed A3 frame in millimetres.
 
@@ -970,11 +975,32 @@ class _SheetScale:
     fit the inner frame is an error.
     """
 
-    def __init__(self, bbox: tuple[float, float, float, float]) -> None:
-        origin_x = _grid_up(FRAME_INNER_MM + _CONTENT_INSET_MM)
-        origin_y = _grid_up(FRAME_INNER_MM + TITLE_FONT_MM + _CONTENT_INSET_MM)
-        self.origin_x = origin_x - math.floor(bbox[0]) * GRID_MM
-        self.origin_y = origin_y - math.floor(bbox[1]) * GRID_MM
+    def __init__(
+        self,
+        bbox: tuple[float, float, float, float],
+        focus: tuple[float, float] | None = None,
+    ) -> None:
+        content_width = (bbox[2] - bbox[0]) * GRID_MM
+        content_height = (bbox[3] - bbox[1]) * GRID_MM
+        minimum_origin_x = (
+            _grid_up(FRAME_INNER_MM + _CONTENT_INSET_MM) - math.floor(bbox[0]) * GRID_MM
+        )
+        minimum_origin_y = (
+            _grid_up(FRAME_INNER_MM + TITLE_FONT_MM + _CONTENT_INSET_MM)
+            - math.floor(bbox[1]) * GRID_MM
+        )
+        if focus is None:
+            centered_origin_x = _grid_round(
+                (PAGE_WIDTH_MM - content_width) / 2.0 - bbox[0] * GRID_MM
+            )
+            centered_origin_y = _grid_round(
+                (PAGE_HEIGHT_MM - content_height) / 2.0 - bbox[1] * GRID_MM
+            )
+            self.origin_x = max(centered_origin_x, minimum_origin_x)
+            self.origin_y = max(centered_origin_y, minimum_origin_y)
+        else:
+            self.origin_x = _grid_round(PAGE_WIDTH_MM / 2.0 - focus[0] * GRID_MM)
+            self.origin_y = _grid_round(PAGE_HEIGHT_MM / 2.0 - focus[1] * GRID_MM)
         left = self.origin_x + bbox[0] * GRID_MM
         right = self.origin_x + bbox[2] * GRID_MM
         top = self.origin_y + bbox[1] * GRID_MM
@@ -2402,12 +2428,14 @@ def render_diagen_svg(
     regions: Iterable[tuple[str, Iterable[str]]] = (),
     notes: Iterable[str] = (),
     value_map: Mapping[str, str] | None = None,
+    focus: tuple[float, float] | None = None,
 ) -> str:
     """Render one resolved diagen ``Drawing`` as the approved readable SVG.
 
     The drawing supplies every coordinate; this function only adds the fixed A3
     frame, the project typography and the semantic layer, then validates the
-    result with the shared readable-SVG contract.
+    result with the shared readable-SVG contract. ``focus`` is the drawing
+    point (the dominant hub centre) mapped to the sheet centre.
     """
     pin_list = list(pins)
     body_list = list(bodies)
@@ -2415,7 +2443,7 @@ def render_diagen_svg(
     region_list = list(regions)
     note_list = list(notes)
     drawing_box = _drawing_bbox(drawing, pin_list, body_list, port_list)
-    scale = _SheetScale(drawing_box)
+    scale = _SheetScale(drawing_box, focus=focus)
     references, values, rails = _sidecar_sets(sidecar)
     wire_segments = [
         (scale(segment[0]), scale(segment[1]))

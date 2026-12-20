@@ -4,16 +4,17 @@ The builder consumes the adapter-produced ``Circuit`` (its ``SymbolTable``
 geometry and layout hints are already encoded in component specs, attributes
 and options) and prepares positioned nodes/instances with reserved label and
 text boxes for the diagen router/Drawing seam. It uses one deterministic pass:
-aligned region rows, one pin-row alignment pass, rail/ground orientation and
-label-inclusive boxes. It never uses a trial layout search, a random source or
-a wall-clock cutoff.
+aligned region rows (or a hub-centred surround floorplan when one block dominates
+the cross-region signal connectivity), one pin-row alignment pass, rail/ground
+orientation and label-inclusive boxes. It never uses a trial layout search, a
+random source or a wall-clock cutoff.
 """
 
 from __future__ import annotations
 
 import math
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import pairwise
 from typing import Protocol, cast
@@ -25,7 +26,13 @@ from diagen.layout import min_dy as _min_dy_raw  # pyright: ignore[reportUnknown
 from diagen.netlist import Circuit, Component
 
 from harness.render.schematic import (
+    _CONTENT_INSET_MM,  # pyright: ignore[reportPrivateUsage]  # ADR 0008: reuse the frame constants
+    _REGION_PAD_BOTTOM_MM,  # pyright: ignore[reportPrivateUsage]  # ADR 0008: reuse the block-frame padding
+    _REGION_PAD_TOP_MM,  # pyright: ignore[reportPrivateUsage]  # ADR 0008: reuse the block-frame padding
+    _REGION_PAD_X_MM,  # pyright: ignore[reportPrivateUsage]  # ADR 0008: reuse the block-frame padding
+    FRAME_INNER_MM,
     GRID_MM,
+    PAGE_HEIGHT_MM,
     SchematicRenderError,
     _SheetScale,  # pyright: ignore[reportPrivateUsage]  # ADR 0008: reuse the fixed A3 frame check
 )
@@ -118,6 +125,8 @@ def _min_dy(first: _NodeView, second: _NodeView, gap: int) -> int:
 class DeterministicLayout(Layout):
     """One deterministic placement pass compatible with the diagen route seam."""
 
+    focus: tuple[float, float] | None = None
+
     def run(self) -> DeterministicLayout:
         view = _view(self)
         for key in _SEARCH_OPTIONS:
@@ -200,14 +209,44 @@ class DeterministicLayout(Layout):
         groups = _group_by_region(view.nodes)
         names = _region_names(order, groups)
         boxes = _region_boxes(groups, names)
-        rows = _group_rows(names, row_of)
         gap = int(self._gap_option("region_gap", 6))  # pyright: ignore[reportUnknownMemberType]  # ADR 0008: untyped diagen helper
         row_gap = int(self._gap_option("region_row_gap", 8))  # pyright: ignore[reportUnknownMemberType]  # ADR 0008: untyped diagen helper
-        _pack_rows(rows, groups, boxes, gap, row_gap)
+        _, degree = _region_signal_connectivity(view, groups)
+        ranked = sorted(degree.values(), reverse=True)
+        second = ranked[1] if len(ranked) > 1 else 0
+        if not ranked or ranked[0] <= 2 * max(second, 1):
+            self.focus = None
+            rows = _group_rows(names, row_of)
+            _pack_rows(rows, groups, boxes, gap, row_gap)
+            return
+        decl = {name: index for index, name in enumerate(names)}
+        present = [name for name in names if name is not None]
+        hub = max(present, key=lambda name: (degree.get(name, 0), -decl[name]))
+        anchors = _region_hub_anchors(view, groups, hub)
+        self.focus = _pack_hub_surround(
+            groups,
+            names,
+            hub,
+            anchors,
+            decl,
+            boxes,
+            gap,
+            row_gap,
+        )
 
     def _normalise_origin(self) -> None:
         view = _view(self)
-        _normalise_origin(view)
+        if not view.nodes:
+            return
+        x0 = min(node.x + node.box[0] for node in view.nodes)
+        y0 = min(node.y + node.box[1] for node in view.nodes)
+        dx = math.floor(x0)
+        dy = math.floor(y0)
+        for node in view.nodes:
+            node.x -= dx
+            node.y -= dy
+        if self.focus is not None:
+            self.focus = (self.focus[0] - dx, self.focus[1] - dy)
 
     def label_boxes(self) -> tuple[LabelBox, ...]:
         """Reserved decor text boxes (labels and rail names) in sheet coordinates."""
@@ -485,16 +524,529 @@ def _pack_rows(
         cursor_y = math.ceil(row_bottom) + row_gap
 
 
-def _normalise_origin(view: _LayoutView) -> None:
-    if not view.nodes:
+def _region_ref_map(
+    groups: Mapping[str | None, list[_NodeView]],
+) -> dict[str, str | None]:
+    ref_region: dict[str, str | None] = {}
+    for region, nodes in groups.items():
+        for node in nodes:
+            for member in node.members:
+                ref_region[member.comp.id] = region
+    return ref_region
+
+
+def _region_signal_connectivity(
+    view: _LayoutView, groups: Mapping[str | None, list[_NodeView]]
+) -> tuple[dict[tuple[str, str], int], dict[str, int]]:
+    """Count cross-region signal nets: pair weights and per-region net degree."""
+    ref_region = _region_ref_map(groups)
+    pair: dict[tuple[str, str], int] = defaultdict(int)
+    degree: dict[str, int] = defaultdict(int)
+    for net, net_pins in view.net_pins.items():
+        if not view.is_signal(net) or view.orail(net) is not None:
+            continue
+        regions = sorted(
+            {region for ref, _pin in net_pins if (region := ref_region.get(ref)) is not None}
+        )
+        if len(regions) < 2:
+            continue
+        for region in regions:
+            degree[region] += 1
+        for index, first in enumerate(regions):
+            for second in regions[index + 1 :]:
+                pair[(first, second)] += 1
+    return dict(pair), dict(degree)
+
+
+_SIDE_ORDER = ("left", "right", "top", "bottom")
+
+
+def _groups_box(groups: Mapping[str | None, list[_NodeView]], members: Iterable[str | None]) -> Box:
+    nodes = [node for name in members for node in groups[name]]
+    return (
+        min(node.x + node.box[0] for node in nodes),
+        min(node.y + node.box[1] for node in nodes),
+        max(node.x + node.box[2] for node in nodes),
+        max(node.y + node.box[3] for node in nodes),
+    )
+
+
+def _region_hub_anchors(
+    view: _LayoutView,
+    groups: Mapping[str | None, list[_NodeView]],
+    hub: str,
+) -> dict[str, tuple[float, float]]:
+    """Mean hub-pin offset (relative to the hub centre) for each signal neighbour."""
+    ref_region = _region_ref_map(groups)
+    hx0, hy0, hx1, hy1 = _groups_box(groups, [hub])
+    hcx, hcy = (hx0 + hx1) / 2.0, (hy0 + hy1) / 2.0
+    anchor_sum: dict[str, tuple[float, float]] = {}
+    anchor_count: dict[str, int] = defaultdict(int)
+    for net, net_pins in view.net_pins.items():
+        if not view.is_signal(net) or view.orail(net) is not None:
+            continue
+        others = {
+            region
+            for ref, _pin in net_pins
+            if (region := ref_region.get(ref)) is not None and region != hub
+        }
+        if not others:
+            continue
+        for ref, pin in net_pins:
+            if ref_region.get(ref) != hub:
+                continue
+            node = view.node_of.get(ref)
+            inst = view.insts.get(ref)
+            if node is None or inst is None:
+                continue
+            x, y = inst.pin_pos(pin)
+            dx, dy = node.x + x - hcx, node.y + y - hcy
+            for other in others:
+                sx, sy = anchor_sum.get(other, (0.0, 0.0))
+                anchor_sum[other] = (sx + dx, sy + dy)
+                anchor_count[other] += 1
+    return {
+        region: (sx / anchor_count[region], sy / anchor_count[region])
+        for region, (sx, sy) in anchor_sum.items()
+        if anchor_count[region]
+    }
+
+
+def _shift_region(
+    groups: Mapping[str | None, list[_NodeView]], name: str | None, dx: int, dy: int
+) -> None:
+    if not dx and not dy:
         return
-    x0 = min(node.x + node.box[0] for node in view.nodes)
-    y0 = min(node.y + node.box[1] for node in view.nodes)
-    dx = math.floor(x0)
-    dy = math.floor(y0)
-    for node in view.nodes:
-        node.x -= dx
-        node.y -= dy
+    for node in groups[name]:
+        node.x += dx
+        node.y += dy
+
+
+def _side_stack_geometry(
+    members: Sequence[str],
+    side: str,
+    anchors: Mapping[str, tuple[float, float]],
+    sizes: Mapping[str | None, tuple[float, float]],
+    decl: Mapping[str | None, int],
+    gap: int,
+    gap_y: int,
+) -> tuple[list[str], float, float]:
+    """Order a side stack by connection position and return its mean shift and span."""
+    if not members:
+        return [], 0.0, 0.0
+    vertical = side in ("left", "right")
+
+    def anchor_of(region: str) -> float:
+        anchor = anchors.get(region, (0.0, 0.0))
+        return anchor[1] if vertical else anchor[0]
+
+    ordered = sorted(members, key=lambda region: (anchor_of(region), decl.get(region, 0)))
+    step = gap_y if vertical else gap
+    offset = 0.0
+    center_offsets: list[float] = []
+    for region in ordered:
+        width, height = sizes[region]
+        size = height if vertical else width
+        center_offsets.append(offset + size / 2.0)
+        offset += size + step
+    span = offset - step
+    shifts = [
+        anchor_of(region) - center for region, center in zip(ordered, center_offsets, strict=True)
+    ]
+    return ordered, sum(shifts) / len(shifts), span
+
+
+def _side_cost(
+    members: Sequence[str],
+    side: str,
+    anchors: Mapping[str, tuple[float, float]],
+    sizes: Mapping[str | None, tuple[float, float]],
+    decl: Mapping[str | None, int],
+    hub_size: tuple[float, float],
+    gap: int,
+    gap_y: int,
+) -> float:
+    ordered, shift, span = _side_stack_geometry(members, side, anchors, sizes, decl, gap, gap_y)
+    if not ordered:
+        return 0.0
+    hw, hh = hub_size
+    vertical = side in ("left", "right")
+    step = gap_y if vertical else gap
+    offset = 0.0
+    cost = 0.0
+    for region in ordered:
+        width, height = sizes[region]
+        size = height if vertical else width
+        center = shift + offset + size / 2.0
+        ax, ay = anchors.get(region, (0.0, 0.0))
+        if side == "left":
+            cost += ax + hw / 2.0 + gap + width / 2.0 + abs(center - ay)
+        elif side == "right":
+            cost += hw / 2.0 + gap + width / 2.0 - ax + abs(center - ay)
+        elif side == "top":
+            cost += ay + hh / 2.0 + gap_y + height / 2.0 + abs(center - ax)
+        else:
+            cost += hh / 2.0 + gap_y + height / 2.0 - ay + abs(center - ax)
+        offset += size + step
+    capacity = (hh if vertical else hw) + 2 * step
+    return cost + max(0.0, span - capacity)
+
+
+def _assignment_cost(
+    assignment: Mapping[str, Sequence[str]],
+    anchors: Mapping[str, tuple[float, float]],
+    sizes: Mapping[str | None, tuple[float, float]],
+    decl: Mapping[str | None, int],
+    hub_size: tuple[float, float],
+    gap: int,
+    gap_y: int,
+) -> float:
+    return sum(
+        _side_cost(assignment[side], side, anchors, sizes, decl, hub_size, gap, gap_y)
+        for side in _SIDE_ORDER
+    )
+
+
+def _hill_climb_sides(
+    assignment: Mapping[str, list[str]],
+    regions: Sequence[str],
+    anchors: Mapping[str, tuple[float, float]],
+    sizes: Mapping[str | None, tuple[float, float]],
+    decl: Mapping[str | None, int],
+    hub_size: tuple[float, float],
+    gap: int,
+    gap_y: int,
+) -> tuple[dict[str, list[str]], float]:
+    current = {side: list(assignment[side]) for side in _SIDE_ORDER}
+    cost = _assignment_cost(current, anchors, sizes, decl, hub_size, gap, gap_y)
+    for _ in range(len(regions) * len(_SIDE_ORDER) + 1):
+        best: tuple[float, dict[str, list[str]]] | None = None
+        for region in regions:
+            old = next(side for side in _SIDE_ORDER if region in current[side])
+            for side in _SIDE_ORDER:
+                if side == old:
+                    continue
+                trial = {name: list(members) for name, members in current.items()}
+                trial[old].remove(region)
+                trial[side].append(region)
+                trial_cost = _assignment_cost(trial, anchors, sizes, decl, hub_size, gap, gap_y)
+                if trial_cost < cost - 1e-9 and (best is None or trial_cost < best[0] - 1e-9):
+                    best = (trial_cost, trial)
+        if best is None:
+            break
+        cost, current = best
+    return current, cost
+
+
+def _assign_connected_sides(
+    connected: Sequence[str],
+    anchors: Mapping[str, tuple[float, float]],
+    sizes: Mapping[str | None, tuple[float, float]],
+    decl: Mapping[str | None, int],
+    hub_size: tuple[float, float],
+    gap: int,
+    gap_y: int,
+) -> dict[str, list[str]]:
+    """Distribute connected blocks around all four hub sides within a compact ring.
+
+    Deterministic multi-start hill climb over the per-side stack cost: each
+    block pays the distance from its connecting hub pin to its stacked slot and
+    an overlong side stack pays the excess beyond the hub side length plus the
+    two corner gaps.
+    """
+    regions = sorted(connected, key=lambda region: decl.get(region, 0))
+    seeds: list[dict[str, list[str]]] = []
+    for side in _SIDE_ORDER:
+        seed: dict[str, list[str]] = {name: [] for name in _SIDE_ORDER}
+        seed[side] = list(regions)
+        seeds.append(seed)
+    for rotation in range(len(_SIDE_ORDER)):
+        seed = {name: [] for name in _SIDE_ORDER}
+        for index, region in enumerate(regions):
+            seed[_SIDE_ORDER[(index + rotation) % len(_SIDE_ORDER)]].append(region)
+        seeds.append(seed)
+    best: tuple[float, dict[str, list[str]]] | None = None
+    for seed in seeds:
+        assignment, cost = _hill_climb_sides(
+            seed, regions, anchors, sizes, decl, hub_size, gap, gap_y
+        )
+        if best is None or cost < best[0] - 1e-9:
+            best = (cost, assignment)
+    return best[1] if best is not None else {name: [] for name in _SIDE_ORDER}
+
+
+def _place_vertical_stack(
+    groups: Mapping[str | None, list[_NodeView]],
+    boxes: Mapping[str | None, Box],
+    members: Sequence[str | None],
+    *,
+    edge_x: float,
+    align_right: bool,
+    start_y: float,
+    gap_y: int,
+) -> None:
+    if not members:
+        return
+    cursor = start_y
+    for name in members:
+        box = boxes[name]
+        dx = (
+            math.floor(edge_x - box[2] + 1e-9) if align_right else math.ceil(edge_x - box[0] - 1e-9)
+        )
+        dy = math.ceil(cursor - box[1] - 1e-9)
+        _shift_region(groups, name, dx, dy)
+        cursor = box[3] + dy + gap_y
+
+
+def _place_horizontal_stack(
+    groups: Mapping[str | None, list[_NodeView]],
+    boxes: Mapping[str | None, Box],
+    members: Sequence[str | None],
+    *,
+    start_x: float,
+    edge_y: float,
+    align_bottom: bool,
+    gap_x: int,
+) -> None:
+    if not members:
+        return
+    cursor = start_x
+    for name in members:
+        box = boxes[name]
+        dx = math.ceil(cursor - box[0] - 1e-9)
+        dy = (
+            math.floor(edge_y - box[3] + 1e-9)
+            if align_bottom
+            else math.ceil(edge_y - box[1] - 1e-9)
+        )
+        _shift_region(groups, name, dx, dy)
+        cursor = box[2] + dx + gap_x
+
+
+def _place_aux_columns(
+    groups: Mapping[str | None, list[_NodeView]],
+    boxes: Mapping[str | None, Box],
+    aux: list[str | None],
+    *,
+    hub_center: tuple[float, float],
+    cluster_box: Box,
+    sizes: Mapping[str | None, tuple[float, float]],
+    decl: Mapping[str | None, int],
+    gap: int,
+    gap_y: int,
+) -> None:
+    """Place rail-only blocks in outer columns, balanced around the hub."""
+    if not aux:
+        return
+    hcx, hcy = hub_center
+    base_left = hcx - cluster_box[0]
+    base_right = cluster_box[2] - hcx
+    max_stack_height = (PAGE_HEIGHT_MM - 2.0 * (FRAME_INNER_MM + _CONTENT_INSET_MM)) / GRID_MM
+    left: list[str | None] = []
+    right: list[str | None] = []
+    left_width = right_width = 0.0
+    left_height = right_height = 0.0
+
+    def extents(lw: float, rw: float) -> tuple[float, float]:
+        left_extent = base_left + (gap + lw if left else 0.0)
+        right_extent = base_right + (gap + rw if right else 0.0)
+        return left_extent, right_extent
+
+    for name in sorted(
+        aux,
+        key=lambda item: (-sizes[item][1], -sizes[item][0], decl.get(item, 0)),
+    ):
+        width, height = sizes[name]
+        candidate_left_width = max(left_width, width)
+        candidate_left_height = left_height + (gap_y if left else 0.0) + height
+        left_extent, right_extent = extents(candidate_left_width, right_width)
+        score_left = (
+            1 if candidate_left_height > max_stack_height else 0,
+            abs(left_extent - right_extent),
+            max(left_extent, right_extent),
+            0,
+        )
+        candidate_right_width = max(right_width, width)
+        candidate_right_height = right_height + (gap_y if right else 0.0) + height
+        left_extent, right_extent = extents(left_width, candidate_right_width)
+        score_right = (
+            1 if candidate_right_height > max_stack_height else 0,
+            abs(left_extent - right_extent),
+            max(left_extent, right_extent),
+            1,
+        )
+        if score_left <= score_right:
+            left.append(name)
+            left_width = candidate_left_width
+            left_height = candidate_left_height
+        else:
+            right.append(name)
+            right_width = candidate_right_width
+            right_height = candidate_right_height
+    left_span = sum(sizes[name][1] for name in left) + gap_y * max(0, len(left) - 1)
+    right_span = sum(sizes[name][1] for name in right) + gap_y * max(0, len(right) - 1)
+    _place_vertical_stack(
+        groups,
+        boxes,
+        left,
+        edge_x=cluster_box[0] - gap,
+        align_right=True,
+        start_y=hcy - left_span / 2.0,
+        gap_y=gap_y,
+    )
+    _place_vertical_stack(
+        groups,
+        boxes,
+        right,
+        edge_x=cluster_box[2] + gap,
+        align_right=False,
+        start_y=hcy - right_span / 2.0,
+        gap_y=gap_y,
+    )
+
+
+def _row_clearance_shift(
+    box: Box,
+    side_boxes: Sequence[Box],
+    direction: int,
+    gap: int,
+    gap_y: int,
+) -> float:
+    shift = 0.0
+    for other in side_boxes:
+        if box[0] >= other[2] + gap or other[0] >= box[2] + gap:
+            continue
+        need = box[3] + gap_y - other[1] if direction < 0 else other[3] + gap_y - box[1]
+        if need > shift:
+            shift = need
+    return shift
+
+
+def _resolve_ring_overlaps(
+    groups: Mapping[str | None, list[_NodeView]],
+    by_side: Mapping[str, Sequence[str]],
+    gap: int,
+    gap_y: int,
+) -> None:
+    """Push top/bottom rows clear of side stacks that wrap around the corners."""
+    for _ in range(sum(len(members) for members in by_side.values()) + 1):
+        side_boxes = [
+            _groups_box(groups, by_side[side]) for side in ("left", "right") if by_side[side]
+        ]
+        moved = False
+        for side, direction in (("top", -1), ("bottom", 1)):
+            members = by_side[side]
+            if not members or not side_boxes:
+                continue
+            box = _groups_box(groups, members)
+            shift = _row_clearance_shift(box, side_boxes, direction, gap, gap_y)
+            if shift > 0:
+                delta = math.ceil(shift - 1e-9) * direction
+                for name in members:
+                    _shift_region(groups, name, 0, delta)
+                moved = True
+        if not moved:
+            break
+
+
+def _pack_hub_surround(
+    groups: Mapping[str | None, list[_NodeView]],
+    names: list[str | None],
+    hub: str,
+    anchors: Mapping[str, tuple[float, float]],
+    decl: Mapping[str | None, int],
+    boxes: Mapping[str | None, Box],
+    gap: int,
+    gap_y: int,
+) -> tuple[float, float]:
+    """Surround the hub with its signal-connected blocks in a compact ring.
+
+    The hub stays fixed; connected blocks are assigned to the four sides so
+    each side stack hugs the hub and stays near the hub pins that feed it, and
+    rail-only auxiliary blocks sit in outer columns. Returns the hub centre,
+    the drawing focus for the sheet mapping.
+    """
+    sizes = {
+        name: (boxes[name][2] - boxes[name][0], boxes[name][3] - boxes[name][1]) for name in names
+    }
+    gap = max(gap, math.ceil((2.0 * _REGION_PAD_X_MM + 2.0) / GRID_MM))
+    gap_y = max(
+        gap_y,
+        math.ceil((_REGION_PAD_TOP_MM + _REGION_PAD_BOTTOM_MM + 1.0) / GRID_MM),
+    )
+    connected = [name for name in names if name is not None and name in anchors]
+    aux = [name for name in names if name != hub and name not in anchors]
+    hx0, hy0, hx1, hy1 = _groups_box(groups, [hub])
+    hcx, hcy = (hx0 + hx1) / 2.0, (hy0 + hy1) / 2.0
+    by_side = _assign_connected_sides(
+        connected,
+        anchors,
+        sizes,
+        decl,
+        (hx1 - hx0, hy1 - hy0),
+        gap,
+        gap_y,
+    )
+    placed: dict[str, list[str]] = {}
+    for side in _SIDE_ORDER:
+        ordered, shift, _span = _side_stack_geometry(
+            by_side[side], side, anchors, sizes, decl, gap, gap_y
+        )
+        placed[side] = ordered
+        if side == "left":
+            _place_vertical_stack(
+                groups,
+                boxes,
+                ordered,
+                edge_x=hx0 - gap,
+                align_right=True,
+                start_y=hcy + shift,
+                gap_y=gap_y,
+            )
+        elif side == "right":
+            _place_vertical_stack(
+                groups,
+                boxes,
+                ordered,
+                edge_x=hx1 + gap,
+                align_right=False,
+                start_y=hcy + shift,
+                gap_y=gap_y,
+            )
+        elif side == "top":
+            _place_horizontal_stack(
+                groups,
+                boxes,
+                ordered,
+                start_x=hcx + shift,
+                edge_y=hy0 - gap_y,
+                align_bottom=True,
+                gap_x=gap,
+            )
+        else:
+            _place_horizontal_stack(
+                groups,
+                boxes,
+                ordered,
+                start_x=hcx + shift,
+                edge_y=hy1 + gap_y,
+                align_bottom=False,
+                gap_x=gap,
+            )
+    _resolve_ring_overlaps(groups, placed, gap, gap_y)
+    cluster_box = _groups_box(groups, [hub, *connected])
+    _place_aux_columns(
+        groups,
+        boxes,
+        aux,
+        hub_center=(hcx, hcy),
+        cluster_box=cluster_box,
+        sizes=sizes,
+        decl=decl,
+        gap=gap,
+        gap_y=gap_y,
+    )
+    return (hcx, hcy)
 
 
 def _placement_bbox(layout: DeterministicLayout) -> Box:
@@ -513,7 +1065,7 @@ def a3_fit(layout: DeterministicLayout) -> A3Fit:
     """Check the placement against the fixed A3 frame used by the renderer."""
     bbox = _placement_bbox(layout)
     try:
-        _SheetScale(bbox)
+        _SheetScale(bbox, focus=layout.focus)
     except SchematicRenderError:
         fits = False
     else:
