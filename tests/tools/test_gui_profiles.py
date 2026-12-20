@@ -7,6 +7,7 @@ import pytest
 from tools.cnc_sender.gui.profiles import (
     ProfileError,
     active_machine,
+    bound_profile,
     locate,
 )
 from tools.cnc_sender.probe_config import load_probe_config
@@ -82,3 +83,37 @@ def test_the_shipped_cnc3020_profile_is_discoverable_and_valid() -> None:
     assert config.probe_depth_mm < 0 < config.safe_z_mm
     serial = load_serial_config(profile.serial_path)
     assert serial.serial_baud == 115200
+
+
+@pytest.mark.parametrize(
+    "board_id", ["../outside", "demo/../outside", "demo/../../etc", "/etc", "."]
+)
+def test_active_board_path_traversal_is_rejected(tmp_path: Path, board_id: str) -> None:
+    (tmp_path / "workspace.yaml").write_text(f"active_board: {board_id}\n", encoding="utf-8")
+    (tmp_path / "boards" / "demo").mkdir(parents=True)
+    with pytest.raises(ProfileError, match=r"boards|snake_case"):
+        locate(tmp_path)
+
+
+def test_bound_profile_accepts_the_active_board_profile(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    profile = locate(root)
+    assert bound_profile(root, "limits", profile.limits_path) == profile.limits_path
+    assert bound_profile(root, "probing", profile.probing_path) == profile.probing_path
+    assert bound_profile(root, "serial", profile.serial_path) == profile.serial_path
+
+
+def test_bound_profile_rejects_an_unbound_copy(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    profile = locate(root)
+    unbound = tmp_path / "limits_copy.yaml"
+    unbound.write_bytes(profile.limits_path.read_bytes())
+    with pytest.raises(ProfileError, match="not bound"):
+        bound_profile(root, "limits", unbound)
+
+
+def test_bound_profile_rejects_an_unknown_kind(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    profile = locate(root)
+    with pytest.raises(ProfileError, match="unknown profile kind"):
+        bound_profile(root, "bogus", profile.limits_path)

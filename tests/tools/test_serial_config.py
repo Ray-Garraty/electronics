@@ -6,7 +6,11 @@ from typing import Any
 import pytest
 import yaml
 
-from tools.cnc_sender.serial_config import SerialConfigError, load_serial_config
+from tools.cnc_sender.serial_config import (
+    SerialConfigError,
+    load_serial_config,
+    validate_baud,
+)
 
 EXAMPLE = Path(__file__).parents[2] / "lib" / "machine" / "example" / "serial.yaml"
 
@@ -78,3 +82,20 @@ def test_malformed_yaml_is_rejected(tmp_path: Path) -> None:
 def test_missing_file_is_rejected(tmp_path: Path) -> None:
     with pytest.raises(SerialConfigError, match="cannot read"):
         load_serial_config(tmp_path / "missing.yaml")
+
+
+@pytest.mark.parametrize("baud", [1, 9600, 115200, 250000])
+def test_validate_baud_accepts_positive_values(baud: int) -> None:
+    assert validate_baud(baud) == baud
+
+
+@pytest.mark.parametrize("baud", [0, -1, -115200])
+def test_validate_baud_rejects_nonpositive_values(baud: int) -> None:
+    with pytest.raises(SerialConfigError, match="positive"):
+        validate_baud(baud)
+
+
+@pytest.mark.parametrize("baud", [True, 115200.0, "115200", None])
+def test_validate_baud_rejects_non_integers(baud: object) -> None:
+    with pytest.raises(SerialConfigError, match="integer"):
+        validate_baud(baud)

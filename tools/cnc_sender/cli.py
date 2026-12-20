@@ -21,6 +21,7 @@ from tools.cnc_sender.diagnostics.digest import (
     digest_markdown,
 )
 from tools.cnc_sender.events import EventError, probe_telemetry_summary, read_events
+from tools.cnc_sender.gui.profiles import bound_profile, locate
 from tools.cnc_sender.heightmap import TransformResult, transform_payload, transform_plan
 from tools.cnc_sender.job import Control, JobPlan, JobPlanError, JobResult, run_job
 from tools.cnc_sender.limits_config import LimitsConfig, load_limits_config
@@ -42,7 +43,7 @@ from tools.cnc_sender.probe_config import (
     validate_probe_limits,
 )
 from tools.cnc_sender.runtime import default_journal_path, find_repo_root, open_session
-from tools.cnc_sender.serial_io import DEFAULT_BAUD
+from tools.cnc_sender.serial_config import load_serial_config, validate_baud
 from tools.cnc_sender.session import Session, SessionError
 
 EXIT_OK = 0
@@ -122,10 +123,42 @@ def _run_status(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _resolve_baud(repo_root: Path, baud: int | None) -> int:
+    serial = load_serial_config(locate(repo_root).serial_path)
+    if baud is None:
+        return serial.serial_baud
+    return validate_baud(baud)
+
+
+def _load_bound_profiles(
+    repo_root: Path,
+    limits_path: str | None,
+    probing_path: str | None,
+) -> tuple[LimitsConfig | None, ProbeConfig | None]:
+    limits_file = (
+        bound_profile(repo_root, "limits", Path(limits_path)) if limits_path is not None else None
+    )
+    probing_file = (
+        bound_profile(repo_root, "probing", Path(probing_path))
+        if probing_path is not None
+        else None
+    )
+    limits = load_limits_config(limits_file) if limits_file is not None else None
+    probing = load_probe_config(probing_file) if probing_file is not None else None
+    return limits, probing
+
+
 def _run_preflight(args: argparse.Namespace) -> int:
     path = _journal(args)
     try:
-        with open_session(path, port=args.port, baud=args.baud) as session:
+        repo_root = find_repo_root()
+        resolved_baud = _resolve_baud(repo_root, args.baud)
+        with open_session(
+            path,
+            port=args.port,
+            baud=resolved_baud,
+            repo_root=repo_root,
+        ) as session:
             report = preflight.run(session, actor="cli")
     except (OSError, EventError, DigestBudgetError, ValueError, GcodeError, SessionError) as exc:
         return _fail(exc)
@@ -208,11 +241,19 @@ def _run_probe(args: argparse.Namespace) -> int:
         return _fail("probe run requires exactly one of --job or --border")
     journal = _journal(args)
     try:
-        config = load_probe_config(Path(args.probing))
-        limits = load_limits_config(Path(args.limits))
+        repo_root = find_repo_root()
+        resolved_baud = _resolve_baud(repo_root, args.baud)
+        limits, config = _load_bound_profiles(repo_root, args.limits, args.probing)
+        if limits is None or config is None:
+            raise ValueError("probe run requires bound --limits and --probing profiles")
         validate_probe_limits(config, limits)
         border = _probe_border(args, config)
-        with open_session(journal, port=args.port, baud=args.baud) as session:
+        with open_session(
+            journal,
+            port=args.port,
+            baud=resolved_baud,
+            repo_root=repo_root,
+        ) as session:
             report = preflight.run(session, actor=args.actor)
             if not report.ok:
                 print(canonical_json(_preflight_payload(report)))
@@ -359,15 +400,21 @@ def _run_machine(args: argparse.Namespace) -> int:
         return _fail(request_error)
     journal = _journal(args)
     try:
-        limits = load_limits_config(Path(limits_path)) if limits_path is not None else None
-        probing = load_probe_config(Path(probing_path)) if probing_path is not None else None
+        repo_root = find_repo_root()
+        resolved_baud = _resolve_baud(repo_root, args.baud)
+        limits, probing = _load_bound_profiles(repo_root, limits_path, probing_path)
         if command == "probe-z":
             if limits is None:
                 raise ValueError("machine probe-z requires --limits")
             if probing is None:
                 raise ValueError("machine probe-z requires --probing")
             validate_probe_limits(probing, limits)
-        with open_session(journal, port=args.port, baud=args.baud) as session:
+        with open_session(
+            journal,
+            port=args.port,
+            baud=resolved_baud,
+            repo_root=repo_root,
+        ) as session:
             session.limits = limits
             outcome, fields = _run_machine_action(args, session, command, limits, probing)
         if command == "probe-z":
@@ -444,8 +491,9 @@ def _run_job(args: argparse.Namespace) -> int:
     if args.job_command != "run":
         return _fail("a job command is required")
     journal = _journal(args)
+    repo_root = find_repo_root()
     try:
-        plan = JobPlan.from_path(Path(args.file), repo_root=find_repo_root())
+        plan = JobPlan.from_path(Path(args.file), repo_root=repo_root)
     except (OSError, GcodeError, JobPlanError) as exc:
         return _fail(exc)
     transform: TransformResult | None = None
@@ -457,7 +505,13 @@ def _run_job(args: argparse.Namespace) -> int:
             return _fail(exc)
         plan = transform.plan
     try:
-        with open_session(journal, port=args.port, baud=args.baud) as session:
+        resolved_baud = _resolve_baud(repo_root, args.baud)
+        with open_session(
+            journal,
+            port=args.port,
+            baud=resolved_baud,
+            repo_root=repo_root,
+        ) as session:
             if transform is not None:
                 session.record(
                     "transform_applied",
@@ -490,7 +544,12 @@ def _add_journal(parser: argparse.ArgumentParser) -> None:
 def _add_connection_options(parser: argparse.ArgumentParser, *, actor: str) -> None:
     _add_journal(parser)
     parser.add_argument("--port", default=None, help="serial port")
-    parser.add_argument("--baud", type=int, default=DEFAULT_BAUD, help="serial baud rate")
+    parser.add_argument(
+        "--baud",
+        type=int,
+        default=None,
+        help="serial baud rate (default: active serial profile)",
+    )
     parser.add_argument("--actor", default=actor, help="event actor")
 
 
@@ -523,7 +582,12 @@ def _parser() -> argparse.ArgumentParser:
     preflight_parser = commands.add_parser("preflight", help="run the fail-closed preflight checks")
     _add_journal(preflight_parser)
     preflight_parser.add_argument("--port", default=None, help="serial port")
-    preflight_parser.add_argument("--baud", type=int, default=DEFAULT_BAUD, help="serial baud rate")
+    preflight_parser.add_argument(
+        "--baud",
+        type=int,
+        default=None,
+        help="serial baud rate (default: active serial profile)",
+    )
     job = commands.add_parser("job", help="run a job on the machine")
     job_commands = job.add_subparsers(dest="job_command")
     run = job_commands.add_parser("run", help="stream an NC file with foreground control")

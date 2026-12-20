@@ -7,6 +7,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 
+from tools.cnc_sender.serial_config import validate_baud
 from tools.cnc_sender.session import Session
 
 
@@ -29,11 +30,19 @@ def default_journal_path() -> Path:
 
 
 @contextmanager
-def open_session(journal: Path, *, port: str | None, baud: int) -> Generator[Session, None, None]:
+def open_session(
+    journal: Path,
+    *,
+    port: str | None,
+    baud: int,
+    repo_root: Path | None = None,
+) -> Generator[Session, None, None]:
     """Open the single session owner and always release it."""
-    session = Session(journal, repo_root=find_repo_root())
+    resolved_baud = validate_baud(baud)
+    root = find_repo_root() if repo_root is None else repo_root
+    session = Session(journal, repo_root=root)
     try:
-        session.open(port, baud)
+        session.open(port, resolved_baud)
         yield session
     finally:
         session.release()

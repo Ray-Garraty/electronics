@@ -190,7 +190,7 @@ adds permanent regression tests.
         tests/tools/test_session.py`; `make check` on staged card files.
       VALIDATES: audit F-19; ADR 0007.
 
-- [ ] TASK-4: Bind CLI/serial/board profiles and reject invalid baud/traversal
+- [x] TASK-4: Bind CLI/serial/board profiles and reject invalid baud/traversal
       DEPENDS ON: TASK-3
       PRECONDITIONS: TASK-3 done; plan 016 all `[x]`; no live port.
       ACTIONS: update `tools/cnc_sender/cli.py`, `runtime.py`, `serial_config.py` and
@@ -523,5 +523,5 @@ adds permanent regression tests.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the
 same step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-4
+current_task: TASK-5
 last_updated: 2026-12-20

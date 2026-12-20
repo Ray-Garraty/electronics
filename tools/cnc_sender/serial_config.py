@@ -31,6 +31,15 @@ class SerialConfig:
     sha256: str
 
 
+def validate_baud(baud: object) -> int:
+    """Return a validated positive integer baud rate; reject silent defaults."""
+    if not isinstance(baud, int) or isinstance(baud, bool):
+        raise SerialConfigError("baud rate must be an integer")
+    if baud <= 0:
+        raise SerialConfigError("baud rate must be positive")
+    return baud
+
+
 def _integer(document: Mapping[str, object], key: str) -> int:
     value = document.get(key)
     if not isinstance(value, int) or isinstance(value, bool):
@@ -68,4 +77,4 @@ def load_serial_config(path: Path) -> SerialConfig:
     return config
 
 
-__all__ = ["SerialConfig", "SerialConfigError", "load_serial_config"]
+__all__ = ["SerialConfig", "SerialConfigError", "load_serial_config", "validate_baud"]

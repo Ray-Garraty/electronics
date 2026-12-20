@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -14,7 +15,10 @@ from tools.cnc_sender.fake_grbl import FakeGrbl
 FIXTURES = Path(__file__).parent / "fixtures" / "digest"
 GOLDEN = FIXTURES / "golden.jsonl"
 MAPS = Path(__file__).parent / "fixtures" / "maps"
-PROBING = Path(__file__).parent / "fixtures" / "probing" / "probing.yaml"
+REPO_ROOT = Path(__file__).parents[2]
+MACHINE_DIR = REPO_ROOT / "lib" / "machine" / "cnc3020"
+LIMITS = MACHINE_DIR / "limits.yaml"
+PROBING = MACHINE_DIR / "probing.yaml"
 SIMPLE_MAP = MAPS / "candle_v3_3x2_lf.map"
 
 
@@ -470,9 +474,6 @@ def test_probe_run_borders_the_job_with_the_profile_margin(
     assert out.is_file()
 
 
-LIMITS = Path(__file__).parents[2] / "lib" / "machine" / "cnc3020" / "limits.yaml"
-
-
 def _machine_payload(capsys: pytest.CaptureFixture[str]) -> dict[str, object]:
     return json.loads(capsys.readouterr().out)
 
@@ -601,14 +602,31 @@ def test_machine_probe_z_runs_and_prints_contact(
     assert not [line for line in fake.written if "X" in line or "Y" in line]
 
 
-def _over_cap_probing(tmp_path: Path) -> Path:
-    path = tmp_path / "probing_over_cap.yaml"
-    text = PROBING.read_text(encoding="utf-8")
-    assert "probe_feed_mm_min: 20" in text
-    path.write_text(
-        text.replace("probe_feed_mm_min: 20", "probe_feed_mm_min: 21"), encoding="utf-8"
+def _profile_repo(
+    tmp_path: Path,
+    *,
+    probing_text: str | None = None,
+    serial_text: str | None = None,
+    include_serial: bool = True,
+) -> Path:
+    root = tmp_path / "profile_repo"
+    (root / "boards" / "demo").mkdir(parents=True)
+    shutil.copytree(REPO_ROOT / "lib" / "sender", root / "lib" / "sender")
+    (root / "workspace.yaml").write_text("active_board: demo\n", encoding="utf-8")
+    (root / "boards" / "demo" / "board.yaml").write_text('machine: "demo"\n', encoding="utf-8")
+    base = root / "lib" / "machine" / "demo"
+    base.mkdir(parents=True)
+    (base / "limits.yaml").write_bytes(LIMITS.read_bytes())
+    (base / "probing.yaml").write_text(
+        PROBING.read_text(encoding="utf-8") if probing_text is None else probing_text,
+        encoding="utf-8",
     )
-    return path
+    if include_serial:
+        (base / "serial.yaml").write_text(
+            ("schema_version: 1\nserial_baud: 115200\n" if serial_text is None else serial_text),
+            encoding="utf-8",
+        )
+    return root
 
 
 def _no_bus(*_args: object, **_kwargs: object) -> object:
@@ -684,7 +702,14 @@ def test_probe_commands_reject_over_cap_feed_before_opening_the_port(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(session_module, "_default_transport", _no_bus)
-    bad = _over_cap_probing(tmp_path)
+    text = PROBING.read_text(encoding="utf-8")
+    assert "probe_feed_mm_min: 20" in text
+    root = _profile_repo(
+        tmp_path, probing_text=text.replace("probe_feed_mm_min: 20", "probe_feed_mm_min: 21")
+    )
+    monkeypatch.setattr(cli, "find_repo_root", lambda: root)
+    limits = root / "lib" / "machine" / "demo" / "limits.yaml"
+    bad = root / "lib" / "machine" / "demo" / "probing.yaml"
     journal = tmp_path / "journal.jsonl"
     out = tmp_path / "heightmap.map"
     assert (
@@ -693,7 +718,7 @@ def test_probe_commands_reject_over_cap_feed_before_opening_the_port(
                 "probe",
                 "run",
                 "--limits",
-                str(LIMITS),
+                str(limits),
                 "--probing",
                 str(bad),
                 "--map",
@@ -719,7 +744,7 @@ def test_probe_commands_reject_over_cap_feed_before_opening_the_port(
                 "machine",
                 "probe-z",
                 "--limits",
-                str(LIMITS),
+                str(limits),
                 "--probing",
                 str(bad),
                 "--journal",
@@ -863,3 +888,184 @@ def test_machine_rejects_a_non_idle_state(
     assert captured.out == ""
     assert captured.err.startswith("pcb-sender: ")
     assert "Idle" in captured.err
+
+
+def test_preflight_uses_the_active_serial_profile_baud(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _profile_repo(tmp_path, serial_text="schema_version: 1\nserial_baud: 250000\n")
+    bauds: list[int] = []
+    monkeypatch.setattr(cli, "find_repo_root", lambda: root)
+    monkeypatch.setattr(
+        session_module,
+        "_default_transport",
+        lambda port, baud: (bauds.append(baud), _fake())[1],
+    )
+    journal = tmp_path / "journal.jsonl"
+    assert cli.main(["preflight", "--journal", str(journal), "--port", "fake"]) == 0
+    capsys.readouterr()
+    assert bauds == [250000]
+
+
+def test_preflight_accepts_an_explicit_positive_baud(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bauds: list[int] = []
+    monkeypatch.setattr(
+        session_module,
+        "_default_transport",
+        lambda port, baud: (bauds.append(baud), _fake())[1],
+    )
+    journal = tmp_path / "journal.jsonl"
+    assert (
+        cli.main(
+            [
+                "preflight",
+                "--journal",
+                str(journal),
+                "--port",
+                "fake",
+                "--baud",
+                "57600",
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+    assert bauds == [57600]
+
+
+@pytest.mark.parametrize("baud", ["0", "-1"])
+def test_preflight_rejects_nonpositive_baud_before_opening_the_port(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    baud: str,
+) -> None:
+    monkeypatch.setattr(session_module, "_default_transport", _no_bus)
+    journal = tmp_path / "journal.jsonl"
+    assert (
+        cli.main(
+            [
+                "preflight",
+                "--journal",
+                str(journal),
+                "--port",
+                "fake",
+                "--baud",
+                baud,
+            ]
+        )
+        == 1
+    )
+    assert "baud" in capsys.readouterr().err
+    assert not journal.exists()
+
+
+@pytest.mark.parametrize(
+    ("include_serial", "serial_text", "match"),
+    [
+        (False, None, "serial"),
+        (True, "schema_version: 1\nserial_baud: 0\n", "serial_baud"),
+        (True, "schema_version: 1\nserial_baud: -1\n", "serial_baud"),
+    ],
+)
+def test_missing_or_invalid_serial_profile_fails_before_opening_the_port(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    include_serial: bool,
+    serial_text: str | None,
+    match: str,
+) -> None:
+    root = _profile_repo(tmp_path, include_serial=include_serial, serial_text=serial_text)
+    monkeypatch.setattr(cli, "find_repo_root", lambda: root)
+    monkeypatch.setattr(session_module, "_default_transport", _no_bus)
+    journal = tmp_path / "journal.jsonl"
+    assert cli.main(["preflight", "--journal", str(journal), "--port", "fake"]) == 1
+    assert match in capsys.readouterr().err
+    assert not journal.exists()
+
+
+@pytest.mark.parametrize("board_id", ["../outside", "demo/../../outside", "/etc"])
+def test_active_board_traversal_is_rejected_before_opening_the_port(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    board_id: str,
+) -> None:
+    (tmp_path / "workspace.yaml").write_text(f"active_board: {board_id}\n", encoding="utf-8")
+    monkeypatch.setattr(cli, "find_repo_root", lambda: tmp_path)
+    monkeypatch.setattr(session_module, "_default_transport", _no_bus)
+    journal = tmp_path / "journal.jsonl"
+    assert cli.main(["preflight", "--journal", str(journal), "--port", "fake"]) == 1
+    err = capsys.readouterr().err
+    assert "boards" in err or "snake_case" in err
+    assert not journal.exists()
+
+
+def test_unbound_limits_profile_is_rejected_before_opening_the_port(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(session_module, "_default_transport", _no_bus)
+    unbound = tmp_path / "limits.yaml"
+    unbound.write_bytes(LIMITS.read_bytes())
+    journal = tmp_path / "journal.jsonl"
+    assert (
+        cli.main(
+            [
+                "machine",
+                "jog",
+                "--axis",
+                "X",
+                "--step",
+                "1",
+                "--limits",
+                str(unbound),
+                "--journal",
+                str(journal),
+                "--port",
+                "fake",
+            ]
+        )
+        == 1
+    )
+    assert "not bound" in capsys.readouterr().err
+    assert not journal.exists()
+
+
+def test_unbound_probing_profile_is_rejected_before_opening_the_port(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(session_module, "_default_transport", _no_bus)
+    unbound = tmp_path / "probing.yaml"
+    unbound.write_bytes(PROBING.read_bytes())
+    journal = tmp_path / "journal.jsonl"
+    out = tmp_path / "heightmap.map"
+    assert (
+        cli.main(
+            [
+                "probe",
+                "run",
+                "--limits",
+                str(LIMITS),
+                "--probing",
+                str(unbound),
+                "--map",
+                str(out),
+                "--border",
+                "0",
+                "0",
+                "20",
+                "10",
+                "--journal",
+                str(journal),
+                "--port",
+                "fake",
+            ]
+        )
+        == 1
+    )
+    assert "not bound" in capsys.readouterr().err
+    assert not journal.exists()
+    assert not out.exists()

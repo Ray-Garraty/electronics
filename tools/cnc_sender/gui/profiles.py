@@ -17,7 +17,14 @@ from typing import cast
 
 import yaml
 
+from harness.common.hashing import sha256_bytes
+
 _MACHINE_ID = re.compile(r"^[a-z0-9_]+$")
+_PROFILE_FILENAMES = {
+    "limits": "limits.yaml",
+    "probing": "probing.yaml",
+    "serial": "serial.yaml",
+}
 
 
 class ProfileError(ValueError):
@@ -52,7 +59,15 @@ def active_machine(repo_root: Path) -> str:
     board_id = workspace.get("active_board")
     if not isinstance(board_id, str) or not board_id:
         raise ProfileError("workspace.yaml has no active_board")
-    board = _mapping(repo_root / "boards" / board_id / "board.yaml", f"board '{board_id}'")
+    if _MACHINE_ID.fullmatch(board_id) is None:
+        raise ProfileError(
+            f"active_board '{board_id}' is unsafe: must be lowercase snake_case under boards/"
+        )
+    boards_root = (repo_root / "boards").resolve()
+    board_dir = (repo_root / "boards" / board_id).resolve()
+    if board_dir.parent != boards_root:
+        raise ProfileError(f"active_board '{board_id}' escapes boards/")
+    board = _mapping(board_dir / "board.yaml", f"board '{board_id}'")
     machine = board.get("machine")
     if not isinstance(machine, str) or not machine:
         raise ProfileError(f"board '{board_id}' has no machine")
@@ -83,4 +98,32 @@ def locate(repo_root: Path) -> MachineProfile:
     )
 
 
-__all__ = ["MachineProfile", "ProfileError", "active_machine", "locate"]
+def bound_profile(repo_root: Path, kind: str, requested: Path) -> Path:
+    """Return the active profile path only when ``requested`` matches path and hash."""
+    if kind not in _PROFILE_FILENAMES:
+        raise ProfileError(f"unknown profile kind '{kind}'")
+    profile = locate(repo_root)
+    expected = {
+        "limits": profile.limits_path,
+        "probing": profile.probing_path,
+        "serial": profile.serial_path,
+    }[kind]
+    requested_resolved = requested.resolve()
+    expected_resolved = expected.resolve()
+    if requested_resolved != expected_resolved:
+        raise ProfileError(
+            f"{kind} profile '{requested}' is not bound to the active board profile '{expected}'"
+        )
+    try:
+        requested_hash = sha256_bytes(requested_resolved.read_bytes())
+        expected_hash = sha256_bytes(expected_resolved.read_bytes())
+    except OSError as exc:
+        raise ProfileError(f"cannot hash {kind} profile '{requested}': {exc}") from exc
+    if requested_hash != expected_hash:
+        raise ProfileError(
+            f"{kind} profile '{requested}' hash does not match the active board profile"
+        )
+    return expected
+
+
+__all__ = ["MachineProfile", "ProfileError", "active_machine", "bound_profile", "locate"]
