@@ -26,6 +26,7 @@ from tools.cnc_sender.state import MachineState, MotionState
 
 REPO_ROOT = Path(__file__).parents[2]
 JOBS = Path(__file__).parent / "fixtures" / "jobs"
+MAP_FIXTURE = Path(__file__).parent / "fixtures" / "maps" / "candle_v3_3x2_lf.map"
 FIXED_TS = "2026-12-14T00:00:00+00:00"
 
 
@@ -1090,5 +1091,143 @@ def test_valid_single_raw_command_keeps_gui_actor_and_metadata(tmp_path: Path) -
         assert sent[0].actor == "gui"
         assert sent[0].payload.get("raw_kind") == "motion"
         assert sent[0].payload.get("bytes") == len(b"G0 X5\n")
+    finally:
+        controller.shutdown()
+
+
+class _DropOnWriteGrbl(FakeGrbl):
+    def __init__(self, marker: bytes) -> None:
+        super().__init__()
+        self._marker = marker
+
+    def write(self, data: bytes) -> None:
+        if self._marker in data:
+            raise OSError("link dropped")
+        super().write(data)
+
+
+def test_disconnect_clears_loaded_job_map_and_blocks_stale_start(tmp_path: Path) -> None:
+    fake = FakeGrbl()
+    fake.set_wco((0.0, 0.0, 0.0))
+    opened: list[FakeGrbl] = []
+
+    def factory(journal: Path) -> Session:
+        transport = fake if not opened else FakeGrbl()
+        transport.set_wco((0.0, 0.0, 0.0))
+        opened.append(transport)
+        return Session(
+            journal,
+            repo_root=REPO_ROOT,
+            transport_factory=lambda port, baud: transport,
+            clock=lambda: FIXED_TS,
+            timeout=1.0,
+        )
+
+    controller = SenderController(REPO_ROOT, tmp_path / "gui.jsonl", session_factory=factory)
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        controller.load_job(JOBS / "heightmap_linear.nc")
+        _wait_until(lambda: controller.current_plan is not None and not controller.worker.busy)
+        controller.load_map_file(MAP_FIXTURE)
+        _wait_until(lambda: controller.current_map is not None and not controller.worker.busy)
+        assert controller.current_plan is not None
+        assert controller.current_map is not None
+        controller.disconnect()
+        _wait_until(lambda: not controller.connected and not controller.worker.busy)
+        assert controller.current_plan is None
+        assert controller.current_map is None
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        assert controller.worker.wait_idle(3.0)
+        written = list(fake.written)
+        with pytest.raises(ControllerError, match="NC-файл не загружен"):
+            controller.start_job()
+        assert fake.written == written
+        assert controller.current_plan is None
+        assert controller.current_map is None
+        controller.load_job(JOBS / "heightmap_linear.nc")
+        _wait_until(lambda: controller.current_plan is not None and not controller.worker.busy)
+        with pytest.raises(ControllerError, match="карта высот не загружена"):
+            controller.start_job(use_map=True)
+        assert fake.written == written
+    finally:
+        controller.shutdown()
+
+
+def test_connection_loss_mid_job_records_lost_result_and_one_modal(tmp_path: Path) -> None:
+    fake = _DropOnWriteGrbl(b"G1 X10 Y0 F200")
+    controller = _controller(tmp_path, fake)
+    journal = tmp_path / "gui.jsonl"
+    order: list[str] = []
+    alerts: list[str] = []
+    finished: list[JobResult] = []
+    lost: list[str] = []
+    controller.on_alert = lambda text: (alerts.append(text), order.append("alert"))
+    controller.on_job_finished = lambda result: (
+        finished.append(result),
+        order.append("job_finished"),
+    )
+    controller.on_connection_lost = lambda text: (lost.append(text), order.append("lost_modal"))
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        controller.load_job(JOBS / "runner.nc")
+        _wait_until(lambda: controller.current_plan is not None and not controller.worker.busy)
+        controller.start_job()
+        _wait_until(lambda: bool(lost) and not controller.worker.busy)
+        assert len(lost) == 1
+        assert len(finished) == 1
+        assert finished[0].outcome == "lost"
+        assert "link dropped" in finished[0].reason
+        assert alerts and any("потеря связи" in alert for alert in alerts)
+        assert order.index("alert") < order.index("lost_modal")
+        assert order.index("job_finished") < order.index("lost_modal")
+        assert not controller.connected
+        assert controller.current_plan is None
+        assert controller.current_map is None
+        assert fake.closed
+        events = list(read_events(journal))
+        ends = [event for event in events if event.type == "job_end"]
+        assert ends
+        assert ends[-1].payload.get("outcome") == "lost"
+    finally:
+        controller.shutdown()
+
+
+def test_probe_guard_journals_events_and_surfaces_firmware_alert(tmp_path: Path) -> None:
+    fake = FakeGrbl()
+    fake.set_probe_surface(lambda x, y: 2.0)
+    fake.emit_probe_guard_next("blocked", on="G38.2")
+    controller = _controller(tmp_path, fake)
+    journal = tmp_path / "gui.jsonl"
+    alerts: list[str] = []
+    statuses: list[MachineState] = []
+    errors: list[str] = []
+    controller.on_alert = alerts.append
+    controller.on_status = statuses.append
+    controller.on_error = errors.append
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        controller.probe_z()
+        _wait_until(lambda: bool(alerts) and bool(errors) and not controller.worker.busy)
+        assert any("проба прервана" in alert for alert in alerts)
+        events = list(read_events(journal))
+        guards = [event for event in events if event.type == "probe_guard"]
+        journal_alerts = [event for event in events if event.type == "alert"]
+        assert len(guards) == 1
+        assert guards[0].payload.get("state") == "blocked"
+        assert guards[0].payload.get("source") == "firmware"
+        firmware_alerts = [
+            event for event in journal_alerts if event.payload.get("source") == "firmware"
+        ]
+        assert len(firmware_alerts) == 1
+        assert "PROBE_EVENT" in str(firmware_alerts[0].payload.get("text"))
+        assert statuses
+        assert any(
+            alert.source == "firmware" and "PROBE_EVENT" in alert.text
+            for alert in statuses[-1].alerts
+        )
     finally:
         controller.shutdown()

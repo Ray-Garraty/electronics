@@ -129,3 +129,21 @@ def test_progress_and_alerts_update_the_panel(app: QApplication) -> None:
     assert panel.alerts.count() == 1
     panel.update_result(JobResult("completed", "", "sha", 10, 10, 0, 10, False))
     assert panel.alerts.count() == 2
+
+
+def test_reset_clears_loaded_job_map_and_use_map(app: QApplication) -> None:
+    panel = _panel()
+    panel.set_loaded(_plan())
+    panel.set_map_available(True)
+    panel.use_map.setChecked(True)
+    assert panel.start_button.isEnabled()
+    assert panel.use_map.isEnabled()
+    assert panel.use_map.isChecked()
+    panel.reset()
+    assert not panel.start_button.isEnabled()
+    assert not panel.use_map.isEnabled()
+    assert not panel.use_map.isChecked()
+    assert panel.file_label.text() == "файл не загружен"
+    assert panel.sha_label.text() == "—"
+    assert panel.lines_label.text() == "0 строк"
+    assert panel.progress.value() == 0

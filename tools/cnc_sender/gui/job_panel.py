@@ -99,6 +99,19 @@ class JobPanel(QWidget):
         self.lines_label.setText(f"{plan.line_count} строк")
         self._apply_state()
 
+    def reset(self) -> None:
+        """Clear loaded job, map availability and use_map after a disconnect/loss."""
+        self._loaded = False
+        self._map_available = False
+        self._status = "idle"
+        self.use_map.setChecked(False)
+        self.file_label.setText("файл не загружен")
+        self.sha_label.setText("—")
+        self.lines_label.setText("0 строк")
+        self.progress.setRange(0, 1)
+        self.progress.setValue(0)
+        self._apply_state()
+
     def set_map_available(self, available: bool) -> None:
         self._map_available = available
         if not available:

@@ -321,7 +321,7 @@ adds permanent regression tests.
         tests/tools/test_gui_window.py`; `make check` on staged card files.
       VALIDATES: audit F-29/F-33; plan 007 D-9.
 
-- [ ] TASK-8: Clear GUI job/map state on disconnect and harden modal/alert wiring
+- [x] TASK-8: Clear GUI job/map state on disconnect and harden modal/alert wiring
       DEPENDS ON: TASK-7
       PRECONDITIONS: TASK-7 done; plan 016 all `[x]`; `QT_QPA_PLATFORM=offscreen`; no live.
       ACTIONS: in `gui/controller.py` clear loaded job, map, use_map and plan state on
@@ -523,5 +523,5 @@ adds permanent regression tests.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the
 same step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-8
+current_task: TASK-9
 last_updated: 2026-12-20

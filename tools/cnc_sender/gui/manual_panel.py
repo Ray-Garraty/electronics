@@ -23,7 +23,6 @@ from tools.cnc_sender.motion import JOG_STEPS
 _CONFIRM = {
     "home": "Запустить процедуру homing?",
     "probe_z": 'Подключите щупы к заготовке и инструменту и нажмите "Да"',
-    "heightmap": "Запустить построение карты высот по загруженному NC-файлу?",
 }
 _MACROS = (
     ("home", "Домой"),

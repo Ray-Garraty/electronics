@@ -154,7 +154,9 @@ def test_motion_controls_require_ready_and_keep_stop_available(app: QApplication
     assert not panel.stop_button.isEnabled()
 
 
-def test_only_home_probe_z_and_heightmap_ask_for_confirmation(app: QApplication) -> None:
+def test_confirmation_policy_asks_once_and_leaves_heightmap_to_its_panel(
+    app: QApplication,
+) -> None:
     panel = _panel()
     asked: list[str] = []
     panel.confirm = lambda question: asked.append(question) or False
@@ -164,10 +166,13 @@ def test_only_home_probe_z_and_heightmap_ask_for_confirmation(app: QApplication)
         panel.macro_buttons[key].click()
     assert asked == []
     assert emitted == ["goto_work", "set_work_zero"]
-    for key in ("home", "probe_z", "heightmap"):
+    for key in ("home", "probe_z"):
         panel.macro_buttons[key].click()
-    assert len(asked) == 3
+    assert len(asked) == 2
     assert emitted == ["goto_work", "set_work_zero"]
+    panel.macro_buttons["heightmap"].click()
+    assert len(asked) == 2
+    assert emitted == ["goto_work", "set_work_zero", "heightmap"]
 
 
 def test_multiline_raw_input_is_rejected_without_emitting(app: QApplication) -> None:

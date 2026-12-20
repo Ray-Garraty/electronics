@@ -92,7 +92,6 @@ class MainWindow(QMainWindow):
         self._connection_lost_acknowledged = False
         self._suppress_connection_lost_ack = False
         self._limit_hits_seen: int | None = None
-        self._firmware_alerts_initialized = False
         self._last_firmware_alert_seq = 0
         self.setWindowTitle("pcb-sender — CNC control panel")
         self.resize(1000, 720)
@@ -332,21 +331,25 @@ class MainWindow(QMainWindow):
         self.controller.connect(port or None)
 
     def _apply_status(self, state: MachineState) -> None:
+        connected = self.controller.connected
         gate = self.controller.control_gate()
-        self.connection_panel.set_connected(self.controller.connected)
-        self.manual_panel.set_connected(self.controller.connected)
+        self.connection_panel.set_connected(connected)
+        self.manual_panel.set_connected(connected)
         self.manual_panel.set_ready(
             gate.ready,
             home_ready=gate.home,
             goto_work_ready=gate.goto_work,
         )
-        self.job_panel.set_connected(self.controller.connected)
+        self.job_panel.set_connected(connected)
         self.job_panel.set_ready(gate.ready)
-        self.log_panel.set_connected(self.controller.connected)
+        if not connected:
+            self.job_panel.reset()
+            self.heightmap_panel.set_job_available(False)
+        self.log_panel.set_connected(connected)
         self.job_panel.update_job(state.job)
-        self.heightmap_panel.set_connected(self.controller.connected)
+        self.heightmap_panel.set_connected(connected)
         self.heightmap_panel.set_ready(gate.ready)
-        self.calibration_panel.set_connected(self.controller.connected)
+        self.calibration_panel.set_connected(connected)
         self.calibration_panel.set_ready(gate.ready)
         self.calibration_panel.set_current_steps(
             {
@@ -359,13 +362,8 @@ class MainWindow(QMainWindow):
         self._maybe_show_limit(state)
 
     def _apply_firmware_alerts(self, state: MachineState) -> None:
-        firmware = [alert for alert in state.alerts if alert.source == "firmware"]
-        if not self._firmware_alerts_initialized:
-            self._firmware_alerts_initialized = True
-            self._last_firmware_alert_seq = max((alert.seq for alert in firmware), default=0)
-            return
-        for alert in firmware:
-            if alert.seq <= self._last_firmware_alert_seq:
+        for alert in state.alerts:
+            if alert.source != "firmware" or alert.seq <= self._last_firmware_alert_seq:
                 continue
             self._last_firmware_alert_seq = alert.seq
             self.alert_received.emit(alert.text)
@@ -381,6 +379,8 @@ class MainWindow(QMainWindow):
         self._show_limit_modal(state.motion.limit)
 
     def _show_limit_modal(self, limit: MotionLimit | None) -> None:
+        if self.limit_dialog is not None and self.limit_dialog.isVisible():
+            return
         axis = "?" if limit is None or limit.axis is None else limit.axis
         direction = "0"
         if limit is not None and limit.direction:

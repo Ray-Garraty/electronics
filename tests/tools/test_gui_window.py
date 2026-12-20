@@ -276,7 +276,7 @@ def test_the_status_refresh_is_gated_by_connection(app: QApplication, tmp_path: 
         window.close()
 
 
-def _limit_state(seq: int = 5) -> MachineState:
+def _limit_state(seq: int = 5, hits: int = 1) -> MachineState:
     alert = Alert(
         text="LIMIT_EVENT axis=X dir=+1 state=cancelled",
         source="firmware",
@@ -287,7 +287,7 @@ def _limit_state(seq: int = 5) -> MachineState:
     return MachineState(
         state="Idle",
         alerts=(alert,),
-        motion=MotionState(limit_hits=1, limit=limit),
+        motion=MotionState(limit_hits=hits, limit=limit),
     )
 
 
@@ -575,5 +575,132 @@ def test_window_surfaces_a_rejected_raw_command_without_a_traceback(
         app.processEvents()
         assert errors == ["команда: контроллер занят"]
         assert "ОШИБКА: команда: контроллер занят" in window.log_panel.text()
+    finally:
+        window.close()
+
+
+def test_first_status_firmware_alert_is_shown_once(app: QApplication, tmp_path: Path) -> None:
+    window = MainWindow(FakeController(), settings=_settings(tmp_path))
+    alert = Alert(
+        text="PROBE_EVENT axis=Z dir=-1 state=blocked",
+        source="firmware",
+        line_no=None,
+        seq=1,
+    )
+    try:
+        state = MachineState(state="Idle", alerts=(alert,))
+        window.status_received.emit(state)
+        app.processEvents()
+        assert f"ALERT: {alert.text}" in window.log_panel.text()
+        alerts = [
+            window.job_panel.alerts.item(index).text()
+            for index in range(window.job_panel.alerts.count())
+        ]
+        assert alert.text in alerts
+        window.status_received.emit(state)
+        app.processEvents()
+        alerts = [
+            window.job_panel.alerts.item(index).text()
+            for index in range(window.job_panel.alerts.count())
+        ]
+        assert alerts.count(alert.text) == 1
+    finally:
+        window.close()
+
+
+def test_duplicate_limit_hits_do_not_stack_a_second_modal(
+    app: QApplication, tmp_path: Path
+) -> None:
+    window = MainWindow(FakeController(), settings=_settings(tmp_path))
+    try:
+        window.status_received.emit(MachineState(state="Idle"))
+        app.processEvents()
+        window.status_received.emit(_limit_state(seq=5, hits=1))
+        app.processEvents()
+        assert window.limit_modal_count == 1
+        first = window.limit_dialog
+        assert first is not None
+        window.status_received.emit(_limit_state(seq=7, hits=2))
+        app.processEvents()
+        assert window.limit_modal_count == 1
+        assert window.limit_dialog is first
+    finally:
+        if window.limit_dialog is not None:
+            window.limit_dialog.close()
+        window.close()
+
+
+def test_disconnect_clears_loaded_job_map_and_use_map_from_the_window(
+    app: QApplication, tmp_path: Path
+) -> None:
+    controller = FakeController()
+    controller.connected = True
+    window = MainWindow(controller, settings=_settings(tmp_path))
+    try:
+        window.status_received.emit(MachineState(state="Idle"))
+        plan = JobPlan.from_path(JOBS / "heightmap_linear.nc", repo_root=REPO_ROOT)
+        window.job_loaded.emit(plan)
+        window.map_ready.emit(load_map(MAPS / "candle_v3_3x2_lf.map"))
+        app.processEvents()
+        job_panel = window.job_panel
+        assert job_panel.start_button.isEnabled()
+        assert job_panel.use_map.isEnabled()
+        job_panel.use_map.setChecked(True)
+        assert job_panel.use_map.isChecked()
+
+        controller.connected = False
+        window.status_received.emit(MachineState())
+        app.processEvents()
+        assert not job_panel.start_button.isEnabled()
+        assert not job_panel.use_map.isEnabled()
+        assert not job_panel.use_map.isChecked()
+        assert job_panel.file_label.text() == "файл не загружен"
+        assert not window.heightmap_panel.probe_button.isEnabled()
+
+        controller.connected = True
+        window.status_received.emit(MachineState(state="Idle"))
+        app.processEvents()
+        assert not job_panel.start_button.isEnabled()
+        assert not job_panel.use_map.isChecked()
+        assert not window.heightmap_panel.probe_button.isEnabled()
+        window.job_loaded.emit(plan)
+        app.processEvents()
+        assert job_panel.start_button.isEnabled()
+        assert not job_panel.use_map.isEnabled()
+        window.map_ready.emit(load_map(MAPS / "candle_v3_3x2_lf.map"))
+        app.processEvents()
+        assert job_panel.use_map.isEnabled()
+        assert not job_panel.use_map.isChecked()
+    finally:
+        window.close()
+
+
+def test_confirmations_occur_once_per_required_action(app: QApplication, tmp_path: Path) -> None:
+    controller = FakeController()
+    controller.connected = True
+    window = MainWindow(controller, settings=_settings(tmp_path))
+    manual_questions: list[str] = []
+    heightmap_questions: list[str] = []
+    window.manual_panel.confirm = lambda question: manual_questions.append(question) or True
+    window.heightmap_panel.confirm = lambda question: heightmap_questions.append(question) or True
+    try:
+        plan = JobPlan.from_path(JOBS / "heightmap_linear.nc", repo_root=REPO_ROOT)
+        window.status_received.emit(MachineState(state="Idle"))
+        window.job_loaded.emit(plan)
+        window.heightmap_panel.save_dialog = lambda: str(tmp_path / "surface.map")
+        app.processEvents()
+
+        window.manual_panel.macro_buttons["home"].click()
+        assert len(manual_questions) == 1
+        window.manual_panel.macro_buttons["probe_z"].click()
+        assert len(manual_questions) == 2
+        window.manual_panel.macro_buttons["heightmap"].click()
+        assert len(manual_questions) == 2
+        assert len(heightmap_questions) == 1
+        assert controller.calls.count("heightmap") == 1
+
+        window.heightmap_panel.probe_button.click()
+        assert len(heightmap_questions) == 2
+        assert controller.calls.count("heightmap") == 2
     finally:
         window.close()

@@ -365,11 +365,15 @@ class SenderController:
         with self._cancel_lock:
             self._cancel_event.set()
 
+    def _clear_loaded_state(self) -> None:
+        self._plan = None
+        self._map = None
+
     def _finalize_shutdown(self) -> None:
         session = self._session
         self._session = None
         self._connection_lost = False
-        self._plan = None
+        self._clear_loaded_state()
         if session is not None:
             with contextlib.suppress(Exception):
                 session.release()
@@ -434,6 +438,9 @@ class SenderController:
 
     def start_job(self, *, check_mode: bool = False, use_map: bool = False) -> None:
         self._require_gate(_JOB_LABEL, "ready")
+        self._require_plan()
+        if use_map and self._map is None:
+            raise ControllerError("карта высот не загружена")
         self._control_queue = queue.SimpleQueue()
         self._submit(_JOB_LABEL, self._start_job, check_mode, use_map, gate="ready")
 
@@ -551,6 +558,8 @@ class SenderController:
         if isinstance(exc, ProbeError):
             telemetry = self._probe_telemetry_summary()
             self._emit_alert(f"проба прервана: {exc}; телеметрия: {telemetry}")
+            if self._session is not None:
+                self._emit_status(self._session.machine)
         self._emit_text(self.on_error, f"{label}: {exc}")
 
     def _require_session(self) -> Session:
@@ -596,6 +605,7 @@ class SenderController:
             self._cancel_event.clear()
         if self._session is not None:
             raise ControllerError("уже подключено")
+        self._clear_loaded_state()
         self._profile()
         limits = self._require_limits()
         probing = self._require_probe_config()
@@ -630,7 +640,7 @@ class SenderController:
         if session is not None:
             with contextlib.suppress(Exception):
                 session.release()
-        self._plan = None
+        self._clear_loaded_state()
         self._control_queue = queue.SimpleQueue()
         self._jog_cancel_event.clear()
         with self._cancel_lock:
@@ -656,7 +666,8 @@ class SenderController:
             return False
         self._session = None
         self._connection_lost = True
-        self._control_queue.put("stop")
+        self._clear_loaded_state()
+        self._control_queue = queue.SimpleQueue()
         with contextlib.suppress(Exception):
             session.release()
         self._emit_text(self.on_log, f"связь потеряна: {exc}")
@@ -815,15 +826,46 @@ class SenderController:
                 check_mode=check_mode,
                 on_alert=self._emit_alert,
             )
-        except ConnectionLostError:
-            self._emit_text(self.on_log, "задание прервано: потеря связи")
-            self._emit_alert("задание прервано: потеря связи")
-            raise
+        except ConnectionLostError as exc:
+            self._finish_lost_job(plan, exc, check_mode)
+            return
+        if result.outcome == "lost":
+            self._finish_lost_job(
+                plan,
+                ConnectionLostError(result.reason),
+                check_mode,
+                result=result,
+            )
+            return
         detail = f", {result.reason}" if result.reason else ""
         self._emit_text(self.on_log, f"задание: {result.outcome}{detail}")
         if self.on_job_finished is not None:
             self.on_job_finished(result)
         self._emit_status(session.machine)
+
+    def _finish_lost_job(
+        self,
+        plan: JobPlan,
+        exc: ConnectionLostError,
+        check_mode: bool,
+        *,
+        result: JobResult | None = None,
+    ) -> None:
+        self._emit_text(self.on_log, f"задание прервано: потеря связи: {exc}")
+        self._emit_alert("задание прервано: потеря связи")
+        if self.on_job_finished is not None:
+            finished = result or JobResult(
+                outcome="lost",
+                reason=str(exc),
+                file_sha256=plan.sha256,
+                line_count=plan.line_count,
+                lines_sent=0,
+                lines_skipped=plan.line_count - len(plan.wire_lines),
+                last_line_no=0,
+                check_mode=check_mode,
+            )
+            self.on_job_finished(finished)
+        self._handle_connection_loss(exc)
 
     def _build_heightmap(self, grid_x: int, grid_y: int, map_path: Path) -> None:
         session = self._require_session()

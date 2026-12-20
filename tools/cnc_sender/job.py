@@ -19,7 +19,7 @@ from pathlib import Path
 from harness.common.gcode_contract import load_message_markers
 from harness.common.hashing import sha256_bytes
 from tools.cnc_sender import preflight
-from tools.cnc_sender.session import Session, SessionError
+from tools.cnc_sender.session import ConnectionLostError, Session, SessionError
 
 _COMMENT = re.compile(r"\(([^)]*)\)")
 _M0 = re.compile(r"(?:^|\s)M00?(?=\s|$)")
@@ -246,6 +246,9 @@ class _Runner:
             check_active = False
             self._emit("job_abort", {"reason": "operator_stop"})
             outcome, reason = "aborted", "operator_stop"
+        except ConnectionLostError as exc:
+            outcome, reason = "lost", str(exc)
+            check_active = False
         except _FailedError as exc:
             outcome, reason = "failed", str(exc)
             if check_active:
@@ -262,6 +265,8 @@ class _Runner:
                 actor=self._actor,
                 subsystem="job",
             )
+        except ConnectionLostError:
+            raise
         except SessionError as exc:
             raise _FailedError(str(exc)) from exc
         error = next(
@@ -292,6 +297,8 @@ class _Runner:
                 metadata={"line_no": line.line_no, "file_sha256": self._plan.sha256},
                 on_poll=self._on_poll,
             )
+        except ConnectionLostError:
+            raise
         except SessionError as exc:
             self._feed_hold()
             raise _FailedError(str(exc)) from exc
@@ -365,6 +372,8 @@ class _Runner:
                 subsystem="job",
                 on_poll=self._on_poll,
             )
+        except ConnectionLostError:
+            raise
         except SessionError as exc:
             raise _FailedError(str(exc)) from exc
 
