@@ -222,7 +222,7 @@ class CalibrationPanel(QWidget):
         if not self.start_button.isEnabled():
             return
         axis = self.selected_axis()
-        question = f"Выполнить homing всех осей, затем ход оси {axis} до отрицательного концевика?"
+        question = f"Homing и ход {axis} до концевика?"
         if not self._ask(question):
             return
         self._reference = None
@@ -241,8 +241,8 @@ class CalibrationPanel(QWidget):
         axis = reference.axis
         actual = self.actual.value()
         question = (
-            f"Записать ${STEPS_SETTING_KEYS[axis]}={steps:.3f} в EEPROM и "
-            f"travel_{axis.lower()}_mm={actual:.3f} в профиль станка?"
+            f"Сохранить ${STEPS_SETTING_KEYS[axis]}={steps:.3f} и "
+            f"travel_{axis.lower()}_mm={actual:.3f}?"
         )
         if not self._ask(question):
             return

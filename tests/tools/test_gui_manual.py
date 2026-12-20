@@ -152,7 +152,7 @@ def test_motion_controls_require_ready_and_keep_stop_available(app: QApplication
     panel._on_macro("home")
     assert asked == []
     panel._on_macro("probe_z")
-    assert asked == ['Подключите щупы к заготовке и инструменту и нажмите "ОК"']
+    assert asked == ["Щупы подключены?"]
     panel.set_busy(True)
     assert not panel.macro_buttons["probe_z"].isEnabled()
     assert not panel.jog_buttons[("X", 1)].isEnabled()

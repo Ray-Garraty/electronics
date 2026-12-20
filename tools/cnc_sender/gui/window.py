@@ -197,13 +197,8 @@ class MainWindow(QMainWindow):
     def _show_connection_lost(self, cause: str) -> None:
         if self._connection_lost_acknowledged or self.connection_lost_dialog is not None:
             return
-        detail = f"Причина: {cause}. Проверьте кабель и подключитесь заново." if cause else ""
-        dialog = notice_dialog(
-            self,
-            "Потеряна связь со станком",  # noqa: RUF001
-            "Потеряна связь со станком.",  # noqa: RUF001
-            detail=detail,
-        )
+        text = f"Связь потеряна: {cause}" if cause else "Связь потеряна."
+        dialog = notice_dialog(self, "Связь потеряна", text)
         dialog.setModal(False)
         dialog.finished.connect(self._on_connection_lost_closed)
         self.connection_lost_dialog = dialog
@@ -243,14 +238,9 @@ class MainWindow(QMainWindow):
             self,
             "Homing не выполнен",
             QStyle.StandardPixmap.SP_MessageBoxWarning,
-            "Станок ещё не выполнил homing в этой сессии.",
-            (
-                "Без homing невозможна нормальная работа по координатам: "
-                "«К рабочим координатам», задание, проба Z и установка рабочих "  # noqa: RUF001
-                "координат заблокированы. Выполнить homing сейчас?"
-            ),
+            "Выполнить homing?",
         )
-        dialog.add_button("Выполнить homing", dialog.accept, default=True)
+        dialog.add_button("ОК", dialog.accept, default=True)  # noqa: RUF001
         dialog.add_button("Отмена", dialog.reject)
         dialog.setModal(True)
         self.homing_modal_count += 1
@@ -398,7 +388,7 @@ class MainWindow(QMainWindow):
                 for axis in STEPS_SETTING_KEYS
             }
         )
-        self.status_panel.update_state(state)
+        self.status_panel.update_state(state, homed=self.controller.homed_in_session)
         self._apply_firmware_alerts(state)
         self._maybe_show_limit(state)
 
@@ -427,11 +417,7 @@ class MainWindow(QMainWindow):
         if limit is not None and limit.direction:
             direction = f"{limit.direction:+d}"
         event_state = "?" if limit is None or limit.state is None else limit.state
-        text = (
-            f"Сработал предел: ось {axis}, направление {direction}, "
-            f"событие {event_state}. Движение остановлено, задание отменено. "
-            "Нажмите $X для сброса блокировки."  # noqa: RUF001
-        )
+        text = f"Предел {axis} {direction} ({event_state}). Нажмите $X."
         dialog = notice_dialog(self, "Сработал предел", text)
         dialog.open()
         self.limit_dialog = dialog

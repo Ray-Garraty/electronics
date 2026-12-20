@@ -202,6 +202,8 @@ class FakeGrbl:
         self._probe_guard_next: tuple[str, str | None] | None = None
         self._homing_reset_alarm: int | None = None
         self._homing_reset_silent = False
+        self.homing_pulloff_z_steps = 0
+        self.homing_pulloff_probe_active = False
         self._door_ajar = False
         self.xy_steps: list[tuple[str, float]] = []
         self.refused_xy_lines: list[str] = []
@@ -1167,6 +1169,11 @@ class FakeGrbl:
             self._send("ok")
             self._send("Grbl 1.1f ['$' for help]")
             return
+        probe_active = self._probe_pin_active or "P" in self._pins
+        pulloff_mm = self._settings.get(27, 1.0)
+        steps_per_mm = self._settings.get(102, 800.0)
+        self.homing_pulloff_z_steps = max(1, round(pulloff_mm * steps_per_mm))
+        self.homing_pulloff_probe_active = probe_active
         self._limit_pins = ""
         self._probe_pin_active = False
         self._remaining_polls = 0

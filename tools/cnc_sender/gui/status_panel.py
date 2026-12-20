@@ -60,11 +60,15 @@ class StatusPanel(QGroupBox):
     def state_text(self) -> str:
         return self._state.text()
 
-    def update_state(self, state: MachineState) -> None:
+    @property
+    def position_text(self) -> str:
+        return self._position.text()
+
+    def update_state(self, state: MachineState, *, homed: bool) -> None:
         self._connected = state.state != "Unknown"
         self._state.setText("—" if not self._connected else state.state)
         self._render_busy()
-        self._position.setText(_position_text(state))
+        self._position.setText(_position_text(state, homed=homed))
         limit_pins = sorted(pin for pin in state.pins if pin in _LIMIT_PINS)
         self._pins.setText(", ".join(limit_pins) or "—")
         coordinates = parse_work_coordinates(state.baseline.get("$#", ()))
@@ -129,8 +133,8 @@ def _set_bar(bar: QProgressBar, value: int, total: int) -> None:
     bar.setValue(min(value, maximum))
 
 
-def _position_text(state: MachineState) -> str:
-    if state.position is None:
+def _position_text(state: MachineState, *, homed: bool) -> str:
+    if not homed or state.position is None:
         return "—"
     return ", ".join(f"{value:.3f}" for value in state.position[:3])
 

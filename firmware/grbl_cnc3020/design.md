@@ -181,17 +181,17 @@ D-1) and removes it before spindle rotation.
 ```
 
 - A guard applies only to an active or planned motion block with a negative
-  machine-Z delta (`direction_bits` Z bit set) in every state, including `G0`,
-  `G1`, arcs, jog and homing (`$H`/`$HZ`). Z-up, XY-only and all motion while the
-  probe pin is inactive are unchanged.
+  machine-Z delta (`direction_bits` Z bit set) in every state except homing:
+  homing (`$H`/`$HZ`, including its Z-down pull-off) is exempt so the probe pin
+  can never influence homing. `G0`, `G1`, arcs and jog are guarded; Z-up,
+  XY-only and all motion while the probe pin is inactive are unchanged.
 - `blocked`: the probe is active before the Z-down block emits any Z step. The
   block is refused before its first Z step; planner and stepper buffers are
   flushed, positions synchronised, the event is emitted and state becomes Idle.
 - `stopped`: the probe becomes active during an active Z-down block after at
   least one Z step. The block stops with the shared decelerated feed-hold
   primitive, the buffers are flushed and positions synchronised, the event is
-  emitted and state becomes Idle. A homing trigger exits homing to Idle with the
-  same event and no resume or homed-coordinate write.
+  emitted and state becomes Idle.
 - A `G38.x` probe cycle is exempt while it owns its stop (`sys.probe_cycle`,
   with `sys_probe_state == PROBE_ACTIVE`); the existing probe monitor keeps
   `[PRB:...]`/`ALARM:4/5`, and no duplicate `PROBE_EVENT` is emitted for a normal
@@ -215,8 +215,8 @@ D-1) and removes it before spindle rotation.
 | 5 | New Z-down while pin active | probe still active after an event, new Z-down | `blocked` | refused again as `blocked` |
 | 6 | `G38.x` exempt | probe cycle with probe monitor active and contact | none | existing `[PRB:...:1]`/`ALARM` stop path unchanged; no `PROBE_EVENT` |
 | 7 | `G38.x` post-contact tail | probe pin still active while the cycle decelerates after contact | none | no duplicate `PROBE_EVENT` while `sys.probe_cycle` is set |
-| 8 | Homing blocked | probe active before homing Z-down | `blocked` | exits homing to Idle; no next homing cycle; no resume; no coordinate write |
-| 9 | Homing stopped | probe becomes active after a Z step in homing Z-down | `stopped` | exits homing to Idle; position step-exact; no resume; no Alarm |
+| 8 | Homing exempt (pin already active) | probe active before and during homing Z approach/pull-off | none | homing runs to completion; no `PROBE_EVENT`, no Guard abort |
+| 9 | Homing exempt (pin active mid-cycle) | probe becomes active during homing Z-down pull-off | none | homing runs to completion; position step-exact; no Alarm |
 | 10 | Event text | each state | — | exact `[MSG:PROBE_EVENT axis=Z dir=-1 state=stopped|blocked]` |
 | 11 | Status and pins | both states | — | `?` reports Idle; `Pn` and status stay responsive and unchanged |
 | 12 | Shared stop primitive | limit-event stop and probe `stopped` | — | both call the single decelerated-stop-and-flush primitive |

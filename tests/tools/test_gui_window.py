@@ -198,6 +198,25 @@ def test_status_signal_updates_the_projection_label(app: QApplication, tmp_path:
         window.close()
 
 
+def test_position_is_hidden_until_homing_references_the_machine(
+    app: QApplication, tmp_path: Path
+) -> None:
+    controller = FakeController()
+    controller.connected = True
+    controller.homed_in_session = False
+    window = MainWindow(controller, settings=_settings(tmp_path))
+    try:
+        window.status_received.emit(MachineState(state="Idle", position=(0.0, 0.0, 0.0)))
+        app.processEvents()
+        assert window.status_panel.position_text == "—"
+        controller.homed_in_session = True
+        window.status_received.emit(MachineState(state="Idle", position=(1.5, 2.25, -3.0)))
+        app.processEvents()
+        assert window.status_panel.position_text == "1.500, 2.250, -3.000"
+    finally:
+        window.close()
+
+
 def test_panels_update_from_the_controller_signals(app: QApplication, tmp_path: Path) -> None:
     controller = FakeController()
     controller.connected = True
@@ -345,8 +364,9 @@ def test_connection_lost_shows_one_dialog_and_stays_closed_until_reconnect(
         dialog = window.connection_lost_dialog
         assert dialog is not None
         assert dialog.isVisible()
-        assert dialog.windowTitle() == "Потеряна связь со станком"
-        assert "Input/output error" in dialog.informativeText()
+        assert dialog.windowTitle() == "Связь потеряна"
+        assert dialog.text() == "Связь потеряна: Input/output error"
+        assert dialog.informativeText() == ""
         window.connection_lost_received.emit("Input/output error")
         app.processEvents()
         assert window.connection_lost_modal_count == 1
@@ -901,18 +921,21 @@ def test_homing_modal_has_russian_buttons_and_calls_home_when_accepted(
     window = MainWindow(controller, settings=_settings(tmp_path))
     seen: list[list[str]] = []
     texts: list[str] = []
+    bodies: list[tuple[str, str]] = []
 
     def fake_exec(self: QDialog) -> int:
         seen.append([button.text() for button in self.findChildren(QPushButton)])
         texts.append(self.windowTitle())
+        bodies.append((self.text(), self.informativeText()))
         return int(QDialog.DialogCode.Accepted)
 
     monkeypatch.setattr(QDialog, "exec", fake_exec)
     try:
         window._offer_homing()
         assert controller.calls.count("home") == 1
-        assert seen == [["Выполнить homing", "Отмена"]]
+        assert seen == [["ОК", "Отмена"]]
         assert texts == ["Homing не выполнен"]
+        assert bodies == [("Выполнить homing?", "")]
         assert window.homing_modal_count == 1
     finally:
         window.close()

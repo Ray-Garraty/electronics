@@ -122,7 +122,12 @@ class ProbeController:
         executed: list[tuple[str, int]] = []
         z_steps = 0
         for axis, direction in sequence:
-            if not self.probe_cycle and self.probe_triggered and z_down:
+            if (
+                not self.probe_cycle
+                and self.state is not State.HOMING
+                and self.probe_triggered
+                and z_down
+            ):
                 event_state = EventState.STOPPED if self.z_moved_in_block else EventState.BLOCKED
                 return executed, self._trigger_guard(event_state)
             if self.probe_cycle and self.probe_triggered and not self.probe_succeeded:
@@ -264,34 +269,33 @@ def test_g38_post_contact_tail_emits_no_duplicate_event() -> None:
 
 
 @pytest.mark.parametrize(
-    ("probe_triggered", "trigger_after", "expected_state", "executed_z"),
+    ("probe_triggered", "trigger_after"),
     [
-        (True, None, EventState.BLOCKED, 0.0),
-        (False, 2, EventState.STOPPED, -2.0),
+        (True, None),
+        (False, 2),
     ],
 )
-def test_homing_z_down_guard_exits_homing_to_idle_without_resume(
+def test_homing_z_down_is_exempt_from_the_probe_guard(
     probe_triggered: bool,
     trigger_after: int | None,
-    expected_state: EventState,
-    executed_z: float,
 ) -> None:
     controller = ProbeController(probe_triggered=probe_triggered)
     start = dict(controller.position)
     zero = dict(controller.work_zero)
 
-    _, event = controller.run_block(
+    executed, event = controller.run_block(
         {"Z": -5},
         state=State.HOMING,
         trigger_after_z_steps=trigger_after,
     )
 
-    assert event == ProbeGuardEvent(expected_state)
-    assert controller.homing_aborted is True
+    assert event is None
+    assert controller.events == []
+    assert controller.homing_aborted is False
+    assert executed == [("Z", -1)] * 5
     assert controller.state is State.IDLE
-    assert controller.position["Z"] == start["Z"] + executed_z
+    assert controller.position["Z"] == start["Z"] - 5.0
     assert controller.work_zero == zero
-    assert controller.homing_coordinate_writes == 0
     assert controller.alarm is False
     assert controller.locked is False
     assert controller.reset_count == 0
@@ -350,6 +354,7 @@ def test_probe_guard_patch_contract() -> None:
     assert "report_probe_guard_event" in added
     assert "probe_get_state()" in added
     assert "sys.probe_cycle" in added
+    assert "sys.state != STATE_HOMING" in added
     assert "[MSG:PROBE_EVENT axis=Z dir=-1 state=" in added
     assert "mc_reset" not in added
     assert "EXEC_ALARM" not in added

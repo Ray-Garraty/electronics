@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 from tools.cnc_sender.gui.dialogs import ask_confirmation
 from tools.cnc_sender.mapfile import CandleMap
 
-_CONFIRM = "Запустить построение карты высот по загруженному NC-файлу?"
+_CONFIRM = "Построить карту высот?"
 
 
 class HeightmapPanel(QWidget):

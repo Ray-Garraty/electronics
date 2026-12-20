@@ -1,5 +1,5 @@
 diff --git a/grbl/limits.c b/grbl/limits.c
-index 43d498a..d6b016d 100644
+index 43d498a..9a5ecae 100644
 --- a/grbl/limits.c
 +++ b/grbl/limits.c
 @@ -120,18 +120,32 @@ static int8_t limits_active_direction(uint8_t axis)
@@ -93,36 +93,7 @@ index 43d498a..d6b016d 100644
  uint8_t limits_is_locked()
  {
    return(limit_locked);
-@@ -278,7 +309,7 @@ uint8_t limits_is_blocked(float *target)
- // TODO: Move limit pin-specific calls to a general function for portability.
- void limits_go_home(uint8_t cycle_mask)
- {
--  if (sys.abort) { return; } // Block if system reset has been issued.
-+  if (sys.abort || sys.state != STATE_HOMING) { return; } // Block if reset or homing exited.
- 
-   // Initialize plan data struct for homing motion. Spindle and coolant are disabled.
-   plan_line_data_t plan_data;
-@@ -385,7 +416,7 @@ void limits_go_home(uint8_t cycle_mask)
-       st_prep_buffer(); // Check and prep segment buffer. NOTE: Should take no longer than 200us.
- 
-       // Exit routines: No time to run protocol_execute_realtime() in this loop.
--      if (sys_rt_exec_state & (EXEC_SAFETY_DOOR | EXEC_RESET | EXEC_CYCLE_STOP)) {
-+      if ((sys_rt_exec_state & (EXEC_SAFETY_DOOR | EXEC_RESET | EXEC_CYCLE_STOP)) || sys.probe_guard) {
-         uint8_t rt_exec = sys_rt_exec_state;
-         // Homing failure condition: Reset issued during cycle.
-         if (rt_exec & EXEC_RESET) { system_set_exec_alarm(EXEC_ALARM_HOMING_FAIL_RESET); }
-@@ -408,6 +439,10 @@ void limits_go_home(uint8_t cycle_mask)
- 
-     } while (STEP_MASK & axislock);
- 
-+    if (sys.probe_guard) {
-+      limits_handle_probe_guard(); // Abort homing to Idle with the probe event (plan 014 C-3).
-+      return;
-+    }
-     st_reset(); // Immediately force kill steppers and reset step segment buffer.
-     delay_ms(settings.homing_debounce_delay); // Delay to allow transient dynamics to dissipate.
- 
-@@ -497,7 +532,7 @@ uint8_t limits_soft_check(float *target)
+@@ -497,7 +528,7 @@ uint8_t limits_soft_check(float *target)
    if (target_steps > sys_position[axis]) { direction = 1; }
    else if (target_steps < sys_position[axis]) { direction = -1; }
  
@@ -214,7 +185,7 @@ index fecc7df..9399d17 100644
  void report_init_message();
  
 diff --git a/grbl/stepper.c b/grbl/stepper.c
-index 3bfccd4..75fc3cb 100644
+index 3bfccd4..d7fc859 100644
 --- a/grbl/stepper.c
 +++ b/grbl/stepper.c
 @@ -111,6 +111,7 @@ typedef struct {
@@ -233,20 +204,22 @@ index 3bfccd4..75fc3cb 100644
        }
        st.dir_outbits = st.exec_block->direction_bits ^ dir_port_invert_mask;
  
-@@ -379,6 +381,22 @@ ISR(TIMER1_COMPA_vect)
+@@ -379,6 +381,24 @@ ISR(TIMER1_COMPA_vect)
    }
  
  
-+  // Always-on Z-down probe guard (plan 014 C-3): every state including homing.
++  // Always-on Z-down probe guard (plan 014 C-3): every state except homing.
++  // Homing is exempt because the probe pin must never influence homing (decision 2026-12-20).
 +  // A G38.x cycle owns its stop while sys.probe_cycle is set.
-+  if (!sys.probe_guard && !sys.probe_cycle && probe_get_state() &&
-+      st.exec_block->steps[Z_AXIS] && (st.exec_block->direction_bits & (1<<Z_DIRECTION_BIT))) {
++  if (!sys.probe_guard && !sys.probe_cycle && sys.state != STATE_HOMING &&
++      probe_get_state() && st.exec_block->steps[Z_AXIS] &&
++      (st.exec_block->direction_bits & (1<<Z_DIRECTION_BIT))) {
 +    sys.probe_guard = st.probe_z_moved ? 2 : 1;
-+    if (sys.probe_guard == 2 && sys.state != STATE_HOMING) {
++    if (sys.probe_guard == 2) {
 +      system_set_exec_state_flag(EXEC_FEED_HOLD);
 +    }
 +  }
-+  if (sys.probe_guard == 1 || (sys.probe_guard == 2 && sys.state == STATE_HOMING)) {
++  if (sys.probe_guard == 1) {
 +    // Refuse before any Z step; hold outputs neutral until the main loop flushes.
 +    st.step_outbits = step_port_invert_mask;
 +    busy = false;
@@ -256,7 +229,7 @@ index 3bfccd4..75fc3cb 100644
    // Check probing state.
    if (sys_probe_state == PROBE_ACTIVE) { probe_state_monitor(); }
  
-@@ -415,6 +433,7 @@ ISR(TIMER1_COMPA_vect)
+@@ -415,6 +435,7 @@ ISR(TIMER1_COMPA_vect)
    #endif
    if (st.counter_z > st.exec_block->step_event_count) {
      st.step_outbits |= (1<<Z_STEP_BIT);
