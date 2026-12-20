@@ -20,7 +20,11 @@ from PySide6.QtWidgets import (
 from tools.cnc_sender.calibration import STEPS_SETTING_KEYS, CalibrationReference
 from tools.cnc_sender.gui.calibration_panel import CalibrationPanel
 from tools.cnc_sender.gui.connection_panel import ConnectionPanel
-from tools.cnc_sender.gui.controller import SenderController
+from tools.cnc_sender.gui.controller import (
+    ControllerError,
+    SenderController,
+    validate_raw_command,
+)
 from tools.cnc_sender.gui.dialogs import MessageDialog, notice_dialog, show_error
 from tools.cnc_sender.gui.heightmap_panel import HeightmapPanel
 from tools.cnc_sender.gui.job_panel import JobPanel
@@ -158,7 +162,7 @@ class MainWindow(QMainWindow):
         self.manual_panel.macro_requested.connect(self._on_macro)
         self.manual_panel.jog_requested.connect(self._on_jog)
         self.manual_panel.jog_cancel_requested.connect(self.controller.cancel_jog)
-        self.log_panel.command_requested.connect(self.controller.send_command)
+        self.log_panel.command_requested.connect(self._on_command)
         self.job_panel.load_requested.connect(lambda path: self.controller.load_job(Path(path)))
         self.job_panel.start_requested.connect(self._on_start_job)
         self.job_panel.pause_requested.connect(self.controller.pause_job)
@@ -302,6 +306,13 @@ class MainWindow(QMainWindow):
 
     def _on_start_job(self, check_mode: bool, use_map: bool) -> None:
         self.controller.start_job(check_mode=check_mode, use_map=use_map)
+
+    def _on_command(self, text: str) -> None:
+        try:
+            command = validate_raw_command(text)
+            self.controller.send_command(command.text)
+        except ControllerError as exc:
+            self._on_error(str(exc))
 
     def _on_macro(self, key: str) -> None:
         if key == "home":

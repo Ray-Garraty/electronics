@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import math
 import queue
+import re
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -78,6 +79,166 @@ _JOB_LABEL = "запуск задания"
 
 class ControllerError(RuntimeError):
     """A GUI request cannot run against the current sender state."""
+
+
+@dataclass(frozen=True)
+class RawCommand:
+    """A validated single-line operator command and its safety classification."""
+
+    text: str
+    kind: str
+
+
+_RAW_WORD = re.compile(r"([A-Za-z])([+-]?(?:\d+(?:\.\d*)?|\.\d+))")
+_SETTING_WRITE = re.compile(r"^\$(\d+)=([+-]?(?:\d+(?:\.\d*)?|\.\d+))$")
+_PROBE_LOCK = re.compile(r"^\$P=[01]$")
+_SIMPLE_KINDS = {
+    "?": "query",
+    "$$": "query",
+    "$#": "query",
+    "$G": "query",
+    "$I": "query",
+    "$C": "system",
+    "$H": "motion",
+    "$HZ": "motion",
+    "$X": "reset",
+}
+_ALLOWED_LETTERS = frozenset("GMXYZIJKFSPRQLN")
+_AXIS_LETTERS = frozenset("XYZ")
+_OFFSET_G = frozenset(
+    {
+        "G10",
+        "G53",
+        "G54",
+        "G54.1",
+        "G55",
+        "G56",
+        "G57",
+        "G58",
+        "G59",
+        "G92",
+        "G92.1",
+    }
+)
+_MOTION_G = frozenset(
+    {
+        "G0",
+        "G1",
+        "G2",
+        "G3",
+        "G28",
+        "G28.1",
+        "G28.2",
+        "G28.3",
+        "G30",
+        "G30.1",
+        "G30.2",
+        "G30.3",
+        "G38.2",
+        "G38.3",
+        "G38.4",
+        "G38.5",
+    }
+)
+_ALLOWED_G = (
+    _OFFSET_G
+    | _MOTION_G
+    | frozenset(
+        {
+            "G4",
+            "G17",
+            "G18",
+            "G19",
+            "G20",
+            "G21",
+            "G40",
+            "G49",
+            "G61",
+            "G80",
+            "G90",
+            "G91",
+            "G91.1",
+            "G93",
+            "G94",
+        }
+    )
+)
+_ALLOWED_M = frozenset({"M0", "M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8", "M9", "M30"})
+
+
+def _raw_words(body: str, original: str) -> list[tuple[str, str, str]]:
+    words: list[tuple[str, str, str]] = []
+    position = 0
+    for match in _RAW_WORD.finditer(body):
+        if body[position : match.start()].strip():
+            raise ControllerError(f"недопустимая команда: '{original}'")
+        words.append((match.group(1).upper(), match.group(2), match.group(0)))
+        position = match.end()
+    if body[position:].strip() or not words:
+        raise ControllerError(f"недопустимая команда: '{original}'")
+    return words
+
+
+def _word_g_code(letter: str, number: str, token: str) -> str | None:
+    if letter not in {"G", "M"}:
+        return None
+    if number[0] in "+-":
+        raise ControllerError(f"недопустимая команда: знак в коде '{token}'")
+    canonical = f"{letter}{float(number):g}"
+    allowed = _ALLOWED_G if letter == "G" else _ALLOWED_M
+    if canonical not in allowed:
+        raise ControllerError(f"недопустимая команда: неизвестный код '{token}'")
+    return canonical
+
+
+def _classify_raw_words(words: list[tuple[str, str, str]]) -> str:
+    g_codes: set[str] = set()
+    has_axis = False
+    for letter, number, token in words:
+        if letter not in _ALLOWED_LETTERS:
+            raise ControllerError(f"недопустимая команда: неизвестное слово '{token}'")
+        if not math.isfinite(float(number)):
+            raise ControllerError(f"недопустимая команда: нечисловое слово '{token}'")
+        code = _word_g_code(letter, number, token)
+        if code is not None and letter == "G":
+            g_codes.add(code)
+        if letter in _AXIS_LETTERS:
+            has_axis = True
+    if g_codes & _OFFSET_G:
+        return "offset"
+    if g_codes & _MOTION_G or has_axis:
+        return "motion"
+    return "other"
+
+
+def _simple_raw_command(stripped: str) -> RawCommand | None:
+    kind = _SIMPLE_KINDS.get(stripped)
+    if kind is not None:
+        return RawCommand(stripped, kind)
+    if _PROBE_LOCK.fullmatch(stripped):
+        return RawCommand(stripped, "system")
+    if stripped.startswith("$J="):
+        _classify_raw_words(_raw_words(stripped[3:], stripped))
+        return RawCommand(stripped, "motion")
+    if _SETTING_WRITE.fullmatch(stripped):
+        return RawCommand(stripped, "setting")
+    return None
+
+
+def validate_raw_command(text: str) -> RawCommand:
+    """Validate one allowlisted raw GRBL command line without touching a port."""
+    if any(character < " " or character > "~" for character in text):
+        raise ControllerError("недопустимая команда: требуется одна печатная строка")
+    stripped = text.strip()
+    if not stripped:
+        raise ControllerError("пустая команда")
+    simple = _simple_raw_command(stripped)
+    if simple is not None:
+        return simple
+    if stripped.startswith("$"):
+        raise ControllerError(f"недопустимая команда: неизвестная системная команда '{stripped}'")
+    kind = _classify_raw_words(_raw_words(stripped, stripped))
+    return RawCommand(stripped, kind)
 
 
 @dataclass(frozen=True)
@@ -265,9 +426,7 @@ class SenderController:
         return (limits.max_feed_xy, limits.max_feed_z)
 
     def send_command(self, text: str) -> None:
-        command = text.strip()
-        if not command:
-            raise ControllerError("пустая команда")
+        command = validate_raw_command(text)
         self._submit("команда", self._send_command, command, gate="ready")
 
     def load_job(self, path: Path) -> None:
@@ -599,10 +758,14 @@ class SenderController:
             self._emit_text(self.on_log, "jog остановлен")
         self._emit_status(session.machine)
 
-    def _send_command(self, text: str) -> None:
+    def _send_command(self, command: RawCommand) -> None:
         session = self._require_session()
         self._require_session_gate(session, "команда", "ready")
-        responses = session.command(text, actor="gui")
+        responses = session.command(
+            command.text,
+            actor="gui",
+            metadata={"raw_kind": command.kind},
+        )
         for response in responses:
             if response.startswith(("error:", "ALARM:")):
                 raise ControllerError(response)
@@ -789,4 +952,4 @@ class SenderController:
         self._emit_text(self.on_log, f"< {text}")
 
 
-__all__ = ["ControllerError", "SenderController"]
+__all__ = ["ControllerError", "RawCommand", "SenderController", "validate_raw_command"]

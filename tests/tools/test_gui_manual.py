@@ -168,3 +168,15 @@ def test_only_home_probe_z_and_heightmap_ask_for_confirmation(app: QApplication)
         panel.macro_buttons[key].click()
     assert len(asked) == 3
     assert emitted == ["goto_work", "set_work_zero"]
+
+
+def test_multiline_raw_input_is_rejected_without_emitting(app: QApplication) -> None:
+    panel = LogPanel()
+    panel.set_connected(True)
+    emitted: list[str] = []
+    panel.command_requested.connect(emitted.append)
+    panel.command_field.setCurrentText("G0 X1\nG1 Y2")
+    panel.command_button.click()
+    assert emitted == []
+    assert "ОШИБКА" in panel.text()
+    assert panel.command_field.findText("G0 X1\nG1 Y2") == -1

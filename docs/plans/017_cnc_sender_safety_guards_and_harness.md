@@ -286,7 +286,7 @@ adds permanent regression tests.
         `make check` on staged card files.
       VALIDATES: audit F-25/F-26/F-27; plan 006 D-10.
 
-- [ ] TASK-7: Reject busy GUI submissions and validate raw command input
+- [x] TASK-7: Reject busy GUI submissions and validate raw command input
       DEPENDS ON: TASK-6
       PRECONDITIONS: TASK-6 done; plan 016 all `[x]`; `QT_QPA_PLATFORM=offscreen`; no live.
       ACTIONS: in `gui/controller.py` reject motion/jog/raw/start submissions while the
@@ -523,5 +523,5 @@ adds permanent regression tests.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the
 same step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-7
+current_task: TASK-8
 last_updated: 2026-12-20

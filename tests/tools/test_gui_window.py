@@ -17,7 +17,7 @@ from PySide6.QtWidgets import QApplication, QPushButton
 
 from tools.cnc_sender.calibration import CalibrationReference
 from tools.cnc_sender.fake_grbl import FakeGrbl
-from tools.cnc_sender.gui.controller import ControlGate, SenderController
+from tools.cnc_sender.gui.controller import ControlGate, ControllerError, SenderController
 from tools.cnc_sender.gui.window import MainWindow
 from tools.cnc_sender.job import JobPlan
 from tools.cnc_sender.mapfile import load_map
@@ -519,3 +519,61 @@ def test_window_close_cancels_blocked_probe_worker(app: QApplication, tmp_path: 
     finally:
         window.close()
         controller.shutdown()
+
+
+def test_window_rejects_multiline_raw_commands_before_the_controller(
+    app: QApplication, tmp_path: Path
+) -> None:
+    controller = FakeController()
+    controller.connected = True
+    window = MainWindow(controller, settings=_settings(tmp_path))
+    errors: list[str] = []
+    window.error_dialog = errors.append
+    try:
+        window.log_panel.command_requested.emit("G0 X1\nG1 Y2")
+        app.processEvents()
+        assert controller.calls == []
+        assert errors
+        assert "ОШИБКА:" in window.log_panel.text()
+        window.log_panel.command_requested.emit("G0 X")
+        app.processEvents()
+        assert controller.calls == []
+        assert len(errors) == 2
+    finally:
+        window.close()
+
+
+def test_window_forwards_a_valid_single_raw_command(app: QApplication, tmp_path: Path) -> None:
+    controller = FakeController()
+    controller.connected = True
+    window = MainWindow(controller, settings=_settings(tmp_path))
+    try:
+        panel = window.log_panel
+        panel.set_connected(True)
+        panel.command_field.setCurrentText("G4 P0")
+        panel.command_button.click()
+        app.processEvents()
+        assert controller.calls == ["command:G4 P0"]
+    finally:
+        window.close()
+
+
+def test_window_surfaces_a_rejected_raw_command_without_a_traceback(
+    app: QApplication, tmp_path: Path
+) -> None:
+    class _BusyController(FakeController):
+        def send_command(self, text: str) -> None:
+            raise ControllerError("команда: контроллер занят")
+
+    controller = _BusyController()
+    controller.connected = True
+    window = MainWindow(controller, settings=_settings(tmp_path))
+    errors: list[str] = []
+    window.error_dialog = errors.append
+    try:
+        window.log_panel.command_requested.emit("G4 P0")
+        app.processEvents()
+        assert errors == ["команда: контроллер занят"]
+        assert "ОШИБКА: команда: контроллер занят" in window.log_panel.text()
+    finally:
+        window.close()

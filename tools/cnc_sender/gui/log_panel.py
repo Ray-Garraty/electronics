@@ -15,6 +15,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from tools.cnc_sender.gui.controller import ControllerError, validate_raw_command
+
 _ERASER_SVG = """\
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
 <g transform="rotate(-45 12 12)" fill="none" stroke="{color}" stroke-width="1.8"
@@ -99,9 +101,12 @@ class LogPanel(QGroupBox):
         self.command_field.setEnabled(enabled)
 
     def _send_command(self) -> None:
-        text = self.command_field.currentText().strip()
-        if not text:
+        try:
+            command = validate_raw_command(self.command_field.currentText())
+        except ControllerError as exc:
+            self.append(f"ОШИБКА: {exc}")
             return
+        text = command.text
         if self.command_field.findText(text) == -1:
             self.command_field.insertItem(0, text)
         self.command_field.setCurrentText(text)

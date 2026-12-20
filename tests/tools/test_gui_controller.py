@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from tools.cnc_sender.events import read_events
+from tools.cnc_sender.events import Event, read_events
 from tools.cnc_sender.fake_grbl import FakeGrbl
 from tools.cnc_sender.gui.controller import (
     ControlGate,
@@ -948,5 +948,147 @@ def test_heightmap_build_reports_telemetry_and_lock_serialized_xy(tmp_path: Path
                 assert not _wire_has_xy(line)
         assert fake.written.count("$P=1") >= 1
         assert fake.written.count("$P=0") >= 1
+    finally:
+        controller.shutdown()
+
+
+def _line_sent_events(journal: Path) -> list[Event]:
+    if not journal.exists():
+        return []
+    return [event for event in read_events(journal) if event.type == "line_sent"]
+
+
+def test_busy_worker_rejects_motion_jog_raw_and_start_submissions_without_queue_growth(
+    tmp_path: Path,
+) -> None:
+    fake = FakeGrbl()
+    controller = _controller(tmp_path, fake)
+    journal = tmp_path / "gui.jsonl"
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        assert controller.worker.wait_idle(3.0)
+        blocker = threading.Event()
+        controller.worker.submit(blocker.wait)
+        try:
+            _wait_until(lambda: controller.worker.busy)
+            pending = controller.worker.pending
+            written = list(fake.written)
+            lines_before = [event.payload.get("line") for event in _line_sent_events(journal)]
+            actions = [
+                lambda: controller.jog("X", 1, 1.0),
+                lambda: controller.jog_to_limit("X", 1, 200.0),
+                lambda: controller.home(),
+                lambda: controller.goto_work(),
+                lambda: controller.probe_z(),
+                lambda: controller.set_work_zero(),
+                lambda: controller.raise_z(),
+                lambda: controller.send_command("G4 P0"),
+                lambda: controller.start_job(),
+                lambda: controller.build_heightmap(2, 2, tmp_path / "busy.map"),
+                lambda: controller.calibrate("X"),
+                lambda: controller.save_calibration("X", 800.0, 100.0),
+            ]
+            for action in actions:
+                with pytest.raises(ControllerError, match="занят"):
+                    action()
+            assert controller.worker.pending == pending
+            assert fake.written == written
+            assert [
+                event.payload.get("line") for event in _line_sent_events(journal)
+            ] == lines_before
+        finally:
+            blocker.set()
+            controller.worker.wait_idle(3.0)
+    finally:
+        controller.shutdown()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "G0 X1\nG1 Y2",
+        "G0 X1\rG1 Y2",
+        "G0 X",
+        "G0 X1 Y",
+        "G99 X1",
+        "M999",
+        "A1 X1",
+        "$J=G91 X1 A2",
+        "$UNKNOWN",
+        "",
+        "   ",
+    ],
+)
+def test_invalid_raw_commands_are_rejected_before_any_wire_write_or_line_sent(
+    tmp_path: Path, text: str
+) -> None:
+    fake = FakeGrbl()
+    controller = _controller(tmp_path, fake)
+    journal = tmp_path / "gui.jsonl"
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        assert controller.worker.wait_idle(3.0)
+        written = list(fake.written)
+        lines_before = [event.payload.get("line") for event in _line_sent_events(journal)]
+        with pytest.raises(ControllerError):
+            controller.send_command(text)
+        assert fake.written == written
+        assert [event.payload.get("line") for event in _line_sent_events(journal)] == lines_before
+        assert not controller.worker.busy
+    finally:
+        controller.shutdown()
+
+
+@pytest.mark.parametrize("state", ["Hold", "Alarm"])
+@pytest.mark.parametrize("raw", ["G0 X1", "G92 Z0", "$X"])
+def test_raw_motion_offset_and_reset_are_rejected_when_state_is_not_ready(
+    tmp_path: Path, state: str, raw: str
+) -> None:
+    fake = FakeGrbl()
+    controller = _controller(tmp_path, fake)
+    journal = tmp_path / "gui.jsonl"
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        assert controller.worker.wait_idle(3.0)
+        controller._state = _healthy_state(state=state)  # type: ignore[attr-defined]
+        written = list(fake.written)
+        lines_before = [event.payload.get("line") for event in _line_sent_events(journal)]
+        with pytest.raises(ControllerError):
+            controller.send_command(raw)
+        assert fake.written == written
+        assert [event.payload.get("line") for event in _line_sent_events(journal)] == lines_before
+        controller._state = _healthy_state(  # type: ignore[attr-defined]
+            gap_pending=True
+        )
+        with pytest.raises(ControllerError):
+            controller.send_command(raw)
+        assert fake.written == written
+        assert [event.payload.get("line") for event in _line_sent_events(journal)] == lines_before
+    finally:
+        controller.shutdown()
+
+
+def test_valid_single_raw_command_keeps_gui_actor_and_metadata(tmp_path: Path) -> None:
+    fake = FakeGrbl()
+    controller = _controller(tmp_path, fake)
+    journal = tmp_path / "gui.jsonl"
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        assert controller.worker.wait_idle(3.0)
+        controller.send_command("G0 X5")
+        _wait_until(lambda: "G0 X5" in fake.written)
+        assert controller.worker.wait_idle(3.0)
+        assert fake.written.count("G0 X5") == 1
+        sent = [
+            event for event in _line_sent_events(journal) if event.payload.get("line") == "G0 X5"
+        ]
+        assert len(sent) == 1
+        assert sent[0].actor == "gui"
+        assert sent[0].payload.get("raw_kind") == "motion"
+        assert sent[0].payload.get("bytes") == len(b"G0 X5\n")
     finally:
         controller.shutdown()
