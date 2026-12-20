@@ -560,9 +560,11 @@ class SenderController:
             return
         if isinstance(exc, ProbeError):
             telemetry = self._probe_telemetry_summary()
+            self._emit_text(self.on_error, f"{label}: {exc}")
             self._emit_alert(f"проба прервана: {exc}; телеметрия: {telemetry}")
             if self._session is not None:
                 self._emit_status(self._session.machine)
+            return
         self._emit_text(self.on_error, f"{label}: {exc}")
 
     def _require_session(self) -> Session:

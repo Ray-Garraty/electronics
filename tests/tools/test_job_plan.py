@@ -100,3 +100,48 @@ def test_nul_byte_is_rejected(tmp_path: Path) -> None:
     path.write_bytes(b"G0 X0\x00\n")
     with pytest.raises(JobPlanError, match="NUL"):
         JobPlan.from_path(path, repo_root=REPO_ROOT)
+
+
+def test_semicolon_and_parenthesis_comments_classify_without_phantom_m0(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "comments.nc"
+    path.write_text(
+        "G21 G90\n"
+        "; M0\n"
+        "(M0)\n"
+        "G1 X1 F100 ; M0 (MSG, hidden)\n"
+        "; (MSG, hidden)\n"
+        "G4 P0.5 (MSG, settle) ; trailing\n"
+        "M0 ; real pause\n"
+        "G0 X0 (MSG, move) ; comment\n"
+        "G1 X20 Y0 (cut) ; trailing\n",
+        encoding="utf-8",
+    )
+    plan = JobPlan.from_path(path, repo_root=REPO_ROOT)
+    assert [(line.line_no, line.kind, line.text, line.pauses) for line in plan.lines] == [
+        (1, LINE_CODE, "G21 G90", False),
+        (2, LINE_COMMENT, "", False),
+        (3, LINE_COMMENT, "", False),
+        (4, LINE_CODE, "G1 X1 F100", False),
+        (5, LINE_COMMENT, "", False),
+        (6, LINE_CODE, "G4 P0.5", False),
+        (7, LINE_CODE, "M0", True),
+        (8, LINE_CODE, "G0 X0", False),
+        (9, LINE_CODE, "G1 X20 Y0 (cut)", False),
+    ]
+    assert [alert.text for alert in plan.alerts] == ["settle", "move"]
+    assert [line.line_no for line in plan.wire_lines if line.pauses] == [7]
+    assert plan.wire_text == ("G21 G90\nG1 X1 F100\nG4 P0.5\nM0\nG0 X0\nG1 X20 Y0 (cut)")
+    assert ";" not in plan.wire_text
+    assert "MSG" not in plan.wire_text
+    assert "M0 ; real pause" not in plan.wire_text
+
+
+def test_valid_code_line_without_comments_is_unchanged(tmp_path: Path) -> None:
+    path = tmp_path / "plain.nc"
+    path.write_text("G1 X12.5 Y-3.25 F250\n", encoding="utf-8")
+    plan = JobPlan.from_path(path, repo_root=REPO_ROOT)
+    assert len(plan.wire_lines) == 1
+    assert plan.wire_lines[0].text == "G1 X12.5 Y-3.25 F250"
+    assert plan.alerts == ()

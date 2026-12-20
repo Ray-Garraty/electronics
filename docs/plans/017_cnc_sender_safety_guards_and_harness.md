@@ -396,7 +396,7 @@ adds permanent regression tests.
         `make check` on staged card files.
       VALIDATES: audit F-36; plan 006 D-10.
 
-- [ ] TASK-10: Classify semicolon comments and M0 correctly in job plans
+- [x] TASK-10: Classify semicolon comments and M0 correctly in job plans
       DEPENDS ON: TASK-9
       PRECONDITIONS: TASK-9 done; plan 016 all `[x]`; no live port.
       ACTIONS: in `tools/cnc_sender/job.py:_classify/_parse` strip `;.*` and `(...)`
@@ -523,5 +523,5 @@ adds permanent regression tests.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the
 same step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-10
+current_task: TASK-11
 last_updated: 2026-12-20

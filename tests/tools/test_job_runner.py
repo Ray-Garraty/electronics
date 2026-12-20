@@ -430,3 +430,22 @@ def test_alarm_during_job_does_not_auto_unlock(tmp_path: Path) -> None:
     assert not any(
         event.type == "line_sent" and event.payload.get("line") == "$X" for event in events
     )
+
+
+def test_comment_only_lines_and_m0_comments_do_not_pause_the_stream(tmp_path: Path) -> None:
+    path = tmp_path / "comment_m0.nc"
+    path.write_text(
+        "G21 G90\n; M0\n(M0)\nG1 X1 F100 ; M0\n(MSG, keep)\nG1 X2 Y0\n",
+        encoding="utf-8",
+    )
+    session, journal, fake = _session(tmp_path)
+    plan = JobPlan.from_path(path, repo_root=REPO_ROOT)
+    alerts: list[str] = []
+    result = run_job(session, plan, actor="job", on_alert=alerts.append)
+    session.release()
+    assert result.outcome == "completed"
+    assert alerts == ["keep"]
+    events = list(read_events(journal))
+    assert not any(event.type in {"job_pause", "job_resume"} for event in events)
+    assert _job_lines_sent(events) == ["G21 G90", "G1 X1 F100", "G1 X2 Y0"]
+    assert not any(";" in line or "(MSG" in line for line in fake.written)

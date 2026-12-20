@@ -21,7 +21,6 @@ from harness.common.hashing import sha256_bytes
 from tools.cnc_sender import preflight
 from tools.cnc_sender.session import ConnectionLostError, Session, SessionError
 
-_COMMENT = re.compile(r"\(([^)]*)\)")
 _M0 = re.compile(r"(?:^|\s)M00?(?=\s|$)")
 LINE_BLANK = "blank"
 LINE_COMMENT = "comment"
@@ -102,25 +101,44 @@ def _parse(text: str, prefix: str) -> tuple[tuple[JobLine, ...], tuple[JobAlert,
     return tuple(lines), tuple(alerts)
 
 
+def _strip_comments(raw: str, prefix: str, line_no: int) -> tuple[str, str, tuple[JobAlert, ...]]:
+    wire_parts: list[str] = []
+    code_parts: list[str] = []
+    alerts: list[JobAlert] = []
+    index = 0
+    while index < len(raw):
+        character = raw[index]
+        if character == ";":
+            break
+        if character == "(":
+            end = raw.find(")", index + 1)
+            if end == -1:
+                wire_parts.append(raw[index:])
+                code_parts.append(raw[index:])
+                break
+            body = raw[index + 1 : end]
+            if body.startswith(prefix):
+                text = body[len(prefix) :].strip()
+                if text:
+                    alerts.append(JobAlert(line_no=line_no, text=text))
+            else:
+                wire_parts.append(raw[index : end + 1])
+            index = end + 1
+            continue
+        wire_parts.append(character)
+        code_parts.append(character)
+        index += 1
+    return "".join(wire_parts).strip(), "".join(code_parts).strip(), tuple(alerts)
+
+
 def _classify(raw: str, prefix: str, line_no: int) -> tuple[str, str, bool, tuple[JobAlert, ...]]:
     if not raw.strip():
         return LINE_BLANK, "", False, ()
-    alerts: list[JobAlert] = []
-
-    def strip_message(match: re.Match[str]) -> str:
-        body = match.group(1)
-        if not body.startswith(prefix):
-            return match.group(0)
-        text = body[len(prefix) :].strip()
-        if text:
-            alerts.append(JobAlert(line_no=line_no, text=text))
-        return ""
-
-    wire = _COMMENT.sub(strip_message, raw).strip()
-    if not _COMMENT.sub("", raw).strip():
-        return LINE_COMMENT, "", False, tuple(alerts)
-    pauses = _M0.search(_COMMENT.sub("", raw)) is not None
-    return LINE_CODE, wire, pauses, tuple(alerts)
+    wire, code, alerts = _strip_comments(raw, prefix, line_no)
+    if not code:
+        return LINE_COMMENT, "", False, alerts
+    pauses = _M0.search(code) is not None
+    return LINE_CODE, wire, pauses, alerts
 
 
 _ACTION_ALIASES: Mapping[str, str] = {
