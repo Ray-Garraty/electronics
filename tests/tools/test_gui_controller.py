@@ -183,7 +183,7 @@ def test_jog_uses_the_core_jog_line_and_reports_status(tmp_path: Path) -> None:
         _wait_until(lambda: controller.connected and not controller.worker.busy)
         controller.jog("X", 1, 1.0)
         _wait_until(lambda: "$J=G91 X+1.000 F200" in fake.written)
-        _wait_until(lambda: bool(statuses))
+        _wait_until(lambda: bool(statuses) and statuses[-1].state == "Idle")
         assert statuses[-1].state == "Idle"
     finally:
         controller.shutdown()

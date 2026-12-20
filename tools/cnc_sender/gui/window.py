@@ -73,6 +73,7 @@ class MainWindow(QMainWindow):
     job_finished = Signal(object)
     map_ready = Signal(object)
     busy_changed = Signal(bool)
+    operation_changed = Signal(object)
     heightmap_requested = Signal()
     calibration_ready = Signal(object)
     calibration_saved = Signal(str, float)
@@ -148,6 +149,7 @@ class MainWindow(QMainWindow):
         self.controller.on_job_finished = self._post_job_finished
         self.controller.on_map_ready = self._post_map_ready
         self.controller.on_busy = self._post_busy
+        self.controller.on_operation = self._post_operation
         self.controller.on_calibration = self._post_calibration
         self.controller.on_calibration_saved = self._post_calibration_saved
 
@@ -165,6 +167,7 @@ class MainWindow(QMainWindow):
         self.job_finished.connect(self.job_panel.update_result)
         self.map_ready.connect(self._apply_map_ready)
         self.busy_changed.connect(self._apply_busy)
+        self.operation_changed.connect(self._apply_operation)
         self.connection_panel.connect_requested.connect(self._on_connect)
         self.connection_panel.disconnect_requested.connect(self.controller.disconnect)
         self.manual_panel.macro_requested.connect(self._on_macro)
@@ -333,6 +336,9 @@ class MainWindow(QMainWindow):
     def _post_busy(self, busy: bool) -> None:
         self.busy_changed.emit(busy)
 
+    def _post_operation(self, label: str | None) -> None:
+        self.operation_changed.emit(label)
+
     def _post_calibration(self, reference: CalibrationReference) -> None:
         self.calibration_ready.emit(reference)
 
@@ -456,7 +462,12 @@ class MainWindow(QMainWindow):
         self.heightmap_panel.set_busy(busy)
         self.calibration_panel.set_busy(busy)
         self.status_panel.set_busy(busy)
+        if not busy:
+            self.status_panel.set_operation(None)
         self.log_panel.set_busy(busy)
+
+    def _apply_operation(self, label: str | None) -> None:
+        self.status_panel.set_operation(label)
 
     def _apply_job_loaded(self, plan: JobPlan) -> None:
         self.job_panel.set_loaded(plan)

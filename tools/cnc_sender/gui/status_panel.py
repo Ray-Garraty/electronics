@@ -25,6 +25,7 @@ class StatusPanel(QGroupBox):
         self._busy = QLabel("—")
         self._connected = False
         self._busy_active = False
+        self._operation: str | None = None
         self._position = QLabel("—")
         self._pins = QLabel("—")
         self._job = QLabel("—")
@@ -42,7 +43,7 @@ class StatusPanel(QGroupBox):
         left = QFormLayout()
         left.addRow("Состояние", self._state)
         left.addRow("Статус", self._busy)
-        left.addRow("Позиция, мм", self._position)
+        left.addRow("Текущ. поз.", self._position)
         left.addRow("Концевики", self._pins)
         right = QFormLayout()
         right.addRow("Раб. коорд.", self._work_coords)
@@ -109,13 +110,19 @@ class StatusPanel(QGroupBox):
 
     def set_busy(self, busy: bool) -> None:
         self._busy_active = busy
+        if not busy:
+            self._operation = None
+        self._render_busy()
+
+    def set_operation(self, label: str | None) -> None:
+        self._operation = label
         self._render_busy()
 
     def _render_busy(self) -> None:
         if not self._connected:
             text = "—"
         elif self._busy_active:
-            text = "выполняет операцию"
+            text = self._operation or "выполняет операцию"
         else:
             text = "свободен"
         self._busy.setText(text)

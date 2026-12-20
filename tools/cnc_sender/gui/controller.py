@@ -78,6 +78,7 @@ JobResultCallback = Callable[[JobResult], None]
 MapCallback = Callable[[CandleMap], None]
 PreflightCallback = Callable[[PreflightReport], None]
 BusyCallback = Callable[[bool], None]
+OperationCallback = Callable[[str | None], None]
 CalibrationCallback = Callable[[CalibrationReference], None]
 CalibrationSavedCallback = Callable[[str, float], None]
 
@@ -339,6 +340,7 @@ class SenderController:
         self.on_map_ready: MapCallback | None = None
         self.on_preflight: PreflightCallback | None = None
         self.on_busy: BusyCallback | None = None
+        self.on_operation: OperationCallback | None = None
         self.on_calibration: CalibrationCallback | None = None
         self.on_calibration_saved: CalibrationSavedCallback | None = None
         self._worker.start()
@@ -577,14 +579,7 @@ class SenderController:
                 self._operations -= 1
 
         def task() -> object:
-            self._begin_task()
-            self._active_label = label
-            try:
-                return func(*args)
-            finally:
-                self._active_label = None
-                if announce_busy:
-                    release()
+            return self._execute_task(label, func, args, announce_busy, release)
 
         def done(_result: object) -> None:
             if announce_busy:
@@ -596,6 +591,26 @@ class SenderController:
             self._report_failure(label, exc)
 
         self._enqueue(task, done, failed, announce_busy)
+
+    def _execute_task(
+        self,
+        label: str,
+        func: Callable[..., object],
+        args: tuple[object, ...],
+        announce_busy: bool,
+        release: Callable[[], None],
+    ) -> object:
+        self._begin_task()
+        self._active_label = label
+        if announce_busy:
+            self._emit_operation(label)
+        try:
+            return func(*args)
+        finally:
+            self._active_label = None
+            if announce_busy:
+                release()
+                self._emit_operation(None)
 
     def _begin_task(self) -> None:
         if not self._closing:
@@ -709,6 +724,7 @@ class SenderController:
         session.bind_cancel_event(self._cancel_event)
         session.on_tx = self._log_tx
         session.on_rx = self._log_rx
+        session.on_status = self._handle_session_status
         session.limits = limits
         try:
             projection = session.open(port, baud)
@@ -1130,6 +1146,9 @@ class SenderController:
                 f"калибровка не сохранена: {cause}; откат неполный: " + "; ".join(rollback_errors)
             ) from cause
 
+    def _handle_session_status(self, state: MachineState) -> None:
+        self._emit_status(state)
+
     def _emit_status(self, state: MachineState) -> None:
         self._state = state
         if self.on_status is not None:
@@ -1146,6 +1165,10 @@ class SenderController:
     def _emit_busy(self, busy: bool) -> None:
         if self.on_busy is not None:
             self.on_busy(busy)
+
+    def _emit_operation(self, label: str | None) -> None:
+        if self.on_operation is not None:
+            self.on_operation(label)
 
     @staticmethod
     def _emit_text(callback: TextCallback | None, text: str) -> None:

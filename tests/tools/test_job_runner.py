@@ -176,13 +176,10 @@ def test_m0_pause_sends_no_line_before_resume_and_consumes_the_ack(tmp_path: Pat
     assert not any(
         event.type == "line_sent" and event.subsystem == "job" for event in events[pause:resume]
     )
-    consumed = any(
-        event.type == "ack"
-        and event.payload.get("line") == "?"
-        and "ok" in (event.payload.get("response") or [])
+    assert not any(
+        event.type in {"line_sent", "ack"} and event.payload.get("line") == "?"
         for event in events[resume:next_line]
     )
-    assert consumed
     assert len(session._protocol.tracker) == 0
 
 

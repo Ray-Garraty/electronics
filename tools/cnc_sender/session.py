@@ -58,6 +58,7 @@ _RESET_DRAIN_SECONDS = 0.2
 PROBE_LOCK_PATH = Path("lib") / "sender" / "probe_lock.yaml"
 _PROBE_LOCK_CONTRACT = "probe_lock"
 PROBE_TELEMETRY_HZ = 20
+_MOTION_STATUS_POLL_SECONDS = 0.25
 _XY_MOTION_WORD = re.compile(r"(?<![A-Za-z])[XY]\s*[+-]?(?:[0-9]|\.)", re.IGNORECASE)
 _PARKING_COMMAND = re.compile(r"(?<![0-9])G(?:28|30)(?![0-9.])", re.IGNORECASE)
 
@@ -258,6 +259,7 @@ class Session:
         self._line_queue: deque[str] = deque()
         self.on_tx: Callable[[str], None] | None = None
         self.on_rx: Callable[[str], None] | None = None
+        self.on_status: Callable[[MachineState], None] | None = None
         self.limits: LimitsConfig | None = None
 
     @property
@@ -540,17 +542,24 @@ class Session:
         parsed: list[ParsedLine | None] = []
         resolved = self._timeout if timeout is None else timeout
         deadline = None if resolved is None else time.monotonic() + resolved
+        last_status_poll = time.monotonic()
+        pending_status = 0
         while True:
             if self._cancel_event.is_set():
                 raise self._cancelled_error(corr_id=corr_id, text=text, actor=actor)
             if on_poll is not None:
                 on_poll()
+                last_status_poll, sent = self._maybe_poll_status(
+                    transport, last_status_poll, status=status
+                )
+                pending_status += int(sent)
             chunk = self._transport_read(transport, 0.05)
             if self._cancel_event.is_set():
                 raise self._cancelled_error(corr_id=corr_id, text=text, actor=actor)
             self._line_queue.extend(self._framer.feed(chunk))
             while self._line_queue:
                 line = self._line_queue.popleft()
+                spontaneous = pending_status > 0 and line.startswith("<") and line.endswith(">")
                 terminal = self._consume_read_line(
                     line,
                     responses,
@@ -561,7 +570,9 @@ class Session:
                     subsystem,
                     poll=poll,
                     status=status,
+                    spontaneous_status=spontaneous,
                 )
+                pending_status -= int(spontaneous)
                 if terminal:
                     self._drain_trailing(transport, actor, corr_id)
                     return tuple(responses)
@@ -579,6 +590,17 @@ class Session:
             if not chunk:
                 time.sleep(0.01)
 
+    def _maybe_poll_status(
+        self, transport: Transport, last_status_poll: float, *, status: bool
+    ) -> tuple[float, bool]:
+        if status:
+            return last_status_poll, False
+        now = time.monotonic()
+        if now - last_status_poll < _MOTION_STATUS_POLL_SECONDS:
+            return last_status_poll, False
+        self._transport_write(transport, b"?")
+        return now, True
+
     def _consume_read_line(
         self,
         line: str,
@@ -591,6 +613,7 @@ class Session:
         *,
         poll: bool,
         status: bool,
+        spontaneous_status: bool = False,
     ) -> bool:
         if not poll:
             self._notify(self.on_rx, line)
@@ -599,6 +622,18 @@ class Session:
         response = self._protocol.consume(line)
         if _is_stale_reply(response):
             self._record_stale_reply(line, actor)
+            return False
+        if isinstance(response, StatusReport) and spontaneous_status:
+            self._record_event(
+                "ack",
+                subsystem="session",
+                actor=actor,
+                corr_id=corr_id,
+                payload={"line": "?", "response": [line]},
+                persist=False,
+            )
+            self._handle_response(response, actor, True, corr_id)
+            self._notify_status()
             return False
         responses.append(line)
         parsed.append(response)
@@ -758,6 +793,8 @@ class Session:
                 payload={"line": text, "response": list(responses)},
                 persist=not poll,
             )
+            if poll or any(isinstance(item, StatusReport) for item in parsed):
+                self._notify_status()
             return
         diagnostic = error.diagnostic
         payload: dict[str, object] = {
@@ -775,6 +812,8 @@ class Session:
             payload=payload,
             persist=not poll,
         )
+        if poll or any(isinstance(item, StatusReport) for item in parsed):
+            self._notify_status()
 
     def _emit_buffer(
         self,
@@ -1405,7 +1444,7 @@ class Session:
 
     @staticmethod
     def _is_poll_status(text: str, subsystem: str) -> bool:
-        return text.strip() == "?" and subsystem in {"session", "preflight"}
+        return text.strip() == "?" and subsystem in {"session", "preflight", "probe", "job"}
 
     def _record_event(
         self,
@@ -1463,6 +1502,10 @@ class Session:
                     "pins": sorted(report.pins),
                 },
             )
+
+    def _notify_status(self) -> None:
+        if self.on_status is not None:
+            self.on_status(self.machine)
 
     def _emit(
         self,

@@ -1115,6 +1115,12 @@ def test_probe_telemetry_persists_order_and_monotonic_timestamps(tmp_path: Path)
     assert first.get("pins") == ["P"]
     assert first.get("feed") == 20.0
     assert all(event.subsystem == "probe" for event in telemetry)
+    query_events = [
+        event
+        for event in events
+        if event.type in {"line_sent", "ack"} and event.payload.get("line") == "?"
+    ]
+    assert len(query_events) == 2
 
     for event in telemetry:
         position = next(index for index, item in enumerate(events) if item is event)
