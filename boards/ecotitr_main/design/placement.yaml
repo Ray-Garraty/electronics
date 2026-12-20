@@ -9,8 +9,8 @@ schema_version: 1
 board_size_mm: [100, 70]
 outline_margin_mm: 0.0
 edge_clearance_mm: 0.5
-courtyard_clearance_mm: 0.3
-grid_mm: 2.0
+courtyard_clearance_mm: 1.5
+grid_mm: 2.5
 
 routing:
   channel_tracks: 1
@@ -26,13 +26,13 @@ fixed:
   J1: [1.5, 13.0, 0]
   J3: [1.5, 25.0, 0]
   J5: [1.5, 37.0, 0]
-  J7: [1.5, 49.0, 0]
-  J9: [1.5, 59.0, 0]
   J2: [98.5, 13.0, 180]
   J4: [98.5, 25.0, 180]
   J6: [98.5, 37.0, 180]
-  J8: [98.5, 49.0, 180]
-  J10: [98.5, 59.0, 180]
+  J7: [22.0, 63.5, 270]
+  J8: [40.0, 63.5, 270]
+  J9: [58.0, 63.5, 270]
+  J10: [78.0, 58.5, 270]
 
 mounting_holes:
   radius_mm: 2.5
