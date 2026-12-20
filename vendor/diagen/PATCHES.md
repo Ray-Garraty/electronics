@@ -259,3 +259,55 @@ Changes:
 
 Effect: `ecotitr_main` and `ph_orp_ise` candidates keep zero avoidable short
 segments and zero drawing-gate violations after cleanup.
+
+## DG9-4: side-pin rail labels clear neighbouring pin rows
+
+Rationale: a supply symbol attached to a horizontal pin placed its label above
+the bar. On a dense IC the label box of one pin reached the routing row of the
+next pin, so the router detoured a straight pin-to-pin net (for example the
+`MOTOR_2B` wire from `U2` to `J2` picked up two bends). The upstream placement
+rule is schematic_generation.md §4 "Align before route".
+
+Changes:
+
+- `diagen/layout.py`: in `rail_symbol`, a positive-rail label on a left/right
+  pin is placed below the bar, keeping its box in the gap/own-pin rows instead
+  of the adjacent signal pin row. Up/down pins keep the original label side.
+
+Effect: on `ecotitr_main` `MOTOR_2B` becomes one straight segment with zero
+bends and the candidate score drops from 5140.6 to 5122.6; `ph_orp_ise` is
+unchanged.
+
+## DG9-5: lengthen one-grid T-branch stems in cleanup
+
+Rationale: a branch leaving the interior of a wire run and turning into a
+parallel run can produce a one-grid stem that ends on no pin (SEG-01). A
+one-grid H-V-H step rewrite does not see it because one end of the stem is the
+interior of the perpendicular run.
+
+Changes:
+
+- `diagen/engine.py`: `_lengthen_t_stems` slides the corner run one grid along
+  a one-grid stem away from its T junction, trims the released end with
+  `_prune_dangling`, and accepts the rewrite only when its spans are clear and
+  every pin stays connected.
+
+Effect: `ecotitr_main` candidate keeps zero avoidable short segments on the
+valve and stirrer supply nets with their placement unchanged.
+
+## DG9-6: opt-in pull-up tap placement
+
+Rationale: reference-style pull-ups on a series part's output or on a
+same-region receiver pin should tap the wire instead of forming their own anchor
+column. The rule disturbs denser reference-layout boards when forced on, so the
+board layout file selects it with `diagen.pullup_taps`.
+
+Changes:
+
+- `diagen/layout.py`: the pull-up tap and gate-driver stacking rules run only
+  when `pullup_taps` is enabled; `Layout` reads the option next to `hflip`.
+- `harness/stages/diagen_adapter.py` + `harness/schemas/schematic_layout.schema.json`:
+  propagate and validate the boolean option.
+
+Effect: `ecotitr_main` keeps the compact pull-up taps; `ph_orp_ise` keeps its
+frozen 13-bend baseline.

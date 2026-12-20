@@ -84,6 +84,23 @@ def test_emitted_netlist_reparses_and_matches() -> None:
     assert netlist.nets
 
 
+def test_zener_with_hidden_nc_pin_maps_as_two_terminal() -> None:
+    design = REPO / "boards" / "ecotitr_main" / "design"
+    netlist = parse_netlist((design / "netlist.net").read_text(encoding="utf-8"))
+    schematic = (design / "schematic.kicad_sch").read_text(encoding="utf-8")
+    circuit, table = build_diagen_circuit(netlist, schematic, {})
+
+    entry = table.symbols["D4"]
+    assert entry.logical_type == "zener"
+    assert entry.symbol.two_terminal
+    assert entry.symbol.pins["a"].number == "1"
+    assert entry.symbol.pins["b"].number == "3"
+    assert set(entry.pins) == {"a", "b", "2"}
+    assert ("D4", "2") in table.no_connects
+    component = next(component for component in circuit.components if component.id == "D4")
+    assert component.pins == {"a": "CROWBAR_GATE", "b": "+3V3"}
+
+
 def test_off_grid_pin_fails_closed() -> None:
     netlist = parse_netlist(
         '(export (version "E") (components (comp (ref "R1"))) '

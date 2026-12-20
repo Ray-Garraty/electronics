@@ -698,6 +698,9 @@ def _clean_net(net, edges, net_pins, blocked, pins, stubs, foreign_h, foreign_v)
     segments = _straighten_steps(
         net, segments, net_pins, blocked, pins, stubs, foreign_h, foreign_v
     )
+    segments = _lengthen_t_stems(
+        net, segments, net_pins, blocked, pins, stubs, foreign_h, foreign_v
+    )
     segments = _prune_dangling(segments, net_pins)
     cleaned = _segments_to_edges(segments)
     if not _pins_connected(cleaned, net_pins):
@@ -871,6 +874,79 @@ def _straighten_steps(net, segments, net_pins, blocked, pins, stubs, foreign_h, 
                 ):
                     continue
                 candidate = _prune_dangling(base + spans, net_pins)
+                if not _pins_connected(_segments_to_edges(candidate), net_pins):
+                    continue
+                key = (_avoidable_short(candidate, net_pins), len(candidate))
+                if key < current and (best is None or key < best[0]):
+                    best = (key, candidate)
+        if best is None:
+            break
+        segments = best[1]
+    return segments
+
+
+def _on_segment(point, seg):
+    (x0, y0), (x1, y1) = seg
+    x, y = point
+    if x0 == x1 == x:
+        return min(y0, y1) <= y <= max(y0, y1)
+    if y0 == y1 == y:
+        return min(x0, x1) <= x <= max(x0, x1)
+    return False
+
+
+def _lengthen_t_stems(net, segments, net_pins, blocked, pins, stubs, foreign_h, foreign_v):
+    """Move the corner of a one-grid T-branch one grid outward.
+
+    A one-grid stem leaving the interior of a vertical/horizontal run and
+    turning into a parallel run is legal geometry but an avoidable short
+    segment (SEG-01). Sliding the corner run one grid along the stem lengthens
+    the stem, while the run's far end stays on the perpendicular wire it
+    already joined; pruning trims the released end.
+    """
+    for _ in range(len(segments) + 1):
+        current = (_avoidable_short(segments, net_pins), len(segments))
+        best = None
+        for index, seg in enumerate(segments):
+            a, b = seg
+            if abs(a[0] - b[0]) + abs(a[1] - b[1]) != 1:
+                continue
+            if a in net_pins or b in net_pins:
+                continue
+            others = segments[:index] + segments[index + 1 :]
+            for end, anchor in ((a, b), (b, a)):
+                attached = [
+                    j
+                    for j, other in enumerate(others)
+                    if _perpendicular(other, seg) and end in other
+                ]
+                if len(attached) != 1:
+                    continue
+                h_index = attached[0]
+                foot = others[h_index]
+                cross = [
+                    other
+                    for other in others
+                    if other is not foot
+                    and _perpendicular(other, seg)
+                    and anchor not in other
+                    and _on_segment(anchor, other)
+                ]
+                if len(cross) != 1:
+                    continue
+                dx, dy = end[0] - anchor[0], end[1] - anchor[1]
+                end2 = (end[0] + dx, end[1] + dy)
+                stem = (anchor, end2)
+                moved = (
+                    (foot[0][0] + dx, foot[0][1] + dy),
+                    (foot[1][0] + dx, foot[1][1] + dy),
+                )
+                base = [other for j, other in enumerate(others) if j != h_index]
+                if not _clear_spans(
+                    [stem, moved], {a, b}, net, blocked, pins, stubs, foreign_h, foreign_v
+                ):
+                    continue
+                candidate = _prune_dangling(_merge_runs(base + [stem, moved]), net_pins)
                 if not _pins_connected(_segments_to_edges(candidate), net_pins):
                     continue
                 key = (_avoidable_short(candidate, net_pins), len(candidate))

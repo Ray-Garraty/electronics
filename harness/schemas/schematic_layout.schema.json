@@ -102,6 +102,9 @@
         "align_rows": {
           "type": "boolean"
         },
+        "pullup_taps": {
+          "type": "boolean"
+        },
         "bus_nets": {
           "type": "array",
           "items": {

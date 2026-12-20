@@ -33,6 +33,7 @@ from harness.render.schematic import (
 Box = tuple[float, float, float, float]
 _SEARCH_OPTIONS = ("swaps", "pinswaps", "flips", "spacing", "xmin")
 _PORT_TYPES = ("input", "output")
+_PIN_ROW_ALIGNED_TYPES = ("connector", "ic", "opamp", "block")
 
 
 class SchematicLayoutError(Exception):
@@ -150,11 +151,34 @@ class DeterministicLayout(Layout):
             for previous, node in pairwise(col):
                 node.y = previous.y + _min_dy(previous, node, view.node_gap)
         self._align_series_pin_rows()
+        self._align_linked_pin_rows()
+        self._align_series_pin_rows()
         self._place_columns()
         self._pack_region_rows()
         self._normalise_origin()
 
+    def _align_linked_pin_rows(self) -> None:
+        """Align a smaller linked block/connector to the pin rows it feeds.
+
+        The larger part (more pins, same functional region) keeps its rows as
+        the anchor, so the smaller part moves to it rather than both drifting
+        (schematic_generation.md §6 "Align before route").
+        """
+        view = _view(self)
+        desired: dict[int, int] = {}
+        for col in view.cols:
+            for node in col:
+                target = _linked_pin_row(view, node)
+                if target is not None:
+                    desired[node.id] = target
+        if not desired:
+            return
+        for col in view.cols:
+            _align_column(view, col, desired)
+
     def _align_series_pin_rows(self) -> None:
+        """Align series parts to downstream IC rows, reordering the column when
+        the aligned row belongs above an unrelated node (schematic_generation.md §4)."""
         view = _view(self)
         desired: dict[int, int] = {}
         for component in view.ckt.components:
@@ -164,7 +188,7 @@ class DeterministicLayout(Layout):
         if not desired:
             return
         for col in view.cols:
-            _align_column(view, col, desired)
+            _align_column(view, col, desired, by_target=True)
 
     def _pack_region_rows(self) -> None:
         view = _view(self)
@@ -257,6 +281,79 @@ def _downstream_rows(view: _LayoutView, component_id: str, net: str) -> list[flo
     return rows
 
 
+def _downstream_two_terminal(view: _LayoutView, component: Component, inst: _InstView) -> bool:
+    """Does the connector read the output (`b`) side of a linked two-terminal part?"""
+    for pin in inst.sym.pins:
+        net = component.pins.get(pin)
+        if net is None or not view.is_signal(net) or view.orail(net) is not None:
+            continue
+        for other_id, other_pin in view.net_pins.get(net, ()):
+            other_inst = view.insts.get(other_id)
+            if other_inst is None or other_inst.comp.id == component.id:
+                continue
+            if other_inst.sym.two_terminal and other_pin != "a":
+                return True
+    return False
+
+
+def _linked_pin_offsets(
+    view: _LayoutView,
+    node: _NodeView,
+    pin: str,
+    net: str,
+    region: object,
+    *,
+    two_terminal: bool = False,
+) -> list[float]:
+    inst = node.anchor
+    offsets: list[float] = []
+    for other_id, other_pin in view.net_pins.get(net, ()):
+        other_node = view.node_of.get(other_id)
+        other_inst = view.insts.get(other_id)
+        if other_node is None or other_inst is None or other_node is node:
+            continue
+        if other_node.layer == node.layer:
+            continue
+        other = other_inst.comp
+        if other_inst.sym.two_terminal:
+            if not two_terminal or other_pin != "a":
+                continue
+        else:
+            if len(other.pins) <= len(inst.comp.pins):
+                continue
+            if other.type not in _PIN_ROW_ALIGNED_TYPES:
+                continue
+        if region is not None and other.attrs.get("region") != region:
+            continue
+        other_y = other_node.y + other_inst.pin_pos(other_pin)[1]
+        offsets.append(other_y - inst.pin_pos(pin)[1])
+    return offsets
+
+
+def _linked_pin_row(view: _LayoutView, node: _NodeView) -> int | None:
+    """Node row that best matches pins on larger linked parts in other columns."""
+    inst = node.anchor
+    component = inst.comp
+    if inst.sym.two_terminal or len(component.pins) < 2:
+        return None
+    if component.type not in _PIN_ROW_ALIGNED_TYPES:
+        return None
+    region = component.attrs.get("region")
+    two_terminal = component.type == "connector" and not _downstream_two_terminal(
+        view, component, inst
+    )
+    offsets: list[float] = []
+    for pin in inst.sym.pins:
+        net = component.pins.get(pin)
+        if net is None or not view.is_signal(net) or view.orail(net) is not None:
+            continue
+        offsets += _linked_pin_offsets(view, node, pin, net, region, two_terminal=two_terminal)
+    if not offsets:
+        return None
+    offsets.sort()
+    return round(offsets[len(offsets) // 2])
+
+
 def _alignment_target(view: _LayoutView, component: Component) -> tuple[int, int] | None:
     node = view.node_of.get(component.id)
     inst = view.insts.get(component.id)
@@ -274,10 +371,19 @@ def _alignment_target(view: _LayoutView, component: Component) -> tuple[int, int
     return node.id, round(row - inst.pin_pos(pin)[1])
 
 
-def _align_column(view: _LayoutView, col: list[_NodeView], desired: Mapping[int, int]) -> None:
+def _align_column(
+    view: _LayoutView,
+    col: list[_NodeView],
+    desired: Mapping[int, int],
+    *,
+    by_target: bool = False,
+) -> None:
     if not any(node.id in desired for node in col):
         return
-    ordered = sorted(col, key=lambda item: (item.y, item.id))
+    if by_target:
+        ordered = sorted(col, key=lambda item: (desired.get(item.id, item.y), item.id))
+    else:
+        ordered = sorted(col, key=lambda item: (item.y, item.id))
     for node in ordered:
         if node.id in desired:
             node.y = desired[node.id]

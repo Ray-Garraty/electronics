@@ -667,7 +667,60 @@ def test_ecotitr_connector_labels_sit_beside_the_connector() -> None:
         px, py = pins[pin_key]
         dx = max(box[0] - px, 0.0, px - box[2])
         dy = max(box[1] - py, 0.0, py - box[3])
-        assert (dx * dx + dy * dy) ** 0.5 < 3.0
+        # Adjacent connector rows leave one label slot above both pins; the
+        # second label clears the pair on the next free grid rows.
+        assert (dx * dx + dy * dy) ** 0.5 < 5.0
+
+
+def test_ecotitr_series_resistor_aligns_to_connector_row() -> None:
+    build = _built("ecotitr_main")
+    layout = build.layout
+    node = layout.node_of["R4"]
+    r4_y = node.y + layout.insts["R4"].pin_pos("b")[1]  # type: ignore[reportUnknownVariableType, reportUnknownMemberType]
+    j8 = layout.node_of["J8"]
+    j8_y = j8.y + layout.insts["J8"].pin_pos("2")[1]  # type: ignore[reportUnknownVariableType, reportUnknownMemberType]
+    assert r4_y == j8_y
+    assert build.metrics.bends_of("U2TXD") == 0
+
+
+def test_ecotitr_power_input_and_limit_connector_sit_beside_their_parts() -> None:
+    build = _built("ecotitr_main")
+    layout = build.layout
+
+    def pin_xy(ref: str, pin: str) -> tuple[float, float]:
+        node = layout.node_of[ref]
+        px, py = layout.insts[ref].pin_pos(pin)
+        return (node.x + px, node.y + py)
+
+    j1_pin = pin_xy("J1", "1")
+    f1_pin = pin_xy("F1", "a")
+    assert j1_pin[1] == f1_pin[1]
+    assert j1_pin[0] < f1_pin[0]
+    assert build.metrics.bends_of("+24V_IN") == 0
+
+    j5_empty = pin_xy("J5", "3")
+    j5_full = pin_xy("J5", "4")
+    r6_in = pin_xy("R6", "a")
+    r5_in = pin_xy("R5", "a")
+    assert j5_full[1] == r5_in[1]
+    assert j5_empty[1] > r6_in[1]
+    assert build.metrics.bends_of("LIMIT_FULL_CONN") == 0
+
+
+def test_ecotitr_crowbar_zener_is_vertical_and_aligned_with_pulldown() -> None:
+    build = _built("ecotitr_main")
+    layout = build.layout
+
+    def pin_xy(ref: str, pin: str) -> tuple[float, float]:
+        node = layout.node_of[ref]
+        px, py = layout.insts[ref].pin_pos(pin)
+        return (node.x + px, node.y + py)
+
+    d4_a, d4_b = pin_xy("D4", "a"), pin_xy("D4", "b")
+    r17_a, r17_b = pin_xy("R17", "a"), pin_xy("R17", "b")
+    assert d4_a[0] == d4_b[0] == r17_a[0] == r17_b[0]
+    assert d4_b[1] < d4_a[1] < r17_b[1]
+    assert d4_a[1] < r17_a[1]
 
 
 @pytest.mark.parametrize("board", _BOARDS)

@@ -143,6 +143,57 @@ def test_series_pin_row_aligns_to_downstream_pin() -> None:
     assert resistor.y + r_pin[1] == opamp.y + u_pin[1]
 
 
+def test_connector_aligns_to_linked_ic_pin_rows() -> None:
+    circuit = parse_diagen(
+        "\n".join(
+            [
+                "title connector alignment fixture",
+                "option regions=blk",
+                "option region_layout=blk:0",
+                "rail VCC",
+                "ground GND",
+                "U1 block A=M1 B=M2 C=M3 D=M4 E=M5 F=M6 right=A,B,C,D,E,F text=IC region=blk",
+                "J1 block P1=M3 P2=M4 P3=M5 P4=M6 text=CONN region=blk",
+            ]
+        )
+    )
+    layout = build_deterministic_layout(circuit)
+
+    def pin_y(component: str, pin: str) -> float:
+        node = layout.node_of[component]
+        return node.y + layout.insts[component].pin_pos(pin)[1]
+
+    for connector_pin, ic_pin in (("P1", "C"), ("P2", "D"), ("P3", "E"), ("P4", "F")):
+        assert pin_y("J1", connector_pin) == pin_y("U1", ic_pin)
+
+
+def test_connector_aligns_to_series_two_terminal_input_row() -> None:
+    circuit = parse_diagen(
+        "\n".join(
+            [
+                "title connector series fixture",
+                "option regions=blk",
+                "option region_layout=blk:0",
+                "rail VCC",
+                "ground GND",
+                "J1 block P1=IN P2=GND right=P1,P2 text=CONN region=blk rank=0",
+                "F1 fuse a=IN b=OUT 1A region=blk rank=1",
+                "R1 res a=OUT b=VCC 1k region=blk rank=1",
+            ]
+        )
+    )
+    for component in circuit.components:
+        if component.id == "J1":
+            component.type = "connector"
+    layout = build_deterministic_layout(circuit)
+
+    def pin_y(component: str, pin: str) -> float:
+        node = layout.node_of[component]
+        return node.y + layout.insts[component].pin_pos(pin)[1]
+
+    assert pin_y("J1", "P1") == pin_y("F1", "a")
+
+
 def test_rail_and_ground_placement_keeps_power_on_top() -> None:
     layout = build_deterministic_layout(_fixture_circuit())
     resistor = layout.insts["R3"]

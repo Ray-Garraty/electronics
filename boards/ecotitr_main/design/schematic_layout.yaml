@@ -20,6 +20,20 @@ diagen:
   region_row_gap: 12
   node_gap: 3
   column_gap: 2
+  # Pull-ups on a series part's output or a same-region receiver tap the
+  # wire above it instead of forming a separate anchor column.
+  pullup_taps: true
+  # The power input is one compact chain: J1 (source) feeds F1/D1 and the
+  # +24V rail capacitors, so J1 sits left of its protection with its pins
+  # facing the fuse row (schematic_generation.md §4 "Align before route").
+  hflip: [J1]
+  rank:
+    J1: 0
+    F1: 1
+    C1: 1
+    C2: 1
+    C8: 1
+    C9: 1
   rails:
     "+24V": pos
     "+5V": pos

@@ -67,6 +67,30 @@ def test_step_rewrite_may_pass_through_a_same_net_pin() -> None:
     assert sorted(_segments(cleaned["N"])) == [((0, 0), (5, 0)), ((5, 0), (5, 1))]
 
 
+def test_one_grid_t_stem_is_lengthened_to_two_grids() -> None:
+    edges = (
+        _edges((2, 0), (6, 0))
+        + _edges((3, 0), (3, 1))
+        + _edges((3, 1), (1, 1))
+        + _edges((1, 1), (1, 5))
+        + _edges((1, 5), (2, 5))
+    )
+    cleaned = _clean_paths(
+        {"N": edges},
+        _pins(((2, 0), "N"), ((6, 0), "N"), ((2, 5), "N")),
+        set(),
+        {},
+    )
+    segments = sorted(_segments(cleaned["N"]))
+    assert segments == [
+        ((1, 2), (1, 5)),
+        ((1, 2), (3, 2)),
+        ((1, 5), (2, 5)),
+        ((2, 0), (6, 0)),
+        ((3, 0), (3, 2)),
+    ]
+
+
 def test_collinear_overlaps_merge_into_one_run() -> None:
     merged = _merge_runs([((0, 0), (3, 0)), ((2, 0), (5, 0))])
     assert merged == [((0, 0), (5, 0))]

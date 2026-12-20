@@ -36,6 +36,7 @@ GRID_MM = 1.27
 _GRID_TOL = 1e-6
 _UNCONNECTED = "unconnected-"
 _TWO_TERMINAL = {"resistor", "capacitor", "inductor", "fuse"}
+_DIODE_TYPES = {"diode", "zener"}
 _CONNECTOR_TOKENS = ("CONN", "HEADER", "JACK", "BNC", "COAX", "BANANA", "PLUG", "SOCKET")
 _SUPPLY_NAMES = {"vcc", "vdd", "vbat", "vsup", "avdd", "dvdd"}
 _POWER_FLAG = "PWR_FLAG"
@@ -413,14 +414,18 @@ def _two_terminal_map(pins: list[_RawPin], lib_id: str) -> dict[str, _RawPin]:
 
 
 def _diode_map(pins: list[_RawPin], lib_id: str) -> dict[str, _RawPin]:
-    if len(pins) != 2:
-        raise DiagenAdapterError(f"{lib_id}: expected 2 pins, found {len(pins)}")
-    anode = next((p for p in pins if p.name.strip().upper() in {"A", "ANODE"}), None)
-    cathode = next((p for p in pins if p.name.strip().upper() in {"K", "C", "CATHODE"}), None)
+    active = [pin for pin in pins if not pin.hidden]
+    if len(active) != 2:
+        raise DiagenAdapterError(f"{lib_id}: expected 2 active pins, found {len(active)}")
+    anode = next((p for p in active if p.name.strip().upper() in {"A", "ANODE"}), None)
+    cathode = next((p for p in active if p.name.strip().upper() in {"K", "C", "CATHODE"}), None)
     if anode is None or cathode is None:
-        ordered = sorted(pins, key=_pin_sort_key)
-        return {"a": ordered[0], "b": ordered[1]}
-    return {"a": anode, "b": cathode}
+        anode, cathode = sorted(active, key=_pin_sort_key)
+    mapping = {"a": anode, "b": cathode}
+    for pin in pins:
+        if pin is not anode and pin is not cathode:
+            mapping[pin.number] = pin
+    return mapping
 
 
 def _opamp_name(pin: _RawPin) -> str | None:
@@ -441,7 +446,7 @@ def _opamp_name(pin: _RawPin) -> str | None:
 def _canonical_map(logical: str, pins: list[_RawPin], lib_id: str) -> dict[str, _RawPin]:
     if logical in _TWO_TERMINAL:
         return _two_terminal_map(pins, lib_id)
-    if logical == "diode":
+    if logical in _DIODE_TYPES:
         return _diode_map(pins, lib_id)
     if logical == "opamp":
         mapping: dict[str, _RawPin] = {}
@@ -458,8 +463,12 @@ def _canonical_map(logical: str, pins: list[_RawPin], lib_id: str) -> dict[str, 
 def _canonical_order(logical: str, pins: Mapping[str, _RawPin]) -> list[str]:
     if logical == "opamp":
         return [name for name in ("+", "-", "out", "v+", "v-") if name in pins]
-    if logical in _TWO_TERMINAL or logical == "diode":
-        return ["a", "b"]
+    if logical in _TWO_TERMINAL or logical in _DIODE_TYPES:
+        extras = sorted(
+            (name for name in pins if name not in ("a", "b")),
+            key=lambda name: (0, int(name)) if name.isdigit() else (1, name),
+        )
+        return ["a", "b", *extras]
     return sorted(pins, key=lambda name: (0, int(name)) if name.isdigit() else (1, name))
 
 
@@ -483,14 +492,15 @@ def _symbol_def(
         )
     body = raw.body
     label_spot = ((body[0] + body[2]) / 2, body[1] - 0.3, "s")
+    two_terminal = logical in _TWO_TERMINAL or logical in _DIODE_TYPES
     return SymbolDef(
         logical,
         diagen_pins,
         list(raw.prims),
         raw.body,
-        two_terminal=logical in _TWO_TERMINAL or logical == "diode",
-        label_spot=label_spot if logical not in _TWO_TERMINAL else None,
-        polar=logical == "diode",
+        two_terminal=two_terminal,
+        label_spot=label_spot if not two_terminal else None,
+        polar=logical in _DIODE_TYPES,
         label_default="name" if logical in {"opamp", "ic", "connector"} else "both",
         lib_id=lib_id,
         unit=unit,
@@ -726,6 +736,9 @@ def _apply_diagen_options(
     align_rows = diagen.get("align_rows")
     if isinstance(align_rows, bool):
         circuit.options["align_rows"] = "true" if align_rows else "false"
+    pullup_taps = diagen.get("pullup_taps")
+    if isinstance(pullup_taps, bool):
+        circuit.options["pullup_taps"] = "true" if pullup_taps else "false"
     hflip = _names(diagen.get("hflip"))
     if hflip:
         circuit.options["hflip"] = ",".join(hflip)

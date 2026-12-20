@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Protocol, cast
 
 import yaml
-from diagen.engine import build_once  # pyright: ignore[reportUnknownVariableType]  # DG7: vendored diagen is untyped
+from diagen.engine import build_once, score  # pyright: ignore[reportUnknownVariableType]  # DG7: vendored diagen is untyped
 from diagen.geom import Drawing
 from diagen.layout import Layout
 from diagen.netlist import Circuit
@@ -346,9 +346,12 @@ def resolve_drawing(circuit: Circuit) -> tuple[Drawing, _Report, Layout]:
 
     Both candidates are one constructive placement and one route with no trial
     search (ADR 0008); a candidate that cannot fit the A3 frame fails before
-    routing.
+    routing. When more than one candidate routes, the one with the lower
+    readability score (fewer warnings, wires, crossings and bends, smaller
+    area) wins, with the class name as a deterministic tie-break.
     """
     failures: list[_Report] = []
+    candidates: list[tuple[int, float, str, Drawing, _Report, Layout]] = []
     for layout_cls in (AlignedDeterministicLayout, DeterministicLayout):
         try:
             drawing, report, layout = cast(
@@ -358,8 +361,21 @@ def resolve_drawing(circuit: Circuit) -> tuple[Drawing, _Report, Layout]:
         except SchematicLayoutError:
             continue
         if report.ok:
-            return drawing, report, layout
-        failures.append(report)
+            candidates.append(
+                (
+                    len(report.warnings),
+                    cast(float, score(report)),
+                    layout_cls.__name__,
+                    drawing,
+                    report,
+                    layout,
+                )
+            )
+        else:
+            failures.append(report)
+    if candidates:
+        _, _, _, drawing, report, layout = min(candidates, key=lambda item: item[:3])
+        return drawing, report, layout
     if failures:
         report = min(failures, key=lambda item: len(item.unrouted))
         raise SchematicError("diagen report is not OK: " + report.text())

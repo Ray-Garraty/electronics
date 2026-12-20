@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import itertools
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Protocol, cast
 
@@ -151,18 +151,24 @@ def _orientation(
     )
 
 
-def _segments(drawing: Drawing) -> dict[str, list[tuple[tuple[int, int], tuple[int, int]]]]:
+def _segments(
+    drawing: Drawing,
+    stub_splits: Mapping[str, Iterable[tuple[int, int]]] | None = None,
+) -> dict[str, list[tuple[tuple[int, int], tuple[int, int]]]]:
     """Split merged runs where another wire of the same net meets their interior.
 
     The router joins branches to an existing run in its middle; KiCad needs a
     shared endpoint (and a junction) there, so split each run at every other
-    run's endpoint that lands inside it.
+    run's endpoint that lands inside it. Label stubs attached to a run interior
+    also need the run split at their base, or KiCad loses the run's continuity
+    at the junction.
     """
     result: dict[str, list[tuple[tuple[int, int], tuple[int, int]]]] = {}
     junction_points = {(round(x), round(y)) for x, y in drawing.junctions}
     for net in sorted(drawing.wires):
         raw = [tuple((round(p[0]), round(p[1])) for p in seg) for seg in drawing.wires[net]]
         points = {point for seg in raw for point in seg} | junction_points
+        points |= set(stub_splits.get(net, ()) if stub_splits else ())
         split: list[tuple[tuple[int, int], tuple[int, int]]] = []
         for seg in raw:
             if len(seg) != 2:
@@ -191,9 +197,12 @@ def _segments(drawing: Drawing) -> dict[str, list[tuple[tuple[int, int], tuple[i
     return result
 
 
-def _wire_texts(drawing: Drawing) -> list[str]:
+def _wire_texts(
+    drawing: Drawing,
+    stub_splits: Mapping[str, Iterable[tuple[int, int]]] | None = None,
+) -> list[str]:
     lines: list[str] = []
-    for net, segments in _segments(drawing).items():
+    for net, segments in _segments(drawing, stub_splits).items():
         for index, (start, end) in enumerate(segments):
             (x0, y0), (x1, y1) = start, end
             identity = f"wire:{net}:{index}:{x0},{y0}:{x1},{y1}"
@@ -616,14 +625,18 @@ def _label_conflicts(
     segments: list[tuple[tuple[float, float], tuple[float, float]]],
     obstacles: list[tuple[float, float, float, float]],
     page: tuple[float, float],
+    own: tuple[tuple[tuple[float, float], tuple[float, float]], ...] = (),
 ) -> bool:
     if box[0] < 0 or box[1] < 0 or box[2] > page[0] or box[3] > page[1]:
         return True
     if any(_boxes_overlap(box, obstacle) for obstacle in obstacles):
         return True
-    for start, end in segments:
+    for segment in segments:
+        start, end = segment
         if start == anchor or end == anchor:
             continue
+        if segment not in own and _point_on_segment(anchor, segment):
+            return True
         if _segment_enters_box(start, end, box):
             return True
     return False
@@ -637,9 +650,17 @@ def _label_anchors(
         anchors.append((start, index))
         anchors.append((end, index))
         if start[0] == end[0]:
-            for fraction in (0.25, 0.5, 0.75):
-                y = start[1] + (end[1] - start[1]) * fraction
-                anchors.append(((start[0], round(y, 3)), index))
+            low, high = sorted((start[1], end[1]))
+            steps = round((high - low) / GRID_MM)
+            anchors.extend(
+                ((start[0], round(low + step * GRID_MM, 3)), index) for step in range(1, steps)
+            )
+        elif start[1] == end[1]:
+            low, high = sorted((start[0], end[0]))
+            steps = round((high - low) / GRID_MM)
+            anchors.extend(
+                ((round(low + step * GRID_MM, 3), start[1]), index) for step in range(1, steps)
+            )
     return anchors
 
 
@@ -674,7 +695,18 @@ def _stub_conflicts(
         return True
     if any(point != stub[0] and _point_on_segment(point, stub) for point in pin_points):
         return True
-    return any(_segment_crosses(stub, other) for other in segments if other != stub)
+    for other in segments:
+        if other == stub:
+            continue
+        if _segment_crosses(stub, other):
+            return True
+        if _point_on_segment(stub[1], other):
+            return True
+        if any(
+            point != stub[0] and _point_on_segment(point, stub) for point in (other[0], other[1])
+        ):
+            return True
+    return False
 
 
 def _direct_labels(
@@ -699,7 +731,9 @@ def _direct_labels(
             justify_order = (away, "left" if away == "right" else "right")
         for justify in justify_order:
             box = _label_box(net, anchor, justify)
-            if _label_conflicts(box, anchor, all_segments, obstacles + placed_boxes, page):
+            if _label_conflicts(
+                box, anchor, all_segments, obstacles + placed_boxes, page, tuple(segments)
+            ):
                 continue
             chosen.append((anchor, justify))
             placed_boxes.append(box)
@@ -724,8 +758,6 @@ def _stub_labels(
         if any(point == base for point, _ in chosen):
             continue
         start, end = segments[segment_index]
-        if base not in (start, end):
-            continue
         directions = ((1, 0), (-1, 0)) if start[0] == end[0] else ((0, 1), (0, -1))
         for length in (2.54, 3.81, 5.08):
             placed = _stub_attempt(
@@ -739,6 +771,7 @@ def _stub_labels(
                 placed_boxes,
                 chosen,
                 pin_points,
+                segments,
             )
             if placed is not None:
                 stubs.append(placed)
@@ -761,6 +794,7 @@ def _stub_attempt(
     placed_boxes: list[tuple[float, float, float, float]],
     chosen: list[tuple[tuple[float, float], str]],
     pin_points: list[tuple[float, float]],
+    segments: list[tuple[tuple[float, float], tuple[float, float]]],
 ) -> tuple[tuple[float, float], tuple[float, float]] | None:
     for dx, dy in directions:
         stub_end = (round(base[0] + dx * length, 3), round(base[1] + dy * length, 3))
@@ -776,7 +810,12 @@ def _stub_attempt(
         for justify in justifies:
             box = _label_box(net, stub_end, justify)
             if _label_conflicts(
-                box, stub_end, [stub, *all_segments], obstacles + placed_boxes, page
+                box,
+                stub_end,
+                [stub, *all_segments],
+                obstacles + placed_boxes,
+                page,
+                (stub, *segments),
             ):
                 continue
             chosen.append((stub_end, justify))
@@ -811,6 +850,7 @@ def _label_texts(
 ) -> tuple[
     list[str],
     list[tuple[tuple[float, float], tuple[float, float]]],
+    dict[str, list[tuple[int, int]]],
 ]:
     """Place two collision-free labels per fully wired signal net.
 
@@ -837,6 +877,7 @@ def _label_texts(
     page = (420.0, 297.0)
     lines: list[str] = []
     stub_segments: list[tuple[tuple[float, float], tuple[float, float]]] = []
+    stub_splits: dict[str, list[tuple[int, int]]] = {}
     placed_boxes: list[tuple[float, float, float, float]] = []
     for net in sorted(drawing.wires):
         if _rail_kind(circuit, net) is not None:
@@ -845,6 +886,9 @@ def _label_texts(
             net, segments_mm[net], all_segments, obstacles, page, placed_boxes, pin_points
         )
         stub_segments.extend(stubs)
+        stub_splits[net] = [
+            (round(start[0] / GRID_MM), round(start[1] / GRID_MM)) for start, _ in stubs
+        ]
         for (x, y), justify in chosen:
             identity = f"label:{net}:{round(x, 3)},{round(y, 3)}:{justify}"
             lines.append(
@@ -857,7 +901,7 @@ def _label_texts(
                     ]
                 )
             )
-    return lines, stub_segments
+    return lines, stub_segments, stub_splits
 
 
 def _no_connect_texts(circuit: Circuit, layout: Layout, table: SymbolTable) -> list[str]:
@@ -1004,7 +1048,7 @@ def export_kicad(
     if flag is None:
         raise DiagenExportError("PWR_FLAG symbol is unavailable")
 
-    labels, stub_segments = _label_texts(circuit, drawing, table, layout)
+    labels, stub_segments, stub_splits = _label_texts(circuit, drawing, table, layout)
     wire_segments = [
         (
             (segment[0][0] * GRID_MM, segment[0][1] * GRID_MM),
@@ -1092,7 +1136,7 @@ def export_kicad(
     power.extend(flag_texts)
 
     no_connects = _no_connect_texts(circuit, layout, table)
-    wires = _wire_texts(drawing) + _stub_wire_texts(stub_segments)
+    wires = _wire_texts(drawing, stub_splits) + _stub_wire_texts(stub_segments)
 
     header = [
         "(kicad_sch",

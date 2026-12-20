@@ -130,6 +130,10 @@ Symbol rules:
 
 - A capacitor is never a rectangle; a resistor is never a zig-zag on a European-style
   sheet; a diode, LED or zener is never a rectangle.
+- A two-terminal part whose package has an extra hidden no-connect pin (for example a
+  3-pin SOT-23 zener diode) is still a two-terminal part: its anode and cathode are the
+  two terminals, the extra pin is marked NC, and the part takes the same shunt or
+  series orientation as any other two-terminal part.
 - A fuse is never a bare rectangle: the IEC fuse body carries the through-line along
   the pin axis. A push button or switch is never a rectangle: draw the two contacts
   and the actuator. A MOSFET or thyristor is never a rectangle: draw the standard
@@ -182,8 +186,11 @@ Two crossing wires without a dot are not connected.
   block.
 - Align before route. A series part feeding an IC input shares that input's row
   before the net is routed; when its upstream side then needs a different row,
-  that side gets one reserved L. A staircase of small jogs is not a substitute
-  for alignment.
+  that side gets one reserved L. A connector also aligns its connected signal
+  pins to linked parts in other columns of its block, including two-terminal
+  series parts such as a fuse, resistor or diode; when several linked rows
+  exist, the connector takes the median linked row. A staircase of small jogs
+  is not a substitute for alignment.
 - Nets that cross the sheet (power, ground, buses) use power symbols and labels, not
   one long wire. A label with a single occurrence is an error.
 - A bias net that spans functional regions may be declared by the board as a
@@ -193,7 +200,8 @@ Two crossing wires without a dot are not connected.
 - A fully wired net carries no label. A label appears only at a block boundary, at a
   source or at a sink; it is an annotation, not a substitute for a wire.
 - A label stub is one straight segment from the anchor to its wire, never a
-  Pi-shaped detour.
+  Pi-shaped detour. When no wire endpoint has clear label space, the label
+  attaches to the interior of a wire segment with one perpendicular stub.
 - A pin intentionally left open is marked NC. A pin with no wire and no mark is not
   allowed.
 - Two symbols may be placed pin-to-pin only when their pin coordinates match exactly.

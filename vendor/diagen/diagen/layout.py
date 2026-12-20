@@ -158,7 +158,10 @@ def rail_symbol(kind, net, pos, d, glyph=None):
         prims.append(Line([(sx, sy), (sx, sy + (-0.5 if up else 0.5))]))
         sy += -0.5 if up else 0.5
     prims.append(Line([(sx - 0.5, sy), (sx + 0.5, sy)]))
-    prims.append(Text((sx, sy + (-0.12 if up else 0.12)), label, "s" if up else "n", 0.9))
+    if d in ("L", "R"):
+        prims.append(Text((sx, sy + 0.12), label, "n", 0.9))
+    else:
+        prims.append(Text((sx, sy + (-0.12 if up else 0.12)), label, "s" if up else "n", 0.9))
     return prims
 
 
@@ -238,6 +241,7 @@ class Layout:
         self.line_h = self._float_option("text_height", LINE_H)
         self.label_line = self._float_option("label_line", LABEL_LINE)
         self.hflip = self._ref_set(self.opts.get("hflip"))
+        self.pullup_taps = self.opts.get("pullup_taps") in (True, "true")
         self.declared_bus = self._ref_set(self.opts.get("bus_nets"))
         self.insts: dict[str, Inst] = {}
         self.nodes: list[Node] = []
@@ -865,6 +869,82 @@ class Layout:
         for net, sides in by_net.items():
             if sides["pos"] and sides["low"]:
                 self._attach(sides["low"][0], sides["pos"][0], "under")
+
+        # c2) pull-ups on the output net of a series part sit above the wire
+        # just outside the `b` pin (tap), like the reference drawing, instead
+        # of becoming an extra anchor column on the wrong side of the part.
+        for (snet, rnet), cid in list(shunt_anchor.items()) if self.pullup_taps else []:
+            if taken(cid) or self.orail(rnet) != "pos":
+                continue
+            for c in comps:
+                if taken(c.id) or c.id == cid:
+                    continue
+                inst = self.insts[c.id]
+                if not inst.sym.two_terminal or len(c.pins) != 2:
+                    continue
+                if not all(self.is_signal(n) for n in c.pins.values()):
+                    continue
+                if c.pins.get("b") != snet or c.pins.get("a") == snet:
+                    continue
+                self._attach(cid, c.id, ("tap", "b", self._shunt_info(cid)[0]))
+                break
+
+        # c3) a pull-up on a net with no series part taps the wire above a
+        # same-region receiver pin instead of becoming an anchor column.
+        for (snet, rnet), cid in list(shunt_anchor.items()) if self.pullup_taps else []:
+            if taken(cid) or self.orail(rnet) != "pos":
+                continue
+            sp = self._shunt_info(cid)[0]
+            region = self.insts[cid].comp.attrs.get("region")
+            for c in comps:
+                if c.id == cid or taken(c.id):
+                    continue
+                inst = self.insts[c.id]
+                if inst.sym.two_terminal or c.type in ("input", "output"):
+                    continue
+                if isinstance(region, str) and inst.comp.attrs.get("region") != region:
+                    continue
+                for p, net in c.pins.items():
+                    if net != snet or p not in inst.sym.pins:
+                        continue
+                    if inst.pin_dir(p) not in ("L", "R"):
+                        continue
+                    self._attach(cid, c.id, ("tap", p, sp))
+                    break
+                if taken(cid):
+                    break
+
+        # c4) a gate-drive series resistor stacks vertically above a low-side
+        # gate pulldown on its output net, in line with the gate junction.
+        for c in comps if self.pullup_taps else []:
+            if taken(c.id):
+                continue
+            inst = self.insts[c.id]
+            if not inst.sym.two_terminal or len(c.pins) != 2:
+                continue
+            a, b = c.pins.get("a"), c.pins.get("b")
+            if a is None or b is None or a == b:
+                continue
+            if not (self.is_signal(a) and self.is_signal(b)):
+                continue
+            if not any(
+                self.insts[o].comp.type in (*TRANSISTORS, "transistor")
+                and p in self.insts[o].sym.pins
+                and self.insts[o].sym.pins[p].kind == "in"
+                and self.insts[o].pin_dir(p) in ("L", "R")
+                for o, p in self.net_pins[b]
+            ):
+                continue
+            for (snet, rnet), sid in shunt_anchor.items():
+                if snet != b or sid == c.id or taken(sid):
+                    continue
+                if self.orail(rnet) not in ("gnd", "neg"):
+                    continue
+                info = self._shunt_info(sid)
+                if info is None or self.insts[sid].pin_dir(info[0]) not in ("U", "D"):
+                    continue
+                self._attach(c.id, sid, ("stack", info[0], "b"))
+                break
 
         # d) series parts: in parallel with each other, or feedback around a part
         series = [
@@ -1595,6 +1675,20 @@ class Layout:
                 inst.t = inst.moved(math.floor(pb[0] - 0.6 - cb[2]), 0)
             else:
                 inst.t = inst.moved(math.ceil(pb[2] + 0.6 - cb[0]), 0)
+            return
+        if isinstance(kind, tuple) and kind[0] == "tap":
+            # pull-up above the wire just outside a series part's b pin or a
+            # receiver pin on the same signal net
+            _, hp, sp = kind
+            bx, by = parent.pin_pos(hp)
+            out = DIRS[parent.pin_dir(hp)]
+            for rot in range(4):
+                t = Transform(rot)
+                if t.dir(inst.sym.pins[sp].dir) == "D":
+                    inst.t = t
+                    break
+            sx, sy = inst.pin_pos(sp)
+            inst.t = inst.moved(bx + out[0] * 3 - sx, by - 3 - sy)
             return
         if isinstance(kind, tuple):  # stacked on a vertical pin
             _, hp, sp = kind

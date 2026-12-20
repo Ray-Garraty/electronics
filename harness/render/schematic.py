@@ -1736,6 +1736,9 @@ def _connector_label_bases(
                     x = px - distance if going_left else px + distance
                     bases.append((x, above, anchor))
                     bases.append((x, below, anchor))
+                x = px + 0.25 if going_left else px - 0.25
+                bases.append((x, above, anchor))
+                bases.append((x, below, anchor))
             elif abs(px - qx) < 1e-6 and abs(py - qy) > 1e-6:
                 below_pin = qy > py
                 for distance in (0.64, 3.18, 5.72, 8.26):
