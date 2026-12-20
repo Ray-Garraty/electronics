@@ -153,8 +153,34 @@ def _segment_count(dx: float, dy: float, step_x: float, step_y: float, line_no: 
 def _check_map(heightmap: CandleMap) -> None:
     if heightmap.grid_x < 2 or heightmap.grid_y < 2:
         raise TransformError("map grid must be at least 2x2")
-    if any(math.isnan(value) for row in heightmap.values for value in row):
-        raise TransformError("map contains an unprobed point")
+    if heightmap.z_bottom >= heightmap.z_top:
+        raise TransformError("map z envelope must be non-empty")
+    for row in heightmap.values:
+        for value in row:
+            if math.isnan(value):
+                raise TransformError("map contains an unprobed point")
+            if not math.isfinite(value):
+                raise TransformError("map contains a non-finite value")
+            if value < heightmap.z_bottom or value > heightmap.z_top:
+                raise TransformError(
+                    f"map value {value:g} is outside the z envelope "
+                    f"[{heightmap.z_bottom:g}, {heightmap.z_top:g}]"
+                )
+
+
+def _bicubic_delta(heightmap: CandleMap, x: float, y: float, line_no: int) -> float:
+    try:
+        delta = bicubic(heightmap, x, y)
+    except MapError as exc:
+        raise TransformError(f"line {line_no}: {exc}") from exc
+    if not math.isfinite(delta):
+        raise TransformError(f"line {line_no}: interpolated map delta is not finite")
+    if delta < heightmap.z_bottom - _TOLERANCE or delta > heightmap.z_top + _TOLERANCE:
+        raise TransformError(
+            f"line {line_no}: interpolated map delta {delta:g} is outside the z envelope "
+            f"[{heightmap.z_bottom:g}, {heightmap.z_top:g}]"
+        )
+    return delta
 
 
 def _render(
@@ -223,10 +249,7 @@ def _first_xy(
         raise TransformError(f"line {line.line_no}: no known start position")
     if end_z < 0:
         raise TransformError(f"line {line.line_no}: first X/Y move must be at a safe Z")
-    try:
-        z = end_z + bicubic(heightmap, end_x, end_y)
-    except MapError as exc:
-        raise TransformError(f"line {line.line_no}: {exc}") from exc
+    z = end_z + _bicubic_delta(heightmap, end_x, end_y, line.line_no)
     _add_segments(total, 1)
     state.x = end_x
     state.y = end_y
@@ -260,10 +283,7 @@ def _subdivide(
         x = start_x + (end_x - start_x) * ratio
         y = start_y + (end_y - start_y) * ratio
         original_z = start_z + (end_z - start_z) * ratio
-        try:
-            z = original_z + bicubic(heightmap, x, y)
-        except MapError as exc:
-            raise TransformError(f"line {line.line_no}: {exc}") from exc
+        z = original_z + _bicubic_delta(heightmap, x, y, line.line_no)
         emitted.append(
             _render(
                 motion,

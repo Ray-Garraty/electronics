@@ -141,3 +141,31 @@ def test_invalid_utf8_is_rejected(tmp_path: Path) -> None:
     path.write_bytes(b"candle map v3\n\xff\n")
     with pytest.raises(MapError, match="UTF-8"):
         load_map(path)
+
+
+def test_writer_preserves_values_outside_the_header_envelope_without_clamping() -> None:
+    heightmap = replace(_map(), values=((0.0, 6.0, 0.0), (0.0, 6.0, 0.0)))
+    text = to_text(heightmap)
+    parsed = parse_map(text)
+    assert parsed.values == ((0.0, 6.0, 0.0), (0.0, 6.0, 0.0))
+    assert parsed.z_top == heightmap.z_top
+
+
+def test_bicubic_returns_out_of_envelope_interpolation_without_clamping() -> None:
+    heightmap = replace(
+        _map(),
+        values=((0.0, 5.0, 5.0), (0.0, 5.0, 5.0)),
+        z_bottom=0.0,
+        z_top=5.0,
+        interpolation_points_x=3,
+        interpolation_points_y=2,
+    )
+    interpolated = bicubic(heightmap, 13.5, 0.0)
+    assert interpolated == pytest.approx(5.3696875)
+    assert interpolated > heightmap.z_top
+
+
+def test_writer_rejects_non_finite_values() -> None:
+    heightmap = replace(_map(), values=((0.0, float("inf"), 0.02), (0.0, 0.0, 0.0)))
+    with pytest.raises(MapError, match="non-finite"):
+        to_text(heightmap)

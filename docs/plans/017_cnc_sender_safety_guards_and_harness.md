@@ -424,7 +424,7 @@ adds permanent regression tests.
         tests/tools/test_job_runner.py`; `make check` on staged card files.
       VALIDATES: audit F-11; plan 004 D-1/D-8.
 
-- [ ] TASK-11: Enforce the height-map delta envelope without clamping
+- [x] TASK-11: Enforce the height-map delta envelope without clamping
       DEPENDS ON: TASK-10
       PRECONDITIONS: TASK-10 done; plan 016 all `[x]`; no live port.
       ACTIONS: in `tools/cnc_sender/heightmap.py` require every stored map value and
@@ -523,5 +523,5 @@ adds permanent regression tests.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the
 same step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-11
+current_task: TASK-12
 last_updated: 2026-12-20

@@ -140,3 +140,43 @@ def test_map_below_two_by_two_fails() -> None:
     heightmap = replace(_map(), grid_x=1, grid_y=1, values=((0.0,),))
     with pytest.raises(TransformError, match="2x2"):
         transform_plan(_plan(), heightmap)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "match"),
+    [
+        ({"z_top": 0.024}, "envelope"),
+        ({"z_bottom": 0.001}, "envelope"),
+    ],
+)
+def test_stored_value_outside_the_envelope_is_rejected(
+    overrides: dict[str, float], match: str
+) -> None:
+    heightmap = replace(_map(), **overrides)
+    with pytest.raises(TransformError, match=match):
+        transform_plan(_plan(), heightmap)
+
+
+@pytest.mark.parametrize(
+    ("values", "z_bottom", "z_top"),
+    [
+        (((0.0, 5.0, 5.0), (0.0, 5.0, 5.0)), 0.0, 5.0),
+        (((0.0, -5.0, -5.0), (0.0, -5.0, -5.0)), -5.0, 0.0),
+    ],
+)
+def test_interpolated_value_outside_the_envelope_is_rejected_without_output(
+    values: tuple[tuple[float, ...], ...], z_bottom: float, z_top: float
+) -> None:
+    heightmap = replace(_map(), values=values, z_bottom=z_bottom, z_top=z_top)
+    plan = _plan_from("G21\nG90\nG0 Z3\nG0 X0 Y0\nG1 F100\nG1 Z0\nG1 X13.5 Y0\n")
+    with pytest.raises(TransformError, match="envelope"):
+        transform_plan(plan, heightmap)
+
+
+def test_two_runs_produce_byte_identical_derived_plan_and_metadata() -> None:
+    first = transform_plan(_plan(), _map())
+    second = transform_plan(_plan(), _map())
+    assert first.plan.wire_text == second.plan.wire_text
+    assert first.plan.sha256 == second.plan.sha256
+    assert first.original_sha256 == second.original_sha256 == _plan().sha256
+    assert first.map_sha256 == second.map_sha256 == _map().sha256
