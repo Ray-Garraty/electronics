@@ -669,8 +669,8 @@ def test_controller_goto_work_runs_without_g92_reference(tmp_path: Path) -> None
         controller._state = _healthy_state(baseline=missing_g92)  # type: ignore[attr-defined]
         assert controller.control_gate().goto_work is True
         before = list(fake.written)
-        controller.goto_work()
-        _wait_until(lambda: "G0 X0 Y0" in fake.written)
+        controller.goto_work(85.0)
+        _wait_until(lambda: "G1 X0 Y0 F85" in fake.written)
         controller.worker.wait_idle(3.0)
         added = fake.written[len(before) :]
         assert not any("Z" in line for line in added if line != "?")

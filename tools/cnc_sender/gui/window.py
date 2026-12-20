@@ -345,7 +345,8 @@ class MainWindow(QMainWindow):
             if key == "home":
                 self.controller.home()
             elif key == "goto_work":
-                self.controller.goto_work()
+                max_xy, _max_z = self.controller.jog_feed_limits()
+                self.controller.goto_work(min(self.manual_panel.jog_speed(), max_xy))
             elif key == "probe_z":
                 self.controller.probe_z()
             elif key == "set_work_zero":

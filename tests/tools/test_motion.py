@@ -297,9 +297,9 @@ def test_work_zero_rejects_a_non_idle_machine(tmp_path: Path) -> None:
 def test_goto_work_moves_only_xy_without_z(tmp_path: Path) -> None:
     session, journal, fake = _session(tmp_path)
     start = len(fake.written)
-    goto_work_xy(session)
+    goto_work_xy(session, LIMITS)
     lines = [line for line in fake.written[start:] if line != "?"]
-    assert lines == ["G21 G90 G94", "G0 X0 Y0"]
+    assert lines == ["G21 G90 G94", "G1 X0 Y0 F200"]
     assert not any("Z" in line for line in lines)
     assert _g54_lines(session) == ["[G54:0.000,0.000,0.000]"]
     session.release()
@@ -312,11 +312,25 @@ def test_goto_work_moves_only_xy_without_z(tmp_path: Path) -> None:
     assert ends[0].payload.get("position") == [0.0, 0.0, 0.0]
 
 
+def test_goto_work_uses_the_requested_feed_and_rejects_over_cap(tmp_path: Path) -> None:
+    session, journal, fake = _session(tmp_path)
+    start = len(fake.written)
+    goto_work_xy(session, LIMITS, feed=85.0)
+    lines = [line for line in fake.written[start:] if line != "?"]
+    assert lines == ["G21 G90 G94", "G1 X0 Y0 F85"]
+    with pytest.raises(MotionError, match="exceeds"):
+        goto_work_xy(session, LIMITS, feed=LIMITS.max_feed_xy + 1)
+    session.release()
+    events = list(read_events(journal))
+    starts = [event for event in events if event.type == "goto_work_start"]
+    assert starts[0].payload.get("feed") == 85.0
+
+
 def test_goto_work_rejects_a_non_idle_machine(tmp_path: Path) -> None:
     session, _journal, fake = _session(tmp_path)
     fake.set_state("Hold")
     with pytest.raises(MotionError, match="Idle"):
-        goto_work_xy(session)
+        goto_work_xy(session, LIMITS)
     session.release()
 
 
@@ -447,7 +461,7 @@ def test_other_actions_never_home(tmp_path: Path) -> None:
     session, _journal, fake = _session(tmp_path)
     jog(session, "X", 1, 1.0, None, LIMITS)
     set_work_xy_zero(session)
-    goto_work_xy(session)
+    goto_work_xy(session, LIMITS)
     cancel_jog(session)
     session.release()
     assert "$H" not in fake.written
@@ -582,10 +596,10 @@ def _motion_written(fake: FakeGrbl, start: int) -> list[str]:
 def test_goto_work_ignores_g92_z_reference(tmp_path: Path) -> None:
     session, _journal, fake = _session(tmp_path, _NoG92Fake())
     start = len(fake.written)
-    goto_work_xy(session)
+    goto_work_xy(session, LIMITS)
     lines = [line for line in fake.written[start:] if line != "?"]
     session.release()
-    assert lines == ["G21 G90 G94", "G0 X0 Y0"]
+    assert lines == ["G21 G90 G94", "G1 X0 Y0 F200"]
 
 
 def test_goto_work_requires_fresh_baseline_after_gap_event(tmp_path: Path) -> None:
@@ -594,7 +608,7 @@ def test_goto_work_requires_fresh_baseline_after_gap_event(tmp_path: Path) -> No
     start = len(fake.written)
 
     with pytest.raises(MotionError):
-        goto_work_xy(session)
+        goto_work_xy(session, LIMITS)
 
     assert _motion_written(fake, start) == []
     session.release()
@@ -607,7 +621,7 @@ def test_goto_work_refuses_missing_or_nonfinite_frame_or_position(
     session, _journal, _fake = _session(tmp_path, fake_cls())
 
     with pytest.raises(MotionError):
-        goto_work_xy(session)
+        goto_work_xy(session, LIMITS)
     session.release()
 
 
@@ -658,10 +672,10 @@ def test_goto_work_leaves_a_high_z_untouched(tmp_path: Path) -> None:
     session.poll_status(actor="manual")
     start = len(fake.written)
 
-    goto_work_xy(session)
+    goto_work_xy(session, LIMITS)
 
     added = fake.written[start:]
-    assert "G0 X0 Y0" in added
+    assert "G1 X0 Y0 F200" in added
     assert not any("Z" in line for line in added if line not in {"?"})
     assert fake.position[2] == pytest.approx(10.0)
     session.release()
@@ -673,11 +687,11 @@ def test_goto_work_alarm_stops_before_next_line(tmp_path: Path) -> None:
     start = len(fake.written)
 
     with pytest.raises(MotionError, match="ALARM:1"):
-        goto_work_xy(session)
+        goto_work_xy(session, LIMITS)
 
     added = fake.written[start:]
     assert "G21 G90 G94" in added
-    assert "G0 X0 Y0" not in added
+    assert "G1 X0 Y0 F200" not in added
     session.release()
     ends = [event for event in read_events(journal) if event.type == "goto_work_end"]
     assert len(ends) == 1

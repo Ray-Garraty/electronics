@@ -68,8 +68,8 @@ class FakeController:
     def home(self) -> None:
         self.calls.append("home")
 
-    def goto_work(self) -> None:
-        self.calls.append("goto_work")
+    def goto_work(self, feed: float | None = None) -> None:
+        self.calls.append("goto_work" if feed is None else f"goto_work:{feed:g}")
 
     def probe_z(self) -> None:
         self.calls.append("probe_z")
@@ -213,6 +213,17 @@ def test_position_is_hidden_until_homing_references_the_machine(
         window.status_received.emit(MachineState(state="Idle", position=(1.5, 2.25, -3.0)))
         app.processEvents()
         assert window.status_panel.position_text == "1.500, 2.250, -3.000"
+    finally:
+        window.close()
+
+
+def test_goto_work_macro_passes_the_speed_slider_feed(app: QApplication, tmp_path: Path) -> None:
+    controller = FakeController()
+    window = MainWindow(controller, settings=_settings(tmp_path))
+    try:
+        window.manual_panel.speed_slider.setValue(75)
+        window._on_macro("goto_work")
+        assert "goto_work:75" in controller.calls
     finally:
         window.close()
 

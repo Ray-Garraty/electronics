@@ -547,15 +547,18 @@ def set_work_xy_zero(session: Session, *, actor: str = "motion") -> None:
 
 def goto_work_xy(
     session: Session,
+    limits: LimitsConfig,
     *,
+    feed: float | None = None,
     actor: str = "motion",
 ) -> None:
-    """Move to the G54 X0 Y0 origin without touching Z."""
+    """Move to the G54 X0 Y0 origin at a bounded feed without touching Z."""
     _require_idle(session, "goto-work", actor)
     _machine, position, _g54 = _work_frame(session, "goto-work")
-    start: dict[str, object] = {"position": list(position)}
+    resolved_feed = _feed("X", feed, limits)
+    start: dict[str, object] = {"position": list(position), "feed": resolved_feed}
     session.record("goto_work_start", subsystem="motion", actor=actor, payload=start)
-    for line in ("G21 G90 G94", "G0 X0 Y0"):
+    for line in ("G21 G90 G94", f"G1 X0 Y0 F{resolved_feed:g}"):
         responses = session.command(line, actor=actor, subsystem="motion")
         fault = _fault_code(responses)
         if fault is not None:

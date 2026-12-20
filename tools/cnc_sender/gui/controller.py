@@ -419,8 +419,8 @@ class SenderController:
     def home(self) -> None:
         self._submit("homing", self._home, gate="home")
 
-    def goto_work(self) -> None:
-        self._submit("к рабочим координатам", self._goto_work, gate="goto_work")
+    def goto_work(self, feed: float | None = None) -> None:
+        self._submit("к рабочим координатам", self._goto_work, feed, gate="goto_work")
 
     def probe_z(self) -> None:
         self._submit("проба Z", self._probe_z, gate="coordinates")
@@ -756,10 +756,10 @@ class SenderController:
         home(session, actor="gui")
         self._emit_status(session.machine)
 
-    def _goto_work(self) -> None:
+    def _goto_work(self, feed: float | None = None) -> None:
         session = self._require_session()
         self._require_session_gate(session, "к рабочим координатам", "goto_work")
-        goto_work_xy(session, actor="gui")
+        goto_work_xy(session, self._require_limits(), feed=feed, actor="gui")
         self._emit_status(session.machine)
 
     def _probe_z(self) -> None:
