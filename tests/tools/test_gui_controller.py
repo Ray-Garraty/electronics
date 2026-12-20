@@ -891,6 +891,54 @@ def test_probe_z_guard_abort_alerts_and_keeps_zero_xy(tmp_path: Path) -> None:
         controller.shutdown()
 
 
+def test_home_alarm8_reset_silence_surfaces_error_unknown_and_clears_busy(
+    tmp_path: Path,
+) -> None:
+    fake = FakeGrbl()
+    fake.set_wco((0.0, 0.0, 0.0))
+    fake.homing_alarm_then_reset(8)
+
+    def factory(journal: Path) -> Session:
+        return Session(
+            journal,
+            repo_root=REPO_ROOT,
+            transport_factory=lambda port, baud: fake,
+            clock=lambda: FIXED_TS,
+        )
+
+    controller = SenderController(REPO_ROOT, tmp_path / "gui_reset.jsonl", session_factory=factory)
+    statuses: list[MachineState] = []
+    errors: list[str] = []
+    busy: list[bool] = []
+    controller.on_status = statuses.append
+    controller.on_error = errors.append
+    controller.on_busy = busy.append
+    journal = tmp_path / "gui_reset.jsonl"
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        assert controller.worker.wait_idle(3.0)
+        controller.home()
+        _wait_until(lambda: bool(errors) and not controller.worker.busy, 3.0)
+        assert controller.worker.wait_idle(1.0)
+        assert "reset" in errors[-1]
+        assert statuses[-1].state == "Unknown"
+        assert busy[-1] is False
+        assert controller.control_gate().ready is False
+        written = list(fake.written)
+        controller.refresh()
+        _wait_until(lambda: not controller.worker.busy, 3.0)
+        assert fake.written == written
+        events = list(read_events(journal))
+        assert any(
+            event.type == "line_error" and event.payload.get("code") == "ALARM:8"
+            for event in events
+        )
+        assert any(event.type == "home_fail" for event in events)
+    finally:
+        controller.shutdown()
+
+
 def test_probe_z_refuses_a_lost_position_frame_after_a_reset_until_homed(
     tmp_path: Path,
 ) -> None:

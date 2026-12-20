@@ -593,6 +593,8 @@ class SenderController:
                 self._emit_status(self._session.machine)
             return
         self._emit_text(self.on_error, f"{label}: {exc}")
+        if self._session is not None:
+            self._emit_status(self._session.machine)
 
     def _require_session(self) -> Session:
         if self._session is None:

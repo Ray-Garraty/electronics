@@ -200,6 +200,8 @@ class FakeGrbl:
         self._delayed_polls = 0
         self._remaining_polls = 0
         self._probe_guard_next: tuple[str, str | None] | None = None
+        self._homing_reset_alarm: int | None = None
+        self._homing_reset_silent = False
         self._door_ajar = False
         self.xy_steps: list[tuple[str, float]] = []
         self.refused_xy_lines: list[str] = []
@@ -324,6 +326,10 @@ class FakeGrbl:
     def set_single_axis_homing(self, enabled: bool) -> None:
         self.single_axis_homing = enabled
 
+    def homing_alarm_then_reset(self, number: int = 8) -> None:
+        """Make ``$H`` answer ``ALARM:n``, a stale ``ok`` and the boot banner, then go silent."""
+        self._homing_reset_alarm = number
+
     def set_probe_surface(self, surface: Callable[[float, float], float]) -> None:
         self._probe_surface = surface
 
@@ -339,9 +345,11 @@ class FakeGrbl:
     def write(self, data: bytes) -> None:
         if self.closed:
             raise TransportError("fake Grbl transport is closed")
+        self._record_written(data)
+        if self._homing_reset_silent:
+            return
         if 0x85 in data:
             self._jog_cancel()
-        self._record_written(data)
         for byte in data:
             self._consume_byte(byte)
 
@@ -1155,6 +1163,16 @@ class FakeGrbl:
         self._send("ok")
 
     def _homing(self, line: str) -> None:
+        if self._homing_reset_alarm is not None:
+            number = self._homing_reset_alarm
+            self._homing_reset_alarm = None
+            self._homing_reset_silent = True
+            self._state = "Alarm"
+            self._substate = None
+            self._send(f"ALARM:{number}")
+            self._send("ok")
+            self._send("Grbl 1.1f ['$' for help]")
+            return
         if self._probe_down_axis([self._x, self._y, 0.0]) is not None:
             self._send("[MSG:PROBE_EVENT axis=Z dir=-1 state=blocked]")
             self._state = "Idle"

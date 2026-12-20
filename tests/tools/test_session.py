@@ -666,7 +666,9 @@ def _scripted_session(
     return session, journal, transport
 
 
-def test_reset_banner_during_command_records_one_gap_and_rebaselines(tmp_path: Path) -> None:
+def test_reset_banner_during_command_records_one_gap_and_interrupts_without_baseline(
+    tmp_path: Path,
+) -> None:
     session, journal, transport = _scripted_session(
         tmp_path,
         {"G1 X1": ["Grbl 1.1h ['$' for help]", "ok", "error:1"]},
@@ -674,15 +676,20 @@ def test_reset_banner_during_command_records_one_gap_and_rebaselines(tmp_path: P
     with pytest.raises(MachineResetError, match="reset"):
         session.command("G1 X1", actor="cli")
     projection = session.projection
+    with pytest.raises(MachineResetError, match="reset"):
+        session.command("G4 P0", actor="cli")
+    assert "G4 P0" not in transport.written
     session.release()
 
-    assert projection.state == "Idle"
-    assert set(projection.baseline) == BASELINE
+    assert projection.state == "Unknown"
+    assert session.machine.gap_pending is True
+    assert set(projection.baseline) == set()
     events = list(read_events(journal))
     gaps = [event for event in events if event.type == "gap"]
     assert len(gaps) == 1
     assert gaps[0].payload.get("reason") == "reset_banner"
     assert transport.written.count("G1 X1") == 1
+    assert transport.written.count("$I") == 1
     assert not [
         event for event in events if event.type == "ack" and event.payload.get("line") == "G1 X1"
     ]
@@ -707,6 +714,35 @@ def test_reset_banner_during_command_records_one_gap_and_rebaselines(tmp_path: P
     report = evaluate_preflight(at_gap)
     assert report.ok is False
     assert next(check.ok for check in report.checks if check.name == "connection") is False
+
+
+def test_reset_banner_pending_clears_after_reconnect(tmp_path: Path) -> None:
+    session, _journal, transport = _scripted_session(
+        tmp_path,
+        {"G1 X1": ["Grbl 1.1h ['$' for help]", "ok"]},
+        name="reset_reconnect",
+    )
+    with pytest.raises(MachineResetError):
+        session.command("G1 X1", actor="cli")
+    with pytest.raises(MachineResetError):
+        session.command("G4 P0", actor="cli")
+    assert "G4 P0" not in transport.written
+    projection = session.reconnect("fake")
+    assert projection.state == "Idle"
+    assert set(projection.baseline) == BASELINE
+    assert session.command("G4 P0", actor="cli") == ("ok",)
+    session.release()
+
+
+def test_reset_banner_during_a_status_poll_raises_without_waiting(tmp_path: Path) -> None:
+    session, journal, transport = _scripted_session(tmp_path, {}, name="status_reset")
+    transport.script("?", ["Grbl 1.1f ['$' for help]"])
+    with pytest.raises(MachineResetError, match="reset"):
+        session.poll_status(actor="gui")
+    session.release()
+    events = list(read_events(journal))
+    gaps = [event for event in events if event.type == "gap"]
+    assert [event.payload.get("reason") for event in gaps] == ["reset_banner"]
 
 
 class _LossyFake(FakeGrbl):

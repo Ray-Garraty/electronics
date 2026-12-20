@@ -248,6 +248,7 @@ class Session:
         self._probe_lock_failure: ProbeLockFailure | None = None
         self._probe_locked = False
         self._position_frame_valid = True
+        self._reset_pending = False
         self._last_telemetry_monotonic: float | None = None
         self._cancel_event = threading.Event()
         self._framer = SerialLineFramer()
@@ -328,6 +329,7 @@ class Session:
             self._probe_lock_failure = None
             self._probe_locked = False
             self._position_frame_valid = True
+            self._reset_pending = False
             self._last_telemetry_monotonic = None
             self._protocol.reset()
             self._reset_framing()
@@ -344,12 +346,17 @@ class Session:
         return self.projection
 
     def _baseline(self) -> None:
-        for command in _BASELINE_COMMANDS:
-            self.command(command, actor=self._actor, subsystem="baseline")
-        self._flush()
-        self._gap_open = False
-        if self.machine.state == "Alarm":
-            self._position_frame_valid = False
+        self._reset_pending = False
+        try:
+            for command in _BASELINE_COMMANDS:
+                self.command(command, actor=self._actor, subsystem="baseline")
+            self._flush()
+            self._gap_open = False
+            if self.machine.state == "Alarm":
+                self._position_frame_valid = False
+        except Exception:
+            self._reset_pending = True
+            raise
 
     def command(
         self,
@@ -364,6 +371,10 @@ class Session:
         self._ensure_not_cancelled()
         _log, transport = self._require_open()
         self._raise_if_probe_failure()
+        if self._reset_pending:
+            raise MachineResetError(
+                "machine reset observed; reconnect or re-baseline before commands"
+            )
         resolved_actor = actor or self._actor
         if (
             self._probe_locked
@@ -571,9 +582,6 @@ class Session:
         if not poll:
             self._notify(self.on_rx, line)
         if is_reset_banner(line):
-            if status:
-                self._record_gap("reset_banner", actor)
-                return False
             self._handle_reset_banner(actor, text)
         response = self._protocol.consume(line)
         if _is_stale_reply(response):
@@ -623,6 +631,8 @@ class Session:
         )
 
     def _handle_reset_banner(self, actor: str, waiting_for: str) -> None:
+        self._reset_pending = True
+        self._position_frame_valid = False
         if self._resetting:
             self._record_gap("reset_banner", actor)
             raise MachineResetError(f"machine reset again while waiting for '{waiting_for}'")
@@ -630,7 +640,6 @@ class Session:
         try:
             self._record_gap("reset_banner", actor)
             self._drain_reset(actor)
-            self._baseline()
         finally:
             self._resetting = False
         raise MachineResetError(f"machine reset while waiting for '{waiting_for}'")

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import threading
 from pathlib import Path
 
 import pytest
@@ -343,6 +344,55 @@ def test_home_runs_one_cycle_and_records_success(tmp_path: Path) -> None:
     assert "home_fail" not in [event.type for event in events]
     assert ends[0].payload.get("position") == [0.0, 0.0, 0.0]
     assert ends[0].payload.get("duration_s") is not None
+
+
+def test_home_returns_after_alarm8_reset_banner_on_a_silent_controller(tmp_path: Path) -> None:
+    fake = FakeGrbl()
+    fake.homing_alarm_then_reset(8)
+    journal = tmp_path / "home_reset.jsonl"
+    session = Session(
+        journal,
+        repo_root=REPO_ROOT,
+        transport_factory=lambda port, baud: fake,
+        clock=lambda: FIXED_TS,
+    )
+    session.open("fake")
+    cancel = threading.Event()
+    session.bind_cancel_event(cancel)
+    errors: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            home(session)
+        except BaseException as exc:
+            errors.append(exc)
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(2.0)
+    try:
+        assert not worker.is_alive(), "home() blocked on a silent controller after reset"
+        assert len(errors) == 1
+        assert isinstance(errors[0], MotionError)
+        assert "reset" in str(errors[0])
+        assert session.position_homed is False
+        assert fake.written.count("$I") == 1
+        session.flush()
+        events = list(read_events(journal))
+        assert any(
+            event.type == "line_error" and event.payload.get("code") == "ALARM:8"
+            for event in events
+        )
+        gap = [event for event in events if event.type == "gap"]
+        assert [event.payload.get("reason") for event in gap] == ["reset_banner"]
+        fail = [event for event in events if event.type == "home_fail"]
+        assert len(fail) == 1
+        assert "reset" in str(fail[0].payload.get("reason"))
+        assert "home_end" not in [event.type for event in events]
+    finally:
+        cancel.set()
+        worker.join(1.0)
+        session.release()
 
 
 class _HomeAlarmFake(FakeGrbl):

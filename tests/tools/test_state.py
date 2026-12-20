@@ -7,7 +7,7 @@ import pytest
 from harness.common.gcode_contract import load_grbl_responses
 from tools.cnc_sender.events import Event, read_events
 from tools.cnc_sender.limits_config import load_limits_config
-from tools.cnc_sender.session import Session
+from tools.cnc_sender.session import MachineResetError, Session
 from tools.cnc_sender.state import (
     BASELINE_COMMANDS,
     MachineState,
@@ -158,17 +158,33 @@ def test_generic_alarm_requires_operator_unlock_and_records_the_cause(tmp_path: 
 
 
 def test_soft_reset_marks_state_unknown_until_a_baseline(tmp_path: Path) -> None:
-    machine, events = _run(
-        tmp_path,
-        "soft_reset",
-        [("rt", b"\x18"), ("cmd", "?")],
+    records = (
+        *read_transcript(FIXTURES / "baseline.jsonl"),
+        *read_transcript(FIXTURES / "soft_reset.jsonl"),
     )
-    history = _states(events)
-    assert "Unknown" in history
-    assert "Alarm" in history
-    assert machine.state == "Alarm"
-    assert any("to unlock" in message for message in machine.messages)
-    assert "Caution: Unlocked" not in machine.messages
+    transport = TranscriptTransport(records)
+    journal = tmp_path / "soft_reset.jsonl"
+    session = Session(
+        journal,
+        repo_root=REPO_ROOT,
+        transport_factory=lambda port, baud: transport,
+        clock=lambda: FIXED_TS,
+        timeout=1.0,
+    )
+    session.open("transcript")
+    try:
+        session.realtime(b"\x18", actor="test")
+        with pytest.raises(MachineResetError, match="reset"):
+            session.command("?", actor="test")
+        machine = session.machine
+        assert machine.state == "Unknown"
+        assert machine.gap_pending is True
+        assert set(machine.baseline) == set()
+    finally:
+        session.release()
+    events = list(read_events(journal))
+    gaps = [event for event in events if event.type == "gap"]
+    assert [event.payload.get("reason") for event in gaps] == ["reset_banner"]
     assert not any(
         event.type == "line_sent" and event.payload.get("line") == "$X" for event in events
     )
