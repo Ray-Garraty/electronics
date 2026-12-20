@@ -576,6 +576,38 @@ def test_render_diagen_svg_places_thyristor_pin_names_outside_the_glyph() -> Non
     assert 'class="pin-number"' in svg
 
 
+def test_render_diagen_svg_places_a_connector_net_label_beside_the_connector() -> None:
+    drawing = dgeom.Drawing(
+        prims=[
+            dgeom.Text(pos=(2.0, 7.0), s="U1", anchor="c", size=1.0),
+            dgeom.Text(pos=(18.0, 7.0), s="J1", anchor="c", size=1.0),
+        ],
+        bbox=(0.0, 0.0, 22.0, 15.0),
+        title="demo",
+        wires={"N1": [[(1.0, 10.0), (18.0, 10.0)]]},
+        junctions=[],
+    )
+    sidecar = _diagen_sidecar(("U1", ""), ("J1", ""))
+    sidecar["nets"] = [{"name": "N1", "nodes": [{"ref": "J1", "pin": "1"}]}]
+    svg = render_diagen_svg(
+        drawing,
+        sidecar,
+        "demo",
+        pins=[
+            SemanticPin("U1", "1", "1", "ic", (1.0, 10.0)),
+            SemanticPin("J1", "1", "1", "connector", (18.0, 10.0)),
+        ],
+        bodies=[("U1", (2.0, 9.0, 4.0, 11.0)), ("J1", (18.5, 9.0, 20.5, 11.0))],
+        ports=[SemanticPort("N1", "net", (18.0, 10.0))],
+    )
+    pin_x, _pin_y = _diagen_pin_center(svg, "J1", "1")
+    labels = _diagen_text_boxes(svg, "net")
+    assert [content for content, _box in labels] == ["N1"]
+    _content, box = labels[0]
+    assert box[2] <= pin_x
+    assert pin_x - box[2] < 2.0
+
+
 def test_render_diagen_svg_frames_the_notes_block() -> None:
     drawing = _diagen_drawing([dgeom.Text(pos=(3.0, 2.0), s="R1", anchor="c", size=1.0)])
     svg = render_diagen_svg(

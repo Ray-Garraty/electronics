@@ -622,7 +622,7 @@ nets:
     pin: '2'
   - ref: R11
     pin: '2'
-  U2RXD_CONN:
+  UART2_RPI:
   - ref: R11
     pin: '1'
   - ref: J8

@@ -3968,30 +3968,6 @@
     (uuid b916024b-a34f-54af-945a-97a717c02204))
   (wire
     (pts
-      (xy 345.44 139.7)
-      (xy 347.98 139.7))
-    (stroke
-      (width 0)
-      (type default))
-    (uuid c932fbb6-739f-576c-9549-11a373afd28b))
-  (wire
-    (pts
-      (xy 347.98 148.59)
-      (xy 355.6 148.59))
-    (stroke
-      (width 0)
-      (type default))
-    (uuid 9220fa9f-d988-5ae6-a06a-dc35af22ed16))
-  (wire
-    (pts
-      (xy 347.98 139.7)
-      (xy 347.98 148.59))
-    (stroke
-      (width 0)
-      (type default))
-    (uuid f4450fcd-9bc4-546a-b3c0-a24a09d24c2f))
-  (wire
-    (pts
       (xy 347.98 151.13)
       (xy 355.6 151.13))
     (stroke
@@ -4070,6 +4046,30 @@
       (width 0)
       (type default))
     (uuid 9047b3f7-c98b-5493-a268-882849302220))
+  (wire
+    (pts
+      (xy 345.44 139.7)
+      (xy 347.98 139.7))
+    (stroke
+      (width 0)
+      (type default))
+    (uuid a15b885b-7aad-5ca7-9685-4ba34f190f09))
+  (wire
+    (pts
+      (xy 347.98 148.59)
+      (xy 355.6 148.59))
+    (stroke
+      (width 0)
+      (type default))
+    (uuid 16784ce2-1bdd-5b4c-982e-0eb0add32192))
+  (wire
+    (pts
+      (xy 347.98 139.7)
+      (xy 347.98 148.59))
+    (stroke
+      (width 0)
+      (type default))
+    (uuid 4070f262-cba6-5e9c-9ebf-ad916ee29d1a))
   (wire
     (pts
       (xy 121.92 34.29)
@@ -4458,14 +4458,6 @@
     (at 327.66 13.97 0)
     (effects (font (size 1.27 1.27)) (justify right))
     (uuid b7f7951c-e32f-5ed2-a563-d47a6e223522))
-  (label "U2RXD_CONN"
-    (at 347.98 144.145 0)
-    (effects (font (size 1.27 1.27)) (justify left))
-    (uuid 9bc0294a-cfce-5135-ba9a-a87b8fb56238))
-  (label "U2RXD_CONN"
-    (at 347.98 146.368 0)
-    (effects (font (size 1.27 1.27)) (justify left))
-    (uuid 40b78d26-bd8f-5c1b-aa18-afe24267fe9a))
   (label "U2TXD"
     (at 347.98 151.13 0)
     (effects (font (size 1.27 1.27)) (justify left))
@@ -4482,6 +4474,14 @@
     (at 307.34 43.18 0)
     (effects (font (size 1.27 1.27)) (justify left))
     (uuid 391d639b-b4fc-5eff-939e-2d7943bf2519))
+  (label "UART2_RPI"
+    (at 347.98 148.59 0)
+    (effects (font (size 1.27 1.27)) (justify left))
+    (uuid 17520f1b-a76c-526a-81bf-a3530942a50f))
+  (label "UART2_RPI"
+    (at 347.98 144.145 0)
+    (effects (font (size 1.27 1.27)) (justify left))
+    (uuid 97a05b9a-ebb2-59d2-8a81-713067533c51))
   (label "VALVE_CTRL"
     (at 121.92 34.29 0)
     (effects (font (size 1.27 1.27)) (justify left))

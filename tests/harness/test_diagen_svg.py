@@ -634,6 +634,42 @@ def test_generated_candidate_meets_the_drawing_gates(board: str) -> None:
     assert build.metrics.collinear_pairs == 0
 
 
+def test_ecotitr_connector_labels_sit_beside_the_connector() -> None:
+    build = _built("ecotitr_main")
+    pins = {
+        (element["data-ref"], element["data-pin"]): (
+            float(element["cx"]),
+            float(element["cy"]),
+        )
+        for element in _svg_elements(build.svg, "circle", "pin")
+    }
+    labels: dict[str, tuple[float, float, str]] = {}
+    for match in re.finditer(r"<text\b([^>]*)>(.*?)</text>", build.svg, re.DOTALL):
+        attrs = dict(_ATTR.findall(match.group(1)))
+        if attrs.get("class") != "net":
+            continue
+        content = re.sub(r"<[^>]+>", "", match.group(2)).strip()
+        labels[content] = (
+            float(attrs["x"]),
+            float(attrs["y"]),
+            attrs.get("text-anchor", "start"),
+        )
+    expected = {
+        ("J8", "1"): "UART2_RPI",
+        ("J8", "2"): "U2TXD",
+        ("J9", "1"): "U0TXD",
+        ("J9", "2"): "U0RXD",
+    }
+    for pin_key, net in expected.items():
+        assert net in labels
+        x, y, anchor = labels[net]
+        box = _text_box_mm(x, y, 2.0, anchor, net)
+        px, py = pins[pin_key]
+        dx = max(box[0] - px, 0.0, px - box[2])
+        dy = max(box[1] - py, 0.0, py - box[3])
+        assert (dx * dx + dy * dy) ** 0.5 < 3.0
+
+
 @pytest.mark.parametrize("board", _BOARDS)
 def test_generated_candidate_svg_reconstructs_the_canonical_netlist(board: str) -> None:
     build = _built(board)

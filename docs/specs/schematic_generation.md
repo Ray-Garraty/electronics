@@ -254,8 +254,10 @@ labels touch neither lines nor each other. The schematic reads at 100 % zoom.
   uppercased heading inside the frame's top-left corner. Block membership is per
   component unit, so a dual op-amp's units can sit in different blocks and each is
   framed only by its own block; frames never overlap one another or the sheet border.
-- Name every fully routed signal net with one net label placed off its wire. A block
-  heading is the uppercased name of the region declared under `diagen.regions` in
+- Name every fully routed signal net with one net label placed off its wire. A net
+  that reaches a connector pin is labelled beside that connector pin, so the
+  connector function is readable without tracing the run. A block heading is the
+  uppercased name of the region declared under `diagen.regions` in
   `design/schematic_layout.yaml`, drawn above the region it groups.
 - Use the functional floorplan: input, then AFE, then ADC left to right; the
   reference block beside the AFE; I/O at the right edge; power in a band above and

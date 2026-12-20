@@ -1696,6 +1696,9 @@ def _port_lines(ports: Iterable[SemanticPort], scale: _SheetScale) -> list[str]:
     return lines
 
 
+_LABEL_POINT_TOL_MM = 0.05
+
+
 def _net_label_bases(
     segment: tuple[tuple[float, float], tuple[float, float]],
 ) -> list[tuple[float, float]]:
@@ -1713,27 +1716,129 @@ def _net_label_bases(
     return []
 
 
+def _connector_label_bases(
+    segment: tuple[tuple[float, float], tuple[float, float]],
+    connector_points: Iterable[tuple[float, float]],
+) -> list[tuple[float, float, str]]:
+    """Label positions hugging the wire end at a connector pin (§5-§6)."""
+    (x1, y1), (x2, y2) = segment
+    bases: list[tuple[float, float, str]] = []
+    for cx, cy in connector_points:
+        for px, py, qx, qy in ((x1, y1, x2, y2), (x2, y2, x1, y1)):
+            if abs(px - cx) > _LABEL_POINT_TOL_MM or abs(py - cy) > _LABEL_POINT_TOL_MM:
+                continue
+            if abs(py - qy) < 1e-6 and abs(px - qx) > 1e-6:
+                going_left = qx < px
+                anchor = "end" if going_left else "start"
+                above = py - _NET_FONT_MM * 0.355
+                below = py + _NET_FONT_MM * 0.9
+                for distance in (0.5, 2.54, 5.08, 7.62):
+                    x = px - distance if going_left else px + distance
+                    bases.append((x, above, anchor))
+                    bases.append((x, below, anchor))
+            elif abs(px - qx) < 1e-6 and abs(py - qy) > 1e-6:
+                below_pin = qy > py
+                for distance in (0.64, 3.18, 5.72, 8.26):
+                    y = py + distance if below_pin else py - distance
+                    bases.append((px - 0.8, y, "end"))
+                    bases.append((px + 0.8, y, "start"))
+    return bases
+
+
+def _horizontal_near_bases(
+    x1: float,
+    y1: float,
+    x2: float,
+    cx: float,
+    cy: float,
+    max_distance_mm: float,
+) -> list[tuple[float, float, str]]:
+    lo, hi = sorted((x1, x2))
+    qx = min(max(cx, lo), hi)
+    if math.hypot(qx - cx, y1 - cy) > max_distance_mm:
+        return []
+    if abs(qx - lo) < 1e-6:
+        offsets = (0.0, 2.54, 5.08)
+    elif abs(qx - hi) < 1e-6:
+        offsets = (0.0, -2.54, -5.08)
+    else:
+        offsets = (0.0, 2.54, -2.54, 5.08, -5.08)
+    above = y1 - _NET_FONT_MM * 0.355
+    below = y1 + _NET_FONT_MM * 0.9
+    bases: list[tuple[float, float, str]] = []
+    for delta in offsets:
+        x = min(max(qx + delta, lo), hi)
+        for anchor in ("start", "end"):
+            bases.append((x, above, anchor))
+            bases.append((x, below, anchor))
+    return bases
+
+
+def _vertical_near_bases(
+    x1: float,
+    y1: float,
+    y2: float,
+    cx: float,
+    cy: float,
+    max_distance_mm: float,
+) -> list[tuple[float, float, str]]:
+    lo, hi = sorted((y1, y2))
+    qy = min(max(cy, lo), hi)
+    if math.hypot(x1 - cx, qy - cy) > max_distance_mm:
+        return []
+    if abs(qy - lo) < 1e-6:
+        deltas = (0.0, 1.27, 2.54, 3.81, 5.08)
+    elif abs(qy - hi) < 1e-6:
+        deltas = (0.0, -1.27, -2.54, -3.81, -5.08)
+    else:
+        deltas = (0.0, 1.27, -1.27, 2.54, -2.54, 3.81, -3.81)
+    bases: list[tuple[float, float, str]] = []
+    for delta in deltas:
+        y = min(max(qy + delta, lo), hi)
+        bases.append((x1 - 0.25, y, "end"))
+        bases.append((x1 + 0.25, y, "start"))
+    return bases
+
+
+def _connector_near_bases(
+    segments: list[tuple[tuple[float, float], tuple[float, float]]],
+    connector_points: Iterable[tuple[float, float]],
+    max_distance_mm: float = 12.7,
+) -> list[tuple[float, float, str]]:
+    """Extra label spots beside wire runs that pass close to a connector pin (§6)."""
+    bases: list[tuple[float, float, str]] = []
+    for cx, cy in connector_points:
+        for (x1, y1), (x2, y2) in segments:
+            if abs(y1 - y2) < 1e-6:
+                bases.extend(_horizontal_near_bases(x1, y1, x2, cx, cy, max_distance_mm))
+            elif abs(x1 - x2) < 1e-6:
+                bases.extend(_vertical_near_bases(x1, y1, y2, cx, cy, max_distance_mm))
+    return bases
+
+
 def _try_net_label(
     net: str,
-    bases: list[tuple[float, float]],
+    bases: list[tuple[float, float, str]],
     wires: list[Wire],
     placed: list[TextBox],
     static_boxes: list[TextBox],
     bounds: TextBox,
-) -> tuple[float, float] | None:
-    for bx, by in bases:
+    *,
+    max_rings: int = 12,
+) -> tuple[float, float, str] | None:
+    for bx, by, anchor in bases:
         px, py = _place_clear_text(
             bx,
             by,
             _NET_FONT_MM,
-            "start",
+            anchor,
             net,
             wires,
             [*static_boxes, *placed],
             bounds=bounds,
-            max_rings=12,
+            max_rings=max_rings,
         )
-        box = _text_box_mm(px, py, _NET_FONT_MM, "start", net)
+        box = _text_box_mm(px, py, _NET_FONT_MM, anchor, net)
         if not _inside(box, bounds):
             continue
         if _overlaps_any(box, [*static_boxes, *placed]):
@@ -1741,7 +1846,35 @@ def _try_net_label(
         if any(_wire_hits_box(wire, box) for wire in wires):
             continue
         placed.append(box)
-        return px, py
+        return px, py, anchor
+    return None
+
+
+def _choose_net_label(
+    net: str,
+    segments: list[tuple[tuple[float, float], tuple[float, float]]],
+    connector_points: list[tuple[float, float]],
+    wires: list[Wire],
+    placed: list[TextBox],
+    static_boxes: list[TextBox],
+    bounds: TextBox,
+) -> tuple[float, float, str] | None:
+    if connector_points:
+        near_bases: list[tuple[float, float, str]] = []
+        for segment in segments:
+            near_bases.extend(_connector_label_bases(segment, connector_points))
+        near_bases.extend(_connector_near_bases(segments, connector_points))
+        chosen = _try_net_label(net, near_bases, wires, placed, static_boxes, bounds, max_rings=0)
+        if chosen is not None:
+            return chosen
+        chosen = _try_net_label(net, near_bases, wires, placed, static_boxes, bounds, max_rings=6)
+        if chosen is not None:
+            return chosen
+    for segment in segments:
+        bases = [(bx, by, "start") for bx, by in _net_label_bases(segment)]
+        chosen = _try_net_label(net, bases, wires, placed, static_boxes, bounds)
+        if chosen is not None:
+            return chosen
     return None
 
 
@@ -1753,9 +1886,15 @@ def _net_label_lines(
     placed: list[TextBox],
     static_boxes: list[TextBox],
     bounds: TextBox,
+    connector_nets: Mapping[str, list[tuple[float, float]]] | None = None,
 ) -> list[str]:
-    """Name every fully routed signal net once, off its wire and collision-free."""
+    """Name every fully routed signal net once, off its wire and collision-free.
+
+    A net reaching a connector pin is labelled next to that pin so the
+    connector's function is readable without tracing the whole wire (§6).
+    """
     lines: list[str] = []
+    connector_map = connector_nets or {}
     for net in sorted(drawing.wires):
         if net in rail_nets or net.lower().startswith("unconnected-"):
             continue
@@ -1769,23 +1908,25 @@ def _net_label_lines(
         segments.sort(
             key=lambda seg: -((seg[1][0] - seg[0][0]) ** 2 + (seg[1][1] - seg[0][1]) ** 2)
         )
-        chosen = None
-        for segment in segments:
-            chosen = _try_net_label(
-                net, _net_label_bases(segment), wires, placed, static_boxes, bounds
-            )
-            if chosen is not None:
-                break
+        chosen = _choose_net_label(
+            net,
+            segments,
+            connector_map.get(net, []),
+            wires,
+            placed,
+            static_boxes,
+            bounds,
+        )
         if chosen is None:
             continue
-        px, py = chosen
+        px, py, anchor = chosen
         lines.append(
             _text_element(
                 "net",
                 px,
                 py,
                 _NET_FONT_MM,
-                "start",
+                anchor,
                 net,
                 fill=_COLOUR_WIRE,
                 italic=True,
@@ -2328,6 +2469,19 @@ def render_diagen_svg(
         heading_anchors,
         bounds,
     )
+    connector_keys = {
+        (round(pin.point[0], 3), round(pin.point[1], 3))
+        for pin in pin_list
+        if pin.kind == "connector"
+    }
+    connector_nets: dict[str, list[tuple[float, float]]] = {}
+    for port in port_list:
+        if port.kind != "net":
+            continue
+        key = (round(port.point[0], 3), round(port.point[1], 3))
+        if key in connector_keys:
+            point = scale(port.point)
+            connector_nets.setdefault(port.net, []).append(point)
     net_lines = _net_label_lines(
         drawing,
         scale,
@@ -2336,6 +2490,7 @@ def render_diagen_svg(
         placed,
         static_boxes,
         bounds,
+        connector_nets,
     )
     rail_label_lines = _rail_label_lines(
         port_list,
