@@ -510,7 +510,7 @@ def run_freerouting(
     binary = find_freerouting()
     ses_path.parent.mkdir(parents=True, exist_ok=True)
     command = [binary, "-de", str(dsn_path.resolve()), "-do", str(ses_path.resolve())]
-    command.extend(["-mp", str(passes)])
+    command.extend(["-mp", str(passes), "--gui.enabled=false"])
     try:
         completed = subprocess.run(  # noqa: S603  # argv is explicit and tool path is provisioned
             command,

@@ -247,6 +247,7 @@ def _freerouting(dsn: Path, ses: Path, log: Path, config: AttemptConfig) -> None
         config.selection,
         "-mt",
         str(config.threads),
+        "--gui.enabled=false",
     ]
     try:
         completed = subprocess.run(  # noqa: S603  # argv is explicit; tool path is provisioned
