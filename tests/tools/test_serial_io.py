@@ -118,3 +118,14 @@ def test_detect_port_skips_non_usb_serial(monkeypatch) -> None:
     monkeypatch.setattr(serial_io.list_ports, "comports", lambda: ports)
     monkeypatch.setattr(serial_io, "_scan_ports", lambda: "/dev/ttyUSB4")
     assert detect_port() == "/dev/ttyUSB4"
+
+
+def test_framer_retains_partial_bytes_across_empty_feeds() -> None:
+    framer = SerialLineFramer()
+    assert framer.feed(b"ok\r\n[MSG:LIMIT") == ["ok"]
+    assert framer.feed(b"") == []
+    assert framer.feed(b"_EVENT axis=X dir=+1 state=cancelled]\r\n") == [
+        "[MSG:LIMIT_EVENT axis=X dir=+1 state=cancelled]"
+    ]
+    assert framer.feed(b"<Idle|MPos:0,0,0|") == []
+    assert framer.feed(b"FS:0,0>\n") == ["<Idle|MPos:0,0,0|FS:0,0>"]

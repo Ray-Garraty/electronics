@@ -20,7 +20,7 @@ from tools.cnc_sender.motion import (
     set_work_xy_zero,
     wait_idle,
 )
-from tools.cnc_sender.session import Session
+from tools.cnc_sender.session import Session, SessionError
 
 REPO_ROOT = Path(__file__).parents[2]
 LIMITS = load_limits_config(REPO_ROOT / "lib" / "machine" / "cnc3020" / "limits.yaml")
@@ -571,11 +571,8 @@ def test_goto_work_refuses_missing_or_nonfinite_frame_or_position(
     session.release()
 
 
-@pytest.mark.parametrize("fake_cls", [_NoPositionFake, _NaNPositionFake])
-def test_work_zero_refuses_missing_or_nonfinite_position(
-    tmp_path: Path, fake_cls: type[FakeGrbl]
-) -> None:
-    session, _journal, fake = _session(tmp_path, fake_cls())
+def test_work_zero_refuses_missing_position(tmp_path: Path) -> None:
+    session, _journal, fake = _session(tmp_path, _NoPositionFake())
     start = len(fake.written)
 
     with pytest.raises(MotionError, match=r"position|baseline|Idle"):
@@ -583,6 +580,20 @@ def test_work_zero_refuses_missing_or_nonfinite_position(
 
     assert not any(line.startswith("G10") for line in fake.written[start:])
     session.release()
+
+
+def test_nonfinite_position_fails_closed_before_motion(tmp_path: Path) -> None:
+    fake = _NaNPositionFake()
+    session = Session(
+        tmp_path / "motion_nan.jsonl",
+        repo_root=REPO_ROOT,
+        transport_factory=lambda port, baud: fake,
+        clock=lambda: FIXED_TS,
+        timeout=1.0,
+    )
+    with pytest.raises(SessionError, match="malformed protocol"):
+        session.open("fake")
+    assert not any(line.startswith("G10") for line in fake.written)
 
 
 def test_work_zero_rejects_gap_and_emits_only_status(tmp_path: Path) -> None:

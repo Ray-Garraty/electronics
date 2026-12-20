@@ -9,6 +9,7 @@ Grbl requires, the active ``$`` settings and a FIFO of lines already sent, so an
 from __future__ import annotations
 
 import hashlib
+import math
 import re
 from collections import deque
 from collections.abc import Iterable, Mapping
@@ -348,9 +349,12 @@ class GrblSettings:
 
 def _floats(value: str, label: str) -> tuple[float, ...]:
     try:
-        return tuple(float(part) for part in value.split(",") if part != "")
+        numbers = tuple(float(part) for part in value.split(",") if part != "")
     except ValueError as exc:
         raise ProtocolError(f"{label} is not a numeric list: {value!r}") from exc
+    if not all(math.isfinite(number) for number in numbers):
+        raise ProtocolError(f"{label} contains a non-finite value: {value!r}")
+    return numbers
 
 
 def _ints(value: str, label: str, expected: int) -> tuple[int, ...]:
@@ -449,6 +453,8 @@ def parse_setting_line(line: str) -> SettingLine | None:
         value = float(match.group(2))
     except ValueError as exc:
         raise ProtocolError(f"setting value is not numeric: {line!r}") from exc
+    if not math.isfinite(value):
+        raise ProtocolError(f"setting value is not finite: {line!r}")
     return SettingLine(key=int(match.group(1)), value=value, raw=line)
 
 
@@ -483,6 +489,13 @@ class CommandTracker:
     def complete(self, corr_id: str) -> PendingCommand | None:
         if self._pending and self._pending[0].corr_id == corr_id:
             return self._pending.popleft()
+        return None
+
+    def discard(self, corr_id: str) -> PendingCommand | None:
+        for item in list(self._pending):
+            if item.corr_id == corr_id:
+                self._pending.remove(item)
+                return item
         return None
 
     def clear(self) -> None:
@@ -527,7 +540,7 @@ class GrblProtocol:
         return self._tracker.complete(corr_id)
 
     def abandon(self, corr_id: str) -> PendingCommand | None:
-        return self._tracker.complete(corr_id)
+        return self._tracker.discard(corr_id)
 
     def classify(self, kind: str, number: int) -> ResponseDiagnostic | None:
         if self._responses is None:
@@ -553,6 +566,8 @@ class GrblProtocol:
                 line=None if pending is None else pending.line,
             )
         error_match = ERROR_CODE.fullmatch(line)
+        if error_match is None and line.startswith(("error:", "ALARM:")):
+            raise ProtocolError(f"malformed error response: {line!r}")
         if error_match is not None:
             pending = self._tracker.pop()
             kind = error_match.group(1)

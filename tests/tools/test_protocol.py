@@ -286,3 +286,54 @@ def test_protocol_reset_clears_tracker_and_settings() -> None:
     protocol.reset()
     assert len(protocol.tracker) == 0
     assert protocol.settings.get_int(6) is None
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "<Idle|MPos:nan,0.000,0.000|FS:0,0>",
+        "<Idle|MPos:inf,0.000,0.000|FS:0,0>",
+        "<Idle|WPos:0.000,-inf,0.000|FS:0,0>",
+        "<Idle|MPos:0.000,0.000,0.000|WCO:nan,0.000,0.000>",
+        "<Idle|MPos:0.000,0.000,0.000|FS:nan,0>",
+        "<Idle|MPos:0.000,0.000,0.000|FS:0,inf>",
+        "<Idle|MPos:0.000,0.000,0.000|F:nan>",
+    ],
+)
+def test_non_finite_status_values_fail_closed(line: str) -> None:
+    with pytest.raises(ProtocolError, match="non-finite"):
+        parse_status(line)
+
+
+@pytest.mark.parametrize("line", ["$100=nan", "$101=inf", "$102=-inf", "$103=NaN"])
+def test_non_finite_setting_values_fail_closed(line: str) -> None:
+    with pytest.raises(ProtocolError, match="not finite"):
+        _protocol().consume(line)
+
+
+@pytest.mark.parametrize(
+    "line", ["error:", "error:abc", "error:-1", "ALARM:", "ALARM:x", "ALARM:4x"]
+)
+def test_malformed_error_and_alarm_lines_fail_closed(line: str) -> None:
+    with pytest.raises(ProtocolError, match="malformed error"):
+        _protocol().consume(line)
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["<Idle|MPos:0,0,0>trailing", "<Idle|MPos:0,0,0", "<Idle|Bogus>"],
+)
+def test_malformed_status_lines_fail_closed(line: str) -> None:
+    with pytest.raises(ProtocolError):
+        _protocol().consume(line)
+
+
+def test_valid_control_lines_still_parse_after_hardening() -> None:
+    protocol = _all_events_protocol()
+    assert protocol.consume("ok") == Ack(corr_id=None, line=None)
+    assert isinstance(protocol.consume("error:20"), ErrorResponse)
+    assert isinstance(protocol.consume("ALARM:4"), ErrorResponse)
+    assert isinstance(protocol.consume("<Idle|MPos:1,2,3|FS:500,0>"), StatusReport)
+    assert protocol.consume("[MSG:Caution: Unlocked]") == Message("Caution: Unlocked")
+    assert isinstance(protocol.consume("[GC:G0 G54]"), ModalState)
+    assert protocol.consume("$100=800.5").value == 800.5

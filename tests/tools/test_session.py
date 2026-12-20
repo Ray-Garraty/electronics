@@ -1115,3 +1115,151 @@ def test_probe_telemetry_rejects_backwards_monotonic_timestamp(tmp_path: Path) -
     with pytest.raises(SessionError, match="monotonic"):
         session.poll_probe_telemetry(operation="probe_z", step=1, actor="probe")
     session.release()
+
+
+class _ChunkedTransport:
+    """Transport that returns scripted raw byte chunks per written command."""
+
+    def __init__(self, chunks: dict[str, list[bytes]], default: list[bytes] | None = None) -> None:
+        self.written: list[str] = []
+        self._chunks = chunks
+        self._default = default or [b"ok\r\n"]
+        self._queue: list[bytes] = []
+        self.closed = False
+
+    def write(self, data: bytes) -> None:
+        command = data.decode("utf-8").strip("\n")
+        self.written.append(command)
+        self._queue.extend(self._chunks.get(command, self._default))
+
+    def read(self, timeout: float | None = None) -> bytes:
+        if not self._queue:
+            return b""
+        return self._queue.pop(0)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def _baseline_chunks(extra: dict[str, list[bytes]] | None = None) -> dict[str, list[bytes]]:
+    chunks = {
+        command: [("\r\n".join(lines) + "\r\n").encode("utf-8")]
+        for command, lines in _BASELINE_SCRIPT.items()
+    }
+    if extra:
+        chunks.update(extra)
+    return chunks
+
+
+def _chunked_session(
+    tmp_path: Path,
+    chunks: dict[str, list[bytes]],
+    name: str = "chunked",
+) -> tuple[Session, Path, _ChunkedTransport]:
+    transport = _ChunkedTransport(_baseline_chunks(chunks))
+    journal = tmp_path / f"{name}.jsonl"
+    session = Session(
+        journal,
+        repo_root=REPO_ROOT,
+        transport_factory=lambda port, baud: transport,
+        clock=lambda: FIXED_TS,
+        timeout=1.0,
+    )
+    session.open("fake")
+    return session, journal, transport
+
+
+@pytest.mark.parametrize(
+    ("chunk", "name"),
+    [
+        (b"<Idle|MPos:nan,0,0|FS:0,0>\r\n", "pos_nan"),
+        (b"<Idle|MPos:0,0,0|WCO:inf,0,0>\r\n", "wco_inf"),
+        (b"<Idle|MPos:0,0,0|FS:nan,0>\r\n", "feed_nan"),
+        (b"$100=nan\r\n", "setting_nan"),
+        (b"error:\r\n", "error_malformed"),
+        (b"ALARM:x\r\n", "alarm_malformed"),
+    ],
+)
+def test_malformed_response_fails_closed_with_one_event_and_no_tracker(
+    tmp_path: Path, chunk: bytes, name: str
+) -> None:
+    session, journal, _transport = _chunked_session(
+        tmp_path, {"G4 P0": [chunk]}, name=f"malformed_{name}"
+    )
+    before = len(list(read_events(journal)))
+    with pytest.raises(SessionError, match="malformed protocol"):
+        session.command("G4 P0", actor="cli")
+    assert len(session._protocol.tracker) == 0
+    session.flush()
+    new_events = list(read_events(journal))[before:]
+    session.release()
+    assert [event.type for event in new_events] == ["line_sent", "transport_error"]
+    event = new_events[1]
+    assert event.payload.get("kind") == "protocol_error"
+    assert event.payload.get("line") == "G4 P0"
+    assert event.corr_id is not None
+    assert not any(event.type in {"ack", "line_error"} for event in new_events)
+
+
+def test_malformed_response_discards_only_its_own_tracker_entry(tmp_path: Path) -> None:
+    session, _journal, _transport = _chunked_session(
+        tmp_path, {"M0": [], "G4 P0": [b"error:\r\n"]}, name="malformed_after_m0"
+    )
+    m0_corr = session.send_unacked("M0", actor="job")
+    with pytest.raises(SessionError, match="malformed protocol"):
+        session.command("G4 P0", actor="cli")
+    assert len(session._protocol.tracker) == 1
+    pending = session._protocol.tracker.pop()
+    assert pending is not None
+    assert pending.corr_id == m0_corr
+    session.release()
+
+
+def test_trailing_limit_event_in_same_chunk_as_ok_is_recorded_and_alerted(
+    tmp_path: Path,
+) -> None:
+    session, journal, transport = _chunked_session(
+        tmp_path,
+        {
+            "G4 P0": [b"ok\r\n" + _LIMIT_LINE.encode("utf-8") + b"\r\n"],
+            "$X": [b"ok\r\n"],
+        },
+        name="trailing_limit",
+    )
+    assert session.command("G4 P0", actor="cli") == ("ok",)
+    session.release()
+
+    assert transport.written.count("$X") == 1
+    events = list(read_events(journal))
+    hits = [event for event in events if event.type == "limit_hit"]
+    alerts = [event for event in events if event.type == "alert"]
+    assert len(hits) == 1
+    assert hits[0].payload.get("axis") == "X"
+    assert hits[0].payload.get("direction") == 1
+    assert hits[0].payload.get("state") == "cancelled"
+    assert [event.payload.get("text") for event in alerts] == [_LIMIT_LINE[len("[MSG:") : -1]]
+
+
+def test_partial_line_is_retained_across_commands(tmp_path: Path) -> None:
+    session, journal, _transport = _chunked_session(
+        tmp_path,
+        {
+            "G4 P0": [b"ok\r\n<Idle|MPos:0,0,0|Pn:"],
+            "G4 P1": [b"P|FS:0,0>\r\nok\r\n"],
+        },
+        name="partial_retention",
+    )
+    assert session.command("G4 P0", actor="cli") == ("ok",)
+    responses = session.command("G4 P1", actor="cli")
+    session.release()
+
+    assert responses == ("<Idle|MPos:0,0,0|Pn:P|FS:0,0>", "ok")
+    events = list(read_events(journal))
+    triggers = [event for event in events if event.type == "probe_trigger"]
+    assert len(triggers) == 1
+    assert triggers[0].payload.get("pins") == ["P"]
+    assert not [
+        event
+        for event in events
+        if event.type == "transport_error" and event.payload.get("kind") == "protocol_error"
+    ]

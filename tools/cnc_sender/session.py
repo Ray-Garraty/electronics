@@ -6,6 +6,7 @@ import os
 import re
 import threading
 import time
+from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -241,6 +242,8 @@ class Session:
         self._probe_locked = False
         self._last_telemetry_monotonic: float | None = None
         self._cancel_event = threading.Event()
+        self._framer = SerialLineFramer()
+        self._line_queue: deque[str] = deque()
         self.on_tx: Callable[[str], None] | None = None
         self.on_rx: Callable[[str], None] | None = None
         self.limits: LimitsConfig | None = None
@@ -301,6 +304,7 @@ class Session:
             self._probe_locked = False
             self._last_telemetry_monotonic = None
             self._protocol.reset()
+            self._reset_framing()
             self._emit(
                 "session_start",
                 subsystem="session",
@@ -372,20 +376,15 @@ class Session:
         if not status:
             self._protocol.push_sent(corr_id, text)
         self._transport_write(transport, wire_bytes)
-        try:
-            responses = self._read(
-                text,
-                corr_id,
-                resolved_actor,
-                subsystem,
-                status=status,
-                on_poll=on_poll,
-                timeout=timeout,
-            )
-        except SessionError:
-            if self._limit_pending is not None:
-                self._clear_limit_lock(resolved_actor)
-            raise
+        responses = self._read_guarded(
+            text,
+            corr_id,
+            resolved_actor,
+            subsystem,
+            status=status,
+            on_poll=on_poll,
+            timeout=timeout,
+        )
         if self._limit_pending is not None:
             event = self._limit_pending
             self._clear_limit_lock(resolved_actor)
@@ -416,6 +415,46 @@ class Session:
         self._raise_if_probe_failure()
         return responses
 
+    def _read_guarded(
+        self,
+        text: str,
+        corr_id: str,
+        actor: str,
+        subsystem: str,
+        *,
+        status: bool,
+        on_poll: Callable[[], None] | None,
+        timeout: float | None,
+    ) -> tuple[str, ...]:
+        try:
+            return self._read(
+                text,
+                corr_id,
+                actor,
+                subsystem,
+                status=status,
+                on_poll=on_poll,
+                timeout=timeout,
+            )
+        except ProtocolError as exc:
+            self._protocol.abandon(corr_id)
+            self._reset_framing()
+            self._record_event(
+                "transport_error",
+                subsystem="transport",
+                actor=actor,
+                corr_id=corr_id,
+                payload={"kind": "protocol_error", "line": text, "error": str(exc)},
+            )
+            self._flush()
+            if self._limit_pending is not None:
+                self._clear_limit_lock(actor)
+            raise SessionError(f"malformed protocol response: {exc}") from exc
+        except SessionError:
+            if self._limit_pending is not None:
+                self._clear_limit_lock(actor)
+            raise
+
     def _read(
         self,
         text: str,
@@ -429,7 +468,6 @@ class Session:
     ) -> tuple[str, ...]:
         _log, transport = self._require_open()
         poll = self._is_poll_status(text, subsystem)
-        framer = SerialLineFramer()
         responses: list[str] = []
         parsed: list[ParsedLine | None] = []
         resolved = self._timeout if timeout is None else timeout
@@ -442,7 +480,9 @@ class Session:
             chunk = self._transport_read(transport, 0.05)
             if self._cancel_event.is_set():
                 raise self._cancelled_error(corr_id=corr_id, text=text, actor=actor)
-            for line in framer.feed(chunk):
+            self._line_queue.extend(self._framer.feed(chunk))
+            while self._line_queue:
+                line = self._line_queue.popleft()
                 terminal = self._consume_read_line(
                     line,
                     responses,
@@ -505,6 +545,10 @@ class Session:
             return True
         return False
 
+    def _reset_framing(self) -> None:
+        self._framer = SerialLineFramer()
+        self._line_queue.clear()
+
     def _record_gap(self, reason: str, actor: str) -> None:
         if self._log is None or self._gap_open:
             return
@@ -550,14 +594,14 @@ class Session:
     def _drain_trailing(self, transport: Transport, actor: str, corr_id: str) -> None:
         if len(self._protocol.tracker) != 0:
             return
-        framer = SerialLineFramer()
         while True:
             self._ensure_not_cancelled()
+            while self._line_queue:
+                self._handle_trailing_line(self._line_queue.popleft(), actor, corr_id)
             chunk = self._transport_read(transport, 0.0)
             if not chunk:
                 return
-            for line in framer.feed(chunk):
-                self._handle_trailing_line(line, actor, corr_id)
+            self._line_queue.extend(self._framer.feed(chunk))
 
     def _handle_trailing_line(self, line: str, actor: str, corr_id: str) -> None:
         if is_reset_banner(line):
@@ -1122,7 +1166,6 @@ class Session:
 
     def _drain_reset(self, actor: str) -> None:
         _, transport = self._require_open()
-        framer = SerialLineFramer()
         deadline = None if self._timeout is None else time.monotonic() + self._timeout
         idle_deadline = time.monotonic() + _RESET_DRAIN_SECONDS
         while True:
@@ -1130,8 +1173,9 @@ class Session:
             chunk = self._transport_read(transport, 0.05)
             if chunk:
                 idle_deadline = time.monotonic() + _RESET_DRAIN_SECONDS
-                for line in framer.feed(chunk):
-                    self._record_reset_line(line, actor)
+                self._line_queue.extend(self._framer.feed(chunk))
+                while self._line_queue:
+                    self._record_reset_line(self._line_queue.popleft(), actor)
             now = time.monotonic()
             if (deadline is not None and now >= deadline) or (now >= idle_deadline and not chunk):
                 return
@@ -1184,6 +1228,7 @@ class Session:
         _log, transport = self._require_open()
         resolved = port or resolve_port(None, os.environ.get(ENV_PORT))
         self._record_gap("reconnect", self._actor)
+        self._reset_framing()
         with contextlib.suppress(TransportError, OSError):
             transport.close()
         try:
@@ -1362,6 +1407,7 @@ class Session:
         try:
             transport.write(data)
         except (TransportError, OSError) as exc:
+            self._reset_framing()
             self._record_gap("connection_lost", self._actor)
             raise ConnectionLostError(str(exc)) from exc
 
@@ -1369,6 +1415,7 @@ class Session:
         try:
             return transport.read(timeout)
         except (TransportError, OSError) as exc:
+            self._reset_framing()
             self._record_gap("connection_lost", self._actor)
             raise ConnectionLostError(str(exc)) from exc
 

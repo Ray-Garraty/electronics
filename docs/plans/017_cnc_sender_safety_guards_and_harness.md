@@ -7,7 +7,7 @@ Normative sources: `README.md` §2/§3/§6/§7; `AGENTS.md`; `docs/code_style.md
 `docs/adr/0007_diagnostics_first_sender.md`; `docs/adr/0009-no-autonomous-operation-timeouts.md`;
 `lib/machine/cnc3020/decisions.md`. On conflict, `README.md` wins and this file is wrong.
 
-Related: `docs/plans/016_cnc_sender_firmware_safety_remediation.md` (P0 predecessor),
+Related: `docs/plans/archive/016_cnc_sender_firmware_safety_remediation.md` (P0 predecessor),
 `docs/plans/archive/015_cnc_sender_full_safety_audit.md` (audit source),
 `docs/plans/014_probe_heightmap_safety_contracts.md` (superseded predecessor).
 This plan is a sequencing document, not a second specification. It covers priority P1
@@ -88,7 +88,7 @@ adds permanent regression tests.
       before hand-off (target <=102,400 B; hard <=153,600 B).
 
 ## Tasks
-- [ ] TASK-1: Fail closed on malformed/non-finite responses and framing loss
+- [x] TASK-1: Fail closed on malformed/non-finite responses and framing loss
       DEPENDS ON: none
       PRECONDITIONS: Discovery done; plan 016 all `[x]`; no live port.
       ACTIONS: in `tools/cnc_sender/protocol.py`, `session.py` and `serial_io.py` reject
@@ -522,6 +522,6 @@ adds permanent regression tests.
 ## Progress
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the
 same step as the work, and an unticked card is not done.
-status: pending
-current_task: TASK-1
-last_updated: 2026-12-19
+status: in_progress
+current_task: TASK-2
+last_updated: 2026-12-20
