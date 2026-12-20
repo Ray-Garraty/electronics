@@ -31,6 +31,11 @@ Box = tuple[float, float, float, float]
 CAPACITOR = "capacitor"
 RESISTOR = "resistor"
 DIODE = "diode"
+FUSE = "fuse"
+SWITCH = "switch"
+TRANSISTOR = "transistor"
+THYRISTOR = "thyristor"
+ZENER = "zener"
 OPAMP = "opamp"
 IC = "ic"
 CONNECTOR = "connector"
@@ -50,39 +55,55 @@ class SymbolStyleError(Exception):
     """A schematic symbol does not follow the accepted drawing convention."""
 
 
+_BLOCK_KINDS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("cap",), CAPACITOR),
+    (("resistor", "res_"), RESISTOR),
+    (("clamp", "diode", "led"), DIODE),
+    (("zener", "tvs"), ZENER),
+    (("fuse",), FUSE),
+    (("switch", "button", "pushbutton"), SWITCH),
+    (("mosfet", "transistor", "fet"), TRANSISTOR),
+    (("thyristor", "scr"), THYRISTOR),
+    (("opamp", "amplifier"), OPAMP),
+    (("adc", "voltage_reference", "regulator", "reference"), IC),
+    (("bnc", "coax"), COAX_CONNECTOR),
+    (("header", "connector", "banana", "jack"), CONNECTOR),
+    (("net_tie", "nettie"), NET_TIE),
+)
+
+_LIB_KINDS: tuple[tuple[set[str], tuple[str, ...], str], ...] = (
+    ({"NET_TIE", "NETTIE_2"}, ("NET_TIE",), NET_TIE),
+    ({"BNC"}, ("BNC_", "COAX"), COAX_CONNECTOR),
+    ({"C", "CP"}, ("C_", "CP_"), CAPACITOR),
+    ({"R", "RN"}, ("R_", "RN_"), RESISTOR),
+    ({"LED"}, ("LED_",), DIODE),
+    (set(), ("ZENER", "BZX84", "D_ZENER", "ZENER3"), ZENER),
+    ({"D"}, ("D_", "DIODE"), DIODE),
+    ({"FUSE"}, ("FUSE_",), FUSE),
+    ({"SW"}, ("SW_",), SWITCH),
+    (
+        {"NMOS", "PMOS", "Q_NMOS_GSD", "Q_PMOS_GSD", "AO3400A"},
+        ("NMOS", "PMOS", "Q_N", "Q_P"),
+        TRANSISTOR,
+    ),
+    ({"SCR"}, ("SCR", "BT169", "THYRISTOR"), THYRISTOR),
+    (set(), ("CONN", "HEADER", "JACK", "SOCKET"), CONNECTOR),
+)
+
+
 def _kind_from_block(block: str) -> str:
     value = block.strip().lower()
-    if value.startswith("cap"):
-        return CAPACITOR
-    if value.startswith("resistor") or value.startswith("res_"):
-        return RESISTOR
-    if value in {"clamp", "diode"} or value.startswith("diode"):
-        return DIODE
-    if value.startswith(("opamp", "amplifier")):
-        return OPAMP
-    if value.startswith(("adc", "voltage_reference", "regulator", "reference")):
-        return IC
-    if value.startswith(("bnc", "coax")):
-        return COAX_CONNECTOR
-    if value.startswith(("header", "connector", "banana", "jack")):
-        return CONNECTOR
-    if value in {"net_tie", "nettie"}:
-        return NET_TIE
+    for prefixes, kind in _BLOCK_KINDS:
+        if value.startswith(prefixes):
+            return kind
     return UNKNOWN
 
 
 def _kind_from_lib_id(lib_id: str) -> str:
     name = lib_id.rsplit(":", 1)[-1].upper()
-    if name in {"NET_TIE", "NETTIE_2"} or name.startswith("NET_TIE"):
-        return NET_TIE
-    if name == "BNC" or name.startswith(("BNC_", "COAX")):
-        return COAX_CONNECTOR
-    if name in {"C", "CP"} or name.startswith(("C_", "CP_")):
-        return CAPACITOR
-    if name in {"R", "RN"} or name.startswith(("R_", "RN_")):
-        return RESISTOR
-    if name in {"D"} or name.startswith(("D_", "DIODE")):
-        return DIODE
+    for exact, prefixes, kind in _LIB_KINDS:
+        if name in exact or name.startswith(prefixes):
+            return kind
     return UNKNOWN
 
 
@@ -294,6 +315,88 @@ def _check_diode(symbol: Node, label: str) -> None:
         )
     if not _closed_triangle(symbol):
         raise SymbolStyleError(f"{label}: diode must use the triangle-and-bar symbol")
+
+
+def _rectangle_bounds(symbol: Node) -> Box | None:
+    for rectangle in iter_lists(symbol, "rectangle"):
+        start = _xy(first_child(rectangle, "start") or ())
+        end = _xy(first_child(rectangle, "end") or ())
+        if start is None or end is None:
+            continue
+        return (
+            min(start[0], end[0]),
+            min(start[1], end[1]),
+            max(start[0], end[0]),
+            max(start[1], end[1]),
+        )
+    return None
+
+
+def _midpoint(segment: Segment) -> Point:
+    return ((segment[0][0] + segment[1][0]) / 2.0, (segment[0][1] + segment[1][1]) / 2.0)
+
+
+def _point_in_box_distance(point: Point, box: Box) -> float:
+    dx = max(box[0] - point[0], 0.0, point[0] - box[2])
+    dy = max(box[1] - point[1], 0.0, point[1] - box[3])
+    return math.hypot(dx, dy)
+
+
+def _check_fuse(symbol: Node, label: str) -> None:
+    box = _rectangle_bounds(symbol)
+    if box is None:
+        raise SymbolStyleError(f"{label}: fuse must use the IEC rectangle with through-line")
+    span = max(box[2] - box[0], box[3] - box[1])
+    through = any(
+        _length(segment) >= 0.8 * span
+        and _point_in_box_distance(_midpoint(segment), box) <= TOLERANCE_MM
+        for segment in _segments(symbol)
+    )
+    if not through:
+        raise SymbolStyleError(
+            f"{label}: fuse is a bare rectangle without the IEC through-line along the pin axis"
+        )
+    if not _pin_numbers_hidden(symbol) or not _pin_names_unnamed(symbol):
+        raise SymbolStyleError(f"{label}: fuse pin numbering must be hidden")
+
+
+def _check_switch(symbol: Node, label: str) -> None:
+    if _has_rectangle(symbol):
+        raise SymbolStyleError(
+            f"{label}: switch is drawn as a rectangle; use the contact and actuator glyph"
+        )
+    if len(_circles(symbol)) < 2:
+        raise SymbolStyleError(f"{label}: switch must show its two contact terminals")
+    if not _pin_numbers_hidden(symbol):
+        raise SymbolStyleError(f"{label}: switch pin numbering must be hidden")
+
+
+def _check_transistor(symbol: Node, label: str) -> None:
+    if _has_rectangle(symbol):
+        raise SymbolStyleError(f"{label}: transistor is drawn as a rectangle; use the MOSFET glyph")
+    pins = list(iter_lists(symbol, "pin"))
+    if len(pins) < 3:
+        raise SymbolStyleError(f"{label}: transistor must show gate, drain and source pins")
+    if len(_segments(symbol)) < 3:
+        raise SymbolStyleError(f"{label}: transistor must show the gate/channel transistor glyph")
+
+
+def _check_thyristor(symbol: Node, label: str) -> None:
+    if _has_rectangle(symbol):
+        raise SymbolStyleError(
+            f"{label}: thyristor is drawn as a rectangle; use the SCR triangle-and-bar glyph"
+        )
+    if not _closed_triangle(symbol):
+        raise SymbolStyleError(f"{label}: thyristor must use the triangle-and-bar SCR glyph")
+
+
+def _check_zener(symbol: Node, label: str) -> None:
+    if _has_rectangle(symbol):
+        raise SymbolStyleError(
+            f"{label}: zener diode is drawn as a rectangle; use the triangle-and-bar glyph"
+        )
+    if not _closed_triangle(symbol):
+        raise SymbolStyleError(f"{label}: zener diode must use the triangle-and-bar glyph")
 
 
 def _pin_visibility_rule(kind: str) -> str | None:
@@ -538,12 +641,34 @@ def check_symbol_legacy(symbol: Node, kind: str, label: str) -> None:
 
 def check_symbol(symbol: Node, kind: str, label: str) -> None:
     check_symbol_legacy(symbol, kind, label)
+    if kind == FUSE:
+        _check_fuse(symbol, label)
+    elif kind == SWITCH:
+        _check_switch(symbol, label)
+    elif kind == TRANSISTOR:
+        _check_transistor(symbol, label)
+    elif kind == THYRISTOR:
+        _check_thyristor(symbol, label)
+    elif kind == ZENER:
+        _check_zener(symbol, label)
     check_pin_visibility(symbol, kind, label)
     if kind in {IC, OPAMP, CONNECTOR, COAX_CONNECTOR}:
         check_pin_names_inside(symbol, label)
     if kind == OPAMP:
         check_polarity_marks(symbol, label)
-    if kind in {CAPACITOR, RESISTOR, DIODE, IC, CONNECTOR, COAX_CONNECTOR}:
+    if kind in {
+        CAPACITOR,
+        RESISTOR,
+        DIODE,
+        FUSE,
+        SWITCH,
+        TRANSISTOR,
+        THYRISTOR,
+        ZENER,
+        IC,
+        CONNECTOR,
+        COAX_CONNECTOR,
+    }:
         check_lead_contact(symbol, label)
 
 
@@ -622,10 +747,15 @@ __all__ = [
     "COAX_CONNECTOR",
     "CONNECTOR",
     "DIODE",
+    "FUSE",
     "IC",
     "OPAMP",
     "RESISTOR",
     "SCHEMATIC_PATH",
+    "SWITCH",
+    "THYRISTOR",
+    "TRANSISTOR",
+    "ZENER",
     "SymbolStyleError",
     "check_board_symbols",
     "check_symbol",

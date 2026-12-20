@@ -8,6 +8,7 @@ import pytest
 from harness.gates.pcb import parse_pcb
 from harness.layout.board import strip_routing
 from harness.layout.single_layer import AttemptConfig, run_attempt
+from harness.layout.tie import load_tie_spec
 from harness.layout.verdict import AttemptVerdict, VerdictItem, _width_item, evaluate_verdict
 
 REPO_ROOT = Path(__file__).parents[2]
@@ -19,17 +20,20 @@ def _board() -> Path:
     specs = sorted((REPO_ROOT / "boards").glob("*/design/placement.yaml"))
     if not specs:
         pytest.skip("no committed placement spec")
-    root = specs[0].parents[1]
-    board = root / "design" / "board.kicad_pcb"
-    for required in (
-        board,
-        root / "design" / "netlist.net",
-        root / "design" / "machine_constraints.json",
-        root / "design" / "rules.kicad_dru",
-    ):
-        if not required.is_file():
-            pytest.skip(f"missing {required}")
-    return board
+    for spec in specs:
+        root = spec.parents[1]
+        if load_tie_spec(root) is None:
+            continue
+        board = root / "design" / "board.kicad_pcb"
+        required_paths = (
+            board,
+            root / "design" / "netlist.net",
+            root / "design" / "machine_constraints.json",
+            root / "design" / "rules.kicad_dru",
+        )
+        if all(path.is_file() for path in required_paths):
+            return board
+    pytest.skip("no board with a committed tie split")
 
 
 def _fake_router(ses: Path):

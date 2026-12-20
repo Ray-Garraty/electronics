@@ -504,7 +504,7 @@ def _build_once(ckt: Circuit, opts, layout_cls=None):
     wires = {}
     junctions = []
     for net, edges in paths.items():
-        segments = _wire_prims(edges, hollow)
+        segments = _wire_prims(edges, hollow, pins)
         prims += segments
         wires[net] = [list(segment.pts) for segment in segments]
         deg = defaultdict(int)
@@ -512,7 +512,7 @@ def _build_once(ckt: Circuit, opts, layout_cls=None):
             deg[a] += 1
             deg[b] += 1
         for p, k in deg.items():
-            if k >= 3:
+            if k + (1 if p in pins else 0) >= 3:
                 prims.append(Circle(p, 0.14, "black"))
                 junctions.append(p)
                 report.junctions += 1
@@ -698,7 +698,7 @@ def _clean_net(net, edges, net_pins, blocked, pins, stubs, foreign_h, foreign_v)
     segments = _straighten_steps(
         net, segments, net_pins, blocked, pins, stubs, foreign_h, foreign_v
     )
-    segments = _merge_runs(_prune_dangling(segments, net_pins))
+    segments = _prune_dangling(segments, net_pins)
     cleaned = _segments_to_edges(segments)
     if not _pins_connected(cleaned, net_pins):
         return None
@@ -769,24 +769,62 @@ def _avoidable_short(segments, net_pins):
 
 def _prune_dangling(segments, net_pins):
     """Drop dead-end branches that touch neither a pin nor another wire."""
+    edges = {
+        tuple(sorted((a, b)))
+        for seg_a, seg_b in segments
+        for a, b in zip(_span(seg_a, seg_b), _span(seg_a, seg_b)[1:], strict=False)
+    }
     changed = True
     while changed:
         changed = False
         coverage = defaultdict(int)
-        for a, b in segments:
-            for q in _span(a, b):
-                coverage[q] += 1
-        kept = []
-        for a, b in segments:
-            dangling = (
-                a not in net_pins and b not in net_pins and (coverage[a] == 1 or coverage[b] == 1)
-            )
-            if dangling:
+        for a, b in edges:
+            coverage[a] += 1
+            coverage[b] += 1
+        kept = set()
+        for a, b in edges:
+            if (a not in net_pins and coverage[a] == 1) or (b not in net_pins and coverage[b] == 1):
                 changed = True
                 continue
-            kept.append((a, b))
-        segments = kept
-    return segments
+            kept.add((a, b))
+        edges = kept
+    degree = defaultdict(int)
+    for a, b in edges:
+        degree[a] += 1
+        degree[b] += 1
+    horizontal = defaultdict(list)
+    vertical = defaultdict(list)
+    for a, b in edges:
+        if a[1] == b[1]:
+            horizontal[a[1]].append((min(a[0], b[0]), max(a[0], b[0])))
+        else:
+            vertical[a[0]].append((min(a[1], b[1]), max(a[1], b[1])))
+    out = []
+    for y, spans in horizontal.items():
+        spans.sort()
+        start = prev = spans[0][0]
+        prev = spans[0][1]
+        for lo, hi in spans[1:]:
+            point = (lo, y)
+            if lo == prev and point not in net_pins and degree[point] == 2:
+                prev = hi
+                continue
+            out.append(((start, y), (prev, y)))
+            start, prev = lo, hi
+        out.append(((start, y), (prev, y)))
+    for x, spans in vertical.items():
+        spans.sort()
+        start = spans[0][0]
+        prev = spans[0][1]
+        for lo, hi in spans[1:]:
+            point = (x, lo)
+            if lo == prev and point not in net_pins and degree[point] == 2:
+                prev = hi
+                continue
+            out.append(((x, start), (x, prev)))
+            start, prev = lo, hi
+        out.append(((x, start), (x, prev)))
+    return out
 
 
 def _jog_rewrites(a, b, oa, ob):
@@ -832,7 +870,7 @@ def _straighten_steps(net, segments, net_pins, blocked, pins, stubs, foreign_h, 
                     spans, {a, b, oa, ob}, net, blocked, pins, stubs, foreign_h, foreign_v
                 ):
                     continue
-                candidate = _merge_runs(_prune_dangling(_merge_runs(base + spans), net_pins))
+                candidate = _prune_dangling(base + spans, net_pins)
                 if not _pins_connected(_segments_to_edges(candidate), net_pins):
                     continue
                 key = (_avoidable_short(candidate, net_pins), len(candidate))
@@ -899,9 +937,10 @@ def _box_line(body):
     return Line([(x0, y0), (x1, y1)])
 
 
-def _wire_prims(edges, hollow=None):
+def _wire_prims(edges, hollow=None, pins=None):
     """Merge unit edges into maximal straight segments, stopping short of the
-    rim of any open terminal circle a segment ends in."""
+    rim of any open terminal circle a segment ends in and splitting at any pin
+    the run passes through (a wire never runs through a pin interior)."""
     horiz = defaultdict(set)
     vert = defaultdict(set)
     for a, b in edges:
@@ -909,21 +948,31 @@ def _wire_prims(edges, hollow=None):
             horiz[a[1]].add(min(a[0], b[0]))
         else:
             vert[a[0]].add(min(a[1], b[1]))
+    pin_points = set(pins or ())
     out = []
     hollow = hollow or {}
     for y, xs in horiz.items():
         for s, e in _runs(xs):
             a, b = s, e + 1
-            a += hollow.get((a, y), 0)
-            b -= hollow.get((b, y), 0)
-            out.append(Line([(a, y), (b, y)]))
+            cuts = sorted(q for q in range(a + 1, b) if (q, y) in pin_points)
+            for lo, hi in _cut_run(a, b, cuts):
+                lo += hollow.get((lo, y), 0)
+                hi -= hollow.get((hi, y), 0)
+                out.append(Line([(lo, y), (hi, y)]))
     for x, ys in vert.items():
         for s, e in _runs(ys):
             a, b = s, e + 1
-            a += hollow.get((x, a), 0)
-            b -= hollow.get((x, b), 0)
-            out.append(Line([(x, a), (x, b)]))
+            cuts = sorted(q for q in range(a + 1, b) if (x, q) in pin_points)
+            for lo, hi in _cut_run(a, b, cuts):
+                lo += hollow.get((x, lo), 0)
+                hi -= hollow.get((x, hi), 0)
+                out.append(Line([(x, lo), (x, hi)]))
     return out
+
+
+def _cut_run(a, b, cuts):
+    edges = [a, *cuts, b]
+    return list(zip(edges, edges[1:], strict=False))
 
 
 def _runs(vals):

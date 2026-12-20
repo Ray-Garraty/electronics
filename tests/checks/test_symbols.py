@@ -51,3 +51,23 @@ def test_gate_accepts_two_plate_capacitor(tmp_path: Path) -> None:
     _workspace(tmp_path, _PLATES)
     argv = ["--repo-root", str(tmp_path), "boards/demo/design/schematic.kicad_sch"]
     assert main(argv) == 0
+
+
+def test_gate_blocks_bare_rectangle_fuse(tmp_path: Path) -> None:
+    board = _workspace(
+        tmp_path,
+        "(rectangle (start -1.016 -2.54) (end 1.016 2.54)"
+        " (stroke (width 0.254) (type default)) (fill (type none)))",
+    )
+    (board / "design" / "schematic.kicad_sch").write_text(
+        "(kicad_sch\n"
+        '  (lib_symbols (symbol "local:FUSE" (pin_numbers (hide yes))'
+        ' (symbol "FUSE_0_1"'
+        " (rectangle (start -1.016 -2.54) (end 1.016 2.54)"
+        " (stroke (width 0.254) (type default)) (fill (type none))))))\n"
+        '  (symbol (lib_id "local:FUSE") (property "Reference" "F1"))\n'
+        ")\n",
+        encoding="utf-8",
+    )
+    argv = ["--repo-root", str(tmp_path), "boards/demo/design/schematic.kicad_sch"]
+    assert main(argv) == 1

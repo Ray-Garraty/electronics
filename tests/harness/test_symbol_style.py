@@ -9,9 +9,14 @@ from harness.gates.symbol_style import (
     CAPACITOR,
     COAX_CONNECTOR,
     DIODE,
+    FUSE,
     IC,
     OPAMP,
     RESISTOR,
+    SWITCH,
+    THYRISTOR,
+    TRANSISTOR,
+    ZENER,
     SymbolStyleError,
     check_board_symbols,
     check_symbol,
@@ -267,3 +272,165 @@ def test_pin_name_outside_body_fixture_fails() -> None:
 def test_polarity_outside_triangle_fixture_fails() -> None:
     with pytest.raises(SymbolStyleError, match=r"polarity|triangle"):
         check_symbol(_lib_symbol("polarity_outside_triangle.kicad_sch"), OPAMP, "U1")
+
+
+def _fuse(through: bool = True, hidden: bool = True, rectangular: bool = True) -> str:
+    pin_numbers = "(pin_numbers (hide yes))" if hidden else ""
+    body = ""
+    if rectangular:
+        body += (
+            "(rectangle (start -0.762 -2.54) (end 0.762 2.54)"
+            " (stroke (width 0.254) (type default)) (fill (type none)))"
+        )
+    if through:
+        body += f"(polyline (pts (xy 0 2.54) (xy 0 -2.54)) {_PLATE_STROKE})"
+    pins = (
+        '(symbol "FUSE_1_1"'
+        ' (pin passive line (at 0 3.81 270) (length 1.27) (name "~") (number "1"))'
+        ' (pin passive line (at 0 -3.81 90) (length 1.27) (name "~") (number "2")))'
+    )
+    return f'(symbol "local:FUSE" {pin_numbers} (symbol "FUSE_0_1" {body}) {pins})'
+
+
+def test_iec_fuse_passes() -> None:
+    check_symbol(parse(_fuse()), FUSE, "F1")
+
+
+def test_bare_rectangle_fuse_fails() -> None:
+    with pytest.raises(SymbolStyleError, match="through-line"):
+        check_symbol(parse(_fuse(through=False)), FUSE, "F1")
+
+
+def test_fuse_pin_numbers_must_be_hidden() -> None:
+    with pytest.raises(SymbolStyleError, match="pin numbering must be hidden"):
+        check_symbol(parse(_fuse(hidden=False)), FUSE, "F1")
+
+
+def _switch(rectangular: bool = False, hidden: bool = True) -> str:
+    pin_numbers = "(pin_numbers (hide yes))" if hidden else ""
+    stroke = "(stroke (width 0.254) (type default))"
+    body = (
+        f"(circle (center -2.032 0) (radius 0.508) {stroke} (fill (type none)))"
+        f"(circle (center 2.032 0) (radius 0.508) {stroke} (fill (type none)))"
+        f"(polyline (pts (xy -2.54 1.27) (xy 2.54 1.27)) {stroke} (fill (type none)))"
+    )
+    if rectangular:
+        body += (
+            "(rectangle (start -2.54 -2.54) (end 2.54 2.54)"
+            " (stroke (width 0.254) (type default)) (fill (type none)))"
+        )
+    pins = (
+        '(symbol "SW_1_1"'
+        ' (pin passive line (at -5.08 0 0) (length 2.54) (name "1") (number "1"))'
+        ' (pin passive line (at 5.08 0 180) (length 2.54) (name "2") (number "2")))'
+    )
+    return f'(symbol "local:SW" {pin_numbers} (symbol "SW_0_1" {body}) {pins})'
+
+
+def test_pushbutton_switch_passes() -> None:
+    check_symbol(parse(_switch()), SWITCH, "SW1")
+
+
+def test_rectangular_switch_fails() -> None:
+    with pytest.raises(SymbolStyleError, match="rectangle"):
+        check_symbol(parse(_switch(rectangular=True)), SWITCH, "SW1")
+
+
+def test_switch_pin_numbers_must_be_hidden() -> None:
+    with pytest.raises(SymbolStyleError, match="pin numbering must be hidden"):
+        check_symbol(parse(_switch(hidden=False)), SWITCH, "SW1")
+
+
+def _transistor(rectangular: bool = False, hidden: bool = True) -> str:
+    pin_numbers = "(pin_numbers (hide yes))" if hidden else ""
+    stroke = "(stroke (width 0.254) (type default))"
+    body = (
+        f"(polyline (pts (xy -2.54 0) (xy 0.254 0)) {stroke} (fill (type none)))"
+        f"(polyline (pts (xy 0.254 1.905) (xy 0.254 -1.905)) {stroke} (fill (type none)))"
+        f"(polyline (pts (xy 2.54 2.54) (xy 2.54 -2.54)) {stroke} (fill (type none)))"
+    )
+    if rectangular:
+        body += (
+            "(rectangle (start -3.81 -3.81) (end 3.81 3.81)"
+            " (stroke (width 0.254) (type default)) (fill (type none)))"
+        )
+    pins = (
+        '(symbol "NMOS_1_1"'
+        ' (pin input line (at -5.08 0 0) (length 2.54) (name "G") (number "1"))'
+        ' (pin passive line (at 2.54 -5.08 90) (length 2.54) (name "S") (number "2"))'
+        ' (pin passive line (at 2.54 5.08 270) (length 2.54) (name "D") (number "3")))'
+    )
+    return f'(symbol "local:NMOS" {pin_numbers} (symbol "NMOS_0_1" {body}) {pins})'
+
+
+def test_mosfet_transistor_passes() -> None:
+    check_symbol(parse(_transistor()), TRANSISTOR, "Q1")
+
+
+def test_rectangular_transistor_fails() -> None:
+    with pytest.raises(SymbolStyleError, match="rectangle"):
+        check_symbol(parse(_transistor(rectangular=True)), TRANSISTOR, "Q1")
+
+
+def test_transistor_pin_numbers_must_be_hidden() -> None:
+    with pytest.raises(SymbolStyleError, match="pin numbers must be hidden"):
+        check_symbol(parse(_transistor(hidden=False)), TRANSISTOR, "Q1")
+
+
+def _thyristor(rectangular: bool = False) -> str:
+    stroke = "(stroke (width 0.254) (type default))"
+    body = (
+        f"(polyline (pts (xy -1.27 1.27) (xy 1.27 1.27) (xy 0 -1.27) (xy -1.27 1.27)) {stroke})"
+        f"(polyline (pts (xy -1.27 -1.27) (xy 1.27 -1.27)) {stroke})"
+        f"(polyline (pts (xy 0 1.27) (xy 0 -1.27)) {stroke})"
+        f"(polyline (pts (xy -1.27 -2.54) (xy -0.635 -1.27)) {stroke})"
+    )
+    if rectangular:
+        body += (
+            "(rectangle (start -3.81 -3.81) (end 3.81 3.81)"
+            " (stroke (width 0.254) (type default)) (fill (type none)))"
+        )
+    pins = (
+        '(symbol "SCR_1_1"'
+        ' (pin passive line (at 0 -3.81 90) (length 2.54) (name "K") (number "1"))'
+        ' (pin input line (at -3.81 -2.54 0) (length 2.54) (name "G") (number "2"))'
+        ' (pin passive line (at 0 3.81 270) (length 2.54) (name "A") (number "3")))'
+    )
+    return f'(symbol "local:SCR" (symbol "SCR_0_1" {body}) {pins})'
+
+
+def test_scr_thyristor_passes() -> None:
+    check_symbol(parse(_thyristor()), THYRISTOR, "Q3")
+
+
+def test_rectangular_thyristor_fails() -> None:
+    with pytest.raises(SymbolStyleError, match="rectangle"):
+        check_symbol(parse(_thyristor(rectangular=True)), THYRISTOR, "Q3")
+
+
+def _zener(rectangular: bool = False) -> str:
+    stroke = "(stroke (width 0.254) (type default))"
+    body = (
+        f"(polyline (pts (xy -1.27 0) (xy 1.27 1.27) (xy 1.27 -1.27) (xy -1.27 0)) {stroke})"
+        f"(polyline (pts (xy -1.27 -1.27) (xy -1.27 1.27)) {stroke})"
+    )
+    if rectangular:
+        body += (
+            "(rectangle (start -2.54 -2.54) (end 2.54 2.54)"
+            " (stroke (width 0.254) (type default)) (fill (type none)))"
+        )
+    pins = (
+        '(symbol "ZENER3_1_1"'
+        ' (pin passive line (at -3.81 0 0) (length 2.54) (name "~") (number "1"))'
+        ' (pin passive line (at 3.81 0 180) (length 2.54) (name "~") (number "2")))'
+    )
+    return f'(symbol "local:ZENER3" (pin_numbers (hide yes)) (symbol "ZENER3_0_1" {body}) {pins})'
+
+
+def test_zener_diode_passes() -> None:
+    check_symbol(parse(_zener()), ZENER, "D4")
+
+
+def test_rectangular_zener_fails() -> None:
+    with pytest.raises(SymbolStyleError, match="rectangle"):
+        check_symbol(parse(_zener(rectangular=True)), ZENER, "D4")

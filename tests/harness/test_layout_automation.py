@@ -97,6 +97,7 @@ def test_run_freerouting_parses_outcome(tmp_path: Path, monkeypatch: pytest.Monk
         stderr = ""
 
     def fake_run(command: list[str], **_: object) -> Completed:
+        assert "--gui.enabled=false" in command
         Path(command[command.index("-do") + 1]).write_text("(session)", encoding="utf-8")
         return Completed()
 

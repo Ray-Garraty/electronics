@@ -87,15 +87,25 @@ net or coordinate that the source does not contain.
 Use the official KiCad symbol where one exists and snapshot it into the schematic's
 `lib_symbols`. A project-local symbol is allowed only when no official symbol exists;
 it must reproduce the standard geometry. Pin numbers and pin names come from the
-selected catalog variant (§6.8) and are never inferred by the renderer.
+selected catalog variant (§6.8) and are never inferred by the renderer. The glyph
+conventions and reference shapes are those of
+`docs/reference/circuit_diagram_symbols_library.svg` (ГОСТ 2.7xx / IEC 60617; for
+example `F_iec`, `SB_no`, `Q_nmos`, `VS_scr`, `D_zen`, `D_led`, `U_r78`, `X_bnc`).
+It is a style reference only, never a netlist or coordinate source.
 
 | Symbol | Required drawing |
 | --- | --- |
 | Resistor R | IEC rectangle; pin numbers hidden |
 | Capacitor C | two parallel plates with a gap; a rectangle is forbidden; pin numbers hidden |
 | Diode D | triangle with a cathode bar; a rectangle is forbidden |
+| LED | triangle with a cathode bar and light-emission arrows; a rectangle is forbidden; pin numbers hidden |
+| Zener diode | triangle with a bent cathode bar; a rectangle is forbidden; pin numbers hidden |
+| Fuse | IEC fuse: body rectangle with the through-line across its centre along the pin axis; a bare rectangle is forbidden; pin numbers and names hidden |
+| Push button / switch | two contact terminals and the actuator bar; a body rectangle is forbidden; pin numbers hidden |
+| MOSFET | standard N/P-channel transistor glyph (gate, channel, D/S leads, body-diode arrow); a body rectangle is forbidden; pin names shown, numbers hidden |
+| Thyristor / SCR | triangle-and-cathode-bar glyph with the gate lead; a body rectangle is forbidden; pin names shown, numbers visible |
 | Operational amplifier | standard triangle with `+`/`−` inputs; a multi-unit package is split into signal and power units |
-| IC / connector | official body or connector symbol; pin names inside, numbers outside |
+| IC / connector | official body or connector symbol; pin names inside, numbers outside; a rectangle is the standard body for an IC, module or connector |
 | Coaxial connector (BNC) | two concentric circles: the outer unfilled circle is the screen/shield, the smaller filled circle at the same centre is the central contact; a lead runs from the outer circle to the shield pin and from the inner circle to the centre pin |
 | Ground | IEC 60417 ground symbol; `AGND` and `DGND` are functional signal grounds |
 | Power | power symbol with a bar and the net name (`+5V`, `+3V3`, `VEE`) |
@@ -108,7 +118,9 @@ Pin-number visibility. Numbers are shown only where they carry information:
 | --- | --- |
 | IC, op-amp, ADC, voltage reference, regulator | visible |
 | Connector, coaxial connector | visible |
-| Resistor, capacitor, diode | hidden |
+| Thyristor / SCR | visible |
+| Resistor, capacitor, diode, LED, zener | hidden |
+| Fuse, switch, MOSFET | hidden |
 | Net tie | hidden |
 
 The per-kind values are the single source of truth in
@@ -117,7 +129,12 @@ The per-kind values are the single source of truth in
 Symbol rules:
 
 - A capacitor is never a rectangle; a resistor is never a zig-zag on a European-style
-  sheet; a diode is never a rectangle.
+  sheet; a diode, LED or zener is never a rectangle.
+- A fuse is never a bare rectangle: the IEC fuse body carries the through-line along
+  the pin axis. A push button or switch is never a rectangle: draw the two contacts
+  and the actuator. A MOSFET or thyristor is never a rectangle: draw the standard
+  transistor or SCR glyph. A connector, IC or module body is a rectangle by standard
+  and is not a placeholder glyph.
 - A coaxial connector (BNC) is two concentric circles, not a rectangle: the outer
   unfilled circle is the screen/shield and the inner filled circle is the central
   contact. The shield lead starts on the outer circle, the centre lead on the inner
@@ -134,6 +151,10 @@ Symbol rules:
 - `design/schematic_layout.yaml: symbol_substitutions` may point a local symbol at an
   official KiCad symbol with the same pin map. The substitution changes geometry
   only; it never changes connectivity.
+- Where the board-canonical pin map differs from the official symbol's pin numbering
+  (for example an SCR whose physical TO-92 pinout is fixed by the board footprint),
+  the project-local snapshot keeps the canonical pin numbers and takes only the
+  official glyph geometry; the pin-map reason is recorded in the decision log.
 - The diagen adapter imports the embedded `lib_symbols` snapshots as its symbol source;
   it does not maintain a second hand-written symbol library for the same parts. A
   hand-written diagen symbol is allowed only for a graphic that has no KiCad source and

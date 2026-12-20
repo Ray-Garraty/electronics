@@ -4,6 +4,11 @@ pin_numbers:
   capacitor: hidden
   resistor: hidden
   diode: hidden
+  fuse: hidden
+  switch: hidden
+  transistor: hidden
+  thyristor: visible
+  zener: hidden
   opamp: visible
   ic: visible
   connector: visible

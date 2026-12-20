@@ -532,6 +532,50 @@ def test_render_diagen_svg_keeps_bottom_pin_name_outside_the_body() -> None:
     assert names["LONG_PIN_NAME"][1] >= body[3] - _TOL_MM
 
 
+def test_render_diagen_svg_places_transistor_pin_names_outside_the_glyph() -> None:
+    drawing = _diagen_drawing([dgeom.Text(pos=(8.0, 2.0), s="Q1", anchor="c", size=1.0)])
+    svg = render_diagen_svg(
+        drawing,
+        _diagen_sidecar(("Q1", "AO3400A")),
+        "demo",
+        pins=[
+            SemanticPin("Q1", "1", "1", "transistor", (4.0, 6.0), "G", "Q1"),
+            SemanticPin("Q1", "2", "2", "transistor", (9.0, 9.0), "S", "Q1"),
+            SemanticPin("Q1", "3", "3", "transistor", (9.0, 3.0), "D", "Q1"),
+        ],
+        bodies=[("Q1", (5.0, 4.0, 10.0, 8.0))],
+        ports=[SemanticPort("N1", "net", (4.0, 6.0))],
+    )
+    body = _diagen_body_box(svg, "Q1")
+    names = dict(_diagen_text_boxes(svg, "pin-name"))
+    assert {"G", "S", "D"} <= set(names)
+    for name in ("G", "S", "D"):
+        assert not _overlaps(names[name], body)
+        assert names[name][0] < body[0] or names[name][1] < body[1] or names[name][3] > body[3]
+
+
+def test_render_diagen_svg_places_thyristor_pin_names_outside_the_glyph() -> None:
+    drawing = _diagen_drawing([dgeom.Text(pos=(8.0, 2.0), s="Q3", anchor="c", size=1.0)])
+    svg = render_diagen_svg(
+        drawing,
+        _diagen_sidecar(("Q3", "MCR100-3")),
+        "demo",
+        pins=[
+            SemanticPin("Q3", "1", "1", "thyristor", (7.0, 9.0), "K", "Q3"),
+            SemanticPin("Q3", "2", "2", "thyristor", (4.0, 8.0), "G", "Q3"),
+            SemanticPin("Q3", "3", "3", "thyristor", (7.0, 3.0), "A", "Q3"),
+        ],
+        bodies=[("Q3", (6.0, 4.0, 8.0, 8.0))],
+        ports=[SemanticPort("N1", "net", (4.0, 8.0))],
+    )
+    body = _diagen_body_box(svg, "Q3")
+    names = dict(_diagen_text_boxes(svg, "pin-name"))
+    assert {"K", "G", "A"} <= set(names)
+    for name in ("K", "G", "A"):
+        assert not _overlaps(names[name], body)
+    assert 'class="pin-number"' in svg
+
+
 def test_render_diagen_svg_frames_the_notes_block() -> None:
     drawing = _diagen_drawing([dgeom.Text(pos=(3.0, 2.0), s="R1", anchor="c", size=1.0)])
     svg = render_diagen_svg(

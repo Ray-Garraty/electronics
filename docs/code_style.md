@@ -268,12 +268,13 @@ rule, but keep their logic declarative: pins and package lists at the top.
 
 | ID | Rule | Level | Enforced by |
 |---|---|---|---|
-| `DSG-001` | A committed board schematic uses the accepted symbol geometry: resistor is the IEC rectangle, capacitor is two parallel plates (never a rectangle), diode is the triangle-and-bar, a coaxial (BNC) connector is two concentric circles with the shield lead on the outer circle and the centre lead on the filled inner circle, resistor/capacitor pin numbering is hidden, and `AGND`/`DGND` use ground power symbols rather than plain labels | ERROR | `scripts.checks.symbols` in the commit gate and G3 |
+| `DSG-001` | A committed board schematic uses the accepted symbol geometry: resistor is the IEC rectangle, capacitor is two parallel plates (never a rectangle), diode/LED/zener is the triangle-and-bar, fuse is the IEC rectangle with the through-line along the pin axis, switch shows its two contact terminals, MOSFET/thyristor use the non-rectangular transistor/SCR glyph, a coaxial (BNC) connector is two concentric circles with the shield lead on the outer circle and the centre lead on the filled inner circle, pin numbering visibility follows `lib/components/visual_rules.yaml`, and `AGND`/`DGND` use ground power symbols rather than plain labels | ERROR | `scripts.checks.symbols` in the commit gate and G3 |
 
-A rectangular capacitor, a non-rectangular resistor, a rectangular or lead-less BNC, or
-visible resistor/capacitor pin numbers fail the commit gate. The rule is evaluated on
-every committed `boards/*/design/schematic.kicad_sch`; it is not a matter of visual
-review.
+A rectangular capacitor, a non-rectangular resistor, a bare-rectangle fuse, a
+rectangular switch/MOSFET/thyristor/diode/LED/zener, a rectangular or lead-less BNC,
+or pin-number visibility that disagrees with the visual rules fails the check. DSG-001
+is evaluated on every committed `boards/*/design/schematic.kicad_sch`; it is not a
+matter of visual review.
 
 ### 6.3 Configuration and repository hygiene
 

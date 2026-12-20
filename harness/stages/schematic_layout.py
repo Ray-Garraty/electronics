@@ -223,15 +223,23 @@ class AlignedDeterministicLayout(DeterministicLayout):
         self._normalise_origin()
 
 
-def _is_series_candidate(view: _LayoutView, component: Component, inst: _InstView) -> bool:
+def _series_pin(view: _LayoutView, component: Component, inst: _InstView) -> str | None:
     if not inst.sym.two_terminal or len(component.pins) != 2:
-        return False
+        return None
     if component.pins.get("a") == component.pins.get("b"):
-        return False
-    if any(view.orail(value) is not None for value in component.pins.values()):
-        return False
-    net = component.pins.get("b")
-    return net is not None and view.is_signal(net)
+        return None
+    signal_pins = [
+        pin
+        for pin, net in component.pins.items()
+        if view.orail(net) is None and view.is_signal(net)
+    ]
+    if not signal_pins:
+        return None
+    if "b" in signal_pins and len(signal_pins) == 2:
+        return "b"
+    if len(signal_pins) == 1:
+        return signal_pins[0]
+    return "b" if "b" in signal_pins else signal_pins[0]
 
 
 def _downstream_rows(view: _LayoutView, component_id: str, net: str) -> list[float]:
@@ -254,15 +262,16 @@ def _alignment_target(view: _LayoutView, component: Component) -> tuple[int, int
     inst = view.insts.get(component.id)
     if node is None or inst is None or node.anchor.comp.id != component.id:
         return None
-    if not _is_series_candidate(view, component, inst):
+    pin = _series_pin(view, component, inst)
+    if pin is None:
         return None
-    net = component.pins["b"]
+    net = component.pins[pin]
     rows = _downstream_rows(view, component.id, net)
     if not rows:
         return None
     rows.sort()
     row = rows[len(rows) // 2]
-    return node.id, round(row - inst.pin_pos("b")[1])
+    return node.id, round(row - inst.pin_pos(pin)[1])
 
 
 def _align_column(view: _LayoutView, col: list[_NodeView], desired: Mapping[int, int]) -> None:

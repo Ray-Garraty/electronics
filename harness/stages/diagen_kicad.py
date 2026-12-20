@@ -530,6 +530,30 @@ def _placed_body_boxes(
     return boxes
 
 
+def _placed_pin_points(table: SymbolTable, layout: Layout) -> list[tuple[float, float]]:
+    """Connection points so a label stub never passes through a pin."""
+    points: list[tuple[float, float]] = []
+    for entry in table.symbols.values():
+        inst = cast(_PlacedInst, layout.insts[entry.component_id])
+        node = layout.node_of[entry.component_id]
+        for pin in entry.symbol.pins.values():
+            x, y = _pin_point(entry, pin, inst, node)
+            points.append((x * GRID_MM, y * GRID_MM))
+    return points
+
+
+def _point_on_segment(
+    point: tuple[float, float],
+    segment: tuple[tuple[float, float], tuple[float, float]],
+) -> bool:
+    (px, py), ((ax, ay), (bx, by)) = point, segment
+    if abs(ax - bx) <= 1e-6:
+        return abs(px - ax) <= 1e-6 and min(ay, by) - 1e-6 <= py <= max(ay, by) + 1e-6
+    if abs(ay - by) <= 1e-6:
+        return abs(py - ay) <= 1e-6 and min(ax, bx) - 1e-6 <= px <= max(ax, bx) + 1e-6
+    return False
+
+
 def _text_boxes(drawing: Drawing) -> list[tuple[float, float, float, float]]:
     from diagen.geom import Text, text_box
 
@@ -641,11 +665,14 @@ def _stub_conflicts(
     obstacles: list[tuple[float, float, float, float]],
     segments: list[tuple[tuple[float, float], tuple[float, float]]],
     page: tuple[float, float],
+    pin_points: list[tuple[float, float]],
 ) -> bool:
     (sx, sy), (ex, ey) = stub
     if min(sx, ex) < 0 or min(sy, ey) < 0 or max(sx, ex) > page[0] or max(sy, ey) > page[1]:
         return True
     if any(_segment_enters_box(stub[0], stub[1], obstacle) for obstacle in obstacles):
+        return True
+    if any(point != stub[0] and _point_on_segment(point, stub) for point in pin_points):
         return True
     return any(_segment_crosses(stub, other) for other in segments if other != stub)
 
@@ -688,6 +715,7 @@ def _stub_labels(
     page: tuple[float, float],
     placed_boxes: list[tuple[float, float, float, float]],
     chosen: list[tuple[tuple[float, float], str]],
+    pin_points: list[tuple[float, float]],
 ) -> list[tuple[tuple[float, float], tuple[float, float]]]:
     stubs: list[tuple[tuple[float, float], tuple[float, float]]] = []
     for base, segment_index in _label_anchors(segments):
@@ -701,7 +729,16 @@ def _stub_labels(
         directions = ((1, 0), (-1, 0)) if start[0] == end[0] else ((0, 1), (0, -1))
         for length in (2.54, 3.81, 5.08):
             placed = _stub_attempt(
-                net, base, directions, length, all_segments, obstacles, page, placed_boxes, chosen
+                net,
+                base,
+                directions,
+                length,
+                all_segments,
+                obstacles,
+                page,
+                placed_boxes,
+                chosen,
+                pin_points,
             )
             if placed is not None:
                 stubs.append(placed)
@@ -723,11 +760,12 @@ def _stub_attempt(
     page: tuple[float, float],
     placed_boxes: list[tuple[float, float, float, float]],
     chosen: list[tuple[tuple[float, float], str]],
+    pin_points: list[tuple[float, float]],
 ) -> tuple[tuple[float, float], tuple[float, float]] | None:
     for dx, dy in directions:
         stub_end = (round(base[0] + dx * length, 3), round(base[1] + dy * length, 3))
         stub = (base, stub_end)
-        if _stub_conflicts(stub, obstacles + placed_boxes, all_segments, page):
+        if _stub_conflicts(stub, obstacles + placed_boxes, all_segments, page, pin_points):
             continue
         if dx > 0:
             justifies: tuple[str, ...] = ("left",)
@@ -754,12 +792,15 @@ def _place_net_labels(
     obstacles: list[tuple[float, float, float, float]],
     page: tuple[float, float],
     placed_boxes: list[tuple[float, float, float, float]],
+    pin_points: list[tuple[float, float]],
 ) -> tuple[
     list[tuple[tuple[float, float], str]],
     list[tuple[tuple[float, float], tuple[float, float]]],
 ]:
     chosen = _direct_labels(net, segments, all_segments, obstacles, page, placed_boxes)
-    stubs = _stub_labels(net, segments, all_segments, obstacles, page, placed_boxes, chosen)
+    stubs = _stub_labels(
+        net, segments, all_segments, obstacles, page, placed_boxes, chosen, pin_points
+    )
     if not chosen:
         raise DiagenExportError(f"net '{net}': cannot place a collision-free label")
     return chosen, stubs
@@ -792,6 +833,7 @@ def _label_texts(
         all_segments.extend(converted)
 
     obstacles = _placed_body_boxes(table, layout) + _text_boxes(drawing)
+    pin_points = _placed_pin_points(table, layout)
     page = (420.0, 297.0)
     lines: list[str] = []
     stub_segments: list[tuple[tuple[float, float], tuple[float, float]]] = []
@@ -800,7 +842,7 @@ def _label_texts(
         if _rail_kind(circuit, net) is not None:
             continue
         chosen, stubs = _place_net_labels(
-            net, segments_mm[net], all_segments, obstacles, page, placed_boxes
+            net, segments_mm[net], all_segments, obstacles, page, placed_boxes, pin_points
         )
         stub_segments.extend(stubs)
         for (x, y), justify in chosen:

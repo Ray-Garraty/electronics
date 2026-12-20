@@ -22,7 +22,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     for name in args.schematics:
         schematic = (root / name).resolve()
         try:
-            check_board_symbols(_board_root(schematic))
+            check_board_symbols(_board_root(schematic), visual=True)
         except SymbolStyleError as exc:
             sys.stderr.write(f"FAIL: {name}: {exc}\n")
             failed = True

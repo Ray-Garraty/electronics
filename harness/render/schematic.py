@@ -1474,13 +1474,23 @@ def _drawable_pin_name(pin: SemanticPin, counts: dict[str, int]) -> bool:
         return False
     if pin.kind == "connector":
         return counts.get(pin.ref, 0) >= 3
-    return pin.kind == "ic"
+    return pin.kind in {"ic", "transistor", "thyristor"}
 
 
 def _pin_name_candidates(
-    pin: SemanticPin, cx: float, cy: float, body: TextBox | None
+    pin: SemanticPin,
+    cx: float,
+    cy: float,
+    body: TextBox | None,
+    *,
+    outside_first: bool = False,
 ) -> Iterable[tuple[float, float, str]]:
-    """Pin name sits inside the body, or outside a body too narrow to hold it."""
+    """Pin name sits inside the body, or outside a body too narrow to hold it.
+
+    A transistor or thyristor glyph has no rectangular body box around which the
+    name can sit; its names belong beside the leads outside the glyph (reference
+    style), never over the internal drawing (schematic_generation.md §3, §10).
+    """
     size = _PIN_NAME_FONT_MM
     baseline = _PIN_VCENTRE * size
     if body is None:
@@ -1488,34 +1498,45 @@ def _pin_name_candidates(
         return
     width = _text_width_mm(pin.name, size)
     body_w = body[2] - body[0]
+    inside: list[tuple[float, float, str]] = []
     # Shrink the inset on a small body so two opposing names on one row keep a
     # visible gap instead of overlapping at the centre.
     max_inset = (body_w - 2 * width) / 2.0 - _TEXT_MARGIN_MM
     if max_inset >= 0.3:
         inset = min(_PIN_NAME_INSET_MM, max_inset)
         if cx < body[0] - 1e-6:
-            yield body[0] + inset, cy + baseline, "start"
+            inside.append((body[0] + inset, cy + baseline, "start"))
         elif cx > body[2] + 1e-6:
-            yield body[2] - inset, cy + baseline, "end"
+            inside.append((body[2] - inset, cy + baseline, "end"))
         else:
             top = cy <= (body[1] + body[3]) / 2
             if top:
-                yield cx, body[1] + inset + _TEXT_ASCENT * size, "middle"
+                inside.append((cx, body[1] + inset + _TEXT_ASCENT * size, "middle"))
             else:
-                yield cx, body[3] - inset - _TEXT_DESCENT * size, "middle"
+                inside.append((cx, body[3] - inset - _TEXT_DESCENT * size, "middle"))
     outside = 0.5
+    beside_lead = cy - 0.4 * size
+    outside_candidates: list[tuple[float, float, str]] = []
     if cx < body[0] - 1e-6:
-        yield body[2] + outside, cy + baseline, "start"
-        yield body[0] - outside, cy + baseline, "end"
+        outside_candidates.append((body[0] - outside, beside_lead, "end"))
+        outside_candidates.append((body[0] - outside, cy + baseline, "end"))
+        outside_candidates.append((body[2] + outside, cy + baseline, "start"))
     elif cx > body[2] + 1e-6:
-        yield body[0] - outside, cy + baseline, "end"
-        yield body[2] + outside, cy + baseline, "start"
+        outside_candidates.append((body[2] + outside, beside_lead, "start"))
+        outside_candidates.append((body[2] + outside, cy + baseline, "start"))
+        outside_candidates.append((body[0] - outside, cy + baseline, "end"))
     else:
         top = cy <= (body[1] + body[3]) / 2
+        side = 0.35 * size
         if top:
-            yield cx, body[1] - outside - _TEXT_DESCENT * size, "middle"
+            y = body[1] - outside - _TEXT_DESCENT * size
         else:
-            yield cx, body[3] + outside + _TEXT_ASCENT * size, "middle"
+            y = body[3] + outside + _TEXT_ASCENT * size
+        outside_candidates.extend(
+            [(cx + side, y, "start"), (cx - side, y, "end"), (cx, y, "middle")]
+        )
+    ordered = [*outside_candidates, *inside] if outside_first else [*inside, *outside_candidates]
+    yield from ordered
 
 
 def _pin_number_candidates(
@@ -1563,11 +1584,13 @@ def _pin_name_line(
     pin_counts: dict[str, int],
 ) -> str | None:
     show_name = (pin.kind == "opamp" and pin.name in {"+", "-"}) or (
-        pin.kind in {"ic", "connector"} and _drawable_pin_name(pin, pin_counts)
+        pin.kind in {"ic", "connector", "transistor", "thyristor"}
+        and _drawable_pin_name(pin, pin_counts)
     )
     if not show_name:
         return None
-    for sx, sy, anchor in _pin_name_candidates(pin, cx, cy, body):
+    outside_first = pin.kind in {"transistor", "thyristor"}
+    for sx, sy, anchor in _pin_name_candidates(pin, cx, cy, body, outside_first=outside_first):
         box = _text_box_mm(sx, sy, _PIN_NAME_FONT_MM, anchor, pin.name)
         if not _inside(box, bounds):
             continue

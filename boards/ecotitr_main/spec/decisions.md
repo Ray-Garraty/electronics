@@ -133,3 +133,22 @@ Record the human approval as a fenced `yaml` block with `gate: G1`,
 `approved: true`, `date`, `actor`, `rationale`, `invariants_sha256` and
 `invariants_md_sha256`. `pcb invariants render` prints both hashes after writing
 `spec/invariants.md`; approve only after reviewing that rendering.
+
+## Symbol glyph decision 2026-12-20
+
+The board-local placeholder glyphs (FUSE, LED, NMOS, SCR, SW, ZENER3) were
+replaced with standard geometry from official KiCad symbol snapshots and the
+reference library `docs/reference/circuit_diagram_symbols_library.svg`. The local
+snapshots keep the board-canonical pin map where the official part numbering
+differs from the board footprint; the diagen drawing imports these snapshots as
+its symbol source.
+
+```yaml
+decisions:
+  - id: REQ-020
+    date: 2026-12-20
+    actor: operator+agent
+    topic: symbol_glyphs
+    decision: "Use official KiCad snapshots as the glyph source for the board-local placeholder symbols FUSE, LED, NMOS, SCR, SW and ZENER3, matching docs/reference/circuit_diagram_symbols_library.svg; keep the board-canonical pin numbers (SCR: K=1, G=2, A=3; NMOS: G=1, S=2, D=3)."
+    rationale: "Operator chose official KiCad snapshots as the glyph source and the local placeholder set as the scope. The SCR physical TO-92 footprint fixes K=1/G=2/A=3 (MCR100-3), while the official BT169B geometry numbers G=2/A=1/K=3; the snapshot takes only the official triangle/cathode-bar/gate geometry and keeps the canonical pin map."
+```

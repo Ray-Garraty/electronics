@@ -368,22 +368,32 @@ def _looks_like_opamp(pins: list[_RawPin]) -> bool:
     return bool(names & {"+", "-", "in+", "in-"}) and has_output
 
 
+_LOGICAL_TYPES: tuple[tuple[set[str], tuple[str, ...], str], ...] = (
+    ({_POWER_FLAG}, (), "pwr_flag"),
+    ({"R", "RES", "RESISTOR"}, (), "resistor"),
+    ({"C", "CAP", "CAPACITOR"}, (), "capacitor"),
+    ({"LED"}, ("LED_",), "diode"),
+    (set(), ("ZENER", "BZX84", "D_ZENER"), "zener"),
+    ({"D", "DIODE"}, (), "diode"),
+    ({"L", "INDUCTOR"}, (), "inductor"),
+    ({"FUSE"}, ("FUSE_", "FUSE"), "fuse"),
+    ({"SW"}, ("SW_", "SW"), "switch"),
+    (
+        {"NMOS", "PMOS", "Q_NMOS_GSD", "Q_PMOS_GSD", "AO3400A"},
+        ("NMOS", "PMOS", "Q_N", "Q_P"),
+        "transistor",
+    ),
+    ({"SCR"}, ("SCR", "BT169", "THYRISTOR"), "thyristor"),
+)
+
+
 def _logical_type(lib_id: str, pins: list[_RawPin]) -> str:
     symbol_name = _token(lib_id)
     if "NET_TIE" in symbol_name or "NETTIE" in symbol_name:
         return "net_tie"
-    if symbol_name == _POWER_FLAG:
-        return "pwr_flag"
-    if symbol_name in {"R", "RES", "RESISTOR"}:
-        return "resistor"
-    if symbol_name in {"C", "CAP", "CAPACITOR"}:
-        return "capacitor"
-    if symbol_name in {"D", "DIODE"}:
-        return "diode"
-    if symbol_name in {"L", "INDUCTOR"}:
-        return "inductor"
-    if symbol_name in {"FUSE"}:
-        return "fuse"
+    for exact, prefixes, kind in _LOGICAL_TYPES:
+        if symbol_name in exact or symbol_name.startswith(prefixes):
+            return kind
     if any(marker in symbol_name for marker in _CONNECTOR_TOKENS):
         return "connector"
     if _looks_like_opamp(pins):
