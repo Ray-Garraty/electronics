@@ -11,6 +11,7 @@ from tools.cnc_sender import cli
 from tools.cnc_sender import session as session_module
 from tools.cnc_sender.events import read_events
 from tools.cnc_sender.fake_grbl import FakeGrbl
+from tools.cnc_sender.profiles import active_profile_hashes
 
 FIXTURES = Path(__file__).parent / "fixtures" / "digest"
 GOLDEN = FIXTURES / "golden.jsonl"
@@ -162,6 +163,11 @@ def test_preflight_passes_and_records_the_event(
     recorded = [event for event in events if event.type == "preflight"]
     assert len(recorded) == 1
     assert recorded[0].payload.get("ok") is True
+    expected = active_profile_hashes(REPO_ROOT)
+    assert recorded[0].payload.get("profiles") == expected
+    assert recorded[0].payload.get("limits_sha256") == expected["limits"]
+    assert recorded[0].payload.get("probing_sha256") == expected["probing"]
+    assert recorded[0].payload.get("serial_sha256") == expected["serial"]
 
 
 def test_preflight_failure_exits_3(
@@ -1069,3 +1075,10 @@ def test_unbound_probing_profile_is_rejected_before_opening_the_port(
     assert "not bound" in capsys.readouterr().err
     assert not journal.exists()
     assert not out.exists()
+
+
+def test_diag_without_a_subcommand_exits_cleanly(capsys: pytest.CaptureFixture[str]) -> None:
+    assert cli.main(["diag"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "diag command is required" in captured.err

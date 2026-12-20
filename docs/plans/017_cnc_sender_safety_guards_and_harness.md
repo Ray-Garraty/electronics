@@ -250,7 +250,7 @@ adds permanent regression tests.
         `make check` on staged card files.
       VALIDATES: audit F-21; plan 006 D-10.
 
-- [ ] TASK-6: Make calibration writes atomic and close CLI diag/profile provenance gaps
+- [x] TASK-6: Make calibration writes atomic and close CLI diag/profile provenance gaps
       DEPENDS ON: TASK-5
       PRECONDITIONS: TASK-5 done; plan 016 all `[x]`; no live port.
       ACTIONS: in `calibration.py:update_travel_profile` write temp in the same directory,
@@ -523,5 +523,5 @@ adds permanent regression tests.
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the
 same step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-6
+current_task: TASK-7
 last_updated: 2026-12-20

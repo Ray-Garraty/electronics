@@ -6,8 +6,12 @@ import pytest
 
 from tools.cnc_sender.events import read_events
 from tools.cnc_sender.fake_grbl import FakeGrbl
+from tools.cnc_sender.limits_config import load_limits_config
 from tools.cnc_sender.preflight import PreflightReport, evaluate, refresh, run
+from tools.cnc_sender.probe_config import load_probe_config
+from tools.cnc_sender.profiles import active_profile_hashes, locate
 from tools.cnc_sender.protocol import GrblSettings
+from tools.cnc_sender.serial_config import load_serial_config
 from tools.cnc_sender.session import Session
 from tools.cnc_sender.state import BASELINE_COMMANDS, MachineState
 
@@ -287,3 +291,30 @@ def test_gap_pending_unknown_and_run_fail_position_and_frame_checks() -> None:
         assert report.ok is False
         assert _check(report, "position") is True
         assert _check(report, "wco") is True
+
+
+def test_session_and_preflight_events_carry_active_profile_hashes(tmp_path: Path) -> None:
+    session, journal, _fake = _wco_session(tmp_path)
+    session.open("fake")
+    report = run(session, actor="preflight")
+    session.release()
+    assert report.ok is True
+    profile = locate(REPO_ROOT)
+    expected = {
+        "limits": load_limits_config(profile.limits_path).sha256,
+        "probing": load_probe_config(profile.probing_path).sha256,
+        "serial": load_serial_config(profile.serial_path).sha256,
+    }
+    assert expected == active_profile_hashes(REPO_ROOT)
+    events = list(read_events(journal))
+    starts = [event for event in events if event.type == "session_start"]
+    preflights = [event for event in events if event.type == "preflight"]
+    assert len(starts) == 1
+    assert len(preflights) == 1
+    for event in (starts[0], preflights[0]):
+        payload = event.payload
+        assert payload.get("profiles") == expected
+        assert payload.get("limits_sha256") == expected["limits"]
+        assert payload.get("probing_sha256") == expected["probing"]
+        assert payload.get("serial_sha256") == expected["serial"]
+    assert active_profile_hashes(REPO_ROOT) == expected

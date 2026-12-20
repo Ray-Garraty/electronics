@@ -18,6 +18,10 @@ import yaml
 from harness.common.gcode_contract import GrblResponses, load_grbl_responses
 from tools.cnc_sender.events import Event, EventLog, read_events
 from tools.cnc_sender.limits_config import LimitsConfig
+from tools.cnc_sender.profiles import (
+    active_profile_hashes,
+    profile_event_payload,
+)
 from tools.cnc_sender.protocol import (
     Ack,
     ErrorResponse,
@@ -213,6 +217,8 @@ class Session:
         monotonic: Callable[[], float] | None = None,
     ) -> None:
         self._journal_path = journal_path
+        self._repo_root = repo_root
+        self._profile_hashes: dict[str, str] | None = None
         self._lock_path = lock_path or journal_path.with_name(journal_path.name + ".lock")
         self._actor = actor
         self._clock = clock
@@ -249,6 +255,13 @@ class Session:
         self.on_rx: Callable[[str], None] | None = None
         self.limits: LimitsConfig | None = None
 
+    @property
+    def profile_hashes(self) -> dict[str, str]:
+        """Return the active profile sha256 hashes captured for this session."""
+        if self._profile_hashes is None:
+            self._profile_hashes = active_profile_hashes(self._repo_root)
+        return dict(self._profile_hashes)
+
     def bind_cancel_event(self, event: threading.Event | None) -> None:
         """Bind a caller-owned cancellation flag observed by active waits."""
         self._cancel_event = event if event is not None else threading.Event()
@@ -284,6 +297,7 @@ class Session:
         if self._log is not None:
             raise SessionError("session is already open")
         resolved = port or resolve_port(None, os.environ.get(ENV_PORT))
+        profile_hashes = active_profile_hashes(self._repo_root)
         self._acquire_lock()
         try:
             self._transport = self._factory(resolved, baud)
@@ -306,10 +320,11 @@ class Session:
             self._last_telemetry_monotonic = None
             self._protocol.reset()
             self._reset_framing()
+            self._profile_hashes = profile_hashes
             self._emit(
                 "session_start",
                 subsystem="session",
-                payload={"port": resolved},
+                payload={"port": resolved, **profile_event_payload(profile_hashes)},
             )
             self._baseline()
         except Exception:

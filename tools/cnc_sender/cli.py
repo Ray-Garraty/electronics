@@ -98,17 +98,17 @@ def _diag_tail(path: Path, *, lines: int) -> int:
 
 
 def _run_diag(args: argparse.Namespace) -> int:
+    if args.diag_command not in {"digest", "snapshot", "tail"}:
+        return _fail("a diag command is required")
     path = Path(args.path)
     try:
         if args.diag_command == "digest":
             return _diag_digest(path, markdown=args.markdown)
         if args.diag_command == "snapshot":
             return _diag_snapshot(path, include_hashes=not args.no_hashes)
-        if args.diag_command == "tail":
-            return _diag_tail(path, lines=args.lines)
+        return _diag_tail(path, lines=args.lines)
     except (OSError, EventError, DigestBudgetError, ValueError, GcodeError) as exc:
         return _fail(exc)
-    return _fail("a diag command is required")
 
 
 def _run_status(args: argparse.Namespace) -> int:

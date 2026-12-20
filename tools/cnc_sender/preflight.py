@@ -11,8 +11,9 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Protocol, cast
 
+from tools.cnc_sender.profiles import profile_event_payload
 from tools.cnc_sender.state import BASELINE_COMMANDS, MachineState, parse_work_coordinates
 
 REQUIRED_BASELINE = BASELINE_COMMANDS
@@ -233,6 +234,9 @@ def _record(session: PreflightSession, report: PreflightReport, actor: str) -> N
             {"name": check.name, "ok": check.ok, "detail": check.detail} for check in report.checks
         ],
     }
+    hashes = getattr(session, "profile_hashes", None)
+    if isinstance(hashes, Mapping):
+        payload.update(profile_event_payload(cast(Mapping[str, str], hashes)))
     try:
         session.record("preflight", subsystem="preflight", payload=payload, actor=actor)
     except Exception:
