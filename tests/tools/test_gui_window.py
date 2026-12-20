@@ -970,3 +970,17 @@ def test_homing_modal_has_russian_buttons_and_calls_home_when_accepted(
         assert window.homing_modal_count == 1
     finally:
         window.close()
+
+
+def test_machine_reset_signal_opens_modal_notice(app: QApplication, tmp_path: Path) -> None:
+    controller = FakeController()
+    window = MainWindow(controller, settings=_settings(tmp_path))
+    try:
+        seen: list[str] = []
+        window.machine_reset_prompt = seen.append
+        window.machine_reset_received.emit("machine reset observed")
+        app.processEvents()
+        assert seen == ["machine reset observed"]
+        assert window.machine_reset_modal_count == 1
+    finally:
+        window.close()

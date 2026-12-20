@@ -364,7 +364,7 @@ class FakeGrbl:
     def _consume_byte(self, byte: int) -> None:
         if byte == 0x85:
             return
-        if byte in {0x3F, 0x21, 0x7E, 0x18}:
+        if byte in {0x3F, 0x21, 0x7E, 0x18, 0x87}:
             self._last_was_cr = False
             self._realtime_char(chr(byte))
             return
@@ -402,11 +402,23 @@ class FakeGrbl:
             self._cycle_start()
         elif char == "\x18":
             self._soft_reset()
+        elif char == "\x87":
+            self._soft_stop()
 
     def _feed_hold(self) -> None:
         if self._state in {"Run", "Jog"}:
             self._state = "Hold"
             self._substate = 1
+
+    def _soft_stop(self) -> None:
+        """Firmware 0x87: decelerated stop, flush and Idle; no Alarm/reset/position loss."""
+        if self._state in {"Run", "Jog", "Hold", "Home"}:
+            self._state = "Idle"
+            self._substate = None
+            self._jog_target = None
+            self._jog_polls = 0
+            self._remaining_polls = 0
+            self._m0_pending = False
 
     def _cycle_start(self) -> None:
         if self._state == "Hold":

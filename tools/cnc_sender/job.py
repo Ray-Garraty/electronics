@@ -19,7 +19,13 @@ from pathlib import Path
 from harness.common.gcode_contract import load_message_markers
 from harness.common.hashing import sha256_bytes
 from tools.cnc_sender import preflight
-from tools.cnc_sender.session import ConnectionLostError, Session, SessionError
+from tools.cnc_sender.session import (
+    ConnectionLostError,
+    MachineResetError,
+    Session,
+    SessionCancelledError,
+    SessionError,
+)
 
 _M0 = re.compile(r"(?:^|\s)M00?(?=\s|$)")
 LINE_BLANK = "blank"
@@ -260,7 +266,6 @@ class _Runner:
                 self._session.soft_reset("check_done", actor=self._actor)
                 check_active = False
         except _InterruptError:
-            self._session.soft_reset("job_stop", actor=self._actor)
             check_active = False
             self._emit("job_abort", {"reason": "operator_stop"})
             outcome, reason = "aborted", "operator_stop"
@@ -315,6 +320,10 @@ class _Runner:
                 metadata={"line_no": line.line_no, "file_sha256": self._plan.sha256},
                 on_poll=self._on_poll,
             )
+        except MachineResetError:
+            raise
+        except SessionCancelledError as exc:
+            raise _InterruptError(str(exc)) from exc
         except ConnectionLostError:
             raise
         except SessionError as exc:
@@ -390,6 +399,10 @@ class _Runner:
                 subsystem="job",
                 on_poll=self._on_poll,
             )
+        except MachineResetError:
+            raise
+        except SessionCancelledError as exc:
+            raise _InterruptError(str(exc)) from exc
         except ConnectionLostError:
             raise
         except SessionError as exc:
@@ -414,7 +427,8 @@ class _Runner:
         elif action == "stop":
             if not self._stopping:
                 self._stopping = True
-                self._session.realtime(b"!", actor=self._actor)
+                with contextlib.suppress(SessionError):
+                    self._session.emergency_stop(actor=self._actor)
             raise _InterruptError
 
     def _emit_alerts(self, line_no: int) -> None:

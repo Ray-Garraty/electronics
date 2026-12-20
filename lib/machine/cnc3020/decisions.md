@@ -190,7 +190,11 @@ a project needs something else.
 
 - 2026-12-20: operator required the GUI stop button to immediately stop ANY
   operation on ANY axis, unconditionally, with no preconditions or state/axis/
-  operation checks (`docs/specs/cnc_sender_emergency_stop.md`,
-  `lib/sender/emergency_stop.yaml`). It writes jog-cancel `0x85`, feed-hold `!`
-  and soft-reset `^X` directly under the session write lock and aborts the
-  running operation; contract tests are in `tests/tools/test_emergency_stop.py`.
+  operation checks, while remaining a normal stop: no soft reset, no Alarm, no
+  position loss, machine returns to Idle and accepts further commands
+  (`docs/specs/cnc_sender_emergency_stop.md`, `lib/sender/emergency_stop.yaml`,
+  firmware `patches/0007-soft-stop.patch`, realtime byte `0x87`). A real
+  machine reset disconnects and shows a modal; contract tests are in
+  `tests/tools/test_emergency_stop.py`.
+
+  The physical red emergency-stop button on the machine side is out of scope and unchanged.

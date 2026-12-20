@@ -23,7 +23,13 @@ from tools.cnc_sender.limits_config import LimitsConfig
 from tools.cnc_sender.mapfile import CandleMap, write_map
 from tools.cnc_sender.probe_config import ProbeConfig, validate_probe_limits
 from tools.cnc_sender.protocol import StatusReport
-from tools.cnc_sender.session import PROBE_TELEMETRY_HZ, Session, SessionError
+from tools.cnc_sender.session import (
+    PROBE_TELEMETRY_HZ,
+    MachineResetError,
+    Session,
+    SessionCancelledError,
+    SessionError,
+)
 
 _PRB = re.compile(
     r"\[PRB:([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)),"
@@ -354,6 +360,8 @@ class _ProbeExecutor:
     def check_ready(self, action: str) -> None:
         try:
             state = self._session.poll_status(actor=self._actor)
+        except (SessionCancelledError, MachineResetError):
+            raise
         except SessionError as exc:
             raise ProbeError(f"{action} precondition failed: {exc}") from exc
         if state.state != "Idle":
@@ -411,6 +419,8 @@ class _ProbeExecutor:
                 subsystem="probe",
                 metadata=metadata,
             )
+        except (SessionCancelledError, MachineResetError):
+            raise
         except SessionError as exc:
             raise ProbeError(f"probe command failed: {exc}") from exc
 
@@ -422,6 +432,8 @@ class _ProbeExecutor:
                 point_index=point_index,
                 actor=self._actor,
             )
+        except (SessionCancelledError, MachineResetError):
+            raise
         except SessionError as exc:
             raise ProbeError(f"probe status failed: {exc}") from exc
         if status.wco is not None:
@@ -492,6 +504,8 @@ class _ProbeExecutor:
             return
         try:
             self._session.set_probe_lock(True, actor=self._actor)
+        except (SessionCancelledError, MachineResetError):
+            raise
         except SessionError as exc:
             raise ProbeError(f"probe lock acquire failed: {exc}") from exc
         self._locked = True
@@ -547,6 +561,8 @@ class _ProbeExecutor:
             self._require_safe_status("probe lock release")
         try:
             self._session.set_probe_lock(False, actor=self._actor)
+        except (SessionCancelledError, MachineResetError):
+            raise
         except SessionError as exc:
             raise ProbeError(f"probe lock release failed: {exc}") from exc
         self._locked = False
@@ -794,6 +810,10 @@ def run_probe(
             done,
             executor.telemetry.snapshot(),
         )
+    except SessionCancelledError:
+        with contextlib.suppress(Exception):
+            executor.release_lock(require_safe=True)
+        raise
     except ProbeError as exc:
         _abort(
             session,
@@ -902,6 +922,10 @@ def probe_z(
     )
     try:
         return _run_z_probe(session, executor, config, actor)
+    except SessionCancelledError:
+        with contextlib.suppress(Exception):
+            executor.release_lock(require_safe=True)
+        raise
     except ProbeError as exc:
         _abort_z(session, actor, str(exc), executor.telemetry.snapshot())
         raise

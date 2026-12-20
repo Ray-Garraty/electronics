@@ -52,7 +52,7 @@ from tools.cnc_sender.transport import SerialTransport, Transport, TransportErro
 TransportFactory = Callable[[str, int], Transport]
 _BASELINE_COMMANDS = ("$I", "$$", "$#", "$G", "?")
 _REALTIME_BYTES = frozenset({b"!", b"~", b"\x18", b"\x85"})
-EMERGENCY_STOP_BYTES = b"\x85!\x18"
+EMERGENCY_STOP_BYTES = b"\x87"
 _SERIAL_SETTLE_SECONDS = 1.5
 _RESET_DRAIN_SECONDS = 0.2
 PROBE_LOCK_PATH = Path("lib") / "sender" / "probe_lock.yaml"
@@ -504,6 +504,9 @@ class Session:
         except SessionError:
             if self._limit_pending is not None:
                 self._clear_limit_lock(actor)
+            raise
+        except Exception:
+            self._protocol.abandon(corr_id)
             raise
 
     def _push_pending(self, corr_id: str, text: str, *, actor: str) -> None:
@@ -1147,10 +1150,15 @@ class Session:
     def emergency_stop(self, *, actor: str = "emergency") -> None:
         """Stop any machine operation immediately on any axis, unconditionally.
 
-        Writes the jog-cancel, feed-hold and soft-reset realtime bytes directly
-        to the transport; no state, busy, homing or probe precheck applies
-        (docs/specs/cnc_sender_emergency_stop.md).
+        Writes the firmware soft-stop realtime byte (0x87) directly to the
+        transport; no state, busy, homing or probe precheck applies. Firmware
+        stops with deceleration, flushes the planner and returns to Idle with
+        no Alarm, reset or coordinate loss (docs/specs/cnc_sender_emergency_stop.md).
         """
+        self.soft_stop(actor=actor)
+
+    def soft_stop(self, *, actor: str = "emergency") -> None:
+        """Write the firmware soft-stop realtime byte (0x87), unconditionally."""
         _log, transport = self._require_open()
         with self._write_lock:
             transport.write(EMERGENCY_STOP_BYTES)
@@ -1159,7 +1167,7 @@ class Session:
                 "realtime_cmd",
                 subsystem="realtime",
                 actor=actor,
-                payload={"byte": EMERGENCY_STOP_BYTES.hex(), "kind": "emergency_stop"},
+                payload={"byte": EMERGENCY_STOP_BYTES.hex(), "kind": "soft_stop"},
             )
             self._flush()
         self._notify(self.on_tx, f"0x{EMERGENCY_STOP_BYTES.hex()}")

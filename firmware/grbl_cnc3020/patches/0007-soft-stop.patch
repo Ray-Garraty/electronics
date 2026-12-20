@@ -1,0 +1,244 @@
+diff --git a/grbl/config.h b/grbl/config.h
+index 130eb29..761f92b 100644
+--- a/grbl/config.h
++++ b/grbl/config.h
+@@ -64,6 +64,7 @@
+ #define CMD_SAFETY_DOOR 0x84
+ #define CMD_JOG_CANCEL  0x85
+ #define CMD_DEBUG_REPORT 0x86 // Only when DEBUG enabled, sends debug report in '{}' braces.
++#define CMD_SOFT_STOP 0x87 // Host soft stop: decelerated stop, flush, Idle; no Alarm/reset.
+ #define CMD_FEED_OVR_RESET 0x90         // Restores feed override value to 100%.
+ #define CMD_FEED_OVR_COARSE_PLUS 0x91
+ #define CMD_FEED_OVR_COARSE_MINUS 0x92
+diff --git a/grbl/limits.c b/grbl/limits.c
+index 9a5ecae..77a09f6 100644
+--- a/grbl/limits.c
++++ b/grbl/limits.c
+@@ -233,6 +233,29 @@ void limits_handle_probe_guard()
+ }
+ 
+ 
++// Host soft stop realtime command (0x87): decelerated stop, flush and Idle with
++// no Alarm, reset or coordinate change. An active G38.x probe cycle is aborted
++// without the probe-fail Alarm; homing checks the flag in its own loop.
++void limits_handle_soft_stop()
++{
++  if (!sys_rt_exec_soft_stop) { return; }
++  system_clear_exec_soft_stop_flag();
++  if (sys.probe_cycle || sys_probe_state == PROBE_ACTIVE) { sys.probe_aborted = true; }
++  if (sys.state & (STATE_CYCLE | STATE_JOG)) {
++    limits_stop_and_flush();
++  } else if (sys.state == STATE_HOLD) {
++    sys.state = STATE_IDLE;
++    sys.suspend = SUSPEND_DISABLE;
++    sys.step_control = STEP_CONTROL_NORMAL_OP;
++    limits_flush_sync();
++  } else {
++    return;
++  }
++  sys.soft_stop = true;
++  serial_reset_read_buffer();
++}
++
++
+ uint8_t limits_is_locked()
+ {
+   return(limit_locked);
+@@ -395,6 +418,16 @@ void limits_go_home(uint8_t cycle_mask)
+     st_prep_buffer(); // Prep and fill segment buffer from newly planned block.
+     st_wake_up(); // Initiate motion
+     do {
++      if (sys_rt_exec_soft_stop) {
++        // Host soft stop aborts homing cleanly: Idle, step-exact position, no Alarm or reset.
++        system_clear_exec_soft_stop_flag();
++        sys.state = STATE_IDLE;
++        sys.suspend = SUSPEND_DISABLE;
++        sys.step_control = STEP_CONTROL_NORMAL_OP;
++        sys.homing_axis_lock = 0;
++        limits_flush_sync();
++        return;
++      }
+       if (approach) {
+         // Check limit state. Lock out cycle axes when they change.
+         limit_state = limits_get_state();
+diff --git a/grbl/limits.h b/grbl/limits.h
+index ab9e512..fb0732a 100644
+--- a/grbl/limits.h
++++ b/grbl/limits.h
+@@ -49,6 +49,9 @@ void limits_handle_pending_event();
+ // Run the pending always-on Z-down probe-guard event (plan 014 C-3).
+ void limits_handle_probe_guard();
+ 
++// Run a pending host soft stop (0x87): stop, flush, Idle; no Alarm or reset.
++void limits_handle_soft_stop();
++
+ // Limit lock: g-code returns error:9 until '$X'.
+ uint8_t limits_is_locked();
+ void limits_clear_lock();
+diff --git a/grbl/main.c b/grbl/main.c
+index 9e29f37..14e1a5b 100644
+--- a/grbl/main.c
++++ b/grbl/main.c
+@@ -32,6 +32,7 @@ volatile uint8_t sys_rt_exec_alarm;   // Global realtime executor bitflag variab
+ volatile uint8_t sys_rt_exec_motion_override; // Global realtime executor bitflag variable for motion-based overrides.
+ volatile uint8_t sys_rt_exec_accessory_override; // Global realtime executor bitflag variable for spindle/coolant overrides.
+ volatile uint8_t sys_rt_exec_limit;   // Realtime flag: a limit trigger is pending (plan 008).
++volatile uint8_t sys_rt_exec_soft_stop; // Realtime flag: host soft stop is pending.
+ #ifdef DEBUG
+   volatile uint8_t sys_rt_exec_debug;
+ #endif
+diff --git a/grbl/motion_control.c b/grbl/motion_control.c
+index 4c70416..499abc8 100644
+--- a/grbl/motion_control.c
++++ b/grbl/motion_control.c
+@@ -233,17 +233,22 @@ void mc_homing_cycle(uint8_t cycle_mask)
+   // Perform homing routine. NOTE: Special motion case. Only system reset works.
+   
+   #ifdef HOMING_SINGLE_AXIS_COMMANDS
+-    if (cycle_mask) { limits_go_home(cycle_mask); } // Perform homing cycle based on mask.
+-    else
++    if (cycle_mask) {
++      limits_go_home(cycle_mask); // Perform homing cycle based on mask.
++      if (sys.state == STATE_IDLE) { limits_init(); return; }
++    } else
+   #endif
+   {
+     // Search to engage all axes limit switches at faster homing seek rate.
+     limits_go_home(HOMING_CYCLE_0);  // Homing cycle 0
++    if (sys.state == STATE_IDLE) { limits_init(); return; } // Host soft stop aborted homing.
+     #ifdef HOMING_CYCLE_1
+       limits_go_home(HOMING_CYCLE_1);  // Homing cycle 1
++      if (sys.state == STATE_IDLE) { limits_init(); return; }
+     #endif
+     #ifdef HOMING_CYCLE_2
+       limits_go_home(HOMING_CYCLE_2);  // Homing cycle 2
++      if (sys.state == STATE_IDLE) { limits_init(); return; }
+     #endif
+   }
+ 
+@@ -302,6 +307,18 @@ uint8_t mc_probe_cycle(float *target, plan_line_data_t *pl_data, uint8_t parser_
+     protocol_execute_realtime();
+     if (sys.abort) { return(GC_PROBE_ABORT); } // Check for system abort
+   } while (sys.state != STATE_IDLE);
++
++  if (sys.probe_aborted) {
++    // Host soft stop aborted the probing cycle: Idle, no Alarm, no [PRB:].
++    sys.probe_aborted = false;
++    sys.probe_cycle = false;
++    sys_probe_state = PROBE_OFF;
++    probe_configure_invert_mask(false);
++    st_reset();
++    plan_reset();
++    plan_sync_position();
++    return(GC_PROBE_ABORT);
++  }
+   sys.probe_cycle = false;
+ 
+   // Probing cycle complete!
+diff --git a/grbl/protocol.c b/grbl/protocol.c
+index 5fc3486..3c961d7 100644
+--- a/grbl/protocol.c
++++ b/grbl/protocol.c
+@@ -80,6 +80,14 @@ void protocol_main_loop()
+ 
+         protocol_execute_realtime(); // Runtime command check point.
+         if (sys.abort) { return; } // Bail to calling function upon system abort
++        if (sys.soft_stop) {
++          // Host soft stop discards the line being parsed and all buffered input.
++          sys.soft_stop = false;
++          line_flags = 0;
++          char_counter = 0;
++          serial_reset_read_buffer();
++          continue;
++        }
+ 
+         line[char_counter] = 0; // Set string termination character.
+         #ifdef REPORT_ECHO_LINE_RECEIVED
+@@ -158,6 +166,12 @@ void protocol_main_loop()
+ 
+     protocol_execute_realtime();  // Runtime command check point.
+     if (sys.abort) { return; } // Bail to main() program loop to reset system.
++    if (sys.soft_stop) {
++      sys.soft_stop = false;
++      line_flags = 0;
++      char_counter = 0;
++      serial_reset_read_buffer();
++    }
+   }
+ 
+   return; /* Never reached */
+@@ -204,6 +218,7 @@ void protocol_auto_cycle_start()
+ // limit switches, or the main program.
+ void protocol_execute_realtime()
+ {
++  limits_handle_soft_stop();     // Run a pending host soft stop before other realtime work.
+   limits_handle_pending_event(); // Run a recoverable limit event before other realtime work.
+   limits_handle_probe_guard();   // Run an always-on Z-down probe-guard event (plan 014 C-3).
+   protocol_exec_rt_system();
+diff --git a/grbl/serial.c b/grbl/serial.c
+index cf5f35e..73cacd6 100644
+--- a/grbl/serial.c
++++ b/grbl/serial.c
+@@ -156,6 +156,7 @@ ISR(SERIAL_RX)
+       if (data > 0x7F) { // Real-time control characters are extended ACSII only.
+         switch(data) {
+           case CMD_SAFETY_DOOR:   system_set_exec_state_flag(EXEC_SAFETY_DOOR); break; // Set as true
++          case CMD_SOFT_STOP:     system_set_exec_soft_stop_flag(); break; // Host soft stop.
+           case CMD_JOG_CANCEL:   
+             if (sys.state & STATE_JOG) { // Block all other states from invoking motion cancel.
+               system_set_exec_state_flag(EXEC_MOTION_CANCEL); 
+diff --git a/grbl/system.c b/grbl/system.c
+index 8d75872..edc8ced 100644
+--- a/grbl/system.c
++++ b/grbl/system.c
+@@ -391,6 +391,20 @@ void system_clear_exec_limit_flag() {
+   SREG = sreg;
+ }
+ 
++void system_set_exec_soft_stop_flag() {
++  uint8_t sreg = SREG;
++  cli();
++  sys_rt_exec_soft_stop = true;
++  SREG = sreg;
++}
++
++void system_clear_exec_soft_stop_flag() {
++  uint8_t sreg = SREG;
++  cli();
++  sys_rt_exec_soft_stop = false;
++  SREG = sreg;
++}
++
+ void system_set_exec_alarm(uint8_t code) {
+   uint8_t sreg = SREG;
+   cli();
+diff --git a/grbl/system.h b/grbl/system.h
+index c307558..67f7aca 100644
+--- a/grbl/system.h
++++ b/grbl/system.h
+@@ -132,6 +132,8 @@ typedef struct {
+   uint8_t probe_guard;         // Pending Z-down probe-guard event: 1=blocked, 2=stopped (plan 014).
+   uint8_t probe_cycle;         // A G38.x probe cycle owns its stop (plan 014 C-3).
+   uint8_t probe_lock;          // Probe no-XY lock: 1=locked, cleared by reset (plan 016 D-4).
++  uint8_t soft_stop;           // Host soft stop processed; main loop drops the current line.
++  uint8_t probe_aborted;       // Soft stop aborted an active G38.x probe cycle.
+   uint8_t step_control;        // Governs the step segment generator depending on system state.
+   uint8_t probe_succeeded;     // Tracks if last probing cycle was successful.
+   uint8_t homing_axis_lock;    // Locks axes when limits engage. Used as an axis motion mask in the stepper ISR.
+@@ -158,6 +160,7 @@ extern volatile uint8_t sys_probe_state;   // Probing state value.  Used to coor
+ extern volatile uint8_t sys_rt_exec_state;   // Global realtime executor bitflag variable for state management. See EXEC bitmasks.
+ extern volatile uint8_t sys_rt_exec_alarm;   // Global realtime executor bitflag variable for setting various alarms.
+ extern volatile uint8_t sys_rt_exec_limit;   // Realtime flag: a limit trigger is pending (plan 008).
++extern volatile uint8_t sys_rt_exec_soft_stop; // Realtime flag: host soft stop is pending.
+ extern volatile uint8_t sys_rt_exec_motion_override; // Global realtime executor bitflag variable for motion-based overrides.
+ extern volatile uint8_t sys_rt_exec_accessory_override; // Global realtime executor bitflag variable for spindle/coolant overrides.
+ 
+@@ -204,6 +207,8 @@ void system_set_exec_state_flag(uint8_t mask);
+ void system_clear_exec_state_flag(uint8_t mask);
+ void system_set_exec_limit_flag();
+ void system_clear_exec_limit_flag();
++void system_set_exec_soft_stop_flag();
++void system_clear_exec_soft_stop_flag();
+ void system_set_exec_alarm(uint8_t code);
+ void system_clear_exec_alarm();
+ void system_set_exec_motion_override_flag(uint8_t mask);

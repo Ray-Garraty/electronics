@@ -232,3 +232,14 @@ FLASH: comparison skipped (no --flash-image)
 - Probe-lock scenario table lives in `design.md`; `tests/firmware/test_probe_lock.py`
   maps every row to a host-model assertion.
 - No flash, no EEPROM write, no sudo; hardware acceptance stays in plan 016 TASK-13.
+
+## Soft-stop patch flash (patch 0007)
+
+- Built: 7 patches, `grbl.hex` sha256 `8b9c705dceaf7b9b2d6a6dfe8f87f67e1ef4b6a8c8f15835dca076cd1318f8ea`,
+  `grbl.bin` sha256 `604896dadf30a091d28ae602375a309a5480db2a2b442e6bf361fe1f6ba437b0`
+  (30696 bytes, limit 30720, margin 24).
+- Pre-flash flash backup: `~/cnc3020_flash_backup/grbl_pre_softstop.hex`.
+- Flashed with `avrdude -c arduino -p m328p -P /dev/ttyUSB0 -b 57600 -U flash:w:grbl.hex:i`;
+  avrdude verified 30696 bytes of flash.
+- Post-flash serial check at 115200: `?` returns the Grbl boot banner
+  (`Grbl 1.1f ['$' for help]`, homing init lock) — the controller booted the new image.

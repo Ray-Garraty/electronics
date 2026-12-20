@@ -126,8 +126,8 @@ def test_mid_file_error_stops_every_later_line(tmp_path: Path) -> None:
     assert ends[0].payload.get("reason") == "error:20"
 
 
-def test_operator_stop_feed_holds_then_resets(tmp_path: Path) -> None:
-    session, journal, _fake = _session(tmp_path)
+def test_operator_stop_soft_stops_without_reset(tmp_path: Path) -> None:
+    session, journal, fake = _session(tmp_path)
     result = run_job(
         session,
         _plan(),
@@ -136,16 +136,14 @@ def test_operator_stop_feed_holds_then_resets(tmp_path: Path) -> None:
     )
     session.release()
     assert result.outcome == "aborted"
+    assert fake.state == "Idle"
     events = list(read_events(journal))
     realtime = [event.payload.get("byte") for event in events if event.type == "realtime_cmd"]
-    assert realtime == ["21", "18"]
-    gap = next(i for i, event in enumerate(events) if event.type == "gap")
-    reset = next(
-        i
-        for i, event in enumerate(events)
-        if event.type == "realtime_cmd" and event.payload.get("byte") == "18"
+    assert realtime == ["87"]
+    assert not any(event.type == "gap" for event in events)
+    assert not any(
+        event.type == "realtime_cmd" and event.payload.get("byte") == "18" for event in events
     )
-    assert reset < gap
     aborts = [event for event in events if event.type == "job_abort"]
     assert len(aborts) == 1
     ends = [event for event in events if event.type == "job_end"]

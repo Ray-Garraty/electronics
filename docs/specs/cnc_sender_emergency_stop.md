@@ -5,18 +5,18 @@ per-operation or per-axis cancellation path for the operator stop action.
 
 ```yaml
 contract: emergency_stop
-version: 1
+version: 2
 trigger: gui_stop_button
 scope: any_operation
 axes: [X, Y, Z]
 preconditions: []
-wire_bytes_hex: "852118"
+wire_bytes_hex: "87"
 wire_bytes:
-  - jog_cancel   # 0x85: cancels STATE_JOG
-  - feed_hold    # 0x21 '!': decelerates any running cycle
-  - soft_reset   # 0x18 ^X: aborts homing/probe/job and stops steppers
+  - soft_stop   # 0x87: firmware decelerated stop + flush + Idle
 delivery: immediate_unconditional
 state_checks: none
+effects: [decelerated_stop, flush, idle]
+forbidden: [soft_reset, alarm, position_loss]
 ```
 
 ## Requirements
@@ -27,12 +27,27 @@ state_checks: none
 - The stop path MUST NOT depend on operation label, selected axis, probe state,
   machine state, homing state, busy flags or preflight checks. There are no
   conditions or preliminary checks.
-- The stop bytes MUST be written to the open transport directly from the GUI
+- The stop byte MUST be written to the open transport directly from the GUI
   stop action, under the session write lock, even when an operation is blocked
   in a wait or a read.
-- After the stop bytes are written, the active worker operation MUST abort and
-  the controller MUST remain usable for reconnection/recovery; the stop action
-  is logged and MUST NOT raise an operator error dialog.
+- This is a normal stop: it MUST NOT send soft reset `0x18`, MUST NOT raise
+  `Alarm`, MUST NOT lose the machine position or work coordinates, and MUST
+  leave the controller in `Idle` so the operator can immediately send further
+  commands. Firmware patch `0007-soft-stop.patch` implements `0x87` with a
+  decelerated stop, planner flush and Idle (homing exits to Idle without Alarm;
+  an active `G38.x` probe is aborted without the probe-fail Alarm).
+- After the stop byte is written, the active worker operation MUST abort and
+  the controller MUST remain usable; the stop action is logged and MUST NOT
+  raise an operator error dialog.
+- A real machine reset (`MachineResetError`) is an abnormal situation: the
+  controller stops polling (no repeated status-error spam), disconnects and
+  shows a modal notification; the operator reconnects and re-homes.
 - The SSOT values live in `lib/sender/emergency_stop.yaml`; contract tests in
-  `tests/tools/test_emergency_stop.py` verify the wire bytes, the unconditional
-  behavior and the GUI wiring.
+  `tests/tools/test_emergency_stop.py` verify the wire byte, the unconditional
+  behavior, the position-preserving stop and the GUI wiring.
+
+## Out of scope
+
+- The physical red emergency-stop button on the machine side is out of scope:
+  its wiring/firmware path (Arduino reset pin) is unchanged and not touched by
+  this contract or by `patches/0007-soft-stop.patch`.

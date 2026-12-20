@@ -2,12 +2,14 @@
 # The GUI stop button stops any operation on any axis immediately and unconditionally.
 source: "docs/specs/cnc_sender_emergency_stop.md"
 contract: emergency_stop
-version: 1
+version: 2
 trigger: gui_stop_button
 scope: any_operation
 axes: ["X", "Y", "Z"]
 preconditions: []
-wire_bytes_hex: "852118"
-wire_bytes: ["jog_cancel", "feed_hold", "soft_reset"]
+wire_bytes_hex: "87"
+wire_bytes: ["soft_stop"]
 delivery: immediate_unconditional
 state_checks: none
+effects: ["decelerated_stop", "flush", "idle"]
+forbidden: ["soft_reset", "alarm", "position_loss"]

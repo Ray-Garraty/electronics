@@ -65,6 +65,7 @@ class MainWindow(QMainWindow):
     progress_received = Signal(str, int, int)
     alert_received = Signal(str)
     connection_lost_received = Signal(str)
+    machine_reset_received = Signal(str)
     connected_received = Signal()
     log_received = Signal(str)
     error_received = Signal(str)
@@ -89,6 +90,8 @@ class MainWindow(QMainWindow):
         self.error_dialog: Callable[[str], None] | None = None
         self.homing_prompt: Callable[[], bool] | None = None
         self.homing_modal_count = 0
+        self.machine_reset_prompt: Callable[[str], None] | None = None
+        self.machine_reset_modal_count = 0
         self.limit_dialog: MessageDialog | None = None
         self.limit_modal_count = 0
         self.connection_lost_dialog: MessageDialog | None = None
@@ -137,6 +140,7 @@ class MainWindow(QMainWindow):
         self.controller.on_progress = self._post_progress
         self.controller.on_alert = self._post_alert
         self.controller.on_connection_lost = self._post_connection_lost
+        self.controller.on_machine_reset = self._post_machine_reset
         self.controller.on_connected = self._post_connected
         self.controller.on_log = self._post_log
         self.controller.on_error = self._post_error
@@ -153,6 +157,7 @@ class MainWindow(QMainWindow):
         self.alert_received.connect(lambda text: self.log_panel.append(f"ALERT: {text}"))
         self.alert_received.connect(self.job_panel.add_alert)
         self.connection_lost_received.connect(self._show_connection_lost)
+        self.machine_reset_received.connect(self._show_machine_reset)
         self.connected_received.connect(self._on_connected)
         self.log_received.connect(self.log_panel.append)
         self.error_received.connect(self._on_error)
@@ -204,6 +209,23 @@ class MainWindow(QMainWindow):
         self.connection_lost_dialog = dialog
         self.connection_lost_modal_count += 1
         dialog.show()
+
+    def _show_machine_reset(self, cause: str) -> None:
+        self.machine_reset_modal_count += 1
+        if self.machine_reset_prompt is not None:
+            self.machine_reset_prompt(cause)
+            return
+        text = (
+            "Нештатная ситуация: станок выполнил сброс (reset). "  # noqa: RUF001
+            "Позиция и рабочие координаты могли быть потеряны; "
+            "требуется повторное подключение и homing."
+        )
+        if cause:
+            text = f"{text} ({cause})"
+        dialog = notice_dialog(self, "Нештатная ситуация", text)
+        dialog.setModal(True)
+        dialog.exec()
+        dialog.deleteLater()
 
     def _on_connection_lost_closed(self, _result: int) -> None:
         suppress = self._suppress_connection_lost_ack
@@ -286,6 +308,9 @@ class MainWindow(QMainWindow):
 
     def _post_connection_lost(self, text: str) -> None:
         self.connection_lost_received.emit(text)
+
+    def _post_machine_reset(self, text: str) -> None:
+        self.machine_reset_received.emit(text)
 
     def _post_connected(self) -> None:
         self.connected_received.emit()

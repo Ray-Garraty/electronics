@@ -267,3 +267,23 @@ cycle). No new Alarm, `$X`, reset, pull-off or coordinate change is introduced.
 | 10 | Reset clears lock | reset after `$P=1` | lock false; XY allowed |
 | 11 | G38.2 exemption | `G38.2 Z` with pin active | existing probe path; no `PROBE_EVENT` |
 | 12 | Contract/patch sync | `lib/sender/probe_lock.yaml` vs patch/model | exact constants and hooks match |
+
+## Host soft stop (0x87)
+
+`patches/0007-soft-stop.patch` adds a normal stop realtime byte `CMD_SOFT_STOP = 0x87`
+(SSOT: `lib/sender/emergency_stop.yaml`, `docs/specs/cnc_sender_emergency_stop.md`).
+It is a normal stop, not a reset: no `mc_reset`, no Alarm, no position loss.
+
+- `CYCLE`/`JOG`: the shared `limits_stop_and_flush` primitive decelerates, flushes
+  planner/stepper buffers, syncs positions and returns to `Idle`.
+- `HOLD`: state `Idle`, buffers flushed and synced.
+- `G38.x` probe cycle: aborted with `sys.probe_aborted`; `mc_probe_cycle` exits to
+  `Idle` without `ALARM:5`, without `[PRB:]` and clears `sys.probe_cycle`.
+- `HOMING`: `limits_go_home` checks `sys_rt_exec_soft_stop`; on stop it clears the
+  flag, flushes/syncs to step-exact current `sys_position`, returns to `Idle` and
+  `mc_homing_cycle` re-enables limits and exits without Alarm. Homing stays
+  unreferenced (the host never marks the session homed).
+- The main loop drops the line being parsed and resets the serial RX buffer when
+  `sys.soft_stop` is set, so no buffered line starts new motion after the stop.
+- `Alarm`/`Check`/`Idle` are untouched (no Alarm clear). The physical red
+  emergency-stop button path (Arduino reset pin) is out of scope and unchanged.

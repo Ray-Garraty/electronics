@@ -242,7 +242,7 @@ def test_job_run_q_aborts_with_exit_2(
     assert payload["outcome"] == "aborted"
     events = list(read_events(journal))
     realtime = [event.payload.get("byte") for event in events if event.type == "realtime_cmd"]
-    assert realtime == ["21", "18"]
+    assert realtime == ["87"]
     assert any(event.type == "job_abort" for event in events)
 
 

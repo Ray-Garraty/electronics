@@ -56,8 +56,9 @@ def test_contract_matches_spec_and_wire_bytes() -> None:
     assert contract["axes"] == ["X", "Y", "Z"]
     assert contract["preconditions"] == []
     assert contract["state_checks"] == "none"
-    assert contract["wire_bytes_hex"] == EMERGENCY_STOP_BYTES.hex() == "852118"
-    assert contract["wire_bytes"] == ["jog_cancel", "feed_hold", "soft_reset"]
+    assert contract["wire_bytes_hex"] == EMERGENCY_STOP_BYTES.hex() == "87"
+    assert contract["wire_bytes"] == ["soft_stop"]
+    assert contract["forbidden"] == ["soft_reset", "alarm", "position_loss"]
     spec = SPEC.read_text(encoding="utf-8")
     assert "**any** active operation" in spec
     assert "There are no" in spec
@@ -79,9 +80,9 @@ def test_session_emergency_stop_is_unconditional(tmp_path: Path, state: str) -> 
         stops = [
             event
             for event in events
-            if event.type == "realtime_cmd" and event.payload.get("kind") == "emergency_stop"
+            if event.type == "realtime_cmd" and event.payload.get("kind") == "soft_stop"
         ]
-        assert stops[-1].payload["byte"] == "852118"
+        assert stops[-1].payload["byte"] == "87"
         assert stops[-1].actor == "gui"
     finally:
         session.release()
@@ -131,5 +132,93 @@ def test_stop_aborts_an_inflight_operation_immediately(tmp_path: Path) -> None:
         assert any("остановлено оператором" in line for line in logs)
         assert errors == []
         assert fake.state != "Run"
+    finally:
+        controller.shutdown()
+
+
+def test_user_stop_stops_motion_keeps_position_no_reset_no_alarm(tmp_path: Path) -> None:
+    """Integration (no machine): the GUI stop ends motion in Idle, keeps position."""
+    fake = _RecordingGrbl()
+    fake.set_wco((0.0, 0.0, 0.0))
+    controller = SenderController(
+        REPO_ROOT,
+        tmp_path / "stop.jsonl",
+        session_factory=lambda journal: Session(
+            journal,
+            repo_root=REPO_ROOT,
+            transport_factory=lambda port, baud: fake,
+            clock=lambda: FIXED_TS,
+            timeout=1.0,
+        ),
+    )
+    logs: list[str] = []
+    errors: list[str] = []
+    controller.on_log = logs.append
+    controller.on_error = errors.append
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        session = controller._session
+        assert session is not None
+        session.mark_position_homed()
+        fake.set_delayed_completion(100000)
+        session.command("G0 X12.5 Y4.25 Z-1.5", actor="gui")
+        _wait_until(lambda: fake.state == "Run")
+        before = fake.position
+        assert before == (12.5, 4.25, -1.5)
+
+        controller.emergency_stop()  # the GUI stop button path
+
+        assert fake.raw[-1] == EMERGENCY_STOP_BYTES == b"\x87"
+        assert controller.worker.wait_idle(3.0)
+        _wait_until(lambda: not controller.worker.busy)
+        assert fake.state == "Idle"
+        assert fake.state != "Alarm"
+        assert fake.position == before
+        assert controller.connected is True
+        assert errors == []
+        events = list(read_events(controller.journal_path))
+        assert not any(event.type == "gap" for event in events)
+        assert not any(
+            event.type == "realtime_cmd" and event.payload.get("byte") == "18" for event in events
+        )
+        assert not any("ALARM" in line for line in logs)
+
+        controller.send_command("G0 X1 Y1")
+        _wait_until(lambda: not controller.worker.busy)
+        assert errors == []
+        assert any(line.startswith("G0 X1 Y1") for line in fake.written)
+    finally:
+        controller.shutdown()
+
+
+def test_machine_reset_shows_modal_once_and_stops_status_spam(tmp_path: Path) -> None:
+    fake = _RecordingGrbl()
+    controller = SenderController(
+        REPO_ROOT,
+        tmp_path / "reset.jsonl",
+        session_factory=lambda journal: Session(
+            journal,
+            repo_root=REPO_ROOT,
+            transport_factory=lambda port, baud: fake,
+            clock=lambda: FIXED_TS,
+            timeout=1.0,
+        ),
+    )
+    logs: list[str] = []
+    resets: list[str] = []
+    controller.on_log = logs.append
+    controller.on_machine_reset = resets.append
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        fake.write(b"\x18")  # a real reset: boot banner, no Alarm
+        controller.refresh()
+        _wait_until(lambda: len(resets) == 1)
+        assert controller.connected is False
+        assert not any("статус недоступен" in line for line in logs)
+        controller.refresh()
+        controller.refresh()
+        assert len(resets) == 1
     finally:
         controller.shutdown()

@@ -60,7 +60,12 @@ from tools.cnc_sender.probe import (
 from tools.cnc_sender.probe_config import load_probe_config, validate_probe_limits
 from tools.cnc_sender.protocol import GrblSettings
 from tools.cnc_sender.serial_config import SerialConfig, load_serial_config
-from tools.cnc_sender.session import ConnectionLostError, Session, SessionError
+from tools.cnc_sender.session import (
+    ConnectionLostError,
+    MachineResetError,
+    Session,
+    SessionError,
+)
 from tools.cnc_sender.state import BASELINE_COMMANDS, MachineState
 
 SessionFactory = Callable[[Path], Session]
@@ -320,10 +325,12 @@ class SenderController:
         self._active_label: str | None = None
         self._closing = False
         self._connection_lost = False
+        self._last_status_error: str | None = None
         self.on_status: StatusCallback | None = None
         self.on_progress: ProgressCallback | None = None
         self.on_alert: TextCallback | None = None
         self.on_connection_lost: TextCallback | None = None
+        self.on_machine_reset: TextCallback | None = None
         self.on_connected: ConnectedCallback | None = None
         self.on_log: TextCallback | None = None
         self.on_error: TextCallback | None = None
@@ -385,12 +392,14 @@ class SenderController:
     def _clear_loaded_state(self) -> None:
         self._plan = None
         self._map = None
+        self._last_status_error = None
 
     def _finalize_shutdown(self) -> None:
         session = self._session
         self._session = None
         self._connection_lost = False
         self._clear_loaded_state()
+        self._last_status_error = None
         if session is not None:
             with contextlib.suppress(Exception):
                 session.release()
@@ -479,7 +488,7 @@ class SenderController:
         self._control_queue.put("resume")
 
     def stop_job(self) -> None:
-        self._control_queue.put("stop")
+        self.emergency_stop()
 
     def build_heightmap(self, grid_x: int, grid_y: int, map_path: Path) -> None:
         self._submit(
@@ -617,8 +626,7 @@ class SenderController:
     def _report_failure(self, label: str, exc: Exception) -> None:
         if self._closing:
             return
-        if self._cancel_event.is_set():
-            self._emit_stopped_failure(label)
+        if self._handle_stop_or_reset(label, exc):
             return
         if isinstance(exc, ConnectionLostError):
             if self._handle_connection_loss(exc):
@@ -639,6 +647,14 @@ class SenderController:
         self._emit_text(self.on_error, f"{label}: {exc}")
         if self._session is not None:
             self._emit_status(self._session.machine)
+
+    def _handle_stop_or_reset(self, label: str, exc: Exception) -> bool:
+        if isinstance(exc, MachineResetError) and self._handle_machine_reset(exc):
+            return True
+        if self._cancel_event.is_set():
+            self._emit_stopped_failure(label)
+            return True
+        return False
 
     def _require_session(self) -> Session:
         if self._session is None:
@@ -733,10 +749,35 @@ class SenderController:
             state = session.poll_status(actor="gui")
         except ConnectionLostError:
             raise
+        except MachineResetError as exc:
+            self._handle_machine_reset(exc)
+            return
         except SessionError as exc:
-            self._emit_text(self.on_log, f"статус недоступен: {exc}")
+            message = str(exc)
+            if message != self._last_status_error:
+                self._last_status_error = message
+                self._emit_text(self.on_log, f"статус недоступен: {message}")
             state = session.machine
+        else:
+            self._last_status_error = None
         self._emit_status(state)
+
+    def _handle_machine_reset(self, exc: Exception) -> bool:
+        session = self._session
+        if session is None:
+            return False
+        self._session = None
+        self._connection_lost = False
+        self._clear_loaded_state()
+        self._control_queue = queue.SimpleQueue()
+        with contextlib.suppress(Exception):
+            session.release()
+        self._emit_text(self.on_log, f"нештатная ситуация: сброс станка: {exc}")  # noqa: RUF001
+        self._emit_status(MachineState())
+        if self.on_machine_reset is not None:
+            self.on_machine_reset(str(exc))
+        self._emit_busy(False)
+        return True
 
     def _handle_connection_loss(self, exc: ConnectionLostError) -> bool:
         session = self._session
