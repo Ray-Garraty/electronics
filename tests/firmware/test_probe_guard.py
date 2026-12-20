@@ -356,3 +356,23 @@ def test_probe_guard_patch_contract() -> None:
     assert "limits_pull_off(" not in added
     assert "$X" not in added
     assert "vendor/grbl" not in text
+
+
+def test_fake_grbl_matches_probe_guard_contract_and_g38_exemption() -> None:
+    from tools.cnc_sender.fake_grbl import FakeGrbl
+
+    fake = FakeGrbl()
+    fake.set_probe_surface(lambda x, y: 1.0)
+    fake.write(b"G38.2 Z-1 F20\n")
+    contact = fake.read().decode("utf-8")
+    assert "[PRB:0.000,0.000,1.000:1]" in contact
+    assert "PROBE_EVENT" not in contact
+    fake.write(b"G1 Z0 F20\n")
+    reply = fake.read().decode("utf-8")
+    assert ProbeGuardEvent(EventState.BLOCKED).text in reply
+    assert fake.position[2] == 1.0
+    assert fake.state == "Idle"
+    assert fake.limit_lock is False
+    fake.write(b"G0 Z5\n")
+    assert "ok" in fake.read().decode("utf-8")
+    assert fake.position[2] == 5.0

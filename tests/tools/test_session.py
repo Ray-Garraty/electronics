@@ -47,7 +47,7 @@ def test_open_baselines_and_projects_idle(tmp_path: Path) -> None:
     session.release()
     assert projection.state == "Idle"
     assert set(projection.baseline) == BASELINE
-    assert projection.baseline["$I"][0].startswith("[VER:1.1h")
+    assert projection.baseline["$I"][0].startswith("[VER:1.1f")
     events = list(read_events(journal))
     assert events[0].type == "session_start"
     assert any(event.type == "line_sent" and event.payload.get("line") == "$I" for event in events)
@@ -1413,3 +1413,49 @@ def test_command_tracker_backpressure_refuses_before_write(tmp_path: Path) -> No
         event.type == "transport_error" and event.payload.get("kind") == "tracker_full"
         for event in events
     )
+
+
+def test_check_mode_through_fake_keeps_position_and_pinned_identity(tmp_path: Path) -> None:
+    session, journal, fake = _session(tmp_path)
+    projection = session.open("fake")
+    assert projection.baseline["$I"][0] == "[VER:1.1f.20170801:]"
+    session.command("$C", actor="cli")
+    session.command("G1 X5 F100", actor="cli")
+    status = session.poll_status(actor="cli")
+    session.release()
+    assert status.state == "Check"
+    assert status.position == (0.0, 0.0, 0.0)
+    assert fake.position == (0.0, 0.0, 0.0)
+    events = list(read_events(journal))
+    assert any(event.type == "line_sent" and event.payload.get("line") == "$C" for event in events)
+
+
+def test_reset_while_running_alerts_and_rebaselines_g92_clean(tmp_path: Path) -> None:
+    session, journal, fake = _session(tmp_path)
+    session.open("fake")
+    session.command("G0 Z5", actor="cli")
+    session.command("G92 Z0", actor="cli")
+    fake.set_state("Run")
+    projection = session.soft_reset("job_stop", actor="cli")
+    session.release()
+    assert projection.state == "Alarm"
+    events = list(read_events(journal))
+    alerts = [event for event in events if event.type == "alert"]
+    assert [event.payload.get("text") for event in alerts] == ["Reset while running"]
+    errors = [event for event in events if event.type == "line_error"]
+    assert [event.payload.get("code") for event in errors] == ["ALARM:3"]
+    baseline = projection.baseline.get("$#", ())
+    assert "[G92:0.000,0.000,0.000]" in baseline
+    assert "[TLO:0.000]" in baseline
+
+
+def test_malformed_and_overlong_lines_from_fake_fail_closed(tmp_path: Path) -> None:
+    session, journal, fake = _session(tmp_path)
+    session.open("fake")
+    session.command("G1 Xabc", actor="cli")
+    session.command("G0 X" + "1" * 100, actor="cli")
+    session.release()
+    events = list(read_events(journal))
+    codes = [event.payload.get("code") for event in events if event.type == "line_error"]
+    assert codes == ["error:2", "error:11"]
+    assert fake.position == (0.0, 0.0, 0.0)

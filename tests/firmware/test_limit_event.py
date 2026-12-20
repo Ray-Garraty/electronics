@@ -398,3 +398,37 @@ def test_pull_off_comes_from_the_limits_contract() -> None:
     controller, _ = _jog_hit()
 
     assert controller.last_pulloff == ("X", PULLOFF_MM, PULLOFF_FEED)
+
+
+def test_fake_grbl_emits_the_same_limit_event_text_and_lock_semantics() -> None:
+    from tools.cnc_sender.fake_grbl import FakeGrbl
+
+    fake = FakeGrbl()
+    fake.limit_event_next("X", 1, "cancelled")
+    fake.write(b"G1 X5 F100\n")
+    reply = fake.read().decode("utf-8")
+    assert LimitEvent("X", 1, EventState.CANCELLED).text in reply
+    assert fake.limit_lock is True
+    assert "|Pn:X" in (fake.write(b"?\n") or fake.read().decode("utf-8"))
+    assert "|Pn:X" in (fake.write(b"?\n") or fake.read().decode("utf-8"))
+    fake.write(b"G0 X-1\n")
+    assert "error:9" in fake.read().decode("utf-8")
+    fake.write(b"$X\n")
+    assert "ok" in fake.read().decode("utf-8")
+    assert fake.limit_lock is False
+    assert "|Pn:X" in (fake.write(b"?\n") or fake.read().decode("utf-8"))
+
+    soft = FakeGrbl()
+    soft.set_setting(20, 1)
+    soft.set_travel(200, 200, 200)
+    soft.write(b"G1 X-201 F100\n")
+    soft_reply = soft.read().decode("utf-8")
+    assert LimitEvent("X", -1, EventState.SOFT_CANCELLED).text in soft_reply
+    assert soft.position == (0.0, 0.0, 0.0)
+    assert "|Pn:" not in soft.read().decode("utf-8")
+
+    idle = FakeGrbl()
+    idle.engage_limit_pin("Y")
+    idle_reply = idle.read().decode("utf-8")
+    assert LimitEvent("Y", 0, EventState.IDLE).text in idle_reply
+    assert idle.limit_lock is True

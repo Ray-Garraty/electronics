@@ -1,8 +1,8 @@
 # Safety guards, GUI/CLI hardening and test-harness closure (plan 017)
 
 Document type: implementation plan
-Status: pending
-Last updated: 2026-12-19
+Status: completed
+Last updated: 2026-12-20
 Normative sources: `README.md` §2/§3/§6/§7; `AGENTS.md`; `docs/code_style.md`;
 `docs/adr/0007_diagnostics_first_sender.md`; `docs/adr/0009-no-autonomous-operation-timeouts.md`;
 `lib/machine/cnc3020/decisions.md`. On conflict, `README.md` wins and this file is wrong.
@@ -459,7 +459,7 @@ adds permanent regression tests.
         `make check` on staged card files.
       VALIDATES: plan 014 C-6; audit H-09/P-P08.
 
-- [ ] TASK-12: Close FakeGrbl fidelity gaps and prove regression coverage by mutation
+- [x] TASK-12: Close FakeGrbl fidelity gaps and prove regression coverage by mutation
       DEPENDS ON: TASK-11
       PRECONDITIONS: TASK-11 done; plan 016 all `[x]`; no live port; scratch under
         `/tmp/opencode/safety_017_t12/`.
@@ -522,6 +522,6 @@ adds permanent regression tests.
 ## Progress
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the
 same step as the work, and an unticked card is not done.
-status: in_progress
-current_task: TASK-12
+status: completed
+current_task: none
 last_updated: 2026-12-20

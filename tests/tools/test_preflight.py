@@ -318,3 +318,10 @@ def test_session_and_preflight_events_carry_active_profile_hashes(tmp_path: Path
         assert payload.get("probing_sha256") == expected["probing"]
         assert payload.get("serial_sha256") == expected["serial"]
     assert active_profile_hashes(REPO_ROOT) == expected
+
+
+@pytest.mark.parametrize("state", ["Check", "Home", "Hold", "Door", "Sleep", "Alarm"])
+def test_every_non_idle_state_fails_the_idle_check(state: str) -> None:
+    report = evaluate(_machine(state=state))
+    assert report.ok is False
+    assert _check(report, "idle") is False
