@@ -173,6 +173,22 @@ def test_each_jog_arrow_calls_jog_with_axis_direction_and_step(gui: Gui) -> None
     assert {args for args, _kwargs in controller.jog.call_args_list} == expected
 
 
+def test_z_up_jog_uses_the_slider_speed_without_the_downward_z_cap(gui: Gui) -> None:
+    controller, window = gui
+    _activate(controller, window)
+    controller.jog_feed_limits.return_value = (500.0, 100.0)
+    window.manual_panel.set_jog_speed_max(500.0)
+    window.manual_panel.speed_slider.setValue(300)
+    window._on_jog("Z", 1, 1.0)
+    window._on_jog("Z", -1, 1.0)
+    window._on_jog("X", 1, 1.0)
+    assert controller.jog.call_args_list == [
+        call("Z", 1, 1.0, 300.0),
+        call("Z", -1, 1.0, 100.0),
+        call("X", 1, 1.0, 300.0),
+    ]
+
+
 def test_stop_button_calls_emergency_stop(gui: Gui) -> None:
     controller, window = gui
     _activate(controller, window)

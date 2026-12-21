@@ -65,13 +65,13 @@ def test_successful_probe_sets_temporary_z0_and_retracts(tmp_path: Path) -> None
     assert fake.written.count("$P=1") == 1
     assert fake.written.count("$P=0") == 1
     assert not [line for line in lines if _has_xy(line)]
-    safe_line = "G1 Z5.000 F20.000"
+    safe_line = "G0 Z5.000"
     first_safe = lines.index(safe_line)
     probe_index = lines.index(probe_line)
     g92_index = lines.index("G92 Z0")
     retract = max(index for index, line in enumerate(lines) if line == safe_line)
     assert first_safe < probe_index < g92_index < retract
-    assert not [line for line in lines if line.startswith("G0 Z")]
+    assert not [line for line in lines if line.startswith("G1 Z")]
     assert "[G92:0.000,0.000,2.000]" in session.machine.baseline["$#"]
     session.release()
     events = list(read_events(journal))
@@ -137,7 +137,7 @@ def test_single_probe_holds_lock_through_retract_and_has_zero_xy_wire(tmp_path: 
     first_motion = next(
         index for index, line in enumerate(written) if line.startswith(("G1 Z", "G38.2"))
     )
-    last_retract = max(index for index, line in enumerate(written) if line == "G1 Z5.000 F20.000")
+    last_retract = max(index for index, line in enumerate(written) if line == "G0 Z5.000")
     assert acquire < first_motion
     assert last_retract < release
     locked = False
@@ -147,7 +147,7 @@ def test_single_probe_holds_lock_through_retract_and_has_zero_xy_wire(tmp_path: 
         elif line == "$P=0":
             locked = False
         elif locked and line != "?":
-            assert line == "$P=1" or line.startswith(("G1 Z", "G38.2 Z", "G92 Z")) or line == "$#"
+            assert line == "$P=1" or line.startswith(("G0 Z", "G38.2 Z", "G92 Z")) or line == "$#"
 
     events = list(read_events(journal))
     telemetry = [event for event in events if event.type == "probe_telemetry"]

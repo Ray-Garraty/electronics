@@ -77,15 +77,19 @@ def test_jog_rejects_an_unknown_axis_or_direction(tmp_path: Path) -> None:
     session.release()
 
 
-def test_feed_is_capped_by_the_profile_per_axis(tmp_path: Path) -> None:
-    session, _journal, _fake = _session(tmp_path)
+def test_feed_is_capped_only_for_xy_and_downward_z(tmp_path: Path) -> None:
+    session, _journal, fake = _session(tmp_path)
     with pytest.raises(MotionError, match="feed"):
         jog(session, "X", 1, 1.0, LIMITS.max_feed_xy + 1, LIMITS)
     with pytest.raises(MotionError, match="feed"):
-        jog(session, "Z", 1, 1.0, LIMITS.max_feed_z + 1, LIMITS)
+        jog(session, "Z", -1, 1.0, LIMITS.max_feed_z + 1, LIMITS)
     with pytest.raises(MotionError, match="feed"):
         jog(session, "X", 1, 1.0, 0, LIMITS)
-    jog(session, "Z", 1, 1.0, LIMITS.max_feed_z, LIMITS)
+    jog(session, "Z", -1, 1.0, LIMITS.max_feed_z, LIMITS)
+    fast_up = LIMITS.max_feed_z + 100
+    before = len(fake.written)
+    jog(session, "Z", 1, 1.0, fast_up, LIMITS)
+    assert f"$J=G91 Z+1.000 F{fast_up:g}" in fake.written[before:]
     session.release()
 
 
@@ -520,6 +524,16 @@ def test_raise_z_stops_on_a_firmware_limit_event(tmp_path: Path) -> None:
         event for event in events if event.type == "line_sent" and event.payload.get("line") == "$X"
     ]
     assert len(unlocks) == 1
+
+
+def test_raise_z_upward_feed_is_not_capped_by_max_feed_z(tmp_path: Path) -> None:
+    session, _journal, fake = _session(tmp_path)
+    fake.limit_event_next("Z", 1, "cancelled")
+    fast_up = LIMITS.max_feed_z + 100
+    raise_z(session, LIMITS, feed=fast_up)
+    session.release()
+    jogs = [line for line in fake.written if line.startswith("$J=G91 Z")]
+    assert jogs == [f"$J=G91 Z+1.000 F{fast_up:g}"]
 
 
 def test_raise_z_stops_when_pn_already_reports_z(tmp_path: Path) -> None:

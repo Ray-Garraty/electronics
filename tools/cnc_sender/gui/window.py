@@ -508,9 +508,13 @@ class MainWindow(QMainWindow):
         self.calibration_panel.set_travel_defaults(self.controller.calibration_defaults())
 
     def _on_jog(self, axis: str, direction: int, step: float) -> None:
-        max_xy, max_z = self.controller.jog_feed_limits()
-        cap = max_z if axis == "Z" else max_xy
-        feed = min(self.manual_panel.jog_speed(), cap)
+        speed = self.manual_panel.jog_speed()
+        if axis == "Z" and direction > 0:
+            feed = speed
+        else:
+            max_xy, max_z = self.controller.jog_feed_limits()
+            cap = max_z if axis == "Z" else max_xy
+            feed = min(speed, cap)
         if self.manual_panel.continuous_to_limit():
             self.controller.jog_to_limit(axis, direction, feed)
         else:

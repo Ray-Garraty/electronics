@@ -58,10 +58,17 @@ def _step(value: float) -> float:
     raise MotionError("step must be one of 0.01, 0.1, 1 or 10 mm")
 
 
-def _feed(axis: str, value: float | None, limits: LimitsConfig) -> float:
+def _feed(
+    axis: str,
+    value: float | None,
+    limits: LimitsConfig,
+    *,
+    direction: int | None = None,
+) -> float:
     cap = limits.max_feed_z if axis == "Z" else limits.max_feed_xy
+    capped = direction != 1 or axis != "Z"
     if value is None:
-        return min(DEFAULT_FEED_MM_MIN, cap)
+        return min(DEFAULT_FEED_MM_MIN, cap) if capped else DEFAULT_FEED_MM_MIN
     if isinstance(value, bool):
         raise MotionError("feed must be a number")
     try:
@@ -72,7 +79,7 @@ def _feed(axis: str, value: float | None, limits: LimitsConfig) -> float:
         raise MotionError("feed must be a finite number")
     if feed <= 0:
         raise MotionError("feed must be positive")
-    if feed > cap:
+    if capped and feed > cap:
         raise MotionError(f"feed {feed:g} exceeds the {axis} cap {cap:g} mm/min")
     return feed
 
@@ -322,7 +329,7 @@ def jog(
     resolved_axis = _axis(axis)
     resolved_direction = _direction(direction)
     resolved_step = _step(step)
-    resolved_feed = _feed(resolved_axis, feed, limits)
+    resolved_feed = _feed(resolved_axis, feed, limits, direction=resolved_direction)
     _prepare(session, resolved_axis, resolved_direction, "jog", actor)
     line = f"$J=G91 {resolved_axis}{resolved_direction * resolved_step:+.3f} F{resolved_feed:g}"
     payload: dict[str, object] = {
@@ -356,7 +363,7 @@ def jog_to_limit(
     """Send one continuous jog across the axis travel until a limit switch."""
     resolved_axis = _axis(axis)
     resolved_direction = _direction(direction)
-    resolved_feed = _feed(resolved_axis, feed, limits)
+    resolved_feed = _feed(resolved_axis, feed, limits, direction=resolved_direction)
     travel = travel_for_axis(limits, resolved_axis)
     _prepare(session, resolved_axis, resolved_direction, "jog-to-limit", actor)
     line = f"$J=G91 {resolved_axis}{resolved_direction * travel:+.3f} F{resolved_feed:g}"
@@ -393,7 +400,7 @@ def raise_z(
 ) -> None:
     """Jog Z upward until the upper switch, keeping the position (plan 006 D-6)."""
     resolved_step = _step(step)
-    resolved_feed = _feed("Z", feed, limits)
+    resolved_feed = _feed("Z", feed, limits, direction=1)
     _require_idle(session, "raise-z", actor)
     travel = session.machine.settings.get_int(132)
     if travel is None or travel <= 0:

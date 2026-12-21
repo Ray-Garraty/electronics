@@ -104,8 +104,8 @@ def test_probe_writes_the_expected_delta_map(tmp_path: Path) -> None:
     assert result.points_done == 6
     assert result.points_total == 6
     assert sum(1 for line in fake.written if line.startswith("G38.2")) == 6
-    assert not [line for line in fake.written if line.startswith("G0 Z")]
-    assert [line for line in fake.written if line.startswith("G1 Z")] == ["G1 Z5.000 F20.000"] * 7
+    assert [line for line in fake.written if line.startswith("G0 Z")] == ["G0 Z5.000"] * 7
+    assert not [line for line in fake.written if line.startswith("G1 Z")]
     events = list(read_events(journal))
     types = [event.type for event in events]
     assert types.count("probe_point") == 6
@@ -289,9 +289,9 @@ def _assert_wire_lock_safe(written: list[str]) -> tuple[int, int]:
             assert locked
             probe_lines += 1
         if locked and stripped != "?":
-            assert stripped.startswith(("G1 Z", "G38.2 Z", "G92 Z", "$P=")) or stripped == "$#"
-        if stripped.startswith("G0") and "Z" in _axis_tokens(stripped):
-            raise AssertionError(f"G0 Z is forbidden: {stripped}")
+            assert (
+                stripped.startswith(("G0 Z", "G1 Z", "G38.2 Z", "G92 Z", "$P=")) or stripped == "$#"
+            )
     return xy_lines, probe_lines
 
 
@@ -362,14 +362,6 @@ def test_heightmap_lock_releases_before_xy_only_after_safe_retract_and_inactive_
     assert end.payload["first_activated_seq"] <= end.payload["stop_seq"]
 
 
-def _axis_tokens(line: str) -> set[str]:
-    axes: set[str] = set()
-    for token in line.split():
-        if token[:1].upper() in {"X", "Y", "Z"} and len(token) > 1:
-            axes.add(token[:1].upper())
-    return axes
-
-
 def test_executor_rejects_xy_line_while_locked_before_wire(tmp_path: Path) -> None:
     session, _journal, fake = _open(tmp_path, "xy_locked")
     executor = probe_module._ProbeExecutor(
@@ -405,6 +397,31 @@ def test_heightmap_feed_above_the_cap_is_rejected_before_wire(tmp_path: Path) ->
     session.release()
     assert len(fake.written) == before
     assert not map_path.exists()
+
+
+def test_safe_z_downward_keeps_probe_feed_while_upward_retract_is_rapid(
+    tmp_path: Path,
+) -> None:
+    session, _journal, fake = _open(tmp_path, "direction")
+    fake.set_probe_surface(_surface)
+    session.command("G0 Z10.000", actor="test", subsystem="motion")
+    before = len(fake.written)
+    config = replace(_config(), grid_points_x=2, grid_points_y=2)
+    map_path = tmp_path / "direction.map"
+    try:
+        result = run_probe(
+            session, build_probe_plan(config, BORDER), limits=_limits(), map_path=map_path
+        )
+    finally:
+        session.release()
+    assert result.points_done == 4
+    new = [line for line in fake.written[before:] if line != "?"]
+    first_probe = next(index for index, line in enumerate(new) if line.startswith("G38.2"))
+    assert "G1 Z5.000 F20.000" in new[:first_probe]
+    assert "G0 Z5.000" not in new[:first_probe]
+    assert new.count("G0 Z5.000") == 4
+    assert all(line.endswith("F20.000") for line in new if line.startswith("G38.2"))
+    assert not [line for line in new if line.startswith("G1 Z") and "F500" in line]
 
 
 def test_probe_guard_aborts_heightmap_with_no_map_no_g92_no_retry(tmp_path: Path) -> None:
@@ -456,7 +473,7 @@ def test_ok_alone_does_not_release_the_next_motion_line(tmp_path: Path) -> None:
     assert result.points_done == 4
     assert map_path.is_file()
     new = fake.written[before:]
-    first_motion = next(index for index, line in enumerate(new) if line == "G1 Z5.000 F20.000")
+    first_motion = next(index for index, line in enumerate(new) if line == "G0 Z5.000")
     next_motion = next(
         index
         for index, line in enumerate(new)

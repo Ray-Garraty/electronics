@@ -31,6 +31,7 @@ from tools.cnc_sender.session import (
     SessionCancelledError,
     SessionError,
 )
+from tools.cnc_sender.state import MachineState
 
 _PRB = re.compile(
     r"\[PRB:([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)),"
@@ -235,8 +236,10 @@ def _classify_line(line: str) -> str:
 
 def _classify_gcode_line(head: str, axes: dict[str, float], line: str) -> str:
     if head == "G0":
+        if set(axes) == {"Z"}:
+            return "z_rapid"
         if set(axes) - {"X", "Y"} or not axes:
-            raise ProbeError(f"probe G0 must move only X/Y: '{line}'")
+            raise ProbeError(f"probe G0 must move only X/Y or Z: '{line}'")
         return "xy_move"
     if head in {"G1", "G38.2"}:
         if set(axes) != {"Z"}:
@@ -254,6 +257,10 @@ def _validate_feed(
     limits: LimitsConfig,
 ) -> None:
     feed_match = _FEED_VALUE.search(line)
+    if kind == "z_rapid":
+        if feed_match is not None:
+            raise ProbeError(f"unexpected feed word on probe line '{line}'")
+        return
     if kind not in {"setup", "z_move", "probe"}:
         if feed_match is not None:
             raise ProbeError(f"unexpected feed word on probe line '{line}'")
@@ -275,13 +282,13 @@ def _validate_feed(
 
 
 def _validate_target(line: str, kind: str, config: ProbeConfig) -> None:
-    if kind not in {"z_move", "probe"}:
+    if kind not in {"z_move", "z_rapid", "probe"}:
         return
     axes = _axis_map(line)
-    expected = config.safe_z_mm if kind == "z_move" else config.probe_depth_mm
+    expected = config.probe_depth_mm if kind == "probe" else config.safe_z_mm
     if abs(axes["Z"] - expected) > 1e-6:
-        label = "Z move target" if kind == "z_move" else "probe target"
-        field = "safe_z_mm" if kind == "z_move" else "probe_depth_mm"
+        label = "Z move target" if kind != "probe" else "probe target"
+        field = "safe_z_mm" if kind != "probe" else "probe_depth_mm"
         raise ProbeError(f"{label} {axes['Z']:g} is not the profile {field} {expected:g}")
 
 
@@ -375,7 +382,7 @@ class _ProbeExecutor:
             metadata["probe_index"] = point_index
         return metadata
 
-    def _validate_line(self, line: str) -> str:
+    def _validate_line(self, line: str, *, z_upward: bool | None = None) -> str:
         kind = _classify_line(line)
         xy_word = _has_xy_word(line)
         if kind == "xy_move" and not self._allow_xy:
@@ -383,12 +390,14 @@ class _ProbeExecutor:
         if self._locked:
             if xy_word:
                 raise ProbeError(f"probe lock is active; refusing X/Y line '{line}' before write")
-            if kind not in {"z_move", "probe", "g92", "query", "lock"}:
+            if kind not in {"z_move", "z_rapid", "probe", "g92", "query", "lock"}:
                 raise ProbeError(
                     f"probe line '{line}' is not allowed while the probe lock is active"
                 )
-        if kind in {"z_move", "probe"} and not self._locked:
+        if kind in {"z_move", "z_rapid", "probe"} and not self._locked:
             raise ProbeError(f"Z probe motion requires the active probe lock: '{line}'")
+        if kind == "z_rapid" and z_upward is not True:
+            raise ProbeError(f"rapid Z move is allowed only upward: '{line}'")
         if kind == "setup" and self._locked:
             raise ProbeError(f"probe setup is not allowed while locked: '{line}'")
         _validate_feed(line, kind, self._config, self._limits)
@@ -454,6 +463,41 @@ class _ProbeExecutor:
             if status.state not in _MOVING:
                 raise ProbeError(f"probe motion stopped in state {status.state}")
 
+    def _fresh_status(self, context: str) -> MachineState:
+        try:
+            status = self._session.poll_status(actor=self._actor)
+        except (SessionCancelledError, MachineResetError):
+            raise
+        except SessionError as exc:
+            raise ProbeError(f"{context} status failed: {exc}") from exc
+        if status.wco is not None:
+            self._last_wco = status.wco
+        return status
+
+    def _work_z(self, status: StatusReport | MachineState) -> float | None:
+        position = status.position
+        if position is None or len(position) < 3:
+            return None
+        z_machine = float(position[2])
+        if not math.isfinite(z_machine):
+            return None
+        wco = status.wco
+        if wco is None:
+            wco = self._last_wco
+        if wco is None:
+            wco = self._session.machine.wco
+        if wco is not None and len(wco) >= 3 and math.isfinite(float(wco[2])):
+            return z_machine - float(wco[2])
+        return z_machine
+
+    def _z_move_is_upward(self, line: str) -> bool:
+        target = _axis_map(line)["Z"]
+        status = self._fresh_status("Z move direction")
+        current = self._work_z(status)
+        if current is None:
+            raise ProbeError("Z move direction requires a finite current Z position")
+        return target > current + _SAFE_Z_TOLERANCE
+
     def send_command(
         self,
         line: str,
@@ -463,7 +507,7 @@ class _ProbeExecutor:
         kind: str,
     ) -> tuple[str, ...]:
         line_kind = self._validate_line(line)
-        if line_kind in {"xy_move", "z_move", "probe"}:
+        if line_kind in {"xy_move", "z_move", "z_rapid", "probe"}:
             raise ProbeError(f"motion line '{line}' requires send_motion")
         responses = self._command(line, step=step, point_index=point_index, kind=kind)
         error = _error_line(responses)
@@ -481,8 +525,16 @@ class _ProbeExecutor:
         point_index: int | None,
         kind: str,
     ) -> tuple[str, ...]:
-        line_kind = self._validate_line(line)
-        if line_kind not in {"xy_move", "z_move", "probe"}:
+        line_kind = _classify_line(line)
+        z_upward: bool | None = None
+        if line_kind in {"z_move", "z_rapid"}:
+            z_upward = self._z_move_is_upward(line)
+        if line_kind == "z_move" and z_upward:
+            target = _axis_map(line)["Z"]
+            line = f"G0 Z{_mm(target)}"
+            line_kind = "z_rapid"
+        line_kind = self._validate_line(line, z_upward=z_upward)
+        if line_kind not in {"xy_move", "z_move", "z_rapid", "probe"}:
             raise ProbeError(f"line '{line}' is not a probe motion line")
         responses = self._command(line, step=step, point_index=point_index, kind=kind)
         error = _error_line(responses)
@@ -508,23 +560,9 @@ class _ProbeExecutor:
             raise ProbeError(f"{context} requires an observed status")
         if status.state != "Idle":
             raise ProbeError(f"{context} requires Idle, observed {status.state}")
-        position = status.position
-        if (
-            position is None
-            or len(position) < 3
-            or not all(math.isfinite(float(item)) for item in position[:3])
-        ):
+        z_value = self._work_z(status)
+        if z_value is None:
             raise ProbeError(f"{context} requires a finite position")
-        z_machine = float(position[2])
-        wco = status.wco
-        if wco is None:
-            wco = self._last_wco
-        if wco is None:
-            wco = self._session.machine.wco
-        if wco is not None and len(wco) >= 3 and math.isfinite(float(wco[2])):
-            z_value = z_machine - float(wco[2])
-        else:
-            z_value = z_machine
         if abs(z_value - self._config.safe_z_mm) > _SAFE_Z_TOLERANCE + 1e-9:
             raise ProbeError(
                 f"{context} requires Z at safe_z_mm {self._config.safe_z_mm:g}, "
