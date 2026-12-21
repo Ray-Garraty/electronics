@@ -264,6 +264,11 @@ def test_capacitor_lead_gap_fixture_fails() -> None:
         check_symbol(_lib_symbol("cap_lead_gap.kicad_sch"), CAPACITOR, "C1")
 
 
+def test_unclassified_symbol_lead_gap_fails() -> None:
+    with pytest.raises(SymbolStyleError, match=r"gap|lead"):
+        check_symbol(_lib_symbol("cap_lead_gap.kicad_sch"), "unknown", "U1")
+
+
 def test_pin_name_outside_body_fixture_fails() -> None:
     with pytest.raises(SymbolStyleError, match="pin name"):
         check_symbol(_lib_symbol("pin_name_outside_body.kicad_sch"), IC, "U1")

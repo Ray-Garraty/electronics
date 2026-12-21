@@ -1,0 +1,563 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 1200" width="1400" height="1200" xmlns:c2pa="http://c2pa.org/manifest">
+<style>path,rect,circle{fill:none;stroke:#222;stroke-width:1.4}.w{stroke:#0a6b3d}.f{fill:#222;stroke:none}.b{fill:#fffbe8}.z{stroke:#bbb;stroke-width:1;stroke-dasharray:4 4}.l{stroke:#1457a8;stroke-width:1}.bg{fill:#fff;stroke:none}
+text{font:11px Helvetica,Arial,sans-serif;fill:#222}.r{font-weight:bold}.v{fill:#555;font-size:10px}.n{fill:#777;font-size:9px}.p{font-size:10px}.s{fill:#1457a8;font-size:10.5px}.h{font-weight:bold;font-size:12px;fill:#666;letter-spacing:.5px}.t{font-weight:bold;font-size:18px}</style>
+<rect class="bg" width="1400" height="1200"/>
+<text x="20" y="30" class="t">ecotitr_main: EcoTiter titrator controller</text>
+<text x="1380" y="30" text-anchor="end" class="v">Same-named labels are connected · × = not connected · unused U1 pins omitted · netlist 2026-12-20</text>
+<path class="w" d="M80 150L120 150M160 150L205 150M80 190L95 190M245 150L470 150M270 150L270 180M335 150L335 180M385 150L385 180M435 150L435 180M560 140L540 140M680 140L760 140M710 140L710 165M800 140L950 140M840 140L840 165M890 140L890 165M560 270L540 270M680 270L760 270M710 270L710 295M800 270L900 270M840 270L840 295M1080 130L1190 130M1080 130L1080 170M1190 130L1190 185M1080 210L1080 235L1160 235M1080 235L1080 255M1310 130L1310 145M1310 185L1310 210M520 430L670 430L670 480M520 430L520 440M580 430L580 440M632 430L632 440M610 905L730 905M640 970L690 970M640 1000L690 1000M690 1030L650 1030M640 1060L690 1060M640 1090L690 1090M60 470L60 485M60 485L60 505M60 485L125 485M125 485L125 500M125 485L140 485M280 470L280 485M280 485L280 500M280 485L320 485M90 590L115 590M90 620L105 620M90 650L140 650M180 650L270 650M235 640L235 650M90 680L140 680M180 680L270 680M235 680L235 692M90 840L115 840M90 870L140 870M180 870L260 870M225 860L225 870M90 900L115 900M90 995L140 995M180 995L290 995M235 985L235 995M90 1025L140 1025M180 1025L290 1025M90 1055L115 1055M250 1110L290 1110M250 1135L290 1135M250 1160L270 1160M1080 455L1000 455M1080 617L1040 617M1080 644L1040 644M1220 455L1250 455M1220 482L1265 482M1220 509L1245 509L1270 536L1310 536M1220 536L1245 536L1270 509L1310 509M1220 563L1310 563M1220 590L1310 590M1220 617L1240 617M1220 644L1240 644L1240 652M965 755L1000 755M1040 755L1300 755M1220 755L1220 770M1220 800L1220 815M1300 815L1160 815L1160 825M1010 855L1020 855M1060 855L1130 855M1095 855L1095 857M965 975L1000 975M1040 975L1300 975M1220 975L1220 990M1220 1020L1220 1035M1300 1035L1160 1035L1160 1045M1010 1075L1020 1075M1060 1075L1130 1075M1095 1075L1095 1077"/>
+<rect x="20" y="46" width="1360" height="320" rx="6" class="z"/>
+<text x="30" y="64" class="h">POWER INPUT AND REGULATORS</text>
+<rect x="34" y="136" width="26" height="68" class="b"/>
+<path d="M60 150H80"/>
+<text x="47" y="154" class="p" text-anchor="middle">1</text>
+<path d="M60 190H80"/>
+<text x="47" y="194" class="p" text-anchor="middle">2</text>
+<text x="47" y="131" class="r" text-anchor="middle">J1</text>
+<path d="M120 150h8M152 150h8M128 145h24v10h-24z"/>
+<path d="M128 150h24"/>
+<text x="140" y="141" text-anchor="middle"><tspan class="r">F1</tspan> <tspan class="v">PTC 2.5A</tspan></text>
+<path d="M205 150h12M233 150h12M233 142v16"/>
+<path d="M217 142L233 150L217 158z"/>
+<text x="225" y="137" text-anchor="middle"><tspan class="r">D1</tspan> <tspan class="v">SS34</tspan></text>
+<path d="M95 190v6M86 196h18M89 200h12M92 204h6"/>
+<text x="100" y="164" class="n" text-anchor="middle">24V_IN</text>
+<path d="M470 150v-9M460 141h20"/>
+<text x="470" y="137" class="s" text-anchor="middle">+24V</text>
+<path d="M270 180v12M270 199v11M261 192h18M261 204Q270 196 279 204"/>
+<text x="262" y="189" class="v" text-anchor="end">+</text>
+<text x="281" y="193" class="r">C2</text>
+<text x="281" y="205" class="v">100u 35V</text>
+<path d="M270 210v6M261 216h18M264 220h12M267 224h6"/>
+<path d="M335 180v12M335 198v12M326 192h18M326 198h18"/>
+<text x="346" y="193" class="r">C1</text>
+<text x="346" y="205" class="v">100n</text>
+<path d="M335 210v6M326 216h18M329 220h12M332 224h6"/>
+<path d="M385 180v12M385 198v12M376 192h18M376 198h18"/>
+<text x="396" y="193" class="r">C8</text>
+<text x="396" y="205" class="v">100n</text>
+<path d="M385 210v6M376 216h18M379 220h12M382 224h6"/>
+<path d="M435 180v12M435 198v12M426 192h18M426 198h18"/>
+<text x="446" y="193" class="r">C9</text>
+<text x="446" y="205" class="v">10u 35V</text>
+<path d="M435 210v6M426 216h18M429 220h12M432 224h6"/>
+<rect x="580" y="118" width="80" height="52" class="b"/>
+<text x="620" y="110" text-anchor="middle"><tspan class="r">U3</tspan> <tspan class="v">R-78E5.0-1.0</tspan></text>
+<path d="M660 118L580 170"/>
+<text x="600" y="132" class="v" text-anchor="middle">=</text>
+<text x="640" y="160" class="v" text-anchor="middle">=</text>
+<path d="M560 140l20 0"/>
+<text x="570.0" y="137" class="n" text-anchor="middle">1</text>
+<text x="584" y="144" class="p">VIN</text>
+<path d="M680 140l-20 0"/>
+<text x="670.0" y="137" class="n" text-anchor="middle">3</text>
+<text x="656" y="144" class="p" text-anchor="end">VOUT</text>
+<path d="M620 190l0 -20"/>
+<text x="623" y="183.0" class="n">2</text>
+<text x="620" y="165" class="p" text-anchor="middle">GND</text>
+<path d="M620 190v6M611 196h18M614 200h12M617 204h6"/>
+<path d="M540 140v-9M530 131h20"/>
+<text x="540" y="127" class="s" text-anchor="middle">+24V</text>
+<path d="M710 165v12M710 184v11M701 177h18M701 189Q710 181 719 189"/>
+<text x="702" y="174" class="v" text-anchor="end">+</text>
+<text x="721" y="178" class="r">C13</text>
+<text x="721" y="190" class="v">100u 16V</text>
+<path d="M710 195v6M701 201h18M704 205h12M707 209h6"/>
+<path d="M760 140h8M792 140h8M768 135h24v10h-24z"/>
+<path d="M768 140h24"/>
+<text x="780" y="131" text-anchor="middle"><tspan class="r">F2</tspan> <tspan class="v">PTC 1A</tspan></text>
+<text x="745" y="152" class="n" text-anchor="middle">+5V_RAW</text>
+<path d="M950 140v-9M940 131h20"/>
+<text x="950" y="127" class="s" text-anchor="middle">+5V</text>
+<path d="M840 165v12M840 183v12M831 177h18M831 183h18"/>
+<text x="851" y="178" class="r">C3</text>
+<text x="851" y="190" class="v">100n</text>
+<path d="M840 195v6M831 201h18M834 205h12M837 209h6"/>
+<path d="M890 165v12M890 183v12M881 177h18M881 183h18"/>
+<text x="901" y="178" class="r">C4</text>
+<text x="901" y="190" class="v">10u 16V</text>
+<path d="M890 195v6M881 201h18M884 205h12M887 209h6"/>
+<rect x="580" y="248" width="80" height="52" class="b"/>
+<text x="620" y="240" text-anchor="middle"><tspan class="r">U4</tspan> <tspan class="v">R-78E3.3-1.0</tspan></text>
+<path d="M660 248L580 300"/>
+<text x="600" y="262" class="v" text-anchor="middle">=</text>
+<text x="640" y="290" class="v" text-anchor="middle">=</text>
+<path d="M560 270l20 0"/>
+<text x="570.0" y="267" class="n" text-anchor="middle">1</text>
+<text x="584" y="274" class="p">VIN</text>
+<path d="M680 270l-20 0"/>
+<text x="670.0" y="267" class="n" text-anchor="middle">3</text>
+<text x="656" y="274" class="p" text-anchor="end">VOUT</text>
+<path d="M620 320l0 -20"/>
+<text x="623" y="313.0" class="n">2</text>
+<text x="620" y="295" class="p" text-anchor="middle">GND</text>
+<path d="M620 320v6M611 326h18M614 330h12M617 334h6"/>
+<path d="M540 270v-9M530 261h20"/>
+<text x="540" y="257" class="s" text-anchor="middle">+24V</text>
+<path d="M710 295v12M710 314v11M701 307h18M701 319Q710 311 719 319"/>
+<text x="702" y="304" class="v" text-anchor="end">+</text>
+<text x="721" y="308" class="r">C11</text>
+<text x="721" y="320" class="v">100u 16V</text>
+<path d="M710 325v6M701 331h18M704 335h12M707 339h6"/>
+<path d="M760 270h8M792 270h8M768 265h24v10h-24z"/>
+<path d="M768 270h24"/>
+<text x="780" y="261" text-anchor="middle"><tspan class="r">F3</tspan> <tspan class="v">PTC 0.75A</tspan></text>
+<text x="745" y="282" class="n" text-anchor="middle">+3V3_RAW</text>
+<path d="M900 270v-9M890 261h20"/>
+<text x="900" y="257" class="s" text-anchor="middle">+3V3</text>
+<path d="M840 295v12M840 313v12M831 307h18M831 313h18"/>
+<text x="851" y="308" class="r">C10</text>
+<text x="851" y="320" class="v">100n</text>
+<path d="M840 325v6M831 331h18M834 335h12M837 339h6"/>
+<text x="1110" y="90" class="v" text-anchor="middle">Overvoltage crowbar (3V3)</text>
+<path d="M1080 130v-9M1070 121h20"/>
+<text x="1080" y="117" class="s" text-anchor="middle">+3V3</text>
+<path d="M1080 170v12M1080 198v12M1068 186l4 -4h16l4 -4M1060 190h15"/>
+<path d="M1072 198L1080 182L1088 198z"/>
+<path d="M1056 186l8 8m0 -8l-8 8"/>
+<text x="1092" y="188" class="r">D4</text>
+<text x="1092" y="200" class="v">BZX84C2V7</text>
+<path d="M1190 185v22M1190 223v22M1180 223h20M1160 235h18L1186 223"/>
+<path d="M1180 207h20L1190 223z"/>
+<text x="1204" y="211" class="r">Q3</text>
+<text x="1204" y="223" class="v">MCR100-3</text>
+<text x="1194" y="195" class="n">3 A</text>
+<text x="1194" y="243" class="n">1 K</text>
+<text x="1160" y="229" class="n">2 G</text>
+<path d="M1080 255v8M1080 287v8M1075 263h10v24h-10z"/>
+<text x="1089" y="273" class="r">R17</text>
+<text x="1089" y="285" class="v">10kΩ</text>
+<path d="M1080 295v6M1071 301h18M1074 305h12M1077 309h6"/>
+<path d="M1190 245v6M1181 251h18M1184 255h12M1187 259h6"/>
+<text x="1122" y="250" class="n" text-anchor="middle">CROWBAR_GATE</text>
+<path d="M1310 130v-9M1300 121h20"/>
+<text x="1310" y="117" class="s" text-anchor="middle">+3V3</text>
+<path d="M1310 145v8M1310 177v8M1305 153h10v24h-10z"/>
+<text x="1319" y="163" class="r">R16</text>
+<text x="1319" y="175" class="v">1kΩ</text>
+<path d="M1310 210v12M1310 238v12M1302 238h16"/>
+<path d="M1302 222L1310 238L1318 222z"/>
+<path d="M1299 229l-8 8m0 -5v5h5M1299 238l-8 8m0 -5v5h5"/>
+<text x="1322" y="228" class="r">D5</text>
+<text x="1322" y="240" class="v">Power LED</text>
+<path d="M1310 250v6M1301 256h18M1304 260h12M1307 264h6"/>
+<rect x="450" y="380" width="450" height="545" rx="6" class="z"/>
+<text x="460" y="398" class="h">MCU</text>
+<rect x="590" y="500" width="160" height="385" class="b"/>
+<text x="670" y="690" class="r" text-anchor="middle">U1</text>
+<text x="670" y="704" class="v" text-anchor="middle">ESP32-WROOM</text>
+<text x="670" y="716" class="v" text-anchor="middle">-32E-N4</text>
+<path d="M670 480l0 20"/>
+<text x="673" y="493.0" class="n">2</text>
+<text x="670" y="512" class="p" text-anchor="middle">3V3</text>
+<path d="M600 430v-9M590 421h20"/>
+<text x="600" y="417" class="s" text-anchor="middle">+3V3</text>
+<path d="M520 440v12M520 458v12M511 452h18M511 458h18"/>
+<text x="531" y="453" class="r">C5</text>
+<text x="531" y="465" class="v">22u 10V</text>
+<path d="M520 470v6M511 476h18M514 480h12M517 484h6"/>
+<path d="M580 440v12M580 458v12M571 452h18M571 458h18"/>
+<text x="591" y="453" class="r">C6</text>
+<text x="591" y="465" class="v">100n</text>
+<path d="M580 470v6M571 476h18M574 480h12M577 484h6"/>
+<path d="M632 440v12M632 458v12M623 452h18M623 458h18"/>
+<text x="643" y="453" class="r">C7</text>
+<text x="643" y="465" class="v">100n</text>
+<path d="M632 470v6M623 476h18M626 480h12M629 484h6"/>
+<path d="M570 530l20 0"/>
+<text x="580.0" y="527" class="n" text-anchor="middle">3</text>
+<text x="594" y="534" class="p">EN</text>
+<path d="M570 530l-6 -8h-50v16h50z" class="l"/>
+<text x="562" y="534" class="s" text-anchor="end">ESP_EN</text>
+<path d="M570 560l20 0"/>
+<text x="580.0" y="557" class="n" text-anchor="middle">25</text>
+<text x="594" y="564" class="p">IO0</text>
+<path d="M570 560l-6 -8h-43v16h43z" class="l"/>
+<text x="562" y="564" class="s" text-anchor="end">BOOT0</text>
+<path d="M570 600l20 0"/>
+<text x="580.0" y="597" class="n" text-anchor="middle">7</text>
+<text x="594" y="604" class="p">IO35</text>
+<path d="M570 600l-6 -8h-83v16h83z" class="l"/>
+<text x="562" y="604" class="s" text-anchor="end">LIMIT_EMPTY</text>
+<path d="M570 630l20 0"/>
+<text x="580.0" y="627" class="n" text-anchor="middle">8</text>
+<text x="594" y="634" class="p">IO32</text>
+<path d="M570 630l-6 -8h-77v16h77z" class="l"/>
+<text x="562" y="634" class="s" text-anchor="end">LIMIT_FULL</text>
+<path d="M570 660l20 0"/>
+<text x="580.0" y="657" class="n" text-anchor="middle">9</text>
+<text x="594" y="664" class="p">IO33</text>
+<path d="M570 660l-6 -8h-90v16h90z" class="l"/>
+<text x="562" y="664" class="s" text-anchor="end">DS18B20_DATA</text>
+<path d="M570 700l20 0"/>
+<text x="580.0" y="697" class="n" text-anchor="middle">27</text>
+<text x="594" y="704" class="p">IO16</text>
+<path d="M570 700l-6 -8h-43v16h43z" class="l"/>
+<text x="562" y="704" class="s" text-anchor="end">U2RXD</text>
+<path d="M570 730l20 0"/>
+<text x="580.0" y="727" class="n" text-anchor="middle">28</text>
+<text x="594" y="734" class="p">IO17</text>
+<path d="M570 730l-6 -8h-70v16h70z" class="l"/>
+<text x="562" y="734" class="s" text-anchor="end">U2TXD_MCU</text>
+<path d="M570 760l20 0"/>
+<text x="580.0" y="757" class="n" text-anchor="middle">34</text>
+<text x="594" y="764" class="p">IO3 RXD0</text>
+<path d="M570 760l-6 -8h-43v16h43z" class="l"/>
+<text x="562" y="764" class="s" text-anchor="end">U0RXD</text>
+<path d="M570 790l20 0"/>
+<text x="580.0" y="787" class="n" text-anchor="middle">35</text>
+<text x="594" y="794" class="p">IO1 TXD0</text>
+<path d="M570 790l-6 -8h-43v16h43z" class="l"/>
+<text x="562" y="794" class="s" text-anchor="end">U0TXD</text>
+<path d="M570 830l20 0"/>
+<text x="580.0" y="827" class="n" text-anchor="middle">30</text>
+<text x="594" y="834" class="p">IO18</text>
+<path d="M570 830l-6 -8h-56v16h56z" class="l"/>
+<text x="562" y="834" class="s" text-anchor="end">I2C_SDA</text>
+<path d="M570 860l20 0"/>
+<text x="580.0" y="857" class="n" text-anchor="middle">31</text>
+<text x="594" y="864" class="p">IO19</text>
+<path d="M570 860l-6 -8h-56v16h56z" class="l"/>
+<text x="562" y="864" class="s" text-anchor="end">I2C_SCL</text>
+<path d="M770 560l-20 0"/>
+<text x="760.0" y="557" class="n" text-anchor="middle">12</text>
+<text x="746" y="564" class="p" text-anchor="end">IO27</text>
+<path d="M770 560l6 -8h56v16h-56z" class="l"/>
+<text x="778" y="564" class="s">STEP_EN</text>
+<path d="M770 600l-20 0"/>
+<text x="760.0" y="597" class="n" text-anchor="middle">10</text>
+<text x="746" y="604" class="p" text-anchor="end">IO25</text>
+<path d="M770 600l6 -8h70v16h-70z" class="l"/>
+<text x="778" y="604" class="s">STEP_STEP</text>
+<path d="M770 630l-20 0"/>
+<text x="760.0" y="627" class="n" text-anchor="middle">11</text>
+<text x="746" y="634" class="p" text-anchor="end">IO26</text>
+<path d="M770 630l6 -8h63v16h-63z" class="l"/>
+<text x="778" y="634" class="s">STEP_DIR</text>
+<path d="M770 700l-20 0"/>
+<text x="760.0" y="697" class="n" text-anchor="middle">13</text>
+<text x="746" y="704" class="p" text-anchor="end">IO14</text>
+<path d="M770 700l6 -8h77v16h-77z" class="l"/>
+<text x="778" y="704" class="s">VALVE_CTRL</text>
+<path d="M770 760l-20 0"/>
+<text x="760.0" y="757" class="n" text-anchor="middle">37</text>
+<text x="746" y="764" class="p" text-anchor="end">IO23</text>
+<path d="M770 760l6 -8h70v16h-70z" class="l"/>
+<text x="778" y="764" class="s">STIR_CTRL</text>
+<path d="M610 905l0 -20"/>
+<text x="613" y="898.0" class="n">1</text>
+<path d="M650 905l0 -20"/>
+<text x="653" y="898.0" class="n">15</text>
+<path d="M690 905l0 -20"/>
+<text x="693" y="898.0" class="n">38</text>
+<path d="M730 905l0 -20"/>
+<text x="733" y="898.0" class="n">39</text>
+<text x="730" y="880" class="p" text-anchor="middle">EPAD</text>
+<path d="M670 905v6M661 911h18M664 915h12M667 919h6"/>
+<rect x="450" y="938" width="450" height="192" rx="6" class="z"/>
+<text x="460" y="956" class="h">I2C EXPANSION</text>
+<rect x="710" y="956" width="26" height="148" class="b"/>
+<path d="M710 970H690"/>
+<text x="723" y="974" class="p" text-anchor="middle">1</text>
+<path d="M710 1000H690"/>
+<text x="723" y="1004" class="p" text-anchor="middle">2</text>
+<path d="M710 1030H690"/>
+<text x="723" y="1034" class="p" text-anchor="middle">3</text>
+<path d="M710 1060H690"/>
+<text x="723" y="1064" class="p" text-anchor="middle">4</text>
+<path d="M710 1090H690"/>
+<text x="723" y="1094" class="p" text-anchor="middle">5</text>
+<text x="723" y="951" class="r" text-anchor="middle">J10</text>
+<path d="M640 970l-6 -8h-30v16h30z" class="l"/>
+<text x="632" y="974" class="s" text-anchor="end">+5V</text>
+<path d="M640 1000l-6 -8h-36v16h36z" class="l"/>
+<text x="632" y="1004" class="s" text-anchor="end">+3V3</text>
+<path d="M650 1030v6M641 1036h18M644 1040h12M647 1044h6"/>
+<path d="M640 1060l-6 -8h-56v16h56z" class="l"/>
+<text x="632" y="1064" class="s" text-anchor="end">I2C_SDA</text>
+<path d="M640 1090l-6 -8h-56v16h56z" class="l"/>
+<text x="632" y="1094" class="s" text-anchor="end">I2C_SCL</text>
+<rect x="20" y="380" width="415" height="805" rx="6" class="z"/>
+<text x="30" y="398" class="h">BUTTONS, SENSORS, SERIAL</text>
+<path d="M60 430v-9M50 421h20"/>
+<text x="60" y="417" class="s" text-anchor="middle">+3V3</text>
+<path d="M60 430v8M60 462v8M55 438h10v24h-10z"/>
+<text x="69" y="448" class="r">R1</text>
+<text x="69" y="460" class="v">10kΩ</text>
+<path d="M60 505v12M60 523v12M51 517h18M51 523h18"/>
+<text x="71" y="518" class="r">C12</text>
+<text x="71" y="530" class="v">1u</text>
+<path d="M60 535v6M51 541h18M54 545h12M57 549h6"/>
+<path d="M125 500v11M125 529v11M133 510v20M133 520h6"/>
+<circle cx="125" cy="513" r="2"/>
+<circle cx="125" cy="527" r="2"/>
+<text x="143" y="518" class="r">SW1</text>
+<text x="143" y="530" class="v">RESET</text>
+<path d="M125 540v6M116 546h18M119 550h12M122 554h6"/>
+<path d="M140 485l6 -8h50v16h-50z" class="l"/>
+<text x="148" y="489" class="s">ESP_EN</text>
+<path d="M280 430v-9M270 421h20"/>
+<text x="280" y="417" class="s" text-anchor="middle">+3V3</text>
+<path d="M280 430v8M280 462v8M275 438h10v24h-10z"/>
+<text x="289" y="448" class="r">R2</text>
+<text x="289" y="460" class="v">10kΩ</text>
+<path d="M280 500v11M280 529v11M288 510v20M288 520h6"/>
+<circle cx="280" cy="513" r="2"/>
+<circle cx="280" cy="527" r="2"/>
+<text x="298" y="518" class="r">SW2</text>
+<text x="298" y="530" class="v">BOOT</text>
+<path d="M280 540v6M271 546h18M274 550h12M277 554h6"/>
+<path d="M320 485l6 -8h43v16h-43z" class="l"/>
+<text x="328" y="489" class="s">BOOT0</text>
+<rect x="44" y="576" width="26" height="118" class="b"/>
+<path d="M70 590H90"/>
+<text x="57" y="594" class="p" text-anchor="middle">1</text>
+<path d="M70 620H90"/>
+<text x="57" y="624" class="p" text-anchor="middle">2</text>
+<path d="M70 650H90"/>
+<text x="57" y="654" class="p" text-anchor="middle">3</text>
+<path d="M70 680H90"/>
+<text x="57" y="684" class="p" text-anchor="middle">4</text>
+<text x="57" y="571" class="r" text-anchor="middle">J5</text>
+<text x="92" y="566" class="v">limit sensors</text>
+<path d="M115 590v-9M105 581h20"/>
+<text x="115" y="577" class="s" text-anchor="middle">+3V3</text>
+<path d="M105 620v6M96 626h18M99 630h12M102 634h6"/>
+<path d="M140 650h8M172 650h8M148 645h24v10h-24z"/>
+<text x="160" y="641" text-anchor="middle"><tspan class="r">R6</tspan> <tspan class="v">220Ω</tspan></text>
+<path d="M270 650l6 -8h83v16h-83z" class="l"/>
+<text x="278" y="654" class="s">LIMIT_EMPTY</text>
+<path d="M235 600v8M235 632v8M230 608h10v24h-10z"/>
+<text x="244" y="618" class="r">R7</text>
+<text x="244" y="630" class="v">10kΩ</text>
+<path d="M235 600v-9M225 591h20"/>
+<text x="235" y="587" class="s" text-anchor="middle">+3V3</text>
+<path d="M140 680h8M172 680h8M148 675h24v10h-24z"/>
+<text x="160" y="671" text-anchor="middle"><tspan class="r">R5</tspan> <tspan class="v">220Ω</tspan></text>
+<path d="M270 680l6 -8h77v16h-77z" class="l"/>
+<text x="278" y="684" class="s">LIMIT_FULL</text>
+<path d="M235 692v8M235 724v8M230 700h10v24h-10z"/>
+<text x="244" y="710" class="r">R18</text>
+<text x="244" y="722" class="v">10kΩ</text>
+<path d="M235 732v9M225 741h20"/>
+<text x="235" y="754" class="s" text-anchor="middle">+3V3</text>
+<text x="92" y="642" class="n">EMPTY</text>
+<text x="92" y="672" class="n">FULL</text>
+<rect x="44" y="826" width="26" height="88" class="b"/>
+<path d="M70 840H90"/>
+<text x="57" y="844" class="p" text-anchor="middle">1</text>
+<path d="M70 870H90"/>
+<text x="57" y="874" class="p" text-anchor="middle">2</text>
+<path d="M70 900H90"/>
+<text x="57" y="904" class="p" text-anchor="middle">3</text>
+<text x="57" y="821" class="r" text-anchor="middle">J7</text>
+<text x="40" y="924" class="v">DS18B20</text>
+<path d="M115 840v-9M105 831h20"/>
+<text x="115" y="827" class="s" text-anchor="middle">+3V3</text>
+<path d="M140 870h8M172 870h8M148 865h24v10h-24z"/>
+<text x="160" y="861" text-anchor="middle"><tspan class="r">R8</tspan> <tspan class="v">220Ω</tspan></text>
+<path d="M260 870l6 -8h90v16h-90z" class="l"/>
+<text x="268" y="874" class="s">DS18B20_DATA</text>
+<path d="M225 820v8M225 852v8M220 828h10v24h-10z"/>
+<text x="234" y="838" class="r">R9</text>
+<text x="234" y="850" class="v">4.7kΩ</text>
+<path d="M225 820v-9M215 811h20"/>
+<text x="225" y="807" class="s" text-anchor="middle">+3V3</text>
+<path d="M115 900v6M106 906h18M109 910h12M112 914h6"/>
+<rect x="44" y="981" width="26" height="88" class="b"/>
+<path d="M70 995H90"/>
+<text x="57" y="999" class="p" text-anchor="middle">1</text>
+<path d="M70 1025H90"/>
+<text x="57" y="1029" class="p" text-anchor="middle">2</text>
+<path d="M70 1055H90"/>
+<text x="57" y="1059" class="p" text-anchor="middle">3</text>
+<text x="57" y="976" class="r" text-anchor="middle">J8</text>
+<text x="40" y="1079" class="v">UART2 (RPi)</text>
+<path d="M140 995h8M172 995h8M148 990h24v10h-24z"/>
+<text x="160" y="986" text-anchor="middle"><tspan class="r">R11</tspan> <tspan class="v">220Ω</tspan></text>
+<path d="M290 995l6 -8h43v16h-43z" class="l"/>
+<text x="298" y="999" class="s">U2RXD</text>
+<path d="M235 945v8M235 977v8M230 953h10v24h-10z"/>
+<text x="244" y="963" class="r">R3</text>
+<text x="244" y="975" class="v">10kΩ</text>
+<path d="M235 945v-9M225 936h20"/>
+<text x="235" y="932" class="s" text-anchor="middle">+3V3</text>
+<path d="M140 1025h8M172 1025h8M148 1020h24v10h-24z"/>
+<text x="160" y="1041" text-anchor="middle"><tspan class="r">R4</tspan> <tspan class="v">220Ω</tspan></text>
+<path d="M290 1025l6 -8h70v16h-70z" class="l"/>
+<text x="298" y="1029" class="s">U2TXD_MCU</text>
+<path d="M115 1055v6M106 1061h18M109 1065h12M112 1069h6"/>
+<rect x="204" y="1096" width="26" height="78" class="b"/>
+<path d="M230 1110H250"/>
+<text x="217" y="1114" class="p" text-anchor="middle">1</text>
+<path d="M230 1135H250"/>
+<text x="217" y="1139" class="p" text-anchor="middle">2</text>
+<path d="M230 1160H250"/>
+<text x="217" y="1164" class="p" text-anchor="middle">3</text>
+<text x="217" y="1091" class="r" text-anchor="middle">J9</text>
+<text x="150" y="1139" class="v" text-anchor="middle">UART0 (prog)</text>
+<path d="M290 1110l6 -8h43v16h-43z" class="l"/>
+<text x="298" y="1114" class="s">U0TXD</text>
+<path d="M290 1135l6 -8h43v16h-43z" class="l"/>
+<text x="298" y="1139" class="s">U0RXD</text>
+<path d="M270 1160v6M261 1166h18M264 1170h12M267 1174h6"/>
+<rect x="915" y="380" width="465" height="305" rx="6" class="z"/>
+<text x="925" y="398" class="h">STEPPER DRIVER</text>
+<rect x="1100" y="435" width="100" height="225" class="b"/>
+<text x="1150" y="423" text-anchor="middle"><tspan class="r">U2</tspan> <tspan class="v">TMC2209 stepstick socket 2x8</tspan></text>
+<text x="1150" y="674" class="v" text-anchor="middle">stepstick socket</text>
+<path d="M1080 455l20 0"/>
+<text x="1090.0" y="452" class="n" text-anchor="middle">1</text>
+<text x="1104" y="459" class="p">EN</text>
+<path d="M1220 455l-20 0"/>
+<text x="1210.0" y="452" class="n" text-anchor="middle">16</text>
+<text x="1196" y="459" class="p" text-anchor="end">VM</text>
+<path d="M1080 482l20 0"/>
+<text x="1090.0" y="479" class="n" text-anchor="middle">2</text>
+<text x="1104" y="486" class="p">MS1</text>
+<path d="M1220 482l-20 0"/>
+<text x="1210.0" y="479" class="n" text-anchor="middle">15</text>
+<text x="1196" y="486" class="p" text-anchor="end">GND</text>
+<path d="M1080 509l20 0"/>
+<text x="1090.0" y="506" class="n" text-anchor="middle">3</text>
+<text x="1104" y="513" class="p">MS2</text>
+<path d="M1220 509l-20 0"/>
+<text x="1210.0" y="506" class="n" text-anchor="middle">14</text>
+<text x="1196" y="513" class="p" text-anchor="end">A2</text>
+<path d="M1080 536l20 0"/>
+<text x="1090.0" y="533" class="n" text-anchor="middle">4</text>
+<text x="1104" y="540" class="p">RX</text>
+<path d="M1220 536l-20 0"/>
+<text x="1210.0" y="533" class="n" text-anchor="middle">13</text>
+<text x="1196" y="540" class="p" text-anchor="end">A1</text>
+<path d="M1080 563l20 0"/>
+<text x="1090.0" y="560" class="n" text-anchor="middle">5</text>
+<text x="1104" y="567" class="p">TX</text>
+<path d="M1220 563l-20 0"/>
+<text x="1210.0" y="560" class="n" text-anchor="middle">12</text>
+<text x="1196" y="567" class="p" text-anchor="end">B1</text>
+<path d="M1080 590l20 0"/>
+<text x="1090.0" y="587" class="n" text-anchor="middle">6</text>
+<text x="1104" y="594" class="p">CLK</text>
+<path d="M1220 590l-20 0"/>
+<text x="1210.0" y="587" class="n" text-anchor="middle">11</text>
+<text x="1196" y="594" class="p" text-anchor="end">B2</text>
+<path d="M1080 617l20 0"/>
+<text x="1090.0" y="614" class="n" text-anchor="middle">7</text>
+<text x="1104" y="621" class="p">STEP</text>
+<path d="M1220 617l-20 0"/>
+<text x="1210.0" y="614" class="n" text-anchor="middle">10</text>
+<text x="1196" y="621" class="p" text-anchor="end">VIO</text>
+<path d="M1080 644l20 0"/>
+<text x="1090.0" y="641" class="n" text-anchor="middle">8</text>
+<text x="1104" y="648" class="p">DIR</text>
+<path d="M1220 644l-20 0"/>
+<text x="1210.0" y="641" class="n" text-anchor="middle">9</text>
+<text x="1196" y="648" class="p" text-anchor="end">GND</text>
+<path d="M1076 478l8 8m0 -8l-8 8"/>
+<path d="M1076 505l8 8m0 -8l-8 8"/>
+<path d="M1076 532l8 8m0 -8l-8 8"/>
+<path d="M1076 559l8 8m0 -8l-8 8"/>
+<path d="M1076 586l8 8m0 -8l-8 8"/>
+<path d="M1000 455l-6 -8h-56v16h56z" class="l"/>
+<text x="992" y="459" class="s" text-anchor="end">STEP_EN</text>
+<path d="M1055 415v8M1055 447v8M1050 423h10v24h-10z"/>
+<text x="1046" y="433" class="r" text-anchor="end">R10</text>
+<text x="1046" y="445" class="v" text-anchor="end">10kΩ</text>
+<path d="M1055 415v-9M1045 406h20"/>
+<text x="1055" y="402" class="s" text-anchor="middle">+3V3</text>
+<path d="M1040 617l-6 -8h-70v16h70z" class="l"/>
+<text x="1032" y="621" class="s" text-anchor="end">STEP_STEP</text>
+<path d="M1040 644l-6 -8h-63v16h63z" class="l"/>
+<text x="1032" y="648" class="s" text-anchor="end">STEP_DIR</text>
+<path d="M1250 455v-9M1240 446h20"/>
+<text x="1250" y="442" class="s" text-anchor="middle">+24V</text>
+<path d="M1265 482l6 -8h30v16h-30z" class="l"/>
+<text x="1273" y="486" class="s">GND</text>
+<rect x="1330" y="495" width="26" height="109" class="b"/>
+<path d="M1330 509H1310"/>
+<text x="1343" y="513" class="p" text-anchor="middle">1</text>
+<path d="M1330 536H1310"/>
+<text x="1343" y="540" class="p" text-anchor="middle">2</text>
+<path d="M1330 563H1310"/>
+<text x="1343" y="567" class="p" text-anchor="middle">3</text>
+<path d="M1330 590H1310"/>
+<text x="1343" y="594" class="p" text-anchor="middle">4</text>
+<text x="1343" y="490" class="r" text-anchor="middle">J2</text>
+<text x="1343" y="620" class="v" text-anchor="middle">motor</text>
+<path d="M1240 617l6 -8h36v16h-36z" class="l"/>
+<text x="1248" y="621" class="s">+3V3</text>
+<path d="M1240 652v6M1231 658h18M1234 662h12M1237 666h6"/>
+<rect x="915" y="700" width="465" height="212" rx="6" class="z"/>
+<text x="925" y="718" class="h">VALVE DRIVER</text>
+<path d="M965 755v-9M955 746h20"/>
+<text x="965" y="742" class="s" text-anchor="middle">+24V</text>
+<path d="M1000 755h8M1032 755h8M1008 750h24v10h-24z"/>
+<path d="M1008 755h24"/>
+<text x="1020" y="746" text-anchor="middle"><tspan class="r">F4</tspan> <tspan class="v">PTC 0.5A</tspan></text>
+<text x="1110" y="749" class="n" text-anchor="middle">+24V_VALVE</text>
+<rect x="1320" y="741" width="26" height="88" class="b"/>
+<path d="M1320 755H1300"/>
+<text x="1333" y="759" class="p" text-anchor="middle">1</text>
+<path d="M1320 815H1300"/>
+<text x="1333" y="819" class="p" text-anchor="middle">2</text>
+<text x="1333" y="736" class="r" text-anchor="middle">J3</text>
+<text x="1333" y="845" class="v" text-anchor="middle">valve</text>
+<path d="M1220 770v8M1220 792v8M1212 778h16"/>
+<path d="M1212 792L1220 778L1228 792z"/>
+<text x="1232" y="783" class="r">D2</text>
+<text x="1232" y="795" class="v">SS34</text>
+<path d="M1130 855h18M1148 843v24M1153 841v8M1153 851v8M1153 861v8M1153 845H1160V825M1153 865H1160V885M1153 855H1160V865"/>
+<path d="M1153 855l6 -3v6z" class="f"/>
+<text x="1171" y="857" class="r">Q1</text>
+<text x="1171" y="869" class="v">AO3400A</text>
+<text x="1136" y="851" class="n">G</text>
+<text x="1164" y="835" class="n">D</text>
+<text x="1150" y="882" class="n">S</text>
+<path d="M1160 885v6M1151 891h18M1154 895h12M1157 899h6"/>
+<text x="1262" y="809" class="n" text-anchor="middle">VALVE_LOW</text>
+<path d="M1010 855l-6 -8h-77v16h77z" class="l"/>
+<text x="1002" y="859" class="s" text-anchor="end">VALVE_CTRL</text>
+<path d="M1020 855h8M1052 855h8M1028 850h24v10h-24z"/>
+<text x="1040" y="846" text-anchor="middle"><tspan class="r">R12</tspan> <tspan class="v">100Ω</tspan></text>
+<path d="M1095 857v8M1095 889v8M1090 865h10v24h-10z"/>
+<text x="1104" y="875" class="r">R13</text>
+<text x="1104" y="887" class="v">10kΩ</text>
+<path d="M1095 897v6M1086 903h18M1089 907h12M1092 911h6"/>
+<rect x="915" y="920" width="465" height="212" rx="6" class="z"/>
+<text x="925" y="938" class="h">STIRRER DRIVER</text>
+<path d="M965 975v-9M955 966h20"/>
+<text x="965" y="962" class="s" text-anchor="middle">+5V</text>
+<path d="M1000 975h8M1032 975h8M1008 970h24v10h-24z"/>
+<path d="M1008 975h24"/>
+<text x="1020" y="966" text-anchor="middle"><tspan class="r">F5</tspan> <tspan class="v">PTC 0.5A</tspan></text>
+<text x="1110" y="969" class="n" text-anchor="middle">+5V_STIR</text>
+<rect x="1320" y="961" width="26" height="88" class="b"/>
+<path d="M1320 975H1300"/>
+<text x="1333" y="979" class="p" text-anchor="middle">1</text>
+<path d="M1320 1035H1300"/>
+<text x="1333" y="1039" class="p" text-anchor="middle">2</text>
+<text x="1333" y="956" class="r" text-anchor="middle">J4</text>
+<text x="1333" y="1065" class="v" text-anchor="middle">stirrer</text>
+<path d="M1220 990v8M1220 1012v8M1212 998h16"/>
+<path d="M1212 1012L1220 998L1228 1012z"/>
+<text x="1232" y="1003" class="r">D3</text>
+<text x="1232" y="1015" class="v">SS34</text>
+<path d="M1130 1075h18M1148 1063v24M1153 1061v8M1153 1071v8M1153 1081v8M1153 1065H1160V1045M1153 1085H1160V1105M1153 1075H1160V1085"/>
+<path d="M1153 1075l6 -3v6z" class="f"/>
+<text x="1171" y="1077" class="r">Q2</text>
+<text x="1171" y="1089" class="v">AO3400A</text>
+<text x="1136" y="1071" class="n">G</text>
+<text x="1164" y="1055" class="n">D</text>
+<text x="1150" y="1102" class="n">S</text>
+<path d="M1160 1105v6M1151 1111h18M1154 1115h12M1157 1119h6"/>
+<text x="1262" y="1029" class="n" text-anchor="middle">STIR_LOW</text>
+<path d="M1010 1075l-6 -8h-70v16h70z" class="l"/>
+<text x="1002" y="1079" class="s" text-anchor="end">STIR_CTRL</text>
+<path d="M1020 1075h8M1052 1075h8M1028 1070h24v10h-24z"/>
+<text x="1040" y="1066" text-anchor="middle"><tspan class="r">R14</tspan> <tspan class="v">100Ω</tspan></text>
+<path d="M1095 1077v8M1095 1109v8M1090 1085h10v24h-10z"/>
+<text x="1104" y="1095" class="r">R15</text>
+<text x="1104" y="1107" class="v">10kΩ</text>
+<path d="M1095 1117v6M1086 1123h18M1089 1127h12M1092 1131h6"/>
+<circle cx="60" cy="485" r="3" class="f"/><circle cx="125" cy="485" r="3" class="f"/><circle cx="225" cy="870" r="3" class="f"/><circle cx="235" cy="650" r="3" class="f"/><circle cx="235" cy="680" r="3" class="f"/><circle cx="235" cy="995" r="3" class="f"/><circle cx="270" cy="150" r="3" class="f"/><circle cx="280" cy="485" r="3" class="f"/><circle cx="335" cy="150" r="3" class="f"/><circle cx="385" cy="150" r="3" class="f"/><circle cx="435" cy="150" r="3" class="f"/><circle cx="580" cy="430" r="3" class="f"/><circle cx="632" cy="430" r="3" class="f"/><circle cx="650" cy="905" r="3" class="f"/><circle cx="690" cy="905" r="3" class="f"/><circle cx="710" cy="140" r="3" class="f"/><circle cx="710" cy="270" r="3" class="f"/><circle cx="840" cy="140" r="3" class="f"/><circle cx="840" cy="270" r="3" class="f"/><circle cx="890" cy="140" r="3" class="f"/><circle cx="1055" cy="455" r="3" class="f"/><circle cx="1080" cy="235" r="3" class="f"/><circle cx="1095" cy="855" r="3" class="f"/><circle cx="1095" cy="1075" r="3" class="f"/><circle cx="1220" cy="755" r="3" class="f"/><circle cx="1220" cy="815" r="3" class="f"/><circle cx="1220" cy="975" r="3" class="f"/><circle cx="1220" cy="1035" r="3" class="f"/>
+<metadata><c2pa:manifest>AAAWgmp1bWIAAAAeanVtZGMycGEAEQAQgAAAqgA4m3EDYzJwYQAAABZcanVtYgAAAEdqdW1kYzJtYQARABCAAACqADibcQN1cm46YzJwYToxZGJiZjliZC1hZjgzLTQwNWUtYmZlNy01ZTNhOTNlZmI4YzkAAAADl2p1bWIAAAApanVtZGMyYXMAEQAQgAAAqgA4m3EDYzJwYS5hc3NlcnRpb25zAAAAALxqdW1iAAAARGp1bWRjYm9yABEAEIAAAKoAOJtxE2MycGEuaW5ncmVkaWVudC52MwAAAAAYYzJzaLD2U6nG3XD9cG9MuLhmjVoAAABwY2JvcqNpZGM6Zm9ybWF0bWltYWdlL3N2Zyt4bWxqaW5zdGFuY2VJRHgseG1wOmlpZDo0NzJhYTA3Ni04N2RjLTQyZGMtYTkyYS03ZWQ4YjA3Mzk2YmNscmVsYXRpb25zaGlwaHBhcmVudE9mAAAB4mp1bWIAAABBanVtZGNib3IAEQAQgAAAqgA4m3ETYzJwYS5hY3Rpb25zLnYyAAAAABhjMnNoK1U+JcHvyVZVR8PlF0UxKAAAAZljYm9yomdhY3Rpb25zgqJmYWN0aW9ua2MycGEub3BlbmVkanBhcmFtZXRlcnOha2luZ3JlZGllbnRzgaJjdXJseC1zZWxmI2p1bWJmPWMycGEuYXNzZXJ0aW9ucy9jMnBhLmluZ3JlZGllbnQudjNkaGFzaFggWC1LHDTdKu69x/729FeNUB+0F7T77lzQTjX3/4FHbnSkZmFjdGlvbngdY29tLmFudGhyb3BpYy5jbGF1ZGUucHJvdmlkZWRqcGFyYW1ldGVyc6F4H2NvbS5hbnRocm9waWMub3JpZ2luLWNvbmZpZGVuY2VndW5rbm93bmtkZXNjcmlwdGlvbnhmQ2xhdWRlIHByb3ZpZGVkIHRoaXMgZmlsZSBhdCB0aGUgcmVxdWVzdCBvZiBhIHVzZXIgYW5kIG1heSBoYXZlIGNyZWF0ZWQgb3IgbW9kaWZpZWQgdGhlIGZpbGUgY29udGVudHMubXNvZnR3YXJlQWdlbnShZG5hbWVmQ2xhdWRlcmFsbEFjdGlvbnNJbmNsdWRlZPUAAADIanVtYgAAAEBqdW1kY2JvcgARABCAAACqADibcRNjMnBhLmhhc2guZGF0YQAAAAAYYzJzaCncpCsfo4X+NZyRrcFfracAAACAY2JvcqVjYWxnZnNoYTI1NmNwYWRMAAAAAAAAAAAAAAAAZGhhc2hYICFieucJwnfRt3N8CFaYNSexy46VwKIB+TPhYC2KmpG3ZG5hbWVuanVtYmYgbWFuaWZlc3RqZXhjbHVzaW9uc4GiZXN0YXJ0GX9cZmxlbmd0aBkeBAAAAj5qdW1iAAAAJ2p1bWRjMmNsABEAEIAAAKoAOJtxA2MycGEuY2xhaW0udjIAAAACD2Nib3KlY2FsZ2ZzaGEyNTZpc2lnbmF0dXJleE1zZWxmI2p1bWJmPS9jMnBhL3VybjpjMnBhOjFkYmJmOWJkLWFmODMtNDA1ZS1iZmU3LTVlM2E5M2VmYjhjOS9jMnBhLnNpZ25hdHVyZWppbnN0YW5jZUlEeCx4bXA6aWlkOmVmMGZjYjFmLTVmNjItNGRlMy05MTYwLWQ4NmIwODg1M2IwMXJjcmVhdGVkX2Fzc2VydGlvbnODomN1cmx4LXNlbGYjanVtYmY9YzJwYS5hc3NlcnRpb25zL2MycGEuaW5ncmVkaWVudC52M2RoYXNoWCBYLUscNN0q7r3H/vb0V41QH7QXtPvuXNBONff/gUdudKJjdXJseCpzZWxmI2p1bWJmPWMycGEuYXNzZXJ0aW9ucy9jMnBhLmFjdGlvbnMudjJkaGFzaFggcVM1EJ4sCuVO/1ioJlL8EwBUF0ATDmECkSHm/6skCSiiY3VybHgpc2VsZiNqdW1iZj1jMnBhLmFzc2VydGlvbnMvYzJwYS5oYXNoLmRhdGFkaGFzaFggLBnut5+oF9Ov+lhYJaPt14/kU0t8TpPN3hAop0/UsWZ0Y2xhaW1fZ2VuZXJhdG9yX2luZm+jZG5hbWVvQW50aHJvcGljIEZpbGVzZ3ZlcnNpb25lMS4wLjBrc3BlY1ZlcnNpb25lMi40LjAAABA4anVtYgAAAChqdW1kYzJjcwARABCAAACqADibcQNjMnBhLnNpZ25hdHVyZQAAABAIY2JvctKEWQISogEmGCFZAgowggIGMIIBjaADAgECAhRA5aAK7sI50L64g/oGQgU9Z1UTADAKBggqhkjOPQQDAzBJMRcwFQYDVQQKEw5BbnRocm9waWMsIFBCQzEuMCwGA1UEAxMlQW50aHJvcGljIENvbnRlbnQgQ3JlZGVudGlhbHMgUm9vdCBDQTAeFw0yNjA4MDcxODQzNTZaFw0yODA4MDYxOTQzNTZaMEQxFzAVBgNVBAoTDkFudGhyb3BpYywgUEJDMSkwJwYDVQQDEyBBbnRocm9waWMgQ2xhdWRlIENvbnRlbnQgU2lnbmluZzBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABJh6CmvLUBgFFNU0vUKlOVtE6djd17L5SuwX0LemFisBM3dkd/3cyjxFA3Qo5S46fX0/ihY0VZ7mfb9KF703t5OjWDBWMA4GA1UdDwEB/wQEAwIHgDAVBgNVHSUEDjAMBgorBgEEAYPoXgIBMAwGA1UdEwEB/wQCMAAwHwYDVR0jBBgwFoAUzlHiBIFOZFsj+OPEz5o+nMHXXMIwCgYIKoZIzj0EAwMDZwAwZAIwMXMdFJ4BetLLVY7ORuE9noqbbAZOZn/aArXyTwFAZfKrPzxF2vPoJNf1+UCdg1XGAjBwX1zd9WGqYkqmL5SFqw1QySjr1zJfpJM9+1rdDwSPLMOPOjKuiXjoU/pUUeG9RwmhY3BhZFkNngAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPZYQK6PUaHwIAe852smx2NLH2UDCuwDFaQzvhg4FV36J4Di8X6eqDfzPmPmjKfYQbI8W0O0NpAbB4f1A1d1okTHeRE=</c2pa:manifest></metadata></svg>

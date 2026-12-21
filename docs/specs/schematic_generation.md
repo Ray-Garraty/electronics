@@ -186,8 +186,11 @@ Two crossing wires without a dot are not connected.
   block.
 - Align before route. A series part feeding an IC input shares that input's row
   before the net is routed; when its upstream side then needs a different row,
-  that side gets one reserved L. A connector also aligns its connected signal
-  pins to linked parts in other columns of its block, including two-terminal
+  that side gets one reserved L. A divider stack tapping a receiver pin joins at
+  the midpoint between its facing signal pins, and that midpoint sits on the
+  receiver pin's row so the host wire is one straight segment. A connector also
+  aligns its connected signal pins to linked parts in other columns of its
+  block, including two-terminal
   series parts such as a fuse, resistor or diode; when several linked rows
   exist, the connector takes the median linked row. A staircase of small jogs
   is not a substitute for alignment.

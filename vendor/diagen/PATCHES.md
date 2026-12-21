@@ -311,3 +311,21 @@ Changes:
 
 Effect: `ecotitr_main` keeps the compact pull-up taps; `ph_orp_ise` keeps its
 frozen 13-bend baseline.
+
+## DG9-7: align a stacked tap divider with the host pin row
+
+Rationale: a pull-up or series shunt that also carries a ground-side shunt
+(`under` child) taps the receiver pin at the midpoint between its two facing
+signal pins, not at the upper pin. Placing the upper pin three rows above the
+host row put the junction two rows above it, forcing a dogleg on both regulator
+outputs (`+5V_RAW` on U3, `+3V3_RAW` on U4). The junction belongs on the pin row
+(schematic_generation.md §4 "Align before route").
+
+Changes:
+
+- `diagen/layout.py`: the tap placement uses a one-row drop for the upper pin
+  when the tapped part has an `under` divider child, so the two-unit pin gap
+  straddles the host row and the tap wire is one straight segment; a single
+  pull-up keeps the three-row drop.
+
+Effect: `+5V_RAW` and `+3V3_RAW` route with zero bends on `ecotitr_main`.

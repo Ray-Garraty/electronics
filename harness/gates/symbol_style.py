@@ -656,20 +656,7 @@ def check_symbol(symbol: Node, kind: str, label: str) -> None:
         check_pin_names_inside(symbol, label)
     if kind == OPAMP:
         check_polarity_marks(symbol, label)
-    if kind in {
-        CAPACITOR,
-        RESISTOR,
-        DIODE,
-        FUSE,
-        SWITCH,
-        TRANSISTOR,
-        THYRISTOR,
-        ZENER,
-        IC,
-        CONNECTOR,
-        COAX_CONNECTOR,
-    }:
-        check_lead_contact(symbol, label)
+    check_lead_contact(symbol, label)
 
 
 def _lib_symbols(root: Node) -> dict[str, Node]:

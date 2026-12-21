@@ -1688,7 +1688,12 @@ class Layout:
                     inst.t = t
                     break
             sx, sy = inst.pin_pos(sp)
-            inst.t = inst.moved(bx + out[0] * 3 - sx, by - 3 - sy)
+            stacked = any(
+                self.parent.get(cid) == inst.comp.id and self.sat_kind.get(cid) == "under"
+                for cid in self.sat_kind
+            )
+            drop = 1 if stacked else 3
+            inst.t = inst.moved(bx + out[0] * 3 - sx, by - drop - sy)
             return
         if isinstance(kind, tuple):  # stacked on a vertical pin
             _, hp, sp = kind

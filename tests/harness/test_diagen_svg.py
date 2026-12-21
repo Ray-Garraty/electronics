@@ -707,6 +707,28 @@ def test_ecotitr_power_input_and_limit_connector_sit_beside_their_parts() -> Non
     assert build.metrics.bends_of("LIMIT_FULL_CONN") == 0
 
 
+def test_ecotitr_regulator_taps_align_with_output_pin_rows() -> None:
+    build = _built("ecotitr_main")
+    layout = build.layout
+
+    def pin_xy(ref: str, pin: str) -> tuple[float, float]:
+        node = layout.node_of[ref]
+        px, py = layout.insts[ref].pin_pos(pin)
+        return (node.x + px, node.y + py)
+
+    for regulator, fuse, cap, net in (
+        ("U3", "F2", "C13", "+5V_RAW"),
+        ("U4", "F3", "C11", "+3V3_RAW"),
+    ):
+        output = pin_xy(regulator, "3")
+        fuse_signal = pin_xy(fuse, "a")
+        cap_signal = pin_xy(cap, "a")
+        assert fuse_signal[0] == cap_signal[0]
+        assert fuse_signal[1] < output[1] < cap_signal[1]
+        assert (fuse_signal[1] + cap_signal[1]) / 2 == output[1]
+        assert build.metrics.bends_of(net) == 0
+
+
 def test_ecotitr_crowbar_zener_is_vertical_and_aligned_with_pulldown() -> None:
     build = _built("ecotitr_main")
     layout = build.layout
