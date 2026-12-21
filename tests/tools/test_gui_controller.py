@@ -352,6 +352,63 @@ def test_heightmap_deferred_build_reports_success_without_binding_the_map(
         controller.shutdown()
 
 
+def test_staged_heightmap_status_keeps_the_saved_path_not_the_temp_file(
+    tmp_path: Path,
+) -> None:
+    controller = _controller(tmp_path)
+    reports: list[HeightmapReport] = []
+    statuses: list[MachineState] = []
+    controller.on_heightmap_report = reports.append
+    controller.on_status = statuses.append
+    staging = tmp_path / "staged.map"
+    saved = tmp_path / "surface.map"
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        _mark_homed(controller)
+        controller.load_job(JOBS / "heightmap_linear.nc")
+        _wait_until(lambda: controller.current_plan is not None and not controller.worker.busy)
+        controller.build_heightmap(3, 2, staging, publish=False)
+        _wait_until(lambda: bool(reports) and not controller.worker.busy)
+        assert statuses[-1].map.path is None
+        saved.write_bytes(staging.read_bytes())
+        staging.unlink()
+        controller.load_map_file(saved)
+        _wait_until(lambda: controller.current_map is not None and not controller.worker.busy)
+        assert statuses[-1].map.path == str(saved)
+        assert (statuses[-1].map.grid_x, statuses[-1].map.grid_y) == (3, 2)
+    finally:
+        controller.shutdown()
+
+
+def test_connect_does_not_restore_a_height_map_from_the_journal(tmp_path: Path) -> None:
+    first = _controller(tmp_path)
+    map_path = tmp_path / "surface.map"
+    try:
+        first.connect("fake")
+        _wait_until(lambda: first.connected and not first.worker.busy)
+        _mark_homed(first)
+        first.load_job(JOBS / "heightmap_linear.nc")
+        _wait_until(lambda: first.current_plan is not None and not first.worker.busy)
+        first.build_heightmap(2, 2, map_path)
+        _wait_until(lambda: first.current_map is not None and not first.worker.busy)
+        assert map_path.is_file()
+    finally:
+        first.shutdown()
+
+    second = _controller(tmp_path)
+    statuses: list[MachineState] = []
+    second.on_status = statuses.append
+    try:
+        second.connect("fake")
+        _wait_until(lambda: bool(statuses) and statuses[-1].state == "Idle")
+        assert second.current_map is None
+        assert all(state.map.path is None for state in statuses)
+        assert all(state.probe.status == "idle" for state in statuses)
+    finally:
+        second.shutdown()
+
+
 def test_heightmap_failure_emits_a_failure_report_and_no_map(tmp_path: Path) -> None:
     fake = FakeGrbl()
     fake.set_probe_surface(lambda x, y: 0.3)

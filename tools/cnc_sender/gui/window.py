@@ -260,6 +260,7 @@ class MainWindow(QMainWindow):
         self._suppressed_probe_error = None
 
     def _show_heightmap_report(self, report: HeightmapReport) -> None:
+        self.heightmap_panel.reset_eta()
         self.heightmap_report_modal_count += 1
         if self.heightmap_report_prompt is not None:
             self.heightmap_report_prompt(report)

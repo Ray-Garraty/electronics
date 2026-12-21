@@ -33,6 +33,7 @@ from tools.cnc_sender.session import Session
 from tools.cnc_sender.state import (
     Alert,
     MachineState,
+    MapState,
     MotionLimit,
     MotionState,
 )
@@ -247,6 +248,33 @@ def test_work_coordinates_show_xy_without_z(app: QApplication, tmp_path: Path) -
         window.close()
 
 
+def test_status_map_path_elides_instead_of_stretching_the_window(
+    app: QApplication, tmp_path: Path
+) -> None:
+    controller = FakeController()
+    controller.connected = True
+    window = MainWindow(controller, settings=_settings(tmp_path))
+    map_path = "/home/vlabe/Downloads/" + "very-long-directory-" * 25 + "surface.map"
+    try:
+        window.resize(800, 600)
+        window.show()
+        window.status_received.emit(
+            MachineState(state="Idle", map=MapState(path=map_path, grid_x=3, grid_y=2))
+        )
+        app.processEvents()
+        full = f"{map_path} · 3x2"
+        assert window.status_panel.map_text == full
+        assert window.status_panel.map_tooltip == full
+        label = window.status_panel._map
+        assert label.text() != full
+        assert label.text().startswith("/home/")
+        assert label.text().endswith("3x2")
+        assert window.minimumSizeHint().width() < 800
+    finally:
+        window._skip_close_confirmation = True
+        window.close()
+
+
 def test_goto_work_macro_passes_the_speed_slider_feed(app: QApplication, tmp_path: Path) -> None:
     controller = FakeController()
     window = MainWindow(controller, settings=_settings(tmp_path))
@@ -278,8 +306,8 @@ def test_panels_update_from_the_controller_signals(app: QApplication, tmp_path: 
         window.map_start_received.emit(3, 2, Border(x=0.0, y=0.0, width=20.0, height=10.0))
         window.map_point_received.emit(1, 2, 0.012)
         app.processEvents()
-        assert window.heightmap_panel.table.item(1, 2).text() == "0.012"
-        assert window.heightmap_panel.table.item(0, 0).text() == "—"
+        assert window.heightmap_panel.table.item(0, 2).text() == "0.012"
+        assert window.heightmap_panel.table.item(1, 0).text() == "—"
         window.map_ready.emit(load_map(MAPS / "candle_v3_3x2_lf.map"))
         app.processEvents()
         assert window.heightmap_panel.table.rowCount() == 2

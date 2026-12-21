@@ -916,6 +916,8 @@ def _on_session_start(
     acc.sessions += 1
     _reset_machine(acc)
     acc.job = JobState()
+    acc.probe = ProbeState()
+    acc.map = MapState()
     return GrblProtocol(responses)
 
 

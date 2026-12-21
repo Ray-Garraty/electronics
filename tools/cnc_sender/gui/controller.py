@@ -67,7 +67,7 @@ from tools.cnc_sender.session import (
     Session,
     SessionError,
 )
-from tools.cnc_sender.state import BASELINE_COMMANDS, MachineState
+from tools.cnc_sender.state import BASELINE_COMMANDS, MachineState, MapState
 
 SessionFactory = Callable[[Path], Session]
 StatusCallback = Callable[[MachineState], None]
@@ -1113,6 +1113,8 @@ class SenderController:
         )
         if self.on_map_ready is not None:
             self.on_map_ready(heightmap)
+        session = self._session
+        self._emit_status(session.machine if session is not None else self._state)
 
     def _calibrate(self, axis: str) -> None:
         session = self._require_session()
@@ -1215,9 +1217,23 @@ class SenderController:
         self._emit_status(state)
 
     def _emit_status(self, state: MachineState) -> None:
+        state = replace(state, map=self._active_map_state())
         self._state = state
         if self.on_status is not None:
             self.on_status(state)
+
+    def _active_map_state(self) -> MapState:
+        heightmap = self._map
+        if heightmap is None or heightmap.path is None:
+            return MapState()
+        return MapState(
+            path=str(heightmap.path),
+            sha256=heightmap.sha256,
+            grid_x=heightmap.grid_x,
+            grid_y=heightmap.grid_y,
+            points_done=heightmap.grid_x * heightmap.grid_y,
+            points_total=heightmap.grid_x * heightmap.grid_y,
+        )
 
     def _emit_progress(self, kind: str, done: int, total: int) -> None:
         if self.on_progress is not None:

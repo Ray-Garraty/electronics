@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -40,10 +41,143 @@ def test_the_table_is_filled_from_a_loaded_map(app: QApplication) -> None:
     panel.show_map(load_map(FIXTURE))
     assert panel.table.rowCount() == 2
     assert panel.table.columnCount() == 3
-    assert panel.table.item(0, 1).text() == "0.010"
-    assert panel.table.item(1, 2).text() == "0.025"
+    assert panel.table.item(1, 1).text() == "0.010"
+    assert panel.table.item(0, 2).text() == "0.025"
     assert panel.table.horizontalHeaderItem(1).text() == "X=10.00"
-    assert panel.table.verticalHeaderItem(1).text() == "Y=10.00"
+    assert panel.table.verticalHeaderItem(0).text() == "Y=10.00"
+    assert panel.table.verticalHeaderItem(1).text() == "Y=0.00"
+
+
+def test_first_point_is_bottom_left_and_last_point_is_top_right(app: QApplication) -> None:
+    panel = _panel()
+    heightmap = replace(
+        load_map(FIXTURE),
+        grid_x=3,
+        grid_y=3,
+        values=(
+            (0.0, -0.014, -0.021),
+            (-0.001, -0.032, -0.05),
+            (-0.019, -0.051, -0.07),
+        ),
+    )
+    panel.show_map(heightmap)
+    assert panel.table.item(panel.table.rowCount() - 1, 0).text() == "0.000"
+    assert panel.table.item(0, panel.table.columnCount() - 1).text() == "-0.070"
+
+
+def test_quality_field_shows_std_and_plane_residual_from_3x3(app: QApplication) -> None:
+    panel = _panel()
+    heightmap = replace(
+        load_map(FIXTURE),
+        grid_x=3,
+        grid_y=3,
+        values=(
+            (0.0, -0.014, -0.021),
+            (-0.001, -0.032, -0.05),
+            (-0.019, -0.051, -0.07),
+        ),
+    )
+    panel.show_map(heightmap)
+    assert panel.quality.isReadOnly()
+    assert panel.quality.text() == "СКО 0.0241 мм · остаток 0.0062 мм · замечаний нет"
+
+
+def test_quality_field_stays_blank_below_3x3_and_resets(app: QApplication) -> None:
+    panel = _panel()
+    panel.show_map(load_map(FIXTURE))
+    assert panel.quality.text() == "—"
+    panel.show_map(
+        replace(
+            load_map(FIXTURE),
+            grid_x=3,
+            grid_y=3,
+            values=((0.0, 0.0, 0.0), (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)),
+        )
+    )
+    assert panel.quality.text() == "СКО 0.0000 мм · остаток 0.0000 мм · замечаний нет"
+    panel.prepare_map(3, 3, Border(x=0.0, y=0.0, width=20.0, height=20.0))
+    assert panel.quality.text() == "—"
+    panel.set_grid_points(2, 2)
+    assert panel.quality.text() == "—"
+
+
+def test_quality_recommendation_follows_residual_and_std_thresholds(
+    app: QApplication,
+) -> None:
+    panel = _panel()
+    template = load_map(FIXTURE)
+    cases = [
+        (
+            ((0.0, 0.0, 0.0), (0.0, -0.08, 0.0), (0.0, 0.0, 0.0)),
+            "СКО 0.0267 мм · остаток 0.0251 мм · проверьте состояние поверхности заготовки",
+        ),
+        (
+            ((0.0, 0.0, 0.0), (0.08, 0.08, 0.08), (0.16, 0.16, 0.16)),
+            "СКО 0.0693 мм · остаток 0.0000 мм · проверьте состояние биты",
+        ),
+        (
+            ((0.1, -0.1, 0.1), (-0.1, 0.1, -0.1), (0.1, -0.1, 0.1)),
+            "СКО 0.1054 мм · остаток 0.0994 мм · проверьте, ровно ли закреплена заготовка; "
+            "проверьте состояние биты",
+        ),
+    ]
+    for values, expected in cases:
+        panel.show_map(replace(template, grid_x=3, grid_y=3, values=values))
+        assert panel.quality.text() == expected
+
+
+def test_eta_is_blank_before_start_then_updates_and_hides_unrealistic_values(
+    app: QApplication,
+) -> None:
+    panel = _panel()
+    now = [100.0]
+    panel._clock = lambda: now[0]
+    assert panel.eta.text() == "ETA: —"
+    panel.prepare_map(3, 2, Border(x=0.0, y=0.0, width=20.0, height=10.0))
+    now[0] = 109.0
+    panel.set_progress(1, 6)
+    assert panel.eta.text() == "ETA: —"
+    now[0] = 112.0
+    panel.set_progress(2, 6)
+    assert panel.eta.text() == "ETA: 24 с"
+    now[0] = 118.0
+    panel.set_progress(3, 6)
+    assert panel.eta.text() == "ETA: 18 с"
+
+    now[0] = 0.0
+    panel.prepare_map(3, 2, Border(x=0.0, y=0.0, width=20.0, height=10.0))
+    now[0] = 11.0
+    panel.set_progress(1, 1000)
+    assert panel.eta.text() == "ETA: —"
+    panel.show_map(load_map(FIXTURE))
+    assert panel.eta.text() == "ETA: —"
+
+
+def test_outliers_are_marked_yellow_and_red_in_the_table(app: QApplication) -> None:
+    panel = _panel()
+    template = load_map(FIXTURE)
+    panel.show_map(
+        replace(
+            template,
+            grid_x=3,
+            grid_y=3,
+            values=((0.0, 0.0, 0.0), (0.0, -0.04, 0.0), (0.0, 0.0, 0.0)),
+        )
+    )
+    assert panel.table.item(1, 1).foreground().color().name() == "#ffff00"
+    assert panel.table.item(0, 0).foreground().color().name() != "#ffff00"
+    assert panel.table.item(0, 0).foreground().color().name() != "#ff0000"
+    panel.show_map(
+        replace(
+            template,
+            grid_x=3,
+            grid_y=3,
+            values=((0.0, 0.0, 0.0), (0.0, -0.06, 0.0), (0.0, 0.0, 0.0)),
+        )
+    )
+    assert panel.table.item(1, 1).foreground().color().name() == "#ff0000"
+    panel.show_map(template)
+    assert panel.table.item(0, 0).foreground().color().name() not in {"#ffff00", "#ff0000"}
 
 
 def test_probe_requires_a_loaded_job(app: QApplication) -> None:
@@ -147,17 +281,17 @@ def test_prepare_map_sets_the_border_headers_and_live_points_fill_cells(
     assert panel.table.columnCount() == 3
     assert panel.table.horizontalHeaderItem(0).text() == "X=0.00"
     assert panel.table.horizontalHeaderItem(2).text() == "X=20.00"
-    assert panel.table.verticalHeaderItem(0).text() == "Y=0.00"
-    assert panel.table.verticalHeaderItem(1).text() == "Y=10.00"
+    assert panel.table.verticalHeaderItem(0).text() == "Y=10.00"
+    assert panel.table.verticalHeaderItem(1).text() == "Y=0.00"
     for row in range(2):
         for column in range(3):
             assert panel.table.item(row, column).text() == "—"
     panel.set_point(0, 1, 0.010)
     panel.set_point(1, 2, 0.025)
-    assert panel.table.item(0, 1).text() == "0.010"
-    assert panel.table.item(1, 2).text() == "0.025"
-    assert panel.table.item(0, 0).text() == "—"
+    assert panel.table.item(1, 1).text() == "0.010"
+    assert panel.table.item(0, 2).text() == "0.025"
     assert panel.table.item(1, 0).text() == "—"
+    assert panel.table.item(0, 0).text() == "—"
     panel.prepare_map(2, 2, Border(x=0.0, y=0.0, width=10.0, height=10.0))
     assert panel.table.columnCount() == 2
     assert panel.table.item(0, 1).text() == "—"

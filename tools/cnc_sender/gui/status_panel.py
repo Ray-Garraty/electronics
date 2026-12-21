@@ -2,19 +2,58 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QResizeEvent
 from PySide6.QtWidgets import (
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
     QProgressBar,
+    QSizePolicy,
     QWidget,
 )
 
 from tools.cnc_sender.state import MachineState, parse_work_coordinates
 
 _LIMIT_PINS = frozenset({"X", "Y", "Z"})
+
+
+class _ElidedLabel(QLabel):
+    """Single-line label that elides to its width instead of widening the window."""
+
+    def __init__(self, text: str = "—", parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._full_text = text
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.setMinimumWidth(0)
+        super().setText(text)
+
+    @property
+    def full_text(self) -> str:
+        return self._full_text
+
+    def setText(self, text: str) -> None:  # noqa: N802 - Qt override
+        self._full_text = text
+        self.setToolTip("" if text == "—" else text)
+        self._elide()
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt override
+        return QSize(0, super().minimumSizeHint().height())
+
+    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 - Qt override
+        super().resizeEvent(event)
+        self._elide()
+
+    def _elide(self) -> None:
+        width = self.contentsRect().width()
+        if width <= 0:
+            elided = self._full_text
+        else:
+            elided = self.fontMetrics().elidedText(
+                self._full_text, Qt.TextElideMode.ElideMiddle, width
+            )
+        super().setText(elided)
 
 
 class StatusPanel(QGroupBox):
@@ -33,7 +72,7 @@ class StatusPanel(QGroupBox):
         self._job_bar.setRange(0, 1)
         self._job_bar.setValue(0)
         self._job_bar.setVisible(False)
-        self._map = QLabel("—")
+        self._map = _ElidedLabel("—")
         self._map_bar = QProgressBar()
         self._map_bar.setRange(0, 1)
         self._map_bar.setValue(0)
@@ -69,6 +108,14 @@ class StatusPanel(QGroupBox):
     @property
     def work_coords_text(self) -> str:
         return self._work_coords.text()
+
+    @property
+    def map_text(self) -> str:
+        return self._map.full_text
+
+    @property
+    def map_tooltip(self) -> str:
+        return self._map.toolTip()
 
     def update_state(self, state: MachineState, *, homed: bool) -> None:
         self._connected = state.state != "Unknown"
