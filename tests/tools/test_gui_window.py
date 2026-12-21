@@ -17,7 +17,12 @@ from PySide6.QtWidgets import QApplication, QPushButton
 
 from tools.cnc_sender.calibration import CalibrationReference
 from tools.cnc_sender.fake_grbl import FakeGrbl
-from tools.cnc_sender.gui.controller import ControlGate, ControllerError, SenderController
+from tools.cnc_sender.gui.controller import (
+    ControlGate,
+    ControllerError,
+    ProbeReport,
+    SenderController,
+)
 from tools.cnc_sender.gui.window import MainWindow
 from tools.cnc_sender.job import JobPlan
 from tools.cnc_sender.mapfile import load_map
@@ -982,5 +987,57 @@ def test_machine_reset_signal_opens_modal_notice(app: QApplication, tmp_path: Pa
         app.processEvents()
         assert seen == ["machine reset observed"]
         assert window.machine_reset_modal_count == 1
+    finally:
+        window.close()
+
+
+def test_probe_z_success_modal_reports_the_workpiece_z(
+    app: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QDialog
+
+    window = MainWindow(FakeController(), settings=_settings(tmp_path))
+    bodies: list[tuple[str, str]] = []
+    titles: list[str] = []
+
+    def fake_exec(self: QDialog) -> int:
+        bodies.append((self.text(), self.informativeText()))
+        titles.append(self.windowTitle())
+        return int(QDialog.DialogCode.Accepted)
+
+    monkeypatch.setattr(QDialog, "exec", fake_exec)
+    try:
+        window.probe_report_received.emit(ProbeReport(ok=True, z_mm=-1.234))
+        app.processEvents()
+        assert window.probe_report_modal_count == 1
+        assert titles == ["Проба Z"]
+        assert bodies == [("Проба Z выполнена успешно.", "Z заготовки: -1.234 мм")]
+    finally:
+        window.close()
+
+
+def test_probe_z_failure_modal_replaces_the_generic_error_modal(
+    app: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QDialog
+
+    window = MainWindow(FakeController(), settings=_settings(tmp_path))
+    errors: list[str] = []
+    window.error_dialog = errors.append
+    bodies: list[tuple[str, str]] = []
+
+    def fake_exec(self: QDialog) -> int:
+        bodies.append((self.text(), self.informativeText()))
+        return int(QDialog.DialogCode.Accepted)
+
+    monkeypatch.setattr(QDialog, "exec", fake_exec)
+    try:
+        window.probe_report_received.emit(ProbeReport(ok=False, z_mm=None, reason="guard blocked"))
+        window.error_received.emit("проба Z: guard blocked")
+        app.processEvents()
+        assert window.probe_report_modal_count == 1
+        assert bodies == [("Проба Z не выполнена.", "Причина: guard blocked")]
+        assert errors == []
+        assert "ОШИБКА: проба Z: guard blocked" in window.log_panel.text()
     finally:
         window.close()

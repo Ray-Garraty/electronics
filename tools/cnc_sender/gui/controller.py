@@ -83,7 +83,20 @@ CalibrationCallback = Callable[[CalibrationReference], None]
 CalibrationSavedCallback = Callable[[str, float], None]
 
 
+@dataclass(frozen=True)
+class ProbeReport:
+    """Outcome of one operator-facing Z probe run."""
+
+    ok: bool
+    z_mm: float | None
+    reason: str = ""
+
+
+ProbeReportCallback = Callable[[ProbeReport], None]
+
+
 _JOB_LABEL = "запуск задания"
+PROBE_Z_LABEL = "проба Z"
 JOG_TO_LIMIT_LABEL = "jog к концевику"
 
 
@@ -344,6 +357,7 @@ class SenderController:
         self.on_operation: OperationCallback | None = None
         self.on_calibration: CalibrationCallback | None = None
         self.on_calibration_saved: CalibrationSavedCallback | None = None
+        self.on_probe_report: ProbeReportCallback | None = None
         self._worker.start()
 
     @property
@@ -435,7 +449,7 @@ class SenderController:
         self._submit("к рабочим координатам", self._goto_work, feed, gate="goto_work")
 
     def probe_z(self) -> None:
-        self._submit("проба Z", self._probe_z, gate="coordinates")
+        self._submit(PROBE_Z_LABEL, self._probe_z, gate="coordinates")
 
     def set_work_zero(self) -> None:
         self._submit("установка рабочих координат", self._set_work_zero, gate="coordinates")
@@ -642,6 +656,7 @@ class SenderController:
     def _report_failure(self, label: str, exc: Exception) -> None:
         if self._closing:
             return
+        self._report_probe_failure(label, exc)
         if self._handle_stop_or_reset(label, exc):
             return
         if isinstance(exc, ConnectionLostError):
@@ -663,6 +678,10 @@ class SenderController:
         self._emit_text(self.on_error, f"{label}: {exc}")
         if self._session is not None:
             self._emit_status(self._session.machine)
+
+    def _report_probe_failure(self, label: str, exc: Exception) -> None:
+        if label == PROBE_Z_LABEL:
+            self._emit_probe_report(False, None, str(exc))
 
     def _handle_stop_or_reset(self, label: str, exc: Exception) -> bool:
         if isinstance(exc, MachineResetError) and self._handle_machine_reset(exc):
@@ -848,7 +867,7 @@ class SenderController:
 
     def _probe_z(self) -> None:
         session = self._require_session()
-        self._require_session_gate(session, "проба Z", "coordinates")
+        self._require_session_gate(session, PROBE_Z_LABEL, "coordinates")
         limits = self._require_limits()
         config = self._require_probe_config()
         validate_probe_limits(config, limits)
@@ -858,6 +877,7 @@ class SenderController:
             self.on_log,
             f"Z0 на контакте: {contact:.3f} мм; телеметрия: {telemetry}",
         )
+        self._emit_probe_report(True, contact)
         self._emit_status(session.machine)
 
     def _set_work_zero(self) -> None:
@@ -1167,6 +1187,10 @@ class SenderController:
         if self.on_busy is not None:
             self.on_busy(busy)
 
+    def _emit_probe_report(self, ok: bool, z_mm: float | None, reason: str = "") -> None:
+        if self.on_probe_report is not None:
+            self.on_probe_report(ProbeReport(ok=ok, z_mm=z_mm, reason=reason))
+
     def _emit_operation(self, label: str | None) -> None:
         if self.on_operation is not None:
             self.on_operation(label)
@@ -1183,4 +1207,10 @@ class SenderController:
         self._emit_text(self.on_log, f"< {text}")
 
 
-__all__ = ["ControllerError", "RawCommand", "SenderController", "validate_raw_command"]
+__all__ = [
+    "ControllerError",
+    "ProbeReport",
+    "RawCommand",
+    "SenderController",
+    "validate_raw_command",
+]

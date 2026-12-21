@@ -130,6 +130,12 @@ gaps; never mask a missing critical dependency.
   editing a bug report under `docs/issues/`. SSOT for the issue format (frontmatter,
   the seven sections, status/accepted/plan_ref state machine); enforced by
   `scripts/checks/issues.py` (`ISS-001`–`ISS-007`) in the commit gate.
+- `cnc-sender-live-debug` (`.opencode/skills/cnc-sender-live-debug/SKILL.md`):
+  load when debugging `pcb-sender`/`cnc_sender` through the GUI on a live CNC
+  (launch/restart, hung GUI, serial-port check/free, live operator observations).
+  Mandatory: after ANY cnc_sender change, restart the GUI immediately without
+  waiting for a reminder; motion/probing safety follows the operator e-stop and
+  `docs/specs/cnc_sender_emergency_stop.md`.
 
 ## Repo shape
 

@@ -24,7 +24,9 @@ from tools.cnc_sender.gui.calibration_panel import CalibrationPanel
 from tools.cnc_sender.gui.connection_panel import ConnectionPanel
 from tools.cnc_sender.gui.controller import (
     JOG_TO_LIMIT_LABEL,
+    PROBE_Z_LABEL,
     ControllerError,
+    ProbeReport,
     SenderController,
     validate_raw_command,
 )
@@ -83,6 +85,7 @@ class MainWindow(QMainWindow):
     heightmap_requested = Signal()
     calibration_ready = Signal(object)
     calibration_saved = Signal(str, float)
+    probe_report_received = Signal(object)
 
     def __init__(
         self,
@@ -99,6 +102,9 @@ class MainWindow(QMainWindow):
         self.homing_modal_count = 0
         self.machine_reset_prompt: Callable[[str], None] | None = None
         self.machine_reset_modal_count = 0
+        self.probe_report_prompt: Callable[[ProbeReport], None] | None = None
+        self.probe_report_modal_count = 0
+        self._suppressed_probe_error: str | None = None
         self.limit_dialog: MessageDialog | None = None
         self.limit_modal_count = 0
         self.connection_lost_dialog: MessageDialog | None = None
@@ -160,6 +166,7 @@ class MainWindow(QMainWindow):
         self.controller.on_operation = self._post_operation
         self.controller.on_calibration = self._post_calibration
         self.controller.on_calibration_saved = self._post_calibration_saved
+        self.controller.on_probe_report = self._post_probe_report
 
     def _wire_panels(self) -> None:
         self.status_received.connect(self._apply_status)
@@ -196,6 +203,7 @@ class MainWindow(QMainWindow):
         self.heightmap_requested.connect(self.heightmap_panel.request_probe)
         self.calibration_ready.connect(self.calibration_panel.set_reference)
         self.calibration_saved.connect(self.calibration_panel.set_saved_travel)
+        self.probe_report_received.connect(self._show_probe_report)
         self.calibration_panel.calibrate_requested.connect(self.controller.calibrate)
         self.calibration_panel.save_requested.connect(self.controller.save_calibration)
 
@@ -205,10 +213,37 @@ class MainWindow(QMainWindow):
 
     def _on_error(self, text: str) -> None:
         self.log_panel.append(f"ОШИБКА: {text}")
+        if self._suppressed_probe_error == text:
+            self._suppressed_probe_error = None
+            return
         if self.error_dialog is not None:
             self.error_dialog(text)
         else:
             show_error(self, text)
+
+    def _show_probe_report(self, report: ProbeReport) -> None:
+        self.probe_report_modal_count += 1
+        if self.probe_report_prompt is not None:
+            self.probe_report_prompt(report)
+            return
+        if report.ok:
+            text = "Проба Z выполнена успешно."
+            z_mm = report.z_mm
+            detail = "" if z_mm is None else f"Z заготовки: {z_mm:.3f} мм"
+            icon = QStyle.StandardPixmap.SP_MessageBoxInformation
+        else:
+            text = "Проба Z не выполнена."
+            detail = f"Причина: {report.reason}" if report.reason else ""
+            icon = QStyle.StandardPixmap.SP_MessageBoxWarning
+            self._suppressed_probe_error = f"{PROBE_Z_LABEL}: {report.reason}"
+        dialog = notice_dialog(self, "Проба Z", text, detail=detail, icon=icon)
+        dialog.setModal(True)
+        dialog.exec()
+        dialog.deleteLater()
+        QTimer.singleShot(0, self._clear_probe_error_suppression)
+
+    def _clear_probe_error_suppression(self) -> None:
+        self._suppressed_probe_error = None
 
     def _show_connection_lost(self, cause: str) -> None:
         if self._connection_lost_acknowledged or self.connection_lost_dialog is not None:
@@ -352,6 +387,9 @@ class MainWindow(QMainWindow):
 
     def _post_calibration_saved(self, axis: str, actual_mm: float) -> None:
         self.calibration_saved.emit(axis, actual_mm)
+
+    def _post_probe_report(self, report: ProbeReport) -> None:
+        self.probe_report_received.emit(report)
 
     def _configure_jog_feed(self) -> None:
         max_xy, max_z = self.controller.jog_feed_limits()

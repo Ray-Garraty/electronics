@@ -13,6 +13,7 @@ from tools.cnc_sender.fake_grbl import FakeGrbl
 from tools.cnc_sender.gui.controller import (
     ControlGate,
     ControllerError,
+    ProbeReport,
     SenderController,
     control_gate,
 )
@@ -927,6 +928,49 @@ def test_probe_z_guard_abort_alerts_and_keeps_zero_xy(tmp_path: Path) -> None:
         assert fake.probe_lock is False
         assert "G92 Z0" not in fake.written
         assert not [line for line in fake.written if _wire_has_xy(line)]
+    finally:
+        controller.shutdown()
+
+
+def test_probe_z_success_emits_a_probe_report_with_the_workpiece_z(tmp_path: Path) -> None:
+    fake = FakeGrbl()
+    fake.set_probe_surface(lambda x, y: 2.0)
+    controller = _controller(tmp_path, fake)
+    reports: list[ProbeReport] = []
+    controller.on_probe_report = reports.append
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        _mark_homed(controller)
+        controller.probe_z()
+        _wait_until(lambda: bool(reports) and not controller.worker.busy)
+        assert len(reports) == 1
+        assert reports[0].ok is True
+        assert reports[0].z_mm == pytest.approx(2.0)
+        assert reports[0].reason == ""
+    finally:
+        controller.shutdown()
+
+
+def test_probe_z_failure_emits_a_failed_probe_report(tmp_path: Path) -> None:
+    fake = FakeGrbl()
+    fake.set_probe_surface(lambda x, y: 2.0)
+    fake.emit_probe_guard_next("blocked", on="G38.2")
+    controller = _controller(tmp_path, fake)
+    reports: list[ProbeReport] = []
+    errors: list[str] = []
+    controller.on_probe_report = reports.append
+    controller.on_error = errors.append
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        _mark_homed(controller)
+        controller.probe_z()
+        _wait_until(lambda: bool(reports) and bool(errors) and not controller.worker.busy)
+        assert len(reports) == 1
+        assert reports[0].ok is False
+        assert reports[0].z_mm is None
+        assert reports[0].reason
     finally:
         controller.shutdown()
 
