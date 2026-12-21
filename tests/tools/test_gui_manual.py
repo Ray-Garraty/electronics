@@ -20,7 +20,6 @@ LABELS = {
     "К рабочим координатам",
     "Проба Z",
     "Установить рабочие координаты",
-    "Карта высот",
 }
 
 
@@ -38,7 +37,7 @@ def _panel() -> ManualPanel:
     return panel
 
 
-def test_the_five_macro_labels_exist(app: QApplication) -> None:
+def test_the_four_macro_labels_exist(app: QApplication) -> None:
     panel = _panel()
     texts = {button.text() for button in panel.macro_buttons.values()}
     assert texts == LABELS
@@ -163,9 +162,7 @@ def test_motion_controls_require_ready_and_keep_stop_available(app: QApplication
     assert not panel.stop_button.isEnabled()
 
 
-def test_confirmation_policy_asks_once_and_leaves_heightmap_to_its_panel(
-    app: QApplication,
-) -> None:
+def test_confirmation_policy_only_asks_for_home_and_probe_z(app: QApplication) -> None:
     panel = _panel()
     asked: list[str] = []
     panel.confirm = lambda question: asked.append(question) or False
@@ -179,9 +176,6 @@ def test_confirmation_policy_asks_once_and_leaves_heightmap_to_its_panel(
         panel.macro_buttons[key].click()
     assert len(asked) == 2
     assert emitted == ["goto_work", "set_work_zero"]
-    panel.macro_buttons["heightmap"].click()
-    assert len(asked) == 2
-    assert emitted == ["goto_work", "set_work_zero", "heightmap"]
 
 
 def test_multiline_raw_input_is_rejected_without_emitting(app: QApplication) -> None:
@@ -200,7 +194,7 @@ def test_coordinate_macros_require_coordinate_ready(app: QApplication) -> None:
     panel = _panel()
     panel.set_ready(True, home_ready=True, goto_work_ready=False, coordinate_ready=False)
     assert panel.macro_buttons["home"].isEnabled()
-    for key in ("goto_work", "probe_z", "set_work_zero", "heightmap"):
+    for key in ("goto_work", "probe_z", "set_work_zero"):
         assert not panel.macro_buttons[key].isEnabled()
     assert all(button.isEnabled() for button in panel.jog_buttons.values())
     panel.set_ready(True, home_ready=True, goto_work_ready=True, coordinate_ready=True)

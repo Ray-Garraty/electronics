@@ -1,6 +1,7 @@
 """Build and run a Candle-compatible probing grid on one session.
 
-The reference point is probed first; every stored value is a Z delta from it.
+The lower-left grid corner is probed first as the reference; every stored value
+is a Z delta from it.
 The shared probe-motion executor holds the firmware no-XY lock around every Z
 probe segment, releases it only after confirmed Idle at safe Z with an inactive
 probe pin, serializes every motion by polling status at 20 Hz and aborts with
@@ -135,17 +136,8 @@ def _validate_border(border: Border) -> None:
 def _points(config: ProbeConfig, border: Border) -> tuple[ProbePoint, ...]:
     step_x = border.width / (config.grid_points_x - 1)
     step_y = border.height / (config.grid_points_y - 1)
-    points = [
-        ProbePoint(
-            index=0,
-            kind="reference",
-            row=None,
-            column=None,
-            x=config.reference_x_mm,
-            y=config.reference_y_mm,
-        )
-    ]
-    index = 1
+    points: list[ProbePoint] = []
+    index = 0
     for row in range(config.grid_points_y):
         columns = range(config.grid_points_x)
         if row % 2 == 1:
@@ -154,7 +146,7 @@ def _points(config: ProbeConfig, border: Border) -> tuple[ProbePoint, ...]:
             points.append(
                 ProbePoint(
                     index=index,
-                    kind="grid",
+                    kind="reference" if index == 0 else "grid",
                     row=row,
                     column=column,
                     x=border.x + step_x * column,
@@ -686,6 +678,8 @@ def _consume_probe(
     if point.kind == "reference":
         reference_z = z
         delta = 0.0
+        if point.row is not None and point.column is not None:
+            values[point.row][point.column] = delta
     else:
         if reference_z is None:
             raise ProbeError("the reference probe did not complete")
@@ -760,6 +754,7 @@ def run_probe(
     map_path: Path,
     actor: str = "probe",
     progress: Callable[[int, int], None] | None = None,
+    on_point: Callable[[int, int, float], None] | None = None,
 ) -> ProbeResult:
     """Probe the whole grid and write one map, or abort with no map."""
     executor = _ProbeExecutor(
@@ -795,6 +790,10 @@ def run_probe(
             )
             if progress is not None and step.kind == "probe":
                 progress(done, len(plan.points))
+            if on_point is not None and step.kind == "probe" and step.point is not None:
+                point = step.point
+                if point.row is not None and point.column is not None:
+                    on_point(point.row, point.column, values[point.row][point.column])
         if reference_z is None:
             raise ProbeError("the reference probe did not complete")
         if executor.locked:

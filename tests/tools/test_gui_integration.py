@@ -134,19 +134,26 @@ def test_the_four_plain_macro_buttons_call_their_controller_method(gui: Gui) -> 
     assert controller.set_work_zero.called
 
 
-def test_heightmap_macro_requests_a_probe_with_the_panel_grid(gui: Gui, tmp_path: Path) -> None:
+def test_heightmap_create_button_requests_a_probe_with_the_panel_grid(
+    gui: Gui, tmp_path: Path
+) -> None:
     controller, window = gui
     _activate(controller, window)
     plan = JobPlan.from_path(JOBS / "heightmap_linear.nc", repo_root=REPO_ROOT)
     window.job_loaded.emit(plan)
-    window.manual_panel.confirm = lambda _question: True
     heightmap = window.heightmap_panel
     heightmap.confirm = lambda _question: True
     heightmap.set_grid_points(4, 3)
-    target = tmp_path / "surface.map"
-    heightmap.save_dialog = lambda: str(target)
-    window.manual_panel.macro_buttons["heightmap"].click()
-    assert controller.build_heightmap.call_args == call(4, 3, target)
+    save_calls: list[bool] = []
+    heightmap.save_dialog = lambda: save_calls.append(True) or str(tmp_path / "surface.map")
+    heightmap.probe_button.click()
+    assert heightmap.probe_button.text() == "Создать"
+    assert save_calls == []
+    args, kwargs = controller.build_heightmap.call_args
+    assert args[:2] == (4, 3)
+    assert args[2].name.startswith("pcb-sender-heightmap-")
+    assert args[2].suffix == ".map"
+    assert kwargs == {"publish": False}
 
 
 def test_each_jog_arrow_calls_jog_with_axis_direction_and_step(gui: Gui) -> None:
@@ -228,7 +235,11 @@ def test_heightmap_save_probe_and_load_buttons(gui: Gui, tmp_path: Path) -> None
     panel.map_path.setText("")
     panel.save_dialog = lambda: str(probe_target)
     panel.probe_button.click()
-    assert controller.build_heightmap.call_args == call(5, 2, probe_target)
+    args, kwargs = controller.build_heightmap.call_args
+    assert args[:2] == (5, 2)
+    assert args[2] != probe_target
+    assert kwargs == {"publish": False}
+    assert not probe_target.exists()
 
     panel.open_dialog = lambda: str(MAP_FIXTURE)
     panel.load_button.click()

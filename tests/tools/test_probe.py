@@ -62,13 +62,14 @@ def _surface(x: float, y: float) -> float:
     return 0.1 * x - 0.05 * y + 0.3
 
 
-def test_reference_is_probed_before_a_serpentine_grid() -> None:
+def test_reference_is_the_first_grid_corner_before_a_serpentine_grid() -> None:
     plan = build_probe_plan(_config(), BORDER)
     assert plan.reference.kind == "reference"
     assert plan.reference.index == 0
+    assert (plan.reference.row, plan.reference.column) == (0, 0)
+    assert (plan.reference.x, plan.reference.y) == (0.0, 0.0)
     ordered = [(point.row, point.column, point.x, point.y) for point in plan.points]
     assert ordered == [
-        (None, None, 0.0, 0.0),
         (0, 0, 0.0, 0.0),
         (0, 1, 10.0, 0.0),
         (0, 2, 20.0, 0.0),
@@ -76,7 +77,8 @@ def test_reference_is_probed_before_a_serpentine_grid() -> None:
         (1, 1, 10.0, 10.0),
         (1, 0, 0.0, 10.0),
     ]
-    assert [point.index for point in plan.points] == list(range(7))
+    assert [point.kind for point in plan.points] == ["reference"] + ["grid"] * 5
+    assert [point.index for point in plan.points] == list(range(6))
 
 
 def test_probe_writes_the_expected_delta_map(tmp_path: Path) -> None:
@@ -99,21 +101,21 @@ def test_probe_writes_the_expected_delta_map(tmp_path: Path) -> None:
     assert heightmap.values[0] == pytest.approx((0.0, 1.0, 2.0))
     assert heightmap.values[1] == pytest.approx((-0.5, 0.5, 1.5))
     assert heightmap.values[0][0] == pytest.approx(0.0)
-    assert result.points_done == 7
-    assert result.points_total == 7
-    assert sum(1 for line in fake.written if line.startswith("G38.2")) == 7
+    assert result.points_done == 6
+    assert result.points_total == 6
+    assert sum(1 for line in fake.written if line.startswith("G38.2")) == 6
     assert not [line for line in fake.written if line.startswith("G0 Z")]
-    assert [line for line in fake.written if line.startswith("G1 Z")] == ["G1 Z5.000 F20.000"] * 8
+    assert [line for line in fake.written if line.startswith("G1 Z")] == ["G1 Z5.000 F20.000"] * 7
     events = list(read_events(journal))
     types = [event.type for event in events]
-    assert types.count("probe_point") == 7
+    assert types.count("probe_point") == 6
     assert types.count("probe_start") == 1
     assert types.count("probe_end") == 1
     assert "probe_fail" not in types
     start = next(event for event in events if event.type == "probe_start")
     end = next(event for event in events if event.type == "probe_end")
     assert start.payload["grid"] == [3, 2]
-    assert end.payload["points_done"] == 7
+    assert end.payload["points_done"] == 6
     assert end.payload["map_sha256"] == result.sha256
     telemetry = [event for event in events if event.type == "probe_telemetry"]
     assert telemetry
@@ -222,10 +224,42 @@ def test_probe_progress_reports_every_probed_point(tmp_path: Path) -> None:
         )
     finally:
         session.release()
-    assert result.points_done == result.points_total == 7
-    assert [done for done, _ in seen] == list(range(1, 8))
-    assert {total for _, total in seen} == {7}
-    assert seen[-1] == (7, 7)
+    assert result.points_done == result.points_total == 6
+    assert [done for done, _ in seen] == list(range(1, 7))
+    assert {total for _, total in seen} == {6}
+    assert seen[-1] == (6, 6)
+
+
+def test_probe_point_callback_reports_grid_deltas_as_they_arrive(tmp_path: Path) -> None:
+    session, _journal, fake = _open(tmp_path)
+    fake.set_probe_surface(_surface)
+    seen: list[tuple[int, int, float]] = []
+    try:
+        result = run_probe(
+            session,
+            build_probe_plan(_config(), BORDER),
+            limits=_limits(),
+            map_path=tmp_path / "points.map",
+            on_point=lambda row, column, delta: seen.append((row, column, delta)),
+        )
+    finally:
+        session.release()
+    assert result.points_done == result.points_total == 6
+    assert [(row, column) for row, column, _delta in seen] == [
+        (0, 0),
+        (0, 1),
+        (0, 2),
+        (1, 2),
+        (1, 1),
+        (1, 0),
+    ]
+    deltas = {(row, column): delta for row, column, delta in seen}
+    assert deltas[(0, 0)] == pytest.approx(0.0)
+    assert deltas[(0, 1)] == pytest.approx(1.0)
+    assert deltas[(0, 2)] == pytest.approx(2.0)
+    assert deltas[(1, 2)] == pytest.approx(1.5)
+    assert deltas[(1, 1)] == pytest.approx(0.5)
+    assert deltas[(1, 0)] == pytest.approx(-0.5)
 
 
 def test_border_from_job_covers_every_move_and_the_margin(tmp_path: Path) -> None:
@@ -310,12 +344,12 @@ def test_heightmap_lock_releases_before_xy_only_after_safe_retract_and_inactive_
         session.release()
 
     assert map_path.is_file()
-    assert result.points_done == 7
+    assert result.points_done == 6
     xy_lines, probe_lines = _assert_wire_lock_safe(fake.written)
-    assert xy_lines == 7
-    assert probe_lines == 7
-    assert fake.written.count("$P=1") == 8
-    assert fake.written.count("$P=0") == 8
+    assert xy_lines == 6
+    assert probe_lines == 6
+    assert fake.written.count("$P=1") == 7
+    assert fake.written.count("$P=0") == 7
 
     events = list(read_events(journal))
     _assert_event_lock_preconditions(events)
@@ -419,7 +453,7 @@ def test_ok_alone_does_not_release_the_next_motion_line(tmp_path: Path) -> None:
         )
     finally:
         session.release()
-    assert result.points_done == 5
+    assert result.points_done == 4
     assert map_path.is_file()
     new = fake.written[before:]
     first_motion = next(index for index, line in enumerate(new) if line == "G1 Z5.000 F20.000")

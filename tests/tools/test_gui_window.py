@@ -20,12 +20,14 @@ from tools.cnc_sender.fake_grbl import FakeGrbl
 from tools.cnc_sender.gui.controller import (
     ControlGate,
     ControllerError,
+    HeightmapReport,
     ProbeReport,
     SenderController,
 )
 from tools.cnc_sender.gui.window import MainWindow
 from tools.cnc_sender.job import JobPlan
 from tools.cnc_sender.mapfile import load_map
+from tools.cnc_sender.probe import Border
 from tools.cnc_sender.protocol import GrblSettings
 from tools.cnc_sender.session import Session
 from tools.cnc_sender.state import (
@@ -115,8 +117,11 @@ class FakeController:
     def stop_job(self) -> None:
         self.calls.append("stop")
 
-    def build_heightmap(self, grid_x: int, grid_y: int, map_path: Path) -> None:
+    def build_heightmap(
+        self, grid_x: int, grid_y: int, map_path: Path, *, publish: bool = True
+    ) -> None:
         self.calls.append("heightmap")
+        self.heightmap_call = (grid_x, grid_y, Path(map_path), publish)
 
     def load_map_file(self, path: Path) -> None:
         self.calls.append(f"map:{path}")
@@ -270,6 +275,11 @@ def test_panels_update_from_the_controller_signals(app: QApplication, tmp_path: 
         app.processEvents()
         assert window.job_panel.progress.value() == 3
         assert window.heightmap_panel.progress.value() == 4
+        window.map_start_received.emit(3, 2, Border(x=0.0, y=0.0, width=20.0, height=10.0))
+        window.map_point_received.emit(1, 2, 0.012)
+        app.processEvents()
+        assert window.heightmap_panel.table.item(1, 2).text() == "0.012"
+        assert window.heightmap_panel.table.item(0, 0).text() == "—"
         window.map_ready.emit(load_map(MAPS / "candle_v3_3x2_lf.map"))
         app.processEvents()
         assert window.heightmap_panel.table.rowCount() == 2
@@ -866,14 +876,88 @@ def test_confirmations_occur_once_per_required_action(app: QApplication, tmp_pat
         assert len(manual_questions) == 1
         window.manual_panel.macro_buttons["probe_z"].click()
         assert len(manual_questions) == 2
-        window.manual_panel.macro_buttons["heightmap"].click()
-        assert len(manual_questions) == 2
-        assert len(heightmap_questions) == 1
-        assert controller.calls.count("heightmap") == 1
 
         window.heightmap_panel.probe_button.click()
-        assert len(heightmap_questions) == 2
+        assert len(heightmap_questions) == 1
+        assert controller.calls.count("heightmap") == 1
+    finally:
+        window.close()
+
+
+def test_heightmap_success_modal_offers_to_save_the_map(
+    app: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QDialog
+
+    controller = FakeController()
+    controller.connected = True
+    window = MainWindow(controller, settings=_settings(tmp_path))
+    bodies: list[tuple[str, str]] = []
+    titles: list[str] = []
+
+    def fake_exec(self: QDialog) -> int:
+        bodies.append((self.text(), self.informativeText()))
+        titles.append(self.windowTitle())
+        return int(QDialog.DialogCode.Accepted)
+
+    monkeypatch.setattr(QDialog, "exec", fake_exec)
+    staging = tmp_path / "staged.map"
+    staging.write_bytes(b"staging")
+    target = tmp_path / "saved.map"
+    window._pending_probe_path = staging
+    window.heightmap_panel.save_dialog = lambda: str(target)
+    heightmap = load_map(MAPS / "candle_v3_3x2_lf.map")
+    try:
+        window.heightmap_report_received.emit(
+            HeightmapReport(ok=True, heightmap=heightmap, points_done=6, points_total=6)
+        )
+        app.processEvents()
+        assert window.heightmap_report_modal_count == 1
+        assert titles == ["Карта высот"]
+        assert bodies == [("Карта высот построена успешно.", "Сохранить карту высот в файл?")]
+        assert target.is_file()
+        assert not staging.exists()
+        assert controller.calls.count(f"map:{target}") == 1
+    finally:
+        window.close()
+
+
+def test_heightmap_failure_modal_offers_a_retry_and_suppresses_the_error_dialog(
+    app: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QDialog
+
+    controller = FakeController()
+    controller.connected = True
+    window = MainWindow(controller, settings=_settings(tmp_path))
+    errors: list[str] = []
+    window.error_dialog = errors.append
+    bodies: list[tuple[str, str]] = []
+
+    def fake_exec(self: QDialog) -> int:
+        bodies.append((self.text(), self.informativeText()))
+        return int(QDialog.DialogCode.Accepted)
+
+    monkeypatch.setattr(QDialog, "exec", fake_exec)
+    try:
+        plan = JobPlan.from_path(JOBS / "heightmap_linear.nc", repo_root=REPO_ROOT)
+        window.status_received.emit(MachineState(state="Idle"))
+        window.job_loaded.emit(plan)
+        app.processEvents()
+        window.heightmap_panel.confirm = lambda _question: True
+        window.heightmap_panel.save_dialog = lambda: str(tmp_path / "surface.map")
+        window.heightmap_panel.probe_button.click()
+        assert controller.calls.count("heightmap") == 1
+        grid_x, grid_y = window.heightmap_panel.grid_points()
+        window.heightmap_report_received.emit(HeightmapReport(ok=False, reason="guard blocked"))
+        window.error_received.emit("карта высот: guard blocked")
+        app.processEvents()
+        assert window.heightmap_report_modal_count == 1
+        assert bodies == [("Карта высот не построена.", "Причина: guard blocked")]
         assert controller.calls.count("heightmap") == 2
+        assert controller.heightmap_call[:2] == (grid_x, grid_y)
+        assert errors == []
+        assert "ОШИБКА: карта высот: guard blocked" in window.log_panel.text()
     finally:
         window.close()
 

@@ -31,7 +31,6 @@ _MACROS = (
     ("goto_work", "К рабочим координатам"),
     ("probe_z", "Проба Z"),
     ("set_work_zero", "Установить рабочие координаты"),
-    ("heightmap", "Карта высот"),
 )
 
 _SLIDER_STYLE = """
@@ -214,7 +213,7 @@ class ManualPanel(QWidget):
                 allowed = enabled and self._home_ready
             elif key == "goto_work":
                 allowed = enabled and self._goto_work_ready
-            elif key in {"probe_z", "set_work_zero", "heightmap"}:
+            elif key in {"probe_z", "set_work_zero"}:
                 allowed = enabled and self._coordinate_ready
             button.setEnabled(allowed)
         for button in self.jog_buttons.values():

@@ -329,7 +329,7 @@ def test_probe_run_writes_a_map(
         == 0
     )
     payload = json.loads(capsys.readouterr().out)
-    assert payload["points_total"] == 7
+    assert payload["points_total"] == 6
     assert payload["grid"] == [3, 2]
     assert payload["map_sha256"] == hashlib.sha256(out.read_bytes()).hexdigest()
     assert payload["telemetry"]["telemetry_count"] > 0

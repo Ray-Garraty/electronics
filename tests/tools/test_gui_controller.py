@@ -13,6 +13,7 @@ from tools.cnc_sender.fake_grbl import FakeGrbl
 from tools.cnc_sender.gui.controller import (
     ControlGate,
     ControllerError,
+    HeightmapReport,
     ProbeReport,
     SenderController,
     control_gate,
@@ -280,8 +281,12 @@ def test_heightmap_probe_reports_points_and_publishes_the_map(tmp_path: Path) ->
     controller = _controller(tmp_path)
     progress: list[tuple[str, int, int]] = []
     maps: list[CandleMap] = []
+    starts: list[tuple[int, int, object]] = []
+    points: list[tuple[int, int, float]] = []
     controller.on_progress = lambda kind, done, total: progress.append((kind, done, total))
     controller.on_map_ready = maps.append
+    controller.on_map_start = lambda x, y, border: starts.append((x, y, border))
+    controller.on_map_point = lambda row, column, delta: points.append((row, column, delta))
     map_path = tmp_path / "surface.map"
     try:
         controller.connect("fake")
@@ -293,8 +298,82 @@ def test_heightmap_probe_reports_points_and_publishes_the_map(tmp_path: Path) ->
         _wait_until(lambda: bool(maps))
         assert map_path.is_file()
         assert (maps[-1].grid_x, maps[-1].grid_y) == (3, 2)
-        assert progress[-1] == ("map", 7, 7)
+        assert progress[-1] == ("map", 6, 6)
         assert controller.current_map is maps[-1]
+        assert len(starts) == 1
+        assert starts[0][:2] == (3, 2)
+        assert len(points) == 6
+        assert {(row, column) for row, column, _delta in points} == {
+            (0, 0),
+            (0, 1),
+            (0, 2),
+            (1, 0),
+            (1, 1),
+            (1, 2),
+        }
+        values = maps[-1].values
+        for row, column, delta in points:
+            assert delta == pytest.approx(values[row][column])
+    finally:
+        controller.shutdown()
+
+
+def test_heightmap_deferred_build_reports_success_without_binding_the_map(
+    tmp_path: Path,
+) -> None:
+    controller = _controller(tmp_path)
+    reports: list[HeightmapReport] = []
+    maps: list[CandleMap] = []
+    logs: list[str] = []
+    controller.on_heightmap_report = reports.append
+    controller.on_map_ready = maps.append
+    controller.on_log = logs.append
+    map_path = tmp_path / "staged.map"
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        _mark_homed(controller)
+        controller.load_job(JOBS / "heightmap_linear.nc")
+        _wait_until(lambda: controller.current_plan is not None and not controller.worker.busy)
+        controller.build_heightmap(3, 2, map_path, publish=False)
+        _wait_until(lambda: bool(reports) and not controller.worker.busy)
+        assert len(reports) == 1
+        report = reports[0]
+        assert report.ok is True
+        assert report.points_done == report.points_total == 6
+        assert report.heightmap is not None
+        assert report.heightmap.path == map_path
+        assert (report.heightmap.grid_x, report.heightmap.grid_y) == (3, 2)
+        assert map_path.is_file()
+        assert maps == []
+        assert controller.current_map is None
+        assert any("карта построена" in line and "телеметрия" in line for line in logs)
+    finally:
+        controller.shutdown()
+
+
+def test_heightmap_failure_emits_a_failure_report_and_no_map(tmp_path: Path) -> None:
+    fake = FakeGrbl()
+    fake.set_probe_surface(lambda x, y: 0.3)
+    fake.emit_probe_guard_next("blocked", on="G38.2")
+    controller = _controller(tmp_path, fake)
+    reports: list[HeightmapReport] = []
+    controller.on_heightmap_report = reports.append
+    map_path = tmp_path / "failed.map"
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        _mark_homed(controller)
+        controller.load_job(JOBS / "heightmap_linear.nc")
+        _wait_until(lambda: controller.current_plan is not None and not controller.worker.busy)
+        controller.build_heightmap(2, 2, map_path, publish=False)
+        _wait_until(lambda: bool(reports) and not controller.worker.busy)
+        assert len(reports) == 1
+        assert reports[0].ok is False
+        assert "blocked" in reports[0].reason
+        assert reports[0].heightmap is None
+        assert not map_path.exists()
+        assert controller.current_map is None
     finally:
         controller.shutdown()
 

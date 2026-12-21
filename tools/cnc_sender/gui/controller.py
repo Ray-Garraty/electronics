@@ -50,6 +50,7 @@ from tools.cnc_sender.motion import (
 )
 from tools.cnc_sender.preflight import PreflightReport
 from tools.cnc_sender.probe import (
+    Border,
     ProbeConfig,
     ProbeError,
     border_from_job,
@@ -76,6 +77,8 @@ ConnectedCallback = Callable[[], None]
 JobCallback = Callable[[JobPlan], None]
 JobResultCallback = Callable[[JobResult], None]
 MapCallback = Callable[[CandleMap], None]
+MapStartCallback = Callable[[int, int, Border], None]
+MapPointCallback = Callable[[int, int, float], None]
 PreflightCallback = Callable[[PreflightReport], None]
 BusyCallback = Callable[[bool], None]
 OperationCallback = Callable[[str | None], None]
@@ -92,11 +95,24 @@ class ProbeReport:
     reason: str = ""
 
 
+@dataclass(frozen=True)
+class HeightmapReport:
+    """Outcome of one operator-facing height-map build run."""
+
+    ok: bool
+    reason: str = ""
+    heightmap: CandleMap | None = None
+    points_done: int = 0
+    points_total: int = 0
+
+
 ProbeReportCallback = Callable[[ProbeReport], None]
+HeightmapReportCallback = Callable[[HeightmapReport], None]
 
 
 _JOB_LABEL = "запуск задания"
 PROBE_Z_LABEL = "проба Z"
+HEIGHTMAP_LABEL = "карта высот"
 JOG_TO_LIMIT_LABEL = "jog к концевику"
 
 
@@ -352,12 +368,15 @@ class SenderController:
         self.on_job_loaded: JobCallback | None = None
         self.on_job_finished: JobResultCallback | None = None
         self.on_map_ready: MapCallback | None = None
+        self.on_map_start: MapStartCallback | None = None
+        self.on_map_point: MapPointCallback | None = None
         self.on_preflight: PreflightCallback | None = None
         self.on_busy: BusyCallback | None = None
         self.on_operation: OperationCallback | None = None
         self.on_calibration: CalibrationCallback | None = None
         self.on_calibration_saved: CalibrationSavedCallback | None = None
         self.on_probe_report: ProbeReportCallback | None = None
+        self.on_heightmap_report: HeightmapReportCallback | None = None
         self._worker.start()
 
     @property
@@ -507,13 +526,16 @@ class SenderController:
     def stop_job(self) -> None:
         self.emergency_stop()
 
-    def build_heightmap(self, grid_x: int, grid_y: int, map_path: Path) -> None:
+    def build_heightmap(
+        self, grid_x: int, grid_y: int, map_path: Path, *, publish: bool = True
+    ) -> None:
         self._submit(
-            "карта высот",
+            HEIGHTMAP_LABEL,
             self._build_heightmap,
             grid_x,
             grid_y,
             map_path,
+            publish,
             gate="coordinates",
         )
 
@@ -657,6 +679,7 @@ class SenderController:
         if self._closing:
             return
         self._report_probe_failure(label, exc)
+        self._report_heightmap_failure(label, exc)
         if self._handle_stop_or_reset(label, exc):
             return
         if isinstance(exc, ConnectionLostError):
@@ -682,6 +705,10 @@ class SenderController:
     def _report_probe_failure(self, label: str, exc: Exception) -> None:
         if label == PROBE_Z_LABEL:
             self._emit_probe_report(False, None, str(exc))
+
+    def _report_heightmap_failure(self, label: str, exc: Exception) -> None:
+        if label == HEIGHTMAP_LABEL:
+            self._emit_heightmap_report(HeightmapReport(ok=False, reason=str(exc)))
 
     def _handle_stop_or_reset(self, label: str, exc: Exception) -> bool:
         if isinstance(exc, MachineResetError) and self._handle_machine_reset(exc):
@@ -1023,9 +1050,9 @@ class SenderController:
             self.on_job_finished(finished)
         self._handle_connection_loss(exc)
 
-    def _build_heightmap(self, grid_x: int, grid_y: int, map_path: Path) -> None:
+    def _build_heightmap(self, grid_x: int, grid_y: int, map_path: Path, publish: bool) -> None:
         session = self._require_session()
-        self._require_session_gate(session, "карта высот", "coordinates")
+        self._require_session_gate(session, HEIGHTMAP_LABEL, "coordinates")
         job = self._require_plan()
         limits = self._require_limits()
         config = replace(
@@ -1036,6 +1063,7 @@ class SenderController:
         validate_probe_limits(config, limits)
         border = border_from_job(job, config.border_margin_mm)
         plan = build_probe_plan(config, border)
+        self._emit_map_start(grid_x, grid_y, border)
         try:
             result = run_probe(
                 session,
@@ -1044,20 +1072,36 @@ class SenderController:
                 map_path=Path(map_path),
                 actor="gui",
                 progress=lambda done, total: self._emit_progress("map", done, total),
+                on_point=lambda row, column, delta: self._emit_map_point(row, column, delta),
             )
         except ConnectionLostError:
             self._emit_text(self.on_log, "карта высот прервана: потеря связи")
             self._emit_alert("карта высот прервана: потеря связи")
             raise
-        self._map = result.map
         telemetry = self._probe_telemetry_summary()
-        self._emit_text(
-            self.on_log,
-            f"карта: {result.path.name}, точек {result.points_done}, "
-            f"sha256 {result.sha256[:12]}; телеметрия: {telemetry}",
-        )
-        if self.on_map_ready is not None:
-            self.on_map_ready(result.map)
+        if publish:
+            self._map = result.map
+            self._emit_text(
+                self.on_log,
+                f"карта: {result.path.name}, точек {result.points_done}, "
+                f"sha256 {result.sha256[:12]}; телеметрия: {telemetry}",
+            )
+            if self.on_map_ready is not None:
+                self.on_map_ready(result.map)
+        else:
+            self._emit_text(
+                self.on_log,
+                f"карта построена: точек {result.points_done}, "
+                f"sha256 {result.sha256[:12]}; телеметрия: {telemetry}",
+            )
+            self._emit_heightmap_report(
+                HeightmapReport(
+                    ok=True,
+                    heightmap=result.map,
+                    points_done=result.points_done,
+                    points_total=result.points_total,
+                )
+            )
         self._emit_status(session.machine)
 
     def _load_map_file(self, path: Path) -> None:
@@ -1191,6 +1235,18 @@ class SenderController:
         if self.on_probe_report is not None:
             self.on_probe_report(ProbeReport(ok=ok, z_mm=z_mm, reason=reason))
 
+    def _emit_heightmap_report(self, report: HeightmapReport) -> None:
+        if self.on_heightmap_report is not None:
+            self.on_heightmap_report(report)
+
+    def _emit_map_start(self, grid_x: int, grid_y: int, border: Border) -> None:
+        if self.on_map_start is not None:
+            self.on_map_start(grid_x, grid_y, border)
+
+    def _emit_map_point(self, row: int, column: int, delta: float) -> None:
+        if self.on_map_point is not None:
+            self.on_map_point(row, column, delta)
+
     def _emit_operation(self, label: str | None) -> None:
         if self.on_operation is not None:
             self.on_operation(label)
@@ -1209,6 +1265,7 @@ class SenderController:
 
 __all__ = [
     "ControllerError",
+    "HeightmapReport",
     "ProbeReport",
     "RawCommand",
     "SenderController",

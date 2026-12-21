@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
+from uuid import uuid4
 
 from PySide6.QtCore import QByteArray, QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QCloseEvent
@@ -23,9 +25,11 @@ from tools.cnc_sender.calibration import STEPS_SETTING_KEYS, CalibrationReferenc
 from tools.cnc_sender.gui.calibration_panel import CalibrationPanel
 from tools.cnc_sender.gui.connection_panel import ConnectionPanel
 from tools.cnc_sender.gui.controller import (
+    HEIGHTMAP_LABEL,
     JOG_TO_LIMIT_LABEL,
     PROBE_Z_LABEL,
     ControllerError,
+    HeightmapReport,
     ProbeReport,
     SenderController,
     validate_raw_command,
@@ -42,7 +46,8 @@ from tools.cnc_sender.gui.log_panel import LogPanel
 from tools.cnc_sender.gui.manual_panel import ManualPanel
 from tools.cnc_sender.gui.status_panel import StatusPanel
 from tools.cnc_sender.job import JobPlan, JobResult
-from tools.cnc_sender.mapfile import CandleMap
+from tools.cnc_sender.mapfile import CandleMap, MapError, write_map
+from tools.cnc_sender.probe import Border
 from tools.cnc_sender.state import MachineState, MotionLimit
 
 
@@ -80,9 +85,11 @@ class MainWindow(QMainWindow):
     job_loaded = Signal(object)
     job_finished = Signal(object)
     map_ready = Signal(object)
+    map_start_received = Signal(int, int, object)
+    map_point_received = Signal(int, int, float)
+    heightmap_report_received = Signal(object)
     busy_changed = Signal(bool)
     operation_changed = Signal(object)
-    heightmap_requested = Signal()
     calibration_ready = Signal(object)
     calibration_saved = Signal(str, float)
     probe_report_received = Signal(object)
@@ -104,7 +111,11 @@ class MainWindow(QMainWindow):
         self.machine_reset_modal_count = 0
         self.probe_report_prompt: Callable[[ProbeReport], None] | None = None
         self.probe_report_modal_count = 0
+        self.heightmap_report_prompt: Callable[[HeightmapReport], None] | None = None
+        self.heightmap_report_modal_count = 0
         self._suppressed_probe_error: str | None = None
+        self._pending_probe_path: Path | None = None
+        self._heightmap_grid: tuple[int, int] | None = None
         self.limit_dialog: MessageDialog | None = None
         self.limit_modal_count = 0
         self.connection_lost_dialog: MessageDialog | None = None
@@ -162,11 +173,14 @@ class MainWindow(QMainWindow):
         self.controller.on_job_loaded = self._post_job_loaded
         self.controller.on_job_finished = self._post_job_finished
         self.controller.on_map_ready = self._post_map_ready
+        self.controller.on_map_start = self._post_map_start
+        self.controller.on_map_point = self._post_map_point
         self.controller.on_busy = self._post_busy
         self.controller.on_operation = self._post_operation
         self.controller.on_calibration = self._post_calibration
         self.controller.on_calibration_saved = self._post_calibration_saved
         self.controller.on_probe_report = self._post_probe_report
+        self.controller.on_heightmap_report = self._post_heightmap_report
 
     def _wire_panels(self) -> None:
         self.status_received.connect(self._apply_status)
@@ -181,6 +195,8 @@ class MainWindow(QMainWindow):
         self.job_loaded.connect(self._apply_job_loaded)
         self.job_finished.connect(self.job_panel.update_result)
         self.map_ready.connect(self._apply_map_ready)
+        self.map_start_received.connect(self._apply_map_start)
+        self.map_point_received.connect(self._apply_map_point)
         self.busy_changed.connect(self._apply_busy)
         self.operation_changed.connect(self._apply_operation)
         self.connection_panel.connect_requested.connect(self._on_connect)
@@ -194,16 +210,14 @@ class MainWindow(QMainWindow):
         self.job_panel.pause_requested.connect(self.controller.pause_job)
         self.job_panel.resume_requested.connect(self.controller.resume_job)
         self.job_panel.stop_requested.connect(self.controller.stop_job)
-        self.heightmap_panel.probe_requested.connect(
-            lambda x, y, path: self.controller.build_heightmap(x, y, Path(path))
-        )
+        self.heightmap_panel.probe_requested.connect(self._on_heightmap_probe_requested)
         self.heightmap_panel.load_map_requested.connect(
             lambda path: self.controller.load_map_file(Path(path))
         )
-        self.heightmap_requested.connect(self.heightmap_panel.request_probe)
         self.calibration_ready.connect(self.calibration_panel.set_reference)
         self.calibration_saved.connect(self.calibration_panel.set_saved_travel)
         self.probe_report_received.connect(self._show_probe_report)
+        self.heightmap_report_received.connect(self._show_heightmap_report)
         self.calibration_panel.calibrate_requested.connect(self.controller.calibrate)
         self.calibration_panel.save_requested.connect(self.controller.save_calibration)
 
@@ -244,6 +258,91 @@ class MainWindow(QMainWindow):
 
     def _clear_probe_error_suppression(self) -> None:
         self._suppressed_probe_error = None
+
+    def _show_heightmap_report(self, report: HeightmapReport) -> None:
+        self.heightmap_report_modal_count += 1
+        if self.heightmap_report_prompt is not None:
+            self.heightmap_report_prompt(report)
+            return
+        if report.ok:
+            dialog = MessageDialog(
+                self,
+                "Карта высот",
+                QStyle.StandardPixmap.SP_MessageBoxInformation,
+                "Карта высот построена успешно.",
+                detail="Сохранить карту высот в файл?",
+            )
+            dialog.setModal(True)
+            dialog.add_button("Сохранить…", dialog.accept, default=True)
+            dialog.add_button("Отмена", dialog.reject)
+            saved = dialog.exec() == QDialog.DialogCode.Accepted
+            dialog.deleteLater()
+            if saved:
+                self._save_probed_heightmap(report.heightmap)
+            else:
+                self._discard_staged_heightmap()
+                self.log_panel.append("карта высот не сохранена")
+            return
+        self._suppressed_probe_error = f"{HEIGHTMAP_LABEL}: {report.reason}"
+        detail = f"Причина: {report.reason}" if report.reason else ""
+        dialog = MessageDialog(
+            self,
+            "Карта высот",
+            QStyle.StandardPixmap.SP_MessageBoxWarning,
+            "Карта высот не построена.",
+            detail=detail,
+        )
+        dialog.setModal(True)
+        dialog.add_button("Повторить", dialog.accept, default=True)
+        dialog.add_button("Отмена", dialog.reject)
+        retry = dialog.exec() == QDialog.DialogCode.Accepted
+        dialog.deleteLater()
+        QTimer.singleShot(0, self._clear_probe_error_suppression)
+        if retry and self._heightmap_grid is not None:
+            self._start_heightmap_probe(*self._heightmap_grid)
+
+    def _on_heightmap_probe_requested(self, grid_x: int, grid_y: int) -> None:
+        self._start_heightmap_probe(grid_x, grid_y)
+
+    def _start_heightmap_probe(self, grid_x: int, grid_y: int) -> None:
+        self._heightmap_grid = (grid_x, grid_y)
+        staging = Path(tempfile.gettempdir()) / f"pcb-sender-heightmap-{uuid4().hex}.map"
+        self._pending_probe_path = staging
+        try:
+            self.controller.build_heightmap(grid_x, grid_y, staging, publish=False)
+        except ControllerError as exc:
+            self._pending_probe_path = None
+            self.log_panel.append(f"ОШИБКА: {HEIGHTMAP_LABEL}: {exc}")
+            self._show_heightmap_report(HeightmapReport(ok=False, reason=str(exc)))
+
+    def _save_probed_heightmap(self, heightmap: CandleMap | None) -> None:
+        if heightmap is None:
+            self._discard_staged_heightmap()
+            return
+        path = self.heightmap_panel.ask_save_path()
+        if not path:
+            self._discard_staged_heightmap()
+            self.log_panel.append("карта высот не сохранена")
+            return
+        target = Path(path)
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            write_map(heightmap, target)
+        except (OSError, MapError) as exc:
+            self._on_error(f"не удалось сохранить карту высот: {exc}")
+            self._discard_staged_heightmap()
+            return
+        staging = self._pending_probe_path
+        self._pending_probe_path = None
+        if staging is not None and staging != target:
+            staging.unlink(missing_ok=True)
+        self.controller.load_map_file(target)
+
+    def _discard_staged_heightmap(self) -> None:
+        staging = self._pending_probe_path
+        self._pending_probe_path = None
+        if staging is not None:
+            staging.unlink(missing_ok=True)
 
     def _show_connection_lost(self, cause: str) -> None:
         if self._connection_lost_acknowledged or self.connection_lost_dialog is not None:
@@ -376,6 +475,12 @@ class MainWindow(QMainWindow):
     def _post_map_ready(self, heightmap: CandleMap) -> None:
         self.map_ready.emit(heightmap)
 
+    def _post_map_start(self, grid_x: int, grid_y: int, border: Border) -> None:
+        self.map_start_received.emit(grid_x, grid_y, border)
+
+    def _post_map_point(self, row: int, column: int, delta: float) -> None:
+        self.map_point_received.emit(row, column, delta)
+
     def _post_busy(self, busy: bool) -> None:
         self.busy_changed.emit(busy)
 
@@ -390,6 +495,9 @@ class MainWindow(QMainWindow):
 
     def _post_probe_report(self, report: ProbeReport) -> None:
         self.probe_report_received.emit(report)
+
+    def _post_heightmap_report(self, report: HeightmapReport) -> None:
+        self.heightmap_report_received.emit(report)
 
     def _configure_jog_feed(self) -> None:
         max_xy, max_z = self.controller.jog_feed_limits()
@@ -430,8 +538,6 @@ class MainWindow(QMainWindow):
                 self.controller.set_work_zero()
             elif key == "raise_z":
                 self.controller.raise_z()
-            elif key == "heightmap":
-                self.heightmap_requested.emit()
         except ControllerError as exc:
             self._on_error(str(exc))
 
@@ -528,6 +634,12 @@ class MainWindow(QMainWindow):
         self.heightmap_panel.show_map(heightmap)
         self.log_panel.append(f"карта: {heightmap.grid_x}x{heightmap.grid_y}")
 
+    def _apply_map_start(self, grid_x: int, grid_y: int, border: Border) -> None:
+        self.heightmap_panel.prepare_map(grid_x, grid_y, border)
+
+    def _apply_map_point(self, row: int, column: int, delta: float) -> None:
+        self.heightmap_panel.set_point(row, column, delta)
+
     def close_programmatically(self) -> None:
         self._skip_close_confirmation = True
         self.close()
@@ -545,6 +657,7 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         self._timer.stop()
+        self._discard_staged_heightmap()
         self._save_settings()
         self.controller.shutdown()
         self._apply_status(MachineState())
