@@ -31,7 +31,9 @@ GUI was not running before the change, start it if the operator had it open.
   streaming a job. First stop the operation from the GUI or have the operator
   stop it, confirm `Idle`, then restart. Killing the GUI during motion can leave
   already-buffered Grbl motion running; the operator must be ready at the
-  physical e-stop if the GUI is truly hung.
+  physical e-stop if the GUI is truly hung. The scripts enforce this: the
+  journal guard refuses stop/free without `--force` while an operation is
+  unfinished (see `Scripts`).
 - Freeing the port kills the process holding it (the GUI when it is the holder).
   It refuses unknown holders unless `--force` is passed; use `--force` only with
   explicit operator approval.
@@ -55,23 +57,42 @@ $S/start_gui.sh --timeout 10 --display :0
 $S/kill_gui.sh
 $S/kill_gui.sh --timeout 3
 
-# restart the GUI with the current code (kill all instances, then start one)
+# restart the GUI with the current code (self-check, guard, kill all instances, start one;
+# fails if the old PID survives, the new PID equals the old one, or the log has a Traceback)
 $S/restart_gui.sh
 
 # check the serial port (explicit port or auto-detect; exit 0 only when FREE)
 $S/serial_port.sh check
 $S/serial_port.sh check /dev/ttyUSB0
 
-# free the port: kills the GUI holder, or requires --force for unknown holder
+# free the port: kills the GUI holder, or requires --force for unknown holder or active op
 $S/serial_port.sh free
 $S/serial_port.sh free /dev/ttyUSB0 --force
+
+# observe the live GUI without touching the machine: window screenshot, GUI log tail,
+# recent journal events, unfinished-operations status and serial-port status
+$S/observe_gui.sh
+$S/observe_gui.sh --log-lines 60 --journal-lines 30
 ```
+
+`observe_gui.sh` saves the window image to `/tmp/opencode/pcb-sender-window.png`
+(via `import`) or `/tmp/opencode/pcb-sender-window.xwd` (via `xwd`), resolved
+through `xwininfo`. It never sends motion or opens the serial port.
+
+`kill_gui.sh`, `restart_gui.sh` and `serial_port.sh free` refuse to stop the GUI
+or a port holder while the session journal shows an unfinished operation
+(`job_start` / `probe_start` / `z_probe_start` / `jog_start` / `goto_work_start` /
+`home_start` without its end event). They undo that guard only with explicit
+`--force`, which requires operator approval and readiness at the physical
+e-stop. `restart_gui.sh` also runs
+`.venv/bin/python -m tools.cnc_sender.gui --self-check` offscreen before it
+touches the running GUI, and verifies a new PID with a clean log.
 
 The GUI log is `/tmp/opencode/pcb-sender-gui.log` and the PID file is
 `/tmp/opencode/pcb-sender-gui.pid` (override with `PCB_SENDER_GUI_LOG`,
-`PCB_SENDER_GUI_PID`, `PCB_SENDER_GUI_TIMEOUT`, or the `--log/--pidfile/--timeout`
-flags). `scripts/run_gui.sh` and the gui-polish `restart_gui.sh` use the same
-implementation.
+`PCB_SENDER_GUI_PID`, `PCB_SENDER_GUI_TIMEOUT`, `PCB_SENDER_JOURNAL`, or the
+`--log/--pidfile/--timeout/--journal` flags). `scripts/run_gui.sh` and the
+gui-polish `restart_gui.sh` use the same implementation.
 
 ## Debug loop
 
@@ -80,15 +101,19 @@ implementation.
    do not start a second session).
 2. Start or restart the GUI with the current code (`start_gui.sh` /
    `restart_gui.sh`). Confirm the printed PID and inspect the log tail on failure.
-3. Reproduce the issue in the GUI with the operator. Read the GUI log and the
-   session journal (`~/.local/state/pcb-sender/journal.jsonl`, or
-   `$XDG_STATE_HOME/pcb-sender/journal.jsonl`) before guessing.
+3. Reproduce the issue in the GUI with the operator. Run `$S/observe_gui.sh`
+   to capture the window screenshot, GUI log tail, recent session journal
+   events, unfinished-operation status and port status before guessing.
 4. Make the fix in the adapter/controller, add or update offline tests
    (`tests/tools/test_gui_*.py` or controller tests), and run them plus ruff and
    pyright for the touched files.
-5. **Restart the GUI without being asked**, confirm a new PID and clean log, then
-   ask the operator to repeat the live step and observe the result.
-6. Check the port state after a killed/hung GUI; free it only when needed.
+5. **Restart the GUI without being asked**, confirm a new PID and clean log
+   (`restart_gui.sh` enforces this), then use `$S/observe_gui.sh` to verify the
+   live modal/table state without guessing, and ask the operator to repeat the
+   live step.
+6. Check the port state after a killed/hung GUI; free it only when needed. If a
+   guard refuses because an operation is unfinished, stop it in the GUI or get
+   explicit operator approval before `--force`.
 
 ## Process pitfalls
 
