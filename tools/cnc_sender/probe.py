@@ -31,7 +31,7 @@ from tools.cnc_sender.session import (
     SessionCancelledError,
     SessionError,
 )
-from tools.cnc_sender.state import MachineState
+from tools.cnc_sender.state import parse_work_offset
 
 _PRB = re.compile(
     r"\[PRB:([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)),"
@@ -463,9 +463,9 @@ class _ProbeExecutor:
             if status.state not in _MOVING:
                 raise ProbeError(f"probe motion stopped in state {status.state}")
 
-    def _fresh_status(self, context: str) -> MachineState:
+    def _fresh_status(self, context: str) -> StatusReport:
         try:
-            status = self._session.poll_status(actor=self._actor)
+            status = self._session.poll_status_report(actor=self._actor)
         except (SessionCancelledError, MachineResetError):
             raise
         except SessionError as exc:
@@ -474,7 +474,7 @@ class _ProbeExecutor:
             self._last_wco = status.wco
         return status
 
-    def _work_z(self, status: StatusReport | MachineState) -> float | None:
+    def _work_z(self, status: StatusReport) -> float | None:
         position = status.position
         if position is None or len(position) < 3:
             return None
@@ -485,7 +485,7 @@ class _ProbeExecutor:
         if wco is None:
             wco = self._last_wco
         if wco is None:
-            wco = self._session.machine.wco
+            wco = parse_work_offset(self._session.machine.baseline.get("$#", ()))
         if wco is not None and len(wco) >= 3 and math.isfinite(float(wco[2])):
             return z_machine - float(wco[2])
         return z_machine

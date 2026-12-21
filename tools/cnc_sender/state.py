@@ -34,6 +34,8 @@ _ALERT_LIMIT = 64
 _JOB_RUNNING = frozenset({"running", "paused"})
 _NUMBER = r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)"
 _G54_LINE = re.compile(rf"^\[G54:({_NUMBER}),({_NUMBER}),({_NUMBER})\]$")
+_G92_LINE = re.compile(rf"^\[G92:({_NUMBER}),({_NUMBER}),({_NUMBER})\]$")
+_TLO_LINE = re.compile(rf"^\[TLO:({_NUMBER})\]$")
 
 
 def parse_work_coordinates(lines: Iterable[str]) -> tuple[float, float, float] | None:
@@ -42,6 +44,30 @@ def parse_work_coordinates(lines: Iterable[str]) -> tuple[float, float, float] |
         if match is not None:
             return (float(match.group(1)), float(match.group(2)), float(match.group(3)))
     return None
+
+
+def parse_work_offset(lines: Iterable[str]) -> tuple[float, float, float] | None:
+    """Return the effective work offset ``G54 + G92 + TLO`` from ``$#`` lines."""
+    raw = tuple(lines)
+    g54 = parse_work_coordinates(raw)
+    if g54 is None:
+        return None
+    g92 = (0.0, 0.0, 0.0)
+    tlo = 0.0
+    for line in raw:
+        stripped = line.strip()
+        g92_match = _G92_LINE.fullmatch(stripped)
+        if g92_match is not None:
+            g92 = (
+                float(g92_match.group(1)),
+                float(g92_match.group(2)),
+                float(g92_match.group(3)),
+            )
+            continue
+        tlo_match = _TLO_LINE.fullmatch(stripped)
+        if tlo_match is not None:
+            tlo = float(tlo_match.group(1))
+    return (g54[0] + g92[0], g54[1] + g92[1], g54[2] + g92[2] + tlo)
 
 
 @dataclass(frozen=True)
@@ -1031,5 +1057,6 @@ __all__ = [
     "ProbeState",
     "TransformState",
     "parse_work_coordinates",
+    "parse_work_offset",
     "project_events",
 ]

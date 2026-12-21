@@ -187,6 +187,8 @@ class FakeGrbl:
         self._coolant = "M9"
         self._wco: tuple[float, float, float] | None = None
         self._report_wco = False
+        self._wco_refresh: int | None = None
+        self._wco_countdown = 0
         self._jog_target: tuple[float, float, float] | None = None
         self._jog_polls = 0
         self._limit_event_next: tuple[str, int, str] | None = None
@@ -275,6 +277,18 @@ class FakeGrbl:
     def set_wco(self, wco: tuple[float, float, float] | None) -> None:
         self._wco = wco
         self._report_wco = wco is not None
+        self._wco_countdown = 0
+
+    def set_wco_refresh(self, period: int | None) -> None:
+        """Report WCO every ``period`` status polls, as Grbl does; None reports every poll."""
+        if period is not None and period < 1:
+            raise ValueError("WCO refresh period must be at least 1")
+        self._wco_refresh = period
+        self._wco_countdown = 0
+
+    def _flag_wco_change(self) -> None:
+        self._report_wco = True
+        self._wco_countdown = 0
 
     def set_state(self, state: str) -> None:
         self._state = state
@@ -520,7 +534,14 @@ class FakeGrbl:
         self._advance_jog()
         state_text = self._state if self._substate is None else f"{self._state}:{self._substate}"
         line = f"<{state_text}|MPos:{self._x:.3f},{self._y:.3f},{self._z:.3f}|FS:0,0"
-        if self._report_wco:
+        include_wco = self._report_wco
+        if include_wco and self._wco_refresh is not None:
+            if self._wco_countdown > 0:
+                self._wco_countdown -= 1
+                include_wco = False
+            else:
+                self._wco_countdown = self._wco_refresh - 1
+        if include_wco:
             wco = self._computed_wco()
             line += f"|WCO:{wco[0]:.3f},{wco[1]:.3f},{wco[2]:.3f}"
         pins = self.pins
@@ -833,7 +854,7 @@ class FakeGrbl:
                 self._absolute = False
             elif 54 <= value <= 59:
                 self._active_coord = int(value) - 53
-                self._report_wco = True
+                self._flag_wco_change()
 
     def _apply_gcode_commands(
         self, g_codes: list[float], values: dict[str, float], line: str
@@ -844,12 +865,12 @@ class FakeGrbl:
                     self._send("error:20")
                     return True
                 self._tlo = values["Z"] * self._scale()
-                self._report_wco = True
+                self._flag_wco_change()
                 self._send("ok")
                 return True
             if value == 49:
                 self._tlo = 0.0
-                self._report_wco = True
+                self._flag_wco_change()
                 self._send("ok")
                 return True
             if value == 10:
@@ -860,7 +881,7 @@ class FakeGrbl:
                 return True
             if value == 92.1:
                 self._g92 = (0.0, 0.0, 0.0)
-                self._report_wco = True
+                self._flag_wco_change()
                 self._send("ok")
                 return True
             if value in {38.2, 38.3}:
@@ -1152,7 +1173,7 @@ class FakeGrbl:
             self._send("error:20")
             return
         self._offsets[index] = (offset[0], offset[1], offset[2])
-        self._report_wco = True
+        self._flag_wco_change()
         self._send("ok")
 
     def _g92_command(self, values: dict[str, float]) -> None:
@@ -1167,7 +1188,7 @@ class FakeGrbl:
             tlo = self._tlo if axis == "Z" else 0.0
             offset[position] = machine[position] - wcs[position] - tlo - programmed
         self._g92 = (offset[0], offset[1], offset[2])
-        self._report_wco = True
+        self._flag_wco_change()
         self._send("ok")
 
     def _homing(self, line: str) -> None:

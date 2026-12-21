@@ -13,7 +13,7 @@ import pytest
 pytest.importorskip("PySide6")
 
 from PySide6.QtCore import QSettings
-from PySide6.QtWidgets import QApplication, QPushButton
+from PySide6.QtWidgets import QApplication, QProgressBar, QPushButton
 
 from tools.cnc_sender.calibration import CalibrationReference
 from tools.cnc_sender.fake_grbl import FakeGrbl
@@ -272,6 +272,20 @@ def test_status_map_path_elides_instead_of_stretching_the_window(
         assert window.minimumSizeHint().width() < 800
     finally:
         window._skip_close_confirmation = True
+        window.close()
+
+
+def test_status_panel_has_no_duplicate_map_progress_bar(app: QApplication, tmp_path: Path) -> None:
+    controller = FakeController()
+    controller.connected = True
+    window = MainWindow(controller, settings=_settings(tmp_path))
+    try:
+        panel = window.status_panel
+        assert len(panel.findChildren(QProgressBar)) == 1
+        window.progress_received.emit("map", 2, 6)
+        app.processEvents()
+        assert panel.map_text == "проба · 2/6"
+    finally:
         window.close()
 
 
@@ -639,6 +653,21 @@ def test_modal_dialog_buttons_use_russian_labels(
     assert seen == [["ОК", "Отмена"], ["ОК"]]
 
 
+def test_modal_dialog_text_is_selectable(app: QApplication) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QLabel
+
+    from tools.cnc_sender.gui import dialogs
+
+    dialog = dialogs.notice_dialog(None, "Ошибка", "Текст ошибки", detail="Подробности")
+    body = "Текст ошибки\n\nПодробности"
+    labels = [label for label in dialog.findChildren(QLabel) if label.text() == body]
+    assert len(labels) == 1
+    flags = labels[0].textInteractionFlags()
+    assert flags & Qt.TextInteractionFlag.TextSelectableByMouse
+    assert flags & Qt.TextInteractionFlag.TextSelectableByKeyboard
+
+
 def test_a_rejected_macro_is_reported_instead_of_disappearing(
     app: QApplication, tmp_path: Path
 ) -> None:
@@ -958,12 +987,16 @@ def test_heightmap_failure_modal_offers_a_retry_and_suppresses_the_error_dialog(
     controller = FakeController()
     controller.connected = True
     window = MainWindow(controller, settings=_settings(tmp_path))
+    from PySide6.QtWidgets import QStyle
+
     errors: list[str] = []
     window.error_dialog = errors.append
     bodies: list[tuple[str, str]] = []
+    icons: list[QStyle.StandardPixmap] = []
 
     def fake_exec(self: QDialog) -> int:
         bodies.append((self.text(), self.informativeText()))
+        icons.append(self.icon())
         return int(QDialog.DialogCode.Accepted)
 
     monkeypatch.setattr(QDialog, "exec", fake_exec)
@@ -982,6 +1015,7 @@ def test_heightmap_failure_modal_offers_a_retry_and_suppresses_the_error_dialog(
         app.processEvents()
         assert window.heightmap_report_modal_count == 1
         assert bodies == [("Карта высот не построена.", "Причина: guard blocked")]
+        assert icons == [QStyle.StandardPixmap.SP_MessageBoxCritical]
         assert controller.calls.count("heightmap") == 2
         assert controller.heightmap_call[:2] == (grid_x, grid_y)
         assert errors == []
@@ -1131,15 +1165,17 @@ def test_probe_z_success_modal_reports_the_workpiece_z(
 def test_probe_z_failure_modal_replaces_the_generic_error_modal(
     app: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from PySide6.QtWidgets import QDialog
+    from PySide6.QtWidgets import QDialog, QStyle
 
     window = MainWindow(FakeController(), settings=_settings(tmp_path))
     errors: list[str] = []
     window.error_dialog = errors.append
     bodies: list[tuple[str, str]] = []
+    icons: list[QStyle.StandardPixmap] = []
 
     def fake_exec(self: QDialog) -> int:
         bodies.append((self.text(), self.informativeText()))
+        icons.append(self.icon())
         return int(QDialog.DialogCode.Accepted)
 
     monkeypatch.setattr(QDialog, "exec", fake_exec)
@@ -1149,6 +1185,7 @@ def test_probe_z_failure_modal_replaces_the_generic_error_modal(
         app.processEvents()
         assert window.probe_report_modal_count == 1
         assert bodies == [("Проба Z не выполнена.", "Причина: guard blocked")]
+        assert icons == [QStyle.StandardPixmap.SP_MessageBoxCritical]
         assert errors == []
         assert "ОШИБКА: проба Z: guard blocked" in window.log_panel.text()
     finally:

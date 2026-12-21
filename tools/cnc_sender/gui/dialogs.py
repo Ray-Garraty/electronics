@@ -35,12 +35,18 @@ class MessageDialog(QDialog):
         self.setWindowTitle(title)
         self._text = text
         self._detail = detail
+        self._icon = icon
         icon_label = QLabel()
         icon_label.setPixmap(self.style().standardIcon(icon).pixmap(32, 32))
         icon_label.setAlignment(Qt.AlignmentFlag.AlignTop)
         body = text if not detail else f"{text}\n\n{detail}"
         text_label = QLabel(body)
         text_label.setWordWrap(True)
+        text_label.setTextFormat(Qt.TextFormat.PlainText)
+        text_label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+            | Qt.TextInteractionFlag.TextSelectableByKeyboard
+        )
         message = QHBoxLayout()
         message.addWidget(icon_label)
         message.addWidget(text_label, 1)
@@ -69,6 +75,9 @@ class MessageDialog(QDialog):
 
     def informativeText(self) -> str:  # noqa: N802 - QMessageBox-compatible accessor
         return self._detail
+
+    def icon(self) -> QStyle.StandardPixmap:
+        return self._icon
 
 
 def notice_dialog(

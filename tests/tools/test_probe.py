@@ -16,6 +16,7 @@ from tools.cnc_sender.probe import (
     ProbeError,
     border_from_job,
     build_probe_plan,
+    probe_z,
     run_probe,
 )
 from tools.cnc_sender.probe_config import (
@@ -422,6 +423,36 @@ def test_safe_z_downward_keeps_probe_feed_while_upward_retract_is_rapid(
     assert new.count("G0 Z5.000") == 4
     assert all(line.endswith("F20.000") for line in new if line.startswith("G38.2"))
     assert not [line for line in new if line.startswith("G1 Z") and "F500" in line]
+
+
+def test_heightmap_after_z_probe_with_active_g92_completes_at_safe_z(tmp_path: Path) -> None:
+    session, journal, fake = _open(tmp_path, "g92_base")
+    fake.set_wco((0.0, 0.0, 0.0))
+    fake.set_wco_refresh(100)
+    session.command(
+        "G10 L2 P1 X-114.363 Y-62.173 Z-30.730",
+        actor="setup",
+        subsystem="motion",
+    )
+    session.command("$#", actor="setup", subsystem="baseline")
+    session.command("?", actor="setup", subsystem="baseline")
+    fake.set_probe_surface(lambda _x, _y: -27.334)
+    config = replace(_config(), grid_points_x=2, grid_points_y=2)
+    map_path = tmp_path / "g92.map"
+    try:
+        probe_z(session, _config(), limits=_limits())
+        result = run_probe(
+            session,
+            build_probe_plan(config, BORDER),
+            limits=_limits(),
+            map_path=map_path,
+        )
+    finally:
+        session.release()
+    assert result.points_done == 4
+    assert map_path.is_file()
+    events = list(read_events(journal))
+    assert not [event for event in events if event.type == "probe_fail"]
 
 
 def test_probe_guard_aborts_heightmap_with_no_map_no_g92_no_retry(tmp_path: Path) -> None:

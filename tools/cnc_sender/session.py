@@ -63,6 +63,19 @@ _XY_MOTION_WORD = re.compile(r"(?<![A-Za-z])[XY]\s*[+-]?(?:[0-9]|\.)", re.IGNORE
 _PARKING_COMMAND = re.compile(r"(?<![0-9])G(?:28|30)(?![0-9.])", re.IGNORECASE)
 
 
+def _status_report(responses: tuple[str, ...], context: str) -> StatusReport:
+    status_line = next(
+        (response for response in reversed(responses) if response.startswith("<")),
+        None,
+    )
+    if status_line is None:
+        raise SessionError(f"{context} requires a status report")
+    try:
+        return parse_status(status_line)
+    except ProtocolError as exc:
+        raise SessionError(f"{context} status parse failed: {exc}") from exc
+
+
 class SessionError(Exception):
     """The session is closed, locked or the transport failed."""
 
@@ -1153,13 +1166,7 @@ class Session:
             subsystem="probe",
             metadata=metadata,
         )
-        status_line = next(
-            (response for response in reversed(responses) if response.startswith("<")),
-            None,
-        )
-        if status_line is None:
-            raise SessionError("probe telemetry requires a status report")
-        status = parse_status(status_line)
+        status = _status_report(responses, "probe telemetry")
         self.record_probe_telemetry(
             status,
             operation=operation,
@@ -1168,6 +1175,11 @@ class Session:
             actor=resolved_actor,
         )
         return status
+
+    def poll_status_report(self, *, actor: str | None = None) -> StatusReport:
+        """Query ``?`` and return the parsed status report without persisting telemetry."""
+        responses = self.command("?", actor=actor or self._actor, subsystem="session")
+        return _status_report(responses, "status query")
 
     def poll_status(self, *, actor: str | None = None) -> MachineState:
         """Query ``?`` and return the projection, clearing one latched alarm.

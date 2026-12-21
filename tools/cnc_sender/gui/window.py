@@ -248,7 +248,7 @@ class MainWindow(QMainWindow):
         else:
             text = "Проба Z не выполнена."
             detail = f"Причина: {report.reason}" if report.reason else ""
-            icon = QStyle.StandardPixmap.SP_MessageBoxWarning
+            icon = QStyle.StandardPixmap.SP_MessageBoxCritical
             self._suppressed_probe_error = f"{PROBE_Z_LABEL}: {report.reason}"
         dialog = notice_dialog(self, "Проба Z", text, detail=detail, icon=icon)
         dialog.setModal(True)
@@ -289,7 +289,7 @@ class MainWindow(QMainWindow):
         dialog = MessageDialog(
             self,
             "Карта высот",
-            QStyle.StandardPixmap.SP_MessageBoxWarning,
+            QStyle.StandardPixmap.SP_MessageBoxCritical,
             "Карта высот не построена.",
             detail=detail,
         )
@@ -349,7 +349,12 @@ class MainWindow(QMainWindow):
         if self._connection_lost_acknowledged or self.connection_lost_dialog is not None:
             return
         text = f"Связь потеряна: {cause}" if cause else "Связь потеряна."
-        dialog = notice_dialog(self, "Связь потеряна", text)
+        dialog = notice_dialog(
+            self,
+            "Связь потеряна",
+            text,
+            icon=QStyle.StandardPixmap.SP_MessageBoxCritical,
+        )
         dialog.setModal(False)
         dialog.finished.connect(self._on_connection_lost_closed)
         self.connection_lost_dialog = dialog
@@ -368,7 +373,12 @@ class MainWindow(QMainWindow):
         )
         if cause:
             text = f"{text} ({cause})"
-        dialog = notice_dialog(self, "Нештатная ситуация", text)
+        dialog = notice_dialog(
+            self,
+            "Нештатная ситуация",
+            text,
+            icon=QStyle.StandardPixmap.SP_MessageBoxCritical,
+        )
         dialog.setModal(True)
         dialog.exec()
         dialog.deleteLater()

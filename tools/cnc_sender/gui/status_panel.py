@@ -73,10 +73,6 @@ class StatusPanel(QGroupBox):
         self._job_bar.setValue(0)
         self._job_bar.setVisible(False)
         self._map = _ElidedLabel("—")
-        self._map_bar = QProgressBar()
-        self._map_bar.setRange(0, 1)
-        self._map_bar.setValue(0)
-        self._map_bar.setVisible(False)
         self._work_coords = QLabel("—")
         self._workpiece_z = QLabel("—")
         self._z_probe = QLabel("—")
@@ -91,7 +87,6 @@ class StatusPanel(QGroupBox):
         right.addRow("Задание", self._job)
         right.addRow(self._job_bar)
         right.addRow("Карта высот", self._map)
-        right.addRow(self._map_bar)
         columns = QHBoxLayout(self)
         columns.addLayout(left, 1)
         columns.addSpacing(24)
@@ -147,16 +142,12 @@ class StatusPanel(QGroupBox):
             _set_bar(self._job_bar, job.lines_sent, job.line_count)
         if state.map.path is not None:
             self._map.setText(f"{state.map.path} · {state.map.grid_x}x{state.map.grid_y}")
-            self._map_bar.setVisible(True)
         elif state.probe.status != "idle":
             self._map.setText(
                 f"{state.probe.status} · {state.probe.points_done}/{state.probe.points_total}"
             )
-            self._map_bar.setVisible(True)
-            _set_bar(self._map_bar, state.probe.points_done, state.probe.points_total)
         else:
             self._map.setText("—")
-            self._map_bar.setVisible(False)
 
     def set_busy(self, busy: bool) -> None:
         self._busy_active = busy
@@ -185,9 +176,7 @@ class StatusPanel(QGroupBox):
             self._job.setText(f"выполняется · {done}/{total}")
             _set_bar(self._job_bar, done, total)
         elif kind == "map":
-            self._map_bar.setVisible(True)
             self._map.setText(f"проба · {done}/{total}")
-            _set_bar(self._map_bar, done, total)
 
 
 def _set_bar(bar: QProgressBar, value: int, total: int) -> None:
