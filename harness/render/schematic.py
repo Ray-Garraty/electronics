@@ -2076,6 +2076,7 @@ def _region_heading_lines(
     placed: list[TextBox],
     static_boxes: list[TextBox],
     bounds: TextBox,
+    titles: Mapping[str, str] | None = None,
 ) -> tuple[list[str], dict[str, TextBox]]:
     """Title each functional block from the layout's region membership."""
     body_map = dict(bodies)
@@ -2096,7 +2097,7 @@ def _region_heading_lines(
             box[1] for box in placed if box[2] > left and box[0] < right and box[3] >= top - band
         ]
         base = min([top, *region_tops]) - _HEADING_FONT_MM * 1.1
-        heading = region.replace("_", " ").upper()
+        heading = (titles or {}).get(region) or region.replace("_", " ").upper()
         head_left = left - _REGION_PAD_X_MM + _REGION_HEADING_INSET_MM
         chosen = _choose_heading(head_left, base, heading, wires, placed, static_boxes, bounds)
         if chosen is None:
@@ -2426,6 +2427,7 @@ def render_diagen_svg(
     bodies: Iterable[tuple[str, tuple[float, float, float, float]]] = (),
     ports: Iterable[SemanticPort] = (),
     regions: Iterable[tuple[str, Iterable[str]]] = (),
+    region_titles: Mapping[str, str] | None = None,
     notes: Iterable[str] = (),
     value_map: Mapping[str, str] | None = None,
     focus: tuple[float, float] | None = None,
@@ -2491,6 +2493,7 @@ def render_diagen_svg(
         placed,
         static_boxes,
         bounds,
+        titles=region_titles,
     )
     frame_lines = _region_frame_lines(
         region_list,

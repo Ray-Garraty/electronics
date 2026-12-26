@@ -167,6 +167,20 @@ def _layout_notes(config: Mapping[str, object]) -> tuple[str, ...]:
     return tuple(str(item).strip() for item in cast(list[object], raw) if str(item).strip())
 
 
+def _region_titles(config: Mapping[str, object]) -> dict[str, str]:
+    diagen = config.get("diagen")
+    if not isinstance(diagen, dict):
+        return {}
+    raw = cast(dict[str, object], diagen).get("region_titles")
+    if not isinstance(raw, dict):
+        return {}
+    return {
+        str(key): str(value).strip()
+        for key, value in cast(dict[str, object], raw).items()
+        if isinstance(value, str) and value.strip()
+    }
+
+
 def _region_membership(
     config: Mapping[str, object], circuit: Circuit
 ) -> list[tuple[str, list[str]]]:
@@ -291,6 +305,7 @@ def _build_artifacts(
     project: str,
     regions: list[tuple[str, list[str]]],
     notes: tuple[str, ...] = (),
+    region_titles: Mapping[str, str] | None = None,
 ) -> tuple[str, str, dict[str, object]]:
     title = schematic_title(schematic_text)
     pins, bodies, ports = _semantics(circuit, table, cast(_Layout, layout))
@@ -314,6 +329,7 @@ def _build_artifacts(
         ports=ports,
         regions=regions,
         notes=notes,
+        region_titles=region_titles,
         value_map=_value_map(table),
         focus=getattr(layout, "focus", None),
     )
@@ -415,6 +431,7 @@ def build_diagen_from(board_root: Path, netlist: Netlist, schematic_text: str) -
             board_root.name,
             _region_membership(config, circuit),
             _layout_notes(config),
+            _region_titles(config),
         )
     except (DiagenExportError, Exception) as exc:
         raise SchematicError(f"diagen export: {exc}") from exc

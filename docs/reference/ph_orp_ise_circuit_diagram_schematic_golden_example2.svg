@@ -1,0 +1,402 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="830" viewBox="0 0 1440 830" font-family="'DejaVu Sans', Arial, Helvetica, sans-serif" xmlns:c2pa="http://c2pa.org/manifest">
+<title>ph_orp_ise — принципиальная схема</title>
+<desc>Эталонная перерисовка netlist.net без доработок и замечаний</desc>
+<rect width="1440" height="830" fill="#ffffff"/>
+<text x="20" y="38" font-size="18" text-anchor="start" fill="#1c1c1c" font-weight="bold">ph_orp_ise — принципиальная схема AFE для pH / ОВП / ISE электродов</text>
+<text x="20" y="58" font-size="11" text-anchor="start" fill="#555">ПУ: буфер U1A (TLC4502) · опора VG = 1,25 В (REF3025 + U1B) · АЦП ADS1115 по I²C 0x48</text>
+<rect x="20" y="95" width="730" height="305" rx="8" fill="#fafbfd" stroke="#b9c3ce" stroke-width="1.2" stroke-dasharray="6 4"/>
+<text x="32" y="115" font-size="12" text-anchor="start" fill="#4a5a6a" font-weight="bold">A. Вход: BNC → R4 → повторитель U1A → R5 → AIN0</text>
+<rect x="20" y="410" width="730" height="330" rx="8" fill="#fafbfd" stroke="#b9c3ce" stroke-width="1.2" stroke-dasharray="6 4"/>
+<text x="32" y="430" font-size="12" text-anchor="start" fill="#4a5a6a" font-weight="bold">B. Опорный узел VG = 1,25 В: REF3025 → делитель 2×10 кОм → U1B</text>
+<rect x="780" y="70" width="640" height="365" rx="8" fill="#fafbfd" stroke="#b9c3ce" stroke-width="1.2" stroke-dasharray="6 4"/>
+<text x="792" y="90" font-size="12" text-anchor="start" fill="#4a5a6a" font-weight="bold">C. АЦП ADS1115 (дифференциально AIN0−AIN1) и I²C</text>
+<rect x="780" y="505" width="640" height="235" rx="8" fill="#fafbfd" stroke="#b9c3ce" stroke-width="1.2" stroke-dasharray="6 4"/>
+<text x="792" y="525" font-size="12" text-anchor="start" fill="#4a5a6a" font-weight="bold">D. Развязка питания (100 нФ + 1 мкФ на каждую шину)</text>
+<g id="sym-J2" class="symbol" data-ref="J2" data-value="BNC">
+<circle cx="100" cy="215" r="25" fill="#fff" stroke="#222222" stroke-width="1.8"/>
+<circle cx="100" cy="215" r="3.5" fill="#222222"/>
+<line x1="100" y1="215" x2="125" y2="215" stroke="#222222" stroke-width="1.8" stroke-linecap="round"/>
+<circle class="pin" data-ref="J2" data-pin="1" cx="125" cy="215" r="2" fill="none" stroke="none"/>
+<circle class="pin" data-ref="J2" data-pin="2" cx="100" cy="240" r="2" fill="none" stroke="none"/>
+<polyline points="125,215 190,215" fill="none" stroke="#1f3a5f" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" data-net="VIN_ELEC"/>
+<polyline points="100,240 100,285" fill="none" stroke="#0b7a75" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" data-net="VG"/>
+<rect x="84" y="285" width="32" height="16" rx="3" fill="#e6f4f3" stroke="#0b7a75" stroke-width="1.3"/>
+<text x="100" y="297" font-size="10" text-anchor="middle" fill="#0b7a75" font-weight="bold">VG</text>
+<text x="128" y="232" font-size="9" text-anchor="start" fill="#6b6b6b">центр</text>
+<text x="108" y="270" font-size="9" text-anchor="start" fill="#6b6b6b">экран</text>
+<text x="128" y="209" font-size="9" text-anchor="start" fill="#6b6b6b">1</text>
+<text x="88" y="252" font-size="9" text-anchor="end" fill="#6b6b6b">2</text>
+<text x="100" y="322" font-size="11" text-anchor="middle" fill="#1c1c1c" font-weight="bold">J2  BNC</text>
+<text x="100" y="335" font-size="10" text-anchor="middle" fill="#1c1c1c">HYR-0142AR</text>
+</g>
+<text x="150" y="207" font-size="10" text-anchor="start" fill="#1f3a5f" font-style="italic">VIN_ELEC</text>
+<g id="sym-R4" class="symbol" data-ref="R4" data-value="1 МОм">
+<circle class="pin" data-ref="R4" data-pin="1" cx="190" cy="215" r="2" fill="none" stroke="none"/>
+<circle class="pin" data-ref="R4" data-pin="2" cx="250" cy="215" r="2" fill="none" stroke="none"/>
+<line x1="190" y1="215" x2="200" y2="215" stroke="#1f3a5f" stroke-width="1.6" stroke-linecap="round"/>
+<rect x="200" y="208" width="40" height="14" rx="0" fill="#fff" stroke="#222222" stroke-width="1.6"/>
+<line x1="240" y1="215" x2="250" y2="215" stroke="#1f3a5f" stroke-width="1.6" stroke-linecap="round"/>
+<text x="220" y="202" font-size="11" text-anchor="middle" fill="#1c1c1c" font-weight="bold">R4</text>
+<text x="220" y="239" font-size="10" text-anchor="middle" fill="#1c1c1c">1 МОм</text>
+</g>
+<polyline points="250,215 330,215" fill="none" stroke="#1f3a5f" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" data-net="VIN_BUF"/>
+<text x="258" y="231" font-size="10" text-anchor="start" fill="#1f3a5f" font-style="italic">VIN_BUF</text>
+<g id="sym-U1A" class="symbol" data-ref="U1" data-value="TLC4502" data-unit="A">
+<polygon points="330,190 330,310 470,250" fill="#fff8e1" stroke="#222222" stroke-width="1.8"/>
+<text x="338" y="219" font-size="13" text-anchor="start" fill="#1c1c1c" font-weight="bold">+</text>
+<text x="338" y="290" font-size="15" text-anchor="start" fill="#1c1c1c" font-weight="bold">−</text>
+<text x="346" y="254" font-size="11" text-anchor="start" fill="#1c1c1c" font-weight="bold">U1A</text>
+<circle class="pin" data-ref="U1" data-pin="3" cx="330" cy="215" r="2" fill="none" stroke="none"/>
+<circle class="pin" data-ref="U1" data-pin="2" cx="330" cy="285" r="2" fill="none" stroke="none"/>
+<circle class="pin" data-ref="U1" data-pin="1" cx="470" cy="250" r="2" fill="none" stroke="none"/>
+<circle class="pin" data-ref="U1" data-pin="8" cx="400" cy="220" r="2" fill="none" stroke="none"/>
+<circle class="pin" data-ref="U1" data-pin="4" cx="400" cy="280" r="2" fill="none" stroke="none"/>
+<text x="316" y="209" font-size="9" text-anchor="end" fill="#6b6b6b">3</text>
+<text x="316" y="279" font-size="9" text-anchor="end" fill="#6b6b6b">2</text>
+<text x="478" y="243" font-size="9" text-anchor="start" fill="#6b6b6b">1</text>
+<text x="406" y="175" font-size="9" text-anchor="start" fill="#6b6b6b">8</text>
+<text x="406" y="292" font-size="9" text-anchor="start" fill="#6b6b6b">4</text>
+</g>
+<line x1="400" y1="220" x2="400" y2="150" stroke="#b03a2e" stroke-width="1.6" stroke-linecap="round" data-net="+5V"/>
+<line x1="390" y1="150" x2="410" y2="150" stroke="#b03a2e" stroke-width="2.6" stroke-linecap="round"/>
+<text x="400" y="144" font-size="11" text-anchor="middle" fill="#b03a2e" font-weight="bold">+5V</text>
+<line x1="400" y1="280" x2="400" y2="300" stroke="#1f3a5f" stroke-width="1.6" stroke-linecap="round" data-net="GND"/>
+<line x1="400" y1="300" x2="400" y2="307" stroke="#1f3a5f" stroke-width="1.6" stroke-linecap="round"/>
+<line x1="390" y1="307" x2="410" y2="307" stroke="#1f3a5f" stroke-width="2" stroke-linecap="round"/>
+<line x1="394" y1="311.5" x2="406" y2="311.5" stroke="#1f3a5f" stroke-width="2" stroke-linecap="round"/>
+<line x1="397.5" y1="316" x2="402.5" y2="316" stroke="#1f3a5f" stroke-width="2" stroke-linecap="round"/>
+<polyline points="470,250 490,250 490,360 300,360 300,285 330,285" fill="none" stroke="#1f3a5f" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" data-net="VOUT_A"/>
+<circle cx="490" cy="250" r="3.3" fill="#1f3a5f"/>
+<text x="400" y="382" font-size="10" text-anchor="middle" fill="#1c1c1c">U1A · TLC4502 (1/2), повторитель ×1</text>
+<text x="500" y="345" font-size="10" text-anchor="start" fill="#1f3a5f" font-style="italic">VOUT_A</text>
+<polyline points="490,250 530,250" fill="none" stroke="#1f3a5f" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" data-net="VOUT_A"/>
+<g id="sym-R5" class="symbol" data-ref="R5" data-value="1 кОм">
+<circle class="pin" data-ref="R5" data-pin="1" cx="530" cy="250" r="2" fill="none" stroke="none"/>
+<circle class="pin" data-ref="R5" data-pin="2" cx="590" cy="250" r="2" fill="none" stroke="none"/>
+<line x1="530" y1="250" x2="540" y2="250" stroke="#1f3a5f" stroke-width="1.6" stroke-linecap="round"/>
+<rect x="540" y="243" width="40" height="14" rx="0" fill="#fff" stroke="#222222" stroke-width="1.6"/>
+<line x1="580" y1="250" x2="590" y2="250" stroke="#1f3a5f" stroke-width="1.6" stroke-linecap="round"/>
+<text x="560" y="237" font-size="11" text-anchor="middle" fill="#1c1c1c" font-weight="bold">R5</text>
+<text x="560" y="274" font-size="10" text-anchor="middle" fill="#1c1c1c">1 кОм</text>
+</g>
+<polyline points="590,250 860,250" fill="none" stroke="#1f3a5f" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" data-net="AIN0"/>
+<circle cx="620" cy="250" r="3.3" fill="#1f3a5f"/>
+<text x="650" y="243" font-size="10" text-anchor="start" fill="#1f3a5f" font-style="italic">AIN0</text>
+<polyline points="620,250 620,185" fill="none" stroke="#1f3a5f" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" data-net="AIN0"/>
+<g id="sym-D2" class="symbol" data-ref="D2" data-value="BAT54">
+<circle class="pin" data-ref="D2" data-pin="2" cx="620" cy="185" r="2" fill="none" stroke="none"/>
+<circle class="pin" data-ref="D2" data-pin="1" cx="620" cy="165" r="2" fill="none" stroke="none"/>
+<polygon points="610,185 630,185 620,165" fill="#fff" stroke="#222222" stroke-width="1.8"/>
+<polyline points="610,169 610,165 630,165 630,161" fill="none" stroke="#222222" stroke-width="2.2" stroke-linejoin="miter"/>
+</g>
+<line x1="620" y1="165" x2="620" y2="125" stroke="#c26a00" stroke-width="1.6" stroke-linecap="round" data-net="+3V3"/>
+<line x1="610" y1="125" x2="630" y2="125" stroke="#c26a00" stroke-width="2.6" stroke-linecap="round"/>
+<text x="620" y="119" font-size="11" text-anchor="middle" fill="#c26a00" font-weight="bold">+3V3</text>
+<text x="638" y="178" font-size="11" text-anchor="start" fill="#1c1c1c" font-weight="bold">D2  BAT54</text>
+<text x="638" y="191" font-size="10" text-anchor="start" fill="#1c1c1c">диод Шоттки</text>
+<text x="606" y="163" font-size="9" text-anchor="end" fill="#6b6b6b">1 (K)</text>
+<text x="606" y="195" font-size="9" text-anchor="end" fill="#6b6b6b">2 (A)</text>
+<g id="sym-U2" class="symbol" data-ref="U2" data-value="REF3025">
+<rect x="60" y="475" width="110" height="60" rx="3" fill="#fff8e1" stroke="#222222" stroke-width="1.8"/>
+<text x="115" y="510" font-size="11" text-anchor="middle" fill="#1c1c1c" font-weight="bold">REF3025</text>
+<text x="115" y="524" font-size="10" text-anchor="middle" fill="#1c1c1c">U2</text>
+<text x="66" y="499" font-size="10" text-anchor="start" fill="#1c1c1c">IN</text>
+<text x="164" y="499" font-size="10" text-anchor="end" fill="#1c1c1c">OUT</text>
+<circle class="pin" data-ref="U2" data-pin="1" cx="60" cy="495" r="2" fill="none" stroke="none"/>
+<circle class="pin" data-ref="U2" data-pin="2" cx="170" cy="495" r="2" fill="none" stroke="none"/>
+<circle class="pin" data-ref="U2" data-pin="3" cx="115" cy="535" r="2" fill="none" stroke="none"/>
+<text x="56" y="489" font-size="9" text-anchor="end" fill="#6b6b6b">1</text>
+<text x="176" y="489" font-size="9" text-anchor="start" fill="#6b6b6b">2</text>
+<text x="121" y="548" font-size="9" text-anchor="start" fill="#6b6b6b">3</text>
+</g>
+<polyline points="60,495 40,495 40,460" fill="none" stroke="#b03a2e" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" data-net="+5V"/>
+<line x1="30" y1="460" x2="50" y2="460" stroke="#b03a2e" stroke-width="2.6" stroke-linecap="round"/>
+<text x="40" y="454" font-size="11" text-anchor="middle" fill="#b03a2e" font-weight="bold">+5V</text>
+<polyline points="115,535 115,555" fill="none" stroke="#1f3a5f" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" data-net="GND"/>
+<line x1="115" y1="555" x2="115" y2="562" stroke="#1f3a5f" stroke-width="1.6" stroke-linecap="round"/>
+<line x1="105" y1="562" x2="125" y2="562" stroke="#1f3a5f" stroke-width="2" stroke-linecap="round"/>
+<line x1="109" y1="566.5" x2="121" y2="566.5" stroke="#1f3a5f" stroke-width="2" stroke-linecap="round"/>
+<line x1="112.5" y1="571" x2="117.5" y2="571" stroke="#1f3a5f" stroke-width="2" stroke-linecap="round"/>
+<polyline points="170,495 260,495 260,510" fill="none" stroke="#1f3a5f" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" data-net="VREF_2V5"/>
+<text x="194" y="487" font-size="10" text-anchor="start" fill="#1f3a5f" font-style="italic">VREF_2V5</text>
+<g id="sym-R1" class="symbol" data-ref="R1" data-value="10 кОм">
+<circle class="pin" data-ref="R1" data-pin="1" cx="260" cy="510" r="2" fill="none" stroke="none"/>
+<circle class="pin" data-ref="R1" data-pin="2" cx="260" cy="570" r="2" fill="none" stroke="none"/>
+<line x1="260" y1="510" x2="260" y2="520" stroke="#1f3a5f" stroke-width="1.6" stroke-linecap="round"/>
+<rect x="253" y="520" width="14" height="40" rx="0" fill="#fff" stroke="#222222" stroke-width="1.6"/>
+<line x1="260" y1="560" x2="260" y2="570" stroke="#1f3a5f" stroke-width="1.6" stroke-linecap="round"/>
+<text x="246" y="538" font-size="11" text-anchor="end" fill="#1c1c1c" font-weight="bold">R1</text>
+<text x="246" y="551" font-size="10" text-anchor="end" fill="#1c1c1c">10 кОм</text>
+</g>
+<g id="sym-R2" class="symbol" data-ref="R2" data-value="10 кОм">
+<circle class="pin" data-ref="R2" data-pin="1" cx="260" cy="570" r="2" fill="none" stroke="none"/>
+<circle class="pin" data-ref="R2" data-pin="2" cx="260" cy="630" r="2" fill="none" stroke="none"/>
+<line x1="260" y1="570" x2="260" y2="580" stroke="#1f3a5f" stroke-width="1.6" stroke-linecap="round"/>
+<rect x="253" y="580" width="14" height="40" rx="0" fill="#fff" stroke="#222222" stroke-width="1.6"/>
+<line x1="260" y1="620" x2="260" y2="630" stroke="#1f3a5f" stroke-width="1.6" stroke-linecap="round"/>
+<text x="246" y="598" font-size="11" text-anchor="end" fill="#1c1c1c" font-weight="bold">R2</text>
+<text x="246" y="611" font-size="10" text-anchor="end" fill="#1c1c1c">10 кОм</text>
+</g>
+<line x1="260" y1="630" x2="260" y2="637" stroke="#1f3a5f" stroke-width="1.6" stroke-linecap="round"/>
+<line x1="250" y1="637" x2="270" y2="637" stroke="#1f3a5f" stroke-width="2" stroke-linecap="round"/>
+<line x1="254" y1="641.5" x2="266" y2="641.5" stroke="#1f3a5f" stroke-width="2" stroke-linecap="round"/>
+<line x1="257.5" y1="646" x2="262.5" y2="646" stroke="#1f3a5f" stroke-width="2" stroke-linecap="round"/>
+<circle cx="260" cy="570" r="3.3" fill="#1f3a5f"/>
+<polyline points="260,570 430,570" fill="none" stroke="#1f3a5f" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" data-net="VG_REF"/>
+<text x="268" y="562" font-size="10" text-anchor="start" fill="#1f3a5f" font-style="italic">VG_REF</text>
+<g id="sym-U1B" class="symbol" data-ref="U1" data-value="TLC4502" data-unit="B">
+<polygon points="430,545 430,665 570,605" fill="#fff8e1" stroke="#222222" stroke-width="1.8"/>
+<text x="438" y="574" font-size="13" text-anchor="start" fill="#1c1c1c" font-weight="bold">+</text>
+<text x="438" y="645" font-size="15" text-anchor="start" fill="#1c1c1c" font-weight="bold">−</text>
+<text x="446" y="609" font-size="11" text-anchor="start" fill="#1c1c1c" font-weight="bold">U1B</text>
+<circle class="pin" data-ref="U1" data-pin="5" cx="430" cy="570" r="2" fill="none" stroke="none"/>
+<circle class="pin" data-ref="U1" data-pin="6" cx="430" cy="640" r="2" fill="none" stroke="none"/>
+<circle class="pin" data-ref="U1" data-pin="7" cx="570" cy="605" r="2" fill="none" stroke="none"/>
+<text x="416" y="563" font-size="9" text-anchor="end" fill="#6b6b6b">5</text>
+<text x="416" y="633" font-size="9" text-anchor="end" fill="#6b6b6b">6</text>
+<text x="578" y="598" font-size="9" text-anchor="start" fill="#6b6b6b">7</text>
+</g>
+<polyline points="570,605 600,605 600,705 400,705 400,640 430,640" fill="none" stroke="#0b7a75" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" data-net="VG"/>
+<circle cx="600" cy="605" r="3.3" fill="#0b7a75"/>
+<text x="500" y="724" font-size="10" text-anchor="middle" fill="#1c1c1c">U1B · TLC4502 (2/2), повторитель ×1; питание — выводы 8 и 4 (см. U1A)</text>
+<polyline points="600,605 660,605" fill="none" stroke="#0b7a75" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" data-net="VG"/>
+<circle cx="630" cy="605" r="3.3" fill="#0b7a75"/>
+<polyline points="630,605 630,590" fill="none" stroke="#0b7a75" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" data-net="VG"/>
+<rect x="614" y="574" width="32" height="16" rx="3" fill="#e6f4f3" stroke="#0b7a75" stroke-width="1.3"/>
+<text x="630" y="586" font-size="10" text-anchor="middle" fill="#0b7a75" font-weight="bold">VG</text>
+<polyline points="630,605 630,665" fill="none" stroke="#0b7a75" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" data-net="VG"/>
+<g id="sym-J3" class="symbol" data-ref="J3" data-value="BANANA">
+<circle cx="630" cy="675" r="10" fill="#fff" stroke="#0b7a75" stroke-width="1.8"/>
+<circle cx="630" cy="675" r="3.5" fill="#0b7a75"/>
+<circle class="pin" data-ref="J3" data-pin="1" cx="630" cy="665" r="2" fill="none" stroke="none"/>
+<text x="648" y="672" font-size="10" text-anchor="start" fill="#1c1c1c">J3: площадка Ø2,2</text>
+<text x="648" y="685" font-size="10" text-anchor="start" fill="#1c1c1c">(банан 4 мм, VG)</text>
+</g>
+<g id="sym-R6" class="symbol" data-ref="R6" data-value="1 кОм">
+<circle class="pin" data-ref="R6" data-pin="1" cx="660" cy="605" r="2" fill="none" stroke="none"/>
+<circle class="pin" data-ref="R6" data-pin="2" cx="720" cy="605" r="2" fill="none" stroke="none"/>
+<line x1="660" y1="605" x2="670" y2="605" stroke="#1f3a5f" stroke-width="1.6" stroke-linecap="round"/>
+<rect x="670" y="598" width="40" height="14" rx="0" fill="#fff" stroke="#222222" stroke-width="1.6"/>
+<line x1="710" y1="605" x2="720" y2="605" stroke="#1f3a5f" stroke-width="1.6" stroke-linecap="round"/>
+<text x="690" y="592" font-size="11" text-anchor="middle" fill="#1c1c1c" font-weight="bold">R6</text>
+<text x="690" y="629" font-size="10" text-anchor="middle" fill="#1c1c1c">1 кОм</text>
+</g>
+<polyline points="720,605 765,605 765,290 860,290" fill="none" stroke="#1f3a5f" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" data-net="AIN1"/>
+<text x="773" y="450" font-size="10" text-anchor="start" fill="#1f3a5f" font-style="italic">AIN1</text>
+<g id="sym-U3" class="symbol" data-ref="U3" data-value="ADS1115">
+<rect x="860" y="205" width="140" height="235" rx="3" fill="#fff8e1" stroke="#222222" stroke-width="1.8"/>
+<text x="940" y="196" font-size="11" text-anchor="start" fill="#1c1c1c" font-weight="bold">U3 · ADS1115 (0x48)</text>
+<text x="868" y="254" font-size="10" text-anchor="start" fill="#1c1c1c">AIN0</text>
+<text x="852" y="246" font-size="9" text-anchor="end" fill="#6b6b6b">4</text>
+<circle class="pin" data-ref="U3" data-pin="4" cx="860" cy="250" r="2" fill="none" stroke="none"/>
+<text x="868" y="294" font-size="10" text-anchor="start" fill="#1c1c1c">AIN1</text>
+<text x="852" y="286" font-size="9" text-anchor="end" fill="#6b6b6b">5</text>
+<circle class="pin" data-ref="U3" data-pin="5" cx="860" cy="290" r="2" fill="none" stroke="none"/>
+<text x="868" y="334" font-size="10" text-anchor="start" fill="#1c1c1c">AIN2</text>
+<text x="852" y="326" font-size="9" text-anchor="end" fill="#6b6b6b">6</text>
+<circle class="pin" data-ref="U3" data-pin="6" cx="860" cy="330" r="2" fill="none" stroke="none"/>
+<text x="868" y="374" font-size="10" text-anchor="start" fill="#1c1c1c">AIN3</text>
+<text x="852" y="366" font-size="9" text-anchor="end" fill="#6b6b6b">7</text>
+<circle class="pin" data-ref="U3" data-pin="7" cx="860" cy="370" r="2" fill="none" stroke="none"/>
+<text x="868" y="414" font-size="10" text-anchor="start" fill="#1c1c1c">ADDR</text>
+<text x="852" y="406" font-size="9" text-anchor="end" fill="#6b6b6b">1</text>
+<circle class="pin" data-ref="U3" data-pin="1" cx="860" cy="410" r="2" fill="none" stroke="none"/>
+<text x="930" y="222" font-size="10" text-anchor="middle" fill="#1c1c1c">VDD</text>
+<text x="930" y="432" font-size="10" text-anchor="middle" fill="#1c1c1c">GND</text>
+<circle class="pin" data-ref="U3" data-pin="8" cx="930" cy="205" r="2" fill="none" stroke="none"/>
+<circle class="pin" data-ref="U3" data-pin="3" cx="930" cy="440" r="2" fill="none" stroke="none"/>
+<text x="938" y="170" font-size="9" text-anchor="start" fill="#6b6b6b">8</text>
+<text x="938" y="455" font-size="9" text-anchor="start" fill="#6b6b6b">3</text>
+<text x="992" y="274" font-size="10" text-anchor="end" fill="#1c1c1c">SDA</text>
+<text x="992" y="314" font-size="10" text-anchor="end" fill="#1c1c1c">SCL</text>
+<text x="992" y="374" font-size="10" text-anchor="end" fill="#1c1c1c">ALERT/RDY</text>
+<circle class="pin" data-ref="U3" data-pin="9" cx="1000" cy="270" r="2" fill="none" stroke="none"/>
+<circle class="pin" data-ref="U3" data-pin="10" cx="1000" cy="310" r="2" fill="none" stroke="none"/>
+<circle class="pin" data-ref="U3" data-pin="2" cx="1000" cy="370" r="2" fill="none" stroke="none"/>
+<text x="1008" y="266" font-size="9" text-anchor="start" fill="#6b6b6b">9</text>
+<text x="1008" y="306" font-size="9" text-anchor="start" fill="#6b6b6b">10</text>
+<text x="1008" y="366" font-size="9" text-anchor="start" fill="#6b6b6b">2</text>
+</g>
+<line x1="860" y1="330" x2="835" y2="330" stroke="#1f3a5f" stroke-width="1.6" stroke-linecap="round" data-net="GND"/>
+<line x1="860" y1="370" x2="835" y2="370" stroke="#1f3a5f" stroke-width="1.6" stroke-linecap="round" data-net="GND"/>
+<line x1="860" y1="410" x2="835" y2="410" stroke="#1f3a5f" stroke-width="1.6" stroke-linecap="round" data-net="GND"/>
+<polyline points="835,330 835,440" fill="none" stroke="#1f3a5f" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" data-net="GND"/>
+<circle cx="835" cy="370" r="3.3" fill="#1f3a5f"/>
+<circle cx="835" cy="410" r="3.3" fill="#1f3a5f"/>
+<line x1="835" y1="440" x2="835" y2="447" stroke="#1f3a5f" stroke-width="1.6" stroke-linecap="round"/>
+<line x1="825" y1="447" x2="845" y2="447" stroke="#1f3a5f" stroke-width="2" stroke-linecap="round"/>
+<line x1="829" y1="451.5" x2="841" y2="451.5" stroke="#1f3a5f" stroke-width="2" stroke-linecap="round"/>
+<line x1="832.5" y1="456" x2="837.5" y2="456" stroke="#1f3a5f" stroke-width="2" stroke-linecap="round"/>
+<line x1="930" y1="205" x2="930" y2="125" stroke="#c26a00" stroke-width="1.6" stroke-linecap="round" data-net="+3V3"/>
+<line x1="920" y1="125" x2="940" y2="125" stroke="#c26a00" stroke-width="2.6" stroke-linecap="round"/>
+<text x="930" y="119" font-size="11" text-anchor="middle" fill="#c26a00" font-weight="bold">+3V3</text>
+<line x1="930" y1="440" x2="930" y2="460" stroke="#1f3a5f" stroke-width="1.6" stroke-linecap="round" data-net="GND"/>
+<line x1="930" y1="460" x2="930" y2="467" stroke="#1f3a5f" stroke-width="1.6" stroke-linecap="round"/>
+<line x1="920" y1="467" x2="940" y2="467" stroke="#1f3a5f" stroke-width="2" stroke-linecap="round"/>
+<line x1="924" y1="471.5" x2="936" y2="471.5" stroke="#1f3a5f" stroke-width="2" stroke-linecap="round"/>
+<line x1="927.5" y1="476" x2="932.5" y2="476" stroke="#1f3a5f" stroke-width="2" stroke-linecap="round"/>
+<line x1="1000" y1="370" x2="1020" y2="370" stroke="#1f3a5f" stroke-width="1.6" stroke-linecap="round" data-net="unconnected-(U3-ALERT{slash}RDY-Pad2)"/>
+<line x1="1016" y1="364" x2="1028" y2="376" stroke="#d11a2a" stroke-width="2" stroke-linecap="round"/>
+<line x1="1016" y1="376" x2="1028" y2="364" stroke="#d11a2a" stroke-width="2" stroke-linecap="round"/>
+<text x="1034" y="374" font-size="10" text-anchor="start" fill="#6b6b6b">NC</text>
+<path d="M 1000 270 L 1154 270 A 6 6 0 0 1 1166 270 L 1300 270" fill="none" stroke="#1f3a5f" stroke-width="1.6" stroke-linecap="round" data-net="SDA"/>
+<polyline points="1000,310 1300,310" fill="none" stroke="#1f3a5f" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" data-net="SCL"/>
+<text x="1032" y="262" font-size="10" text-anchor="start" fill="#1f3a5f" font-style="italic">SDA</text>
+<text x="1032" y="328" font-size="10" text-anchor="start" fill="#1f3a5f" font-style="italic">SCL</text>
+<g id="sym-R3" class="symbol" data-ref="R3" data-value="4,7 кОм">
+<circle class="pin" data-ref="R3" data-pin="1" cx="1080" cy="140" r="2" fill="none" stroke="none"/>
+<circle class="pin" data-ref="R3" data-pin="2" cx="1080" cy="200" r="2" fill="none" stroke="none"/>
+<line x1="1080" y1="140" x2="1080" y2="150" stroke="#1f3a5f" stroke-width="1.6" stroke-linecap="round"/>
+<rect x="1073" y="150" width="14" height="40" rx="0" fill="#fff" stroke="#222222" stroke-width="1.6"/>
+<line x1="1080" y1="190" x2="1080" y2="200" stroke="#1f3a5f" stroke-width="1.6" stroke-linecap="round"/>
+<text x="1066" y="168" font-size="11" text-anchor="end" fill="#1c1c1c" font-weight="bold">R3</text>
+<text x="1066" y="181" font-size="10" text-anchor="end" fill="#1c1c1c">4,7 кОм</text>
+</g>
+<line x1="1080" y1="140" x2="1080" y2="125" stroke="#c26a00" stroke-width="1.6" stroke-linecap="round" data-net="+3V3"/>
+<line x1="1070" y1="125" x2="1090" y2="125" stroke="#c26a00" stroke-width="2.6" stroke-linecap="round"/>
+<text x="1080" y="119" font-size="11" text-anchor="middle" fill="#c26a00" font-weight="bold">+3V3</text>
+<polyline points="1080,200 1080,270" fill="none" stroke="#1f3a5f" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" data-net="SDA"/>
+<circle cx="1080" cy="270" r="3.3" fill="#1f3a5f"/>
+<g id="sym-R7" class="symbol" data-ref="R7" data-value="4,7 кОм">
+<circle class="pin" data-ref="R7" data-pin="1" cx="1160" cy="140" r="2" fill="none" stroke="none"/>
+<circle class="pin" data-ref="R7" data-pin="2" cx="1160" cy="200" r="2" fill="none" stroke="none"/>
+<line x1="1160" y1="140" x2="1160" y2="150" stroke="#1f3a5f" stroke-width="1.6" stroke-linecap="round"/>
+<rect x="1153" y="150" width="14" height="40" rx="0" fill="#fff" stroke="#222222" stroke-width="1.6"/>
+<line x1="1160" y1="190" x2="1160" y2="200" stroke="#1f3a5f" stroke-width="1.6" stroke-linecap="round"/>
+<text x="1146" y="168" font-size="11" text-anchor="end" fill="#1c1c1c" font-weight="bold">R7</text>
+<text x="1146" y="181" font-size="10" text-anchor="end" fill="#1c1c1c">4,7 кОм</text>
+</g>
+<line x1="1160" y1="140" x2="1160" y2="125" stroke="#c26a00" stroke-width="1.6" stroke-linecap="round" data-net="+3V3"/>
+<line x1="1150" y1="125" x2="1170" y2="125" stroke="#c26a00" stroke-width="2.6" stroke-linecap="round"/>
+<text x="1160" y="119" font-size="11" text-anchor="middle" fill="#c26a00" font-weight="bold">+3V3</text>
+<polyline points="1160,200 1160,310" fill="none" stroke="#1f3a5f" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" data-net="SCL"/>
+<circle cx="1160" cy="310" r="3.3" fill="#1f3a5f"/>
+<g id="sym-J1" class="symbol" data-ref="J1" data-value="CONN_1X05">
+<rect x="1300" y="130" width="80" height="200" rx="3" fill="#fff8e1" stroke="#222222" stroke-width="1.8"/>
+<text x="1340" y="122" font-size="11" text-anchor="middle" fill="#1c1c1c" font-weight="bold">J1  CONN_1X05</text>
+<text x="1310" y="154" font-size="10" text-anchor="start" fill="#1c1c1c">1  +5V</text>
+<circle class="pin" data-ref="J1" data-pin="1" cx="1300" cy="150" r="2" fill="none" stroke="none"/>
+<text x="1310" y="194" font-size="10" text-anchor="start" fill="#1c1c1c">2  +3V3</text>
+<circle class="pin" data-ref="J1" data-pin="2" cx="1300" cy="190" r="2" fill="none" stroke="none"/>
+<text x="1310" y="234" font-size="10" text-anchor="start" fill="#1c1c1c">3  GND</text>
+<circle class="pin" data-ref="J1" data-pin="3" cx="1300" cy="230" r="2" fill="none" stroke="none"/>
+<text x="1310" y="274" font-size="10" text-anchor="start" fill="#1c1c1c">4  SDA</text>
+<circle class="pin" data-ref="J1" data-pin="4" cx="1300" cy="270" r="2" fill="none" stroke="none"/>
+<text x="1310" y="314" font-size="10" text-anchor="start" fill="#1c1c1c">5  SCL</text>
+<circle class="pin" data-ref="J1" data-pin="5" cx="1300" cy="310" r="2" fill="none" stroke="none"/>
+</g>
+<polyline points="1300,150 1270,150" fill="none" stroke="#b03a2e" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" data-net="+5V"/>
+<line x1="1270" y1="142" x2="1270" y2="158" stroke="#b03a2e" stroke-width="2.6" stroke-linecap="round"/>
+<text x="1263" y="154" font-size="11" text-anchor="end" fill="#b03a2e" font-weight="bold">+5V</text>
+<polyline points="1300,190 1270,190" fill="none" stroke="#c26a00" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" data-net="+3V3"/>
+<line x1="1270" y1="182" x2="1270" y2="198" stroke="#c26a00" stroke-width="2.6" stroke-linecap="round"/>
+<text x="1263" y="194" font-size="11" text-anchor="end" fill="#c26a00" font-weight="bold">+3V3</text>
+<polyline points="1300,230 1280,230" fill="none" stroke="#1f3a5f" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" data-net="GND"/>
+<line x1="1280" y1="230" x2="1280" y2="237" stroke="#1f3a5f" stroke-width="1.6" stroke-linecap="round"/>
+<line x1="1270" y1="237" x2="1290" y2="237" stroke="#1f3a5f" stroke-width="2" stroke-linecap="round"/>
+<line x1="1274" y1="241.5" x2="1286" y2="241.5" stroke="#1f3a5f" stroke-width="2" stroke-linecap="round"/>
+<line x1="1277.5" y1="246" x2="1282.5" y2="246" stroke="#1f3a5f" stroke-width="2" stroke-linecap="round"/>
+<polyline points="900,575 900,620 1130,620" fill="none" stroke="#b03a2e" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" data-net="+5V"/>
+<line x1="890" y1="575" x2="910" y2="575" stroke="#b03a2e" stroke-width="2.6" stroke-linecap="round"/>
+<text x="900" y="569" font-size="11" text-anchor="middle" fill="#b03a2e" font-weight="bold">+5V</text>
+<polyline points="920,680 1130,680" fill="none" stroke="#1f3a5f" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" data-net="GND"/>
+<g id="sym-C1" class="symbol" data-ref="C1" data-value="100 нФ">
+<circle class="pin" data-ref="C1" data-pin="1" cx="920" cy="620" r="2" fill="none" stroke="none"/>
+<circle class="pin" data-ref="C1" data-pin="2" cx="920" cy="680" r="2" fill="none" stroke="none"/>
+<line x1="920" y1="620" x2="920" y2="646" stroke="#1f3a5f" stroke-width="1.6" stroke-linecap="round"/>
+<line x1="909" y1="646" x2="931" y2="646" stroke="#222222" stroke-width="2.2" stroke-linecap="round"/>
+<line x1="909" y1="654" x2="931" y2="654" stroke="#222222" stroke-width="2.2" stroke-linecap="round"/>
+<line x1="920" y1="654" x2="920" y2="680" stroke="#1f3a5f" stroke-width="1.6" stroke-linecap="round"/>
+<text x="934" y="648" font-size="11" text-anchor="start" fill="#1c1c1c" font-weight="bold">C1</text>
+<text x="934" y="661" font-size="10" text-anchor="start" fill="#1c1c1c">100 нФ</text>
+</g>
+<g id="sym-C2" class="symbol" data-ref="C2" data-value="1 мкФ">
+<circle class="pin" data-ref="C2" data-pin="1" cx="990" cy="620" r="2" fill="none" stroke="none"/>
+<circle class="pin" data-ref="C2" data-pin="2" cx="990" cy="680" r="2" fill="none" stroke="none"/>
+<line x1="990" y1="620" x2="990" y2="646" stroke="#1f3a5f" stroke-width="1.6" stroke-linecap="round"/>
+<line x1="979" y1="646" x2="1001" y2="646" stroke="#222222" stroke-width="2.2" stroke-linecap="round"/>
+<line x1="979" y1="654" x2="1001" y2="654" stroke="#222222" stroke-width="2.2" stroke-linecap="round"/>
+<line x1="990" y1="654" x2="990" y2="680" stroke="#1f3a5f" stroke-width="1.6" stroke-linecap="round"/>
+<text x="1004" y="648" font-size="11" text-anchor="start" fill="#1c1c1c" font-weight="bold">C2</text>
+<text x="1004" y="661" font-size="10" text-anchor="start" fill="#1c1c1c">1 мкФ</text>
+</g>
+<g id="sym-C3" class="symbol" data-ref="C3" data-value="100 нФ">
+<circle class="pin" data-ref="C3" data-pin="1" cx="1060" cy="620" r="2" fill="none" stroke="none"/>
+<circle class="pin" data-ref="C3" data-pin="2" cx="1060" cy="680" r="2" fill="none" stroke="none"/>
+<line x1="1060" y1="620" x2="1060" y2="646" stroke="#1f3a5f" stroke-width="1.6" stroke-linecap="round"/>
+<line x1="1049" y1="646" x2="1071" y2="646" stroke="#222222" stroke-width="2.2" stroke-linecap="round"/>
+<line x1="1049" y1="654" x2="1071" y2="654" stroke="#222222" stroke-width="2.2" stroke-linecap="round"/>
+<line x1="1060" y1="654" x2="1060" y2="680" stroke="#1f3a5f" stroke-width="1.6" stroke-linecap="round"/>
+<text x="1074" y="648" font-size="11" text-anchor="start" fill="#1c1c1c" font-weight="bold">C3</text>
+<text x="1074" y="661" font-size="10" text-anchor="start" fill="#1c1c1c">100 нФ</text>
+</g>
+<g id="sym-C4" class="symbol" data-ref="C4" data-value="1 мкФ">
+<circle class="pin" data-ref="C4" data-pin="1" cx="1130" cy="620" r="2" fill="none" stroke="none"/>
+<circle class="pin" data-ref="C4" data-pin="2" cx="1130" cy="680" r="2" fill="none" stroke="none"/>
+<line x1="1130" y1="620" x2="1130" y2="646" stroke="#1f3a5f" stroke-width="1.6" stroke-linecap="round"/>
+<line x1="1119" y1="646" x2="1141" y2="646" stroke="#222222" stroke-width="2.2" stroke-linecap="round"/>
+<line x1="1119" y1="654" x2="1141" y2="654" stroke="#222222" stroke-width="2.2" stroke-linecap="round"/>
+<line x1="1130" y1="654" x2="1130" y2="680" stroke="#1f3a5f" stroke-width="1.6" stroke-linecap="round"/>
+<text x="1144" y="648" font-size="11" text-anchor="start" fill="#1c1c1c" font-weight="bold">C4</text>
+<text x="1144" y="661" font-size="10" text-anchor="start" fill="#1c1c1c">1 мкФ</text>
+</g>
+<circle cx="920" cy="620" r="3.3" fill="#b03a2e"/>
+<circle cx="990" cy="620" r="3.3" fill="#b03a2e"/>
+<circle cx="1060" cy="620" r="3.3" fill="#b03a2e"/>
+<circle cx="990" cy="680" r="3.3" fill="#1f3a5f"/>
+<circle cx="1060" cy="680" r="3.3" fill="#1f3a5f"/>
+<circle cx="1025" cy="680" r="3.3" fill="#1f3a5f"/>
+<line x1="1025" y1="680" x2="1025" y2="687" stroke="#1f3a5f" stroke-width="1.6" stroke-linecap="round"/>
+<line x1="1015" y1="687" x2="1035" y2="687" stroke="#1f3a5f" stroke-width="2" stroke-linecap="round"/>
+<line x1="1019" y1="691.5" x2="1031" y2="691.5" stroke="#1f3a5f" stroke-width="2" stroke-linecap="round"/>
+<line x1="1022.5" y1="696" x2="1027.5" y2="696" stroke="#1f3a5f" stroke-width="2" stroke-linecap="round"/>
+<text x="900" y="725" font-size="10" text-anchor="start" fill="#6b6b6b">у U1 (вывод 8) и U2 (вывод 1)</text>
+<polyline points="1230,575 1230,620 1320,620" fill="none" stroke="#c26a00" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" data-net="+3V3"/>
+<line x1="1220" y1="575" x2="1240" y2="575" stroke="#c26a00" stroke-width="2.6" stroke-linecap="round"/>
+<text x="1230" y="569" font-size="11" text-anchor="middle" fill="#c26a00" font-weight="bold">+3V3</text>
+<polyline points="1250,680 1320,680" fill="none" stroke="#1f3a5f" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" data-net="GND"/>
+<g id="sym-C5" class="symbol" data-ref="C5" data-value="100 нФ">
+<circle class="pin" data-ref="C5" data-pin="1" cx="1250" cy="620" r="2" fill="none" stroke="none"/>
+<circle class="pin" data-ref="C5" data-pin="2" cx="1250" cy="680" r="2" fill="none" stroke="none"/>
+<line x1="1250" y1="620" x2="1250" y2="646" stroke="#1f3a5f" stroke-width="1.6" stroke-linecap="round"/>
+<line x1="1239" y1="646" x2="1261" y2="646" stroke="#222222" stroke-width="2.2" stroke-linecap="round"/>
+<line x1="1239" y1="654" x2="1261" y2="654" stroke="#222222" stroke-width="2.2" stroke-linecap="round"/>
+<line x1="1250" y1="654" x2="1250" y2="680" stroke="#1f3a5f" stroke-width="1.6" stroke-linecap="round"/>
+<text x="1264" y="648" font-size="11" text-anchor="start" fill="#1c1c1c" font-weight="bold">C5</text>
+<text x="1264" y="661" font-size="10" text-anchor="start" fill="#1c1c1c">100 нФ</text>
+</g>
+<g id="sym-C6" class="symbol" data-ref="C6" data-value="1 мкФ">
+<circle class="pin" data-ref="C6" data-pin="1" cx="1320" cy="620" r="2" fill="none" stroke="none"/>
+<circle class="pin" data-ref="C6" data-pin="2" cx="1320" cy="680" r="2" fill="none" stroke="none"/>
+<line x1="1320" y1="620" x2="1320" y2="646" stroke="#1f3a5f" stroke-width="1.6" stroke-linecap="round"/>
+<line x1="1309" y1="646" x2="1331" y2="646" stroke="#222222" stroke-width="2.2" stroke-linecap="round"/>
+<line x1="1309" y1="654" x2="1331" y2="654" stroke="#222222" stroke-width="2.2" stroke-linecap="round"/>
+<line x1="1320" y1="654" x2="1320" y2="680" stroke="#1f3a5f" stroke-width="1.6" stroke-linecap="round"/>
+<text x="1334" y="648" font-size="11" text-anchor="start" fill="#1c1c1c" font-weight="bold">C6</text>
+<text x="1334" y="661" font-size="10" text-anchor="start" fill="#1c1c1c">1 мкФ</text>
+</g>
+<circle cx="1250" cy="620" r="3.3" fill="#c26a00"/>
+<circle cx="1285" cy="680" r="3.3" fill="#1f3a5f"/>
+<line x1="1285" y1="680" x2="1285" y2="687" stroke="#1f3a5f" stroke-width="1.6" stroke-linecap="round"/>
+<line x1="1275" y1="687" x2="1295" y2="687" stroke="#1f3a5f" stroke-width="2" stroke-linecap="round"/>
+<line x1="1279" y1="691.5" x2="1291" y2="691.5" stroke="#1f3a5f" stroke-width="2" stroke-linecap="round"/>
+<line x1="1282.5" y1="696" x2="1287.5" y2="696" stroke="#1f3a5f" stroke-width="2" stroke-linecap="round"/>
+<text x="1230" y="725" font-size="10" text-anchor="start" fill="#6b6b6b">у U3 (вывод 8)</text>
+<text x="20" y="760" font-size="11" text-anchor="start" fill="#1c1c1c" font-weight="bold">Цвета:</text>
+<line x1="70" y1="756" x2="100" y2="756" stroke="#1f3a5f" stroke-width="2.4" stroke-linecap="round"/>
+<text x="106" y="760" font-size="10" text-anchor="start" fill="#1c1c1c">сигнал</text>
+<line x1="160" y1="756" x2="190" y2="756" stroke="#0b7a75" stroke-width="2.4" stroke-linecap="round"/>
+<text x="196" y="760" font-size="10" text-anchor="start" fill="#1c1c1c">VG</text>
+<line x1="225" y1="756" x2="255" y2="756" stroke="#b03a2e" stroke-width="2.4" stroke-linecap="round"/>
+<text x="261" y="760" font-size="10" text-anchor="start" fill="#1c1c1c">+5V</text>
+<line x1="296" y1="756" x2="326" y2="756" stroke="#c26a00" stroke-width="2.4" stroke-linecap="round"/>
+<text x="332" y="760" font-size="10" text-anchor="start" fill="#1c1c1c">+3V3</text>
+<text x="20" y="786" font-size="10" text-anchor="start" fill="#6b6b6b">Эталонная перерисовка: только то, что есть в netlist.net. Питание U1 (выводы 8 и 4) показано на U1A.</text>
+<text x="20" y="802" font-size="10" text-anchor="start" fill="#6b6b6b">Метаданные: &lt;g data-ref/data-value&gt; на символах, &lt;circle class="pin" data-ref data-pin&gt; в точках выводов, data-net на проводах.</text>
+<rect x="1010" y="752" width="410" height="68" rx="0" fill="none" stroke="#555" stroke-width="1.3"/>
+<text x="1020" y="770" font-size="12" text-anchor="start" fill="#1c1c1c" font-weight="bold">ph_orp_ise — AFE для электрохимических электродов</text>
+<text x="1020" y="786" font-size="10" text-anchor="start" fill="#1c1c1c">Нарисовано по netlist.net (KiCad 9.0.9, 2026-12-20)</text>
+<text x="1020" y="800" font-size="10" text-anchor="start" fill="#1c1c1c">20 компонентов, 14 цепей; связность проверена по геометрии</text>
+<text x="1020" y="814" font-size="10" text-anchor="start" fill="#6b6b6b">Справочная перерисовка; эталон — schematic.kicad_sch</text>
+<metadata><c2pa:manifest>AAAWgmp1bWIAAAAeanVtZGMycGEAEQAQgAAAqgA4m3EDYzJwYQAAABZcanVtYgAAAEdqdW1kYzJtYQARABCAAACqADibcQN1cm46YzJwYTo5N2VhYzk1MS0yN2M1LTQ0N2UtODc2YS03OTIxMGZlZjU4ZTIAAAADl2p1bWIAAAApanVtZGMyYXMAEQAQgAAAqgA4m3EDYzJwYS5hc3NlcnRpb25zAAAAALxqdW1iAAAARGp1bWRjYm9yABEAEIAAAKoAOJtxE2MycGEuaW5ncmVkaWVudC52MwAAAAAYYzJzaGNQtQcQw7ny6lJc5IVBwPkAAABwY2JvcqNpZGM6Zm9ybWF0bWltYWdlL3N2Zyt4bWxqaW5zdGFuY2VJRHgseG1wOmlpZDoyYjRmMWNlZC0wMmVlLTRhNmEtOTY0Yy0wNjFmZDIzMzEyNGVscmVsYXRpb25zaGlwaHBhcmVudE9mAAAB4mp1bWIAAABBanVtZGNib3IAEQAQgAAAqgA4m3ETYzJwYS5hY3Rpb25zLnYyAAAAABhjMnNoiAA1vcODmPUpSTpyqBSxBgAAAZljYm9yomdhY3Rpb25zgqJmYWN0aW9ua2MycGEub3BlbmVkanBhcmFtZXRlcnOha2luZ3JlZGllbnRzgaJjdXJseC1zZWxmI2p1bWJmPWMycGEuYXNzZXJ0aW9ucy9jMnBhLmluZ3JlZGllbnQudjNkaGFzaFgg6YgVe6Nmm71dsunmdvalmXchDVIqCM5CutVZFfXcEvSkZmFjdGlvbngdY29tLmFudGhyb3BpYy5jbGF1ZGUucHJvdmlkZWRqcGFyYW1ldGVyc6F4H2NvbS5hbnRocm9waWMub3JpZ2luLWNvbmZpZGVuY2VndW5rbm93bmtkZXNjcmlwdGlvbnhmQ2xhdWRlIHByb3ZpZGVkIHRoaXMgZmlsZSBhdCB0aGUgcmVxdWVzdCBvZiBhIHVzZXIgYW5kIG1heSBoYXZlIGNyZWF0ZWQgb3IgbW9kaWZpZWQgdGhlIGZpbGUgY29udGVudHMubXNvZnR3YXJlQWdlbnShZG5hbWVmQ2xhdWRlcmFsbEFjdGlvbnNJbmNsdWRlZPUAAADIanVtYgAAAEBqdW1kY2JvcgARABCAAACqADibcRNjMnBhLmhhc2guZGF0YQAAAAAYYzJzaDynoEUsvj+V5eOGxRONlEYAAACAY2JvcqVjYWxnZnNoYTI1NmNwYWRMAAAAAAAAAAAAAAAAZGhhc2hYIG9SNRtIxcdc9r5IZ52mjTtXf1L1UT/5N9eNKWZ8XFmjZG5hbWVuanVtYmYgbWFuaWZlc3RqZXhjbHVzaW9uc4GiZXN0YXJ0GZhFZmxlbmd0aBkeBAAAAj5qdW1iAAAAJ2p1bWRjMmNsABEAEIAAAKoAOJtxA2MycGEuY2xhaW0udjIAAAACD2Nib3KlY2FsZ2ZzaGEyNTZpc2lnbmF0dXJleE1zZWxmI2p1bWJmPS9jMnBhL3VybjpjMnBhOjk3ZWFjOTUxLTI3YzUtNDQ3ZS04NzZhLTc5MjEwZmVmNThlMi9jMnBhLnNpZ25hdHVyZWppbnN0YW5jZUlEeCx4bXA6aWlkOjgzNDUzNGIzLWY2MDctNGE4Mi1iZmQwLTYzZmVhNGEzMjdhMnJjcmVhdGVkX2Fzc2VydGlvbnODomN1cmx4LXNlbGYjanVtYmY9YzJwYS5hc3NlcnRpb25zL2MycGEuaW5ncmVkaWVudC52M2RoYXNoWCDpiBV7o2abvV2y6eZ29qWZdyENUioIzkK61VkV9dwS9KJjdXJseCpzZWxmI2p1bWJmPWMycGEuYXNzZXJ0aW9ucy9jMnBhLmFjdGlvbnMudjJkaGFzaFggjfhcUcxxCsUAT21h4RhjTCvhBuHSbdlboW9DqKqJUrWiY3VybHgpc2VsZiNqdW1iZj1jMnBhLmFzc2VydGlvbnMvYzJwYS5oYXNoLmRhdGFkaGFzaFggAikz4aJcyq3URvaLjkLGJF14R4E22utcNNlyiqgWosp0Y2xhaW1fZ2VuZXJhdG9yX2luZm+jZG5hbWVvQW50aHJvcGljIEZpbGVzZ3ZlcnNpb25lMS4wLjBrc3BlY1ZlcnNpb25lMi40LjAAABA4anVtYgAAAChqdW1kYzJjcwARABCAAACqADibcQNjMnBhLnNpZ25hdHVyZQAAABAIY2JvctKEWQISogEmGCFZAgowggIGMIIBjaADAgECAhRA5aAK7sI50L64g/oGQgU9Z1UTADAKBggqhkjOPQQDAzBJMRcwFQYDVQQKEw5BbnRocm9waWMsIFBCQzEuMCwGA1UEAxMlQW50aHJvcGljIENvbnRlbnQgQ3JlZGVudGlhbHMgUm9vdCBDQTAeFw0yNjA4MDcxODQzNTZaFw0yODA4MDYxOTQzNTZaMEQxFzAVBgNVBAoTDkFudGhyb3BpYywgUEJDMSkwJwYDVQQDEyBBbnRocm9waWMgQ2xhdWRlIENvbnRlbnQgU2lnbmluZzBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABJh6CmvLUBgFFNU0vUKlOVtE6djd17L5SuwX0LemFisBM3dkd/3cyjxFA3Qo5S46fX0/ihY0VZ7mfb9KF703t5OjWDBWMA4GA1UdDwEB/wQEAwIHgDAVBgNVHSUEDjAMBgorBgEEAYPoXgIBMAwGA1UdEwEB/wQCMAAwHwYDVR0jBBgwFoAUzlHiBIFOZFsj+OPEz5o+nMHXXMIwCgYIKoZIzj0EAwMDZwAwZAIwMXMdFJ4BetLLVY7ORuE9noqbbAZOZn/aArXyTwFAZfKrPzxF2vPoJNf1+UCdg1XGAjBwX1zd9WGqYkqmL5SFqw1QySjr1zJfpJM9+1rdDwSPLMOPOjKuiXjoU/pUUeG9RwmhY3BhZFkNngAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPZYQLJDnoXj83r00Zlo8Cijih4Rq1F8jODAzZJqUL9idj6Xq1f8qjFfwJsjvKyj5SEOJIU6i4UxYjt236vCiaWXLX8=</c2pa:manifest></metadata></svg>

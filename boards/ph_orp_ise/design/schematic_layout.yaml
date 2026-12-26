@@ -1,79 +1,65 @@
 # Factual sheet notes rendered in the lower-right annotation block.
 notes:
-  - "J2 centre conductor feeds U1A through R4; the BNC screen and J3 (banana) tie to VG."
-  - "U1A buffers the electrode input; U1B drives the 1.25 V virtual ground VG."
-  - "REF3025 2.5 V is divided by R1/R2 to VG_REF; U1B buffers VG_REF to VG."
-  - "U3 ADS1115 digitises AIN0 and AIN1; R3/R7 pull SDA/SCL up to +3V3."
-  - "+5V supplies U1, U2 and J1; +3V3 supplies U3, the I2C pull-ups and J1."
+  - "A. Input: J2 BNC -> R4 -> U1A buffer -> R5 -> AIN0; D2 clamps AIN0 to +3V3; BNC screen and J3 tie to VG."
+  - "B. Reference: REF3025 2.5 V -> R1/R2 divider 1.25 V (VG_REF) -> U1B buffer -> VG; R6 feeds AIN1."
+  - "C. ADC/I2C: U3 ADS1115 digitises AIN0/AIN1; R3/R7 pull SDA/SCL to +3V3; J1 carries +5V, +3V3, GND, SDA, SCL."
+  - "D. Decoupling: 100 nF + 1 uF per rail; C1-C4 on +5V (U1/U2), C5-C6 on +3V3 (U3)."
 
-# Functional sheets and symbol geometry substitutions for the candidate
-# diagen layout. The committed schematic remains the source of truth.
-# Region membership follows the signal chain so the drawing reads left to
-# right: electrode input -> buffer/AFE (with its feedback resistors) ->
-# reference -> ADC with its input clamps -> I/O.
+# Functional cascade partition (schematic_generation.md §6.1). Each block is
+# one complete cascade; rail-only decoupling is its own block.
 sheets:
-  input: [J2, J3, R4]
-  afe: [U1, R5, R6, C1, C2]
-  adc: [D2, U3, C5, C6]
-  ref: [U2, C3, C4]
-  vdiv: [R1, R2]
-  vg: []
-  # I2C pull-ups sit between the ADC and the connector, as in the reference,
-  # not past the connector on the far right.
-  pullups: [R3, R7]
-  io: [J1]
+  input: [J2, R4, U1, R5, D2]
+  reference: [U2, R1, R2, R6, J3]
+  adc_i2c: [U3, R3, R7, J1]
+  decoupling: [C1, C2, C3, C4, C5, C6]
 
 diagen:
-  # Functional floorplan in signal order: each region becomes a contiguous band
-  # of columns. Membership comes from the `sheets` mapping above, not a copy.
-  regions: [input, afe, ref, vdiv, vg, adc, pullups, io]
-  # Signal chain on one line of equal-height blocks; the virtual-ground stage
-  # (REF3025, its divider and U1B) forms the lower line, left to right, as in
-  # the reference drawing.
-  region_layout: "input:0,afe:0,adc:0,pullups:0,io:0,ref:1,vdiv:1,vg:1"
-  # Page-scale spacing between functional blocks at the same row and between
-  # the signal row and the reference row below it (grid units, 1.27 mm each).
-  # Node/column gaps give each block room for its rendered labels.
-  region_gap: 28
-  region_row_gap: 60
+  # Reading order A, B, C, D. The main signal chain (input -> ADC/I2C) is the
+  # top row; reference sits under input and decoupling under ADC, as in the
+  # golden reference.
+  regions: [input, reference, adc_i2c, decoupling]
+  region_layout: "input:0,adc_i2c:0,reference:1,decoupling:1"
+  region_titles:
+    input: "A. Вход: J2 BNC → R4 → U1A → R5 → AIN0"
+    reference: "B. Опора: U2→U1B→AIN1"
+    adc_i2c: "C. АЦП/I²C: AIN0/AIN1 → U3 → SDA/SCL → J1"
+    decoupling: "D. Развязка: C1–C4 +5V (U1/U2), C5–C6 +3V3 (U3)"
+  # Compact inter-block spacing: the blocks form one cluster inside A3.
+  region_gap: 22
+  region_row_gap: 26
   node_gap: 6
   column_gap: 6
-  # Align each series part's output pin to the row of the IC input it feeds;
-  # a conflicting upstream side keeps one reserved L. Routability-guarded.
   align_rows: true
-  # Bias nets that span regions: route them as one L-shaped trunk with
-  # orthogonal taps instead of a point-to-point detour, accepted only when it
-  # routes completely and does not add crossings (guarded re-route variant).
   bus_nets: [VG]
-  # The dual op-amp package is split by unit: unit 1 (U1A, input buffer) stays
-  # in AFE, unit 2 (U1B, virtual-ground buffer) joins the lower reference line.
+  # The dual op-amp package is split by unit: unit 1 (U1A) is the input
+  # buffer; unit 2 (U1B) belongs to the reference cascade with U2/R1/R2/R6.
   unit_regions:
-    U1: {2: vg}
+    U1: {2: reference}
   rails:
     "+5V": pos
     "+3V3": pos
     GND: gnd
-  # J2 is mirrored so its centre pin faces right, onto the R4 row: VIN_ELEC is
-  # then one straight span. J3 stays unflipped; flipping both puts the VG shield
-  # run through a symbol body (candidate geometry finding).
+  # J2 is mirrored so its centre pin faces right, onto the R4 row.
   hflip: [J2]
-  # Explicit input-side order: the connectors are sources (column 0), R4 is
-  # their series element (column 1), so the BNC centre -> R4 -> U1A pin 3 run
-  # stays straight and left-to-right.
+  # Input-side order: J2 is the source, R4 its series element, R5 the output
+  # series element; R6 is the reference output series element.
   rank:
     J2: 0
-    J3: 0
     R4: 1
-    # R5/R6 sit right of U1A so the buffer output feeds the ADC left to right.
+    # U1A takes its own column so the series-row alignment does not settle
+    # inside the R4 column and route VIN_ELEC through J2's body.
+    U1: 2
     R5: 2
     R6: 2
-  # Decoupling capacitors mounted pin-to-pin on a downward IC power pin.
-  # C3-C6 hang off upward (+5V/+3V3) IC pins; pin-mounting would flip their
-  # rail to the bottom, so they stay rail-up shunts with their own power
-  # symbols in the ref/adc regions instead.
-  decoupling:
-    C1: U1
-    C2: U1
+    # J1 sits after the I2C pull-ups in the ADC/I2C cascade.
+    J1: 4
+    # Spread the decoupling capacitors along one row inside block D.
+    C1: 0
+    C2: 1
+    C3: 2
+    C4: 3
+    C5: 4
+    C6: 5
   # Intentionally unused pins, in addition to the netlist's unconnected nets.
   nc:
     - [U3, "2"]

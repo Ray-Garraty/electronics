@@ -2,7 +2,7 @@
 
 Document type: normative engineering specification
 Status: active
-Last updated: 2026-12-19
+Last updated: 2026-12-26
 Precedence: `README.md` defines the workflow stages and gates; exact artifact paths
 are owned by the machine-readable artifact classification. This document owns the
 drawing, layout, generation and self-check rules delegated by Stage 3 and §6.8.1. On
@@ -21,9 +21,10 @@ never typed coordinate by coordinate.
    generated from it by `pcb circuit promote`; the committed schematic is regenerated
    and drift-checked. Every pin is either in a net or explicitly
    marked NC; every IC has power and ground; every power pin has decoupling.
-2. **Floorplan.** The design is organized into functional blocks (for example input,
-   AFE, ADC, reference, I/O) on one flat sheet. Signal flow is left to right, power
-   at the top, ground at the bottom.
+2. **Floorplan.** The design is organized into functional cascades (for example input,
+   AFE, ADC, reference, I/O) on one flat sheet according to the mandatory partition
+   strategy in §6.1. Signal flow is left to right, power at the top, ground at the
+   bottom.
 3. **Generation.** A deterministic harness placement builder
    (`harness/stages/schematic_layout.py`, ADR 0008) positions symbols from the netlist,
    the embedded KiCad symbol definitions and the board's layout hints in one pass; the
@@ -229,11 +230,13 @@ coordinates. There are no floating symbols.
   box never crosses a wire or another text.
 - A power symbol's name matches the netlist net name exactly.
 - Every IC shows and connects its power and ground pins. A 100 nF capacitor to
-  ground sits next to every power pin; a second bulk capacitor is allowed. The
-  decoupling capacitor is the nearest component on its rail inside the IC's block.
-  It is drawn power-up / ground-down: when the IC power pin faces up it is placed
-  as a rail shunt with its own power symbols (a 0-length named join) rather than
-  pin-to-pin, so the rail never ends up on the bottom.
+  ground per power pin (plus an optional bulk capacitor) is mandatory. All rail-only
+  bypass/bulk capacitors form one dedicated decoupling block (§6.1 rule 4), grouped
+  by rail and captioned with the host IC pin(s) they serve; they are not scattered
+  into signal cascade blocks. Each capacitor is drawn power-up / ground-down: when
+  the IC power pin faces up it is placed as a rail shunt with its own power symbols
+  (a 0-length named join) rather than pin-to-pin, so the rail never ends up on the
+  bottom.
 - Reference and bias voltages (`VREF`, `VBIAS`) are separate named nets.
 - A `PWR_FLAG` is kept for ERC, but its reference and value text are hidden; the
   symbol sits on the same net symbol so it does not add a second visible glyph.
@@ -245,6 +248,96 @@ coordinates. There are no floating symbols.
 
 Signal flows left to right, power comes from the top, ground sits at the bottom, and
 labels touch neither lines nor each other. The schematic reads at 100 % zoom.
+
+### 6.1 Functional cascade partition strategy (mandatory, all boards)
+
+These rules apply to every board and every schematic candidate. A board's layout file
+selects membership, reading order and titles, but MUST NOT relax the grouping rules.
+The partition is authored once in `design/schematic_layout.yaml` (`sheets`,
+`diagen.unit_regions`, `diagen.regions`, `diagen.region_layout`, block titles) and is
+validated before placement (§7 BLOCK-01).
+
+Terms:
+- **Functional cascade (block)** — one complete signal stage from its source to its
+  sink, or one dedicated support function of the board. A cascade is defined by
+  function and signal flow, never by component type, value, package or refdes order.
+- **Signal net** — every net not declared as a rail under `diagen.rails`. Reference
+  and bias distribution nets are signal nets even when they fan out to several blocks
+  as a declared bus.
+
+Rules:
+
+1. **One complete cascade per block.** Group components by the signal chain they
+   implement: source connector/transducer/input → protection and series conditioning
+   → active stage(s) → output conditioning → sink/load. Every series, shunt, divider,
+   filter, feedback, biasing and pull-up part belongs to the cascade of the net it
+   acts on. A chain MUST NOT be split into part-type fragments: separate `divider`,
+   `pull-ups`, `IO`, `buffer` or single-part blocks are forbidden. For example,
+   `reference → divider → buffer → output series resistor` is one block; `input
+   connector → series resistor → protection → amplifier → output series resistor →
+   converter input` is one block; `converter + bus pull-ups + interface connector` is
+   one block. A signal block MUST contain at least one active device, reference,
+   regulator, connector or transducer; a passive-only signal block is a defect.
+2. **Protection and output conditioning stay with their source cascade.** A clamp,
+   TVS, series resistor or filter on a net sits at the exit of the cascade that
+   produces the net, before the sink block; it is not moved to the receiver block. A
+   connector belongs to the cascade that carries its functional signals (signal input
+   to its input cascade, reference pad to the reference cascade, bus connector to the
+   interface cascade). A separate `I/O` block is allowed only for a connector that
+   carries signals of several independent cascades or has no owning cascade; it then
+   sits at the sheet edge next to its signals.
+3. **Reference and bias generation is one cascade.** Each independent reference/bias
+   domain — its source, divider, filter, buffer and buffered output series element —
+   is ONE block, placed adjacent to its loads. If the net is distributed to several
+   blocks it is declared in `diagen.bus_nets` and routed as a bus/trunk; it is never
+   fragmented into separate source, divider and buffer blocks.
+4. **Decoupling and rail-only support is one dedicated block.** All supply-rail
+   bypass/bulk capacitors and other parts connected only to rails and ground form one
+   dedicated `decoupling` (or `power`) block outside the signal-chain blocks, placed
+   last in reading order (for example bottom-right). Group its parts by rail and
+   caption each group with the host IC pin(s) it serves. Decoupling capacitors MUST
+   NOT be scattered into signal cascade blocks. A capacitor in a signal, feedback or
+   reference filter network is not rail-only and stays in that cascade.
+5. **Multi-unit packages.** Units of one package MAY be split across blocks only when
+   the units serve different cascades. Each placed unit belongs to the block that
+   contains its complete local sub-circuit (its signal source, load/feedback network
+   and sink); a unit MUST NOT be isolated in a block without the parts its signal
+   depends on. Package power/ground pins are shown on the primary unit.
+6. **Total, disjoint, non-empty coverage.** Every placed component reference and every
+   placed unit belongs to exactly one block (`sheets` for references,
+   `diagen.unit_regions` only for a split package's units). No part or unit may be
+   unassigned or duplicated, and every declared block MUST be non-empty after unit
+   assignment. Empty placeholder regions are forbidden.
+7. **Internal connectivity and minimal cuts.** Each signal block MUST be connected
+   through its internal signal nets (rails excluded). Partition so that signal nets
+   internal to a cascade stay inside its block and the number of cross-block signal
+   nets is minimal; a cross-block signal net MUST be a functional source→sink
+   interface between two cascades, not an incidental split of one cascade. Splitting
+   a cascade across blocks is allowed only when it cannot fit the sheet frame; the
+   split is at a named functional sub-interface and the reason is recorded in the
+   layout evidence.
+8. **Reading order, rows and compactness.** Letter blocks `A`, `B`, `C`, ... in
+   reading order. The primary signal chain runs left to right on the main row, one
+   cascade after another, with no cascade split between non-adjacent rows. The
+   reference/bias block sits on the parallel row beside the cascade(s) it feeds; the
+   interface/edge connector block sits next to its cascade; the decoupling block is
+   last (bottom/right). `diagen.regions` and `diagen.region_layout` MUST implement
+   this order; only declared bias buses or explicit source→sink cascade interfaces
+   may cross the row gap. Block gaps are the smallest values that clear labels and
+   frames — blocks form one compact cluster inside the frame, not isolated islands;
+   oversized empty gaps and empty sheet quadrants are layout defects.
+9. **Functional titles.** Each block carries a human-readable displayed title
+   `<letter>. <function>: <source> → <stages> → <sink>`, naming the signal path in
+   reading order (for example `A. Input: J1 → R1 → U1A → R2 → AIN0`), in addition to
+   the lowercase snake_case region id. A bare uppercase region key (`INPUT`, `AFE`,
+   `VDIV`, `PULLUPS`, `VG`) is not an acceptable heading. The title is stored with
+   the partition in the board layout data and rendered above the block frame.
+10. **No silent waiver.** Violation of rules 1–9 is a hard layout defect, not a style
+    preference. A board that cannot satisfy the strategy stops at Stage 3 and asks
+    the operator (Question Tool) or records an explicit operator decision; the
+    strategy is never relaxed by editing board data alone.
+
+### 6.2 Placement and labelling rules
 
 - Place the designator above a horizontal symbol or to the right of a vertical one.
   Place the value below it, or below the designator on the right. Both sit
@@ -259,20 +352,22 @@ labels touch neither lines nor each other. The schematic reads at 100 % zoom.
 - IC pin names go inside the body, pin numbers outside above the stub. Do not write
   the same text twice. The renderer shows pin numbers only as the source declares
   them (§3).
-- Separate functional blocks and title the large ones. The approved schematic is a
-  single flat sheet. Each titled block is enclosed by a dashed frame in the heading
-  colour, drawn around the block's parts and their rail/glyph annotations, with the
-  uppercased heading inside the frame's top-left corner. Block membership is per
-  component unit, so a dual op-amp's units can sit in different blocks and each is
-  framed only by its own block; frames never overlap one another or the sheet border.
+- Separate functional blocks per §6.1 and title every large block. The approved
+  schematic is a single flat sheet. Each titled block is enclosed by a dashed frame
+  in the heading colour, drawn around the block's parts and their rail/glyph
+  annotations, with the functional heading (§6.1 rule 9) inside the frame's
+  top-left corner. Block membership is per component unit, so a dual op-amp's units
+  can sit in different blocks under §6.1 rule 5 and each is framed only by its own
+  block; frames never overlap one another or the sheet border.
 - Name every fully routed signal net with one net label placed off its wire. A net
   that reaches a connector pin is labelled beside that connector pin, so the
   connector function is readable without tracing the run. A block heading is the
-  uppercased name of the region declared under `diagen.regions` in
-  `design/schematic_layout.yaml`, drawn above the region it groups.
-- Use the functional floorplan: input, then AFE, then ADC left to right; the
-  reference block beside the AFE; I/O at the right edge; power in a band above and
-  ground below. Keep units of one package together.
+  human-readable functional title of its block (§6.1 rule 9), drawn above the region
+  it groups; the bare region id is never displayed as the heading.
+- Use the functional floorplan of §6.1: cascades in signal order left to right on the
+  main row, reference/bias beside its loads, interface connector at the edge next to
+  its cascade, decoupling in its own last block; power symbols at the top, ground at
+  the bottom. Units of one package follow §6.1 rule 5.
 - Derive the block floorplan from signal connectivity. The hub block - the one
   incident to the largest number of cross-region signal nets - sits at the centre
   of the sheet on both axes: placement records the hub centre and the renderer
@@ -281,16 +376,18 @@ labels touch neither lines nor each other. The schematic reads at 100 % zoom.
   that minimise the distance from each connecting hub pin to its slot and keep
   each stack compact within the hub side length plus the two corner gaps; the
   blocks within a side are ordered by the connecting hub-pin position. Blocks
-  wired only through power or ground rails are auxiliary and sit in outer
-  columns outside the connected cluster.
+  wired only through power or ground rails (including the dedicated decoupling
+  block, §6.1 rule 4) are auxiliary and sit in outer columns outside the connected
+  cluster, with the decoupling block last in reading order.
   When no block dominates (the hub degree is at most twice the next region's
   degree) the declared region order and rows are kept. Without a dominant hub the
   content bounding box is centred in the frame on both axes.
 - Input on the left, output on the right. Feedback loops run below or above the
   amplifier.
 - Draw paired nets (differential inputs, symmetric dividers) symmetrically.
-- Keep related parts together: decoupling at its power pin, a divider next to its
-  reference, a clamp next to its input.
+- Keep related parts together per §6.1: a divider next to its reference, a clamp
+  next to its source cascade, output conditioning at its source cascade; rail-only
+  decoupling is grouped in the dedicated decoupling block, not at the IC pin.
 - Name a connector's pins by their signal function (`+5V`, `+3V3`, `DGND`, `SDA`,
   `SCL`), not by a placeholder such as `Pin_1`.
 
@@ -337,9 +434,16 @@ and SVG renderer consume - is measured and must satisfy all of:
 - COLLIN-01: no collinear wires of different nets.
 - ALIGN-01: a net joining two already-collinear pins is one straight segment.
 - ROUTE-01: every wired net is fully routed.
+- BLOCK-01: the §6.1 partition is total, disjoint and non-empty on refs and units;
+  every signal block is connected through internal signal nets and contains an
+  active/reference/connector/transducer part; no part-type-only signal block exists;
+  all rail-only decoupling parts are in the dedicated decoupling block; declared
+  block order/rows follow signal flow and every block has its functional title. The
+  check runs against the canonical netlist before placement and fails closed.
 
 A violated drawing gate is a hard error: fix the placement, the engine or the
-renderer and regenerate; it is never waived for a single net.
+renderer and regenerate; it is never waived for a single net. A violated partition
+rule is fixed in `design/schematic_layout.yaml`, never by relaxing the strategy.
 
 The canonical netlist, not the SVG, is the reference. The SVG is approved only after
 this comparison passes. The SVG-only generation path additionally runs under the
@@ -395,6 +499,12 @@ the same items against the coordinates.
 - [ ] No text overlaps another text, a wire or a symbol body, across every class.
 - [ ] No wire crosses a symbol body, text or a foreign pin.
 - [ ] No empty regions large enough to suggest a misplaced block.
+- [ ] Block partition follows §6.1: complete cascades per block, no part-type
+  fragments, no unassigned or split units without their local sub-circuit, every
+  signal block internally connected and non-empty.
+- [ ] Blocks are lettered/ordered left to right by signal flow; reference/bias sits
+  beside its loads; the dedicated decoupling block is last and grouped by rail.
+- [ ] Each block heading is a functional title with signal path, not a bare region key.
 - [ ] All text and graphics are inside the A3 landscape frame and its inner margin.
 - [ ] The double border, zone markers (`1`-`8`, `A`-`F`) and the lower-right title block are present and clear of the drawing.
 - [ ] Signal flows left to right; power is at the top, ground at the bottom.
@@ -404,7 +514,8 @@ the same items against the coordinates.
 - [ ] IC/op-amp/ADC/connector pin numbers are visible; R/C/D pin numbers are hidden.
 - [ ] Every pin lead visibly touches its symbol body; no capacitor lead gap remains.
 - [ ] Paired and symmetric nets are drawn symmetrically.
-- [ ] Decoupling capacitors sit at their power pins, not in a corner.
+- [ ] Rail-only decoupling capacitors are grouped in the dedicated decoupling block
+  and captioned with their host IC pins; no rail-only bypass sits in a signal block.
 - [ ] The smallest text reads without enlargement; no text is rotated.
 - [ ] The `<title>`, `<desc>` and sidecar content match the sheet that was drawn.
 
@@ -422,7 +533,7 @@ This section maps the rules above to the code and data that enforce them.
 | Deterministic placement and connectivity floorplan | `harness/stages/schematic_layout.py` (ADR 0008) | placement unit tests, one resolved `Drawing` |
 | Routing and `Drawing` assembly | vendored diagen router/geometry under `vendor/diagen/` | one resolved `Drawing` |
 | KiCad export | `harness/stages/diagen_kicad.py` | generated `.kicad_sch`, netlist equality |
-| Functional block grouping | `design/schematic_layout.yaml: sheets` (candidate only) | candidate layout evidence |
+| Functional cascade partition strategy (§6.1) | `design/schematic_layout.yaml` (`sheets`, `unit_regions`, `regions`, `region_layout`, titles) + `BLOCK-01` gate + G3 layout review | G3 partition evidence and `BLOCK-01` result |
 | Official symbol geometry | `design/schematic_layout.yaml: symbol_substitutions` | embedded `lib_symbols` |
 | Symbol conventions | `harness/gates/symbol_style.py` | `DSG-001`, `tests/harness/test_symbol_style.py` |
 | Wire connectivity | `harness/gates/connectivity.py` | G3, `tests/harness/test_connectivity.py` |

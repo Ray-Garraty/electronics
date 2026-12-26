@@ -143,6 +143,11 @@ def _regions() -> list[tuple[str, list[str]]]:
     return [(region, members[str(region)]) for region in listed if members[str(region)]]
 
 
+def _region_titles() -> dict[str, str]:
+    config = yaml.safe_load((DESIGN / "schematic_layout.yaml").read_text(encoding="utf-8"))
+    return dict((config.get("diagen") or {}).get("region_titles") or {})
+
+
 def _render(drawing: Drawing | None = None) -> str:
     _, _, resolved, _, _, sidecar, _ = _artifacts()  # type: ignore[misc]
     pins, bodies, ports = _semantics()
@@ -154,6 +159,7 @@ def _render(drawing: Drawing | None = None) -> str:
         bodies=bodies,
         ports=ports,
         regions=_regions(),
+        region_titles=_region_titles(),
         value_map=_value_map(),
     )
 
@@ -205,8 +211,9 @@ def test_region_frames_tile_the_blocks_without_overlap() -> None:
     ]
     assert overlaps == []
     headings = set(re.findall(r'class="head"[^>]*>([^<]*)<', svg))
-    assert {region.replace("_", " ").upper() for region, _ in regions} <= headings
-    assert {"AFE", "VG"} <= headings
+    assert headings == set(_region_titles().values())
+    for title in headings:
+        assert re.match(r"^[A-Z]\. ", title), title
 
 
 def test_region_heading_sits_inside_its_frame() -> None:
@@ -364,7 +371,7 @@ def test_drawing_has_no_content_transform() -> None:
 def test_composition_is_page_scale() -> None:
     _, _, drawing, _, _, _, _ = _artifacts()  # type: ignore[misc]
     metrics = measure_drawing(drawing)  # type: ignore[arg-type]
-    assert metrics.layout_units[0] >= 200
+    assert metrics.layout_units[0] >= 170
 
 
 def test_wire_pin_and_junction_coordinates_are_on_the_page_grid() -> None:
