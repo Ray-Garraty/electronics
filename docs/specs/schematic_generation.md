@@ -195,6 +195,16 @@ Two crossing wires without a dot are not connected.
   series parts such as a fuse, resistor or diode; when several linked rows
   exist, the connector takes the median linked row. A staircase of small jogs
   is not a substitute for alignment.
+- A resistive voltage divider is one vertical stack: the upper series resistor
+  and the lower ground-side resistor share a vertical axis, their signal pins
+  face each other across the intermediate node, and that node taps the receiver
+  pin on its row. Drawing one leg horizontally beside the other is forbidden.
+- A two-terminal shunt that clamps or pulls a signal net to a positive rail
+  (clamp diode, pull-up resistor) on a series part's output or on a same-region
+  receiver pin is drawn as a vertical tap beside that net, not as an anchor
+  column upstream of the series part or receiver. Multiple pull-ups on adjacent
+  bus pins sit side by side between the IC and the interface connector,
+  staggered so their bodies and labels clear.
 - Nets that cross the sheet (power, ground, buses) use power symbols and labels, not
   one long wire. A label with a single occurrence is an error.
 - A bias net that spans functional regions may be declared by the board as a
@@ -384,7 +394,8 @@ Rules:
   content bounding box is centred in the frame on both axes.
 - Input on the left, output on the right. Feedback loops run below or above the
   amplifier.
-- Draw paired nets (differential inputs, symmetric dividers) symmetrically.
+- Draw paired nets (differential inputs, symmetric dividers, bus pull-ups)
+  symmetrically.
 - Keep related parts together per §6.1: a divider next to its reference, a clamp
   next to its source cascade, output conditioning at its source cascade; rail-only
   decoupling is grouped in the dedicated decoupling block, not at the IC pin.
@@ -514,6 +525,8 @@ the same items against the coordinates.
 - [ ] IC/op-amp/ADC/connector pin numbers are visible; R/C/D pin numbers are hidden.
 - [ ] Every pin lead visibly touches its symbol body; no capacitor lead gap remains.
 - [ ] Paired and symmetric nets are drawn symmetrically.
+- [ ] Resistive dividers are vertical stacks; clamps and pull-ups tap their net
+  beside the source/receiver, not upstream or far from it.
 - [ ] Rail-only decoupling capacitors are grouped in the dedicated decoupling block
   and captioned with their host IC pins; no rail-only bypass sits in a signal block.
 - [ ] The smallest text reads without enlargement; no text is rotated.

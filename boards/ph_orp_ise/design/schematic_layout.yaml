@@ -30,6 +30,9 @@ diagen:
   node_gap: 6
   column_gap: 6
   align_rows: true
+  # Clamp D2 and I2C pull-ups R3/R7 tap their signal wires beside the source or
+  # receiver instead of forming upstream anchor columns (schematic_generation.md §4).
+  pullup_taps: true
   bus_nets: [VG]
   # The dual op-amp package is split by unit: unit 1 (U1A) is the input
   # buffer; unit 2 (U1B) belongs to the reference cascade with U2/R1/R2/R6.

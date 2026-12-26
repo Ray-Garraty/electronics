@@ -30,6 +30,7 @@ from .symbols import Port
 
 GAP_Y = 2  # minimum empty rows between nodes in one column
 LABEL_LINE = 0.85  # default baseline step between stacked label lines, in grid units
+TAP_SPACING = 8  # horizontal pitch between side-by-side pull-up taps, in grid units
 TRANSISTORS = ("npn", "pnp", "nmos", "pmos")
 
 
@@ -348,6 +349,11 @@ class Layout:
                 # faces the series resistor instead of the sheet margin.
                 inst.t = Transform(2, True) if c.id in self.hflip else Transform(0, mirror)
                 continue
+            pair = self._divider_pair(c.id)
+            if pair is not None:
+                _, top, _mid = pair
+                inst.t = Transform(_rot_to(sym, "U" if c.pins.get("a") == top else "D"))
+                continue
             na, nb = c.pins.get("a"), c.pins.get("b")
             ra, rb = self.orail(na) if na else None, self.orail(nb) if nb else None
             if ra is None and rb is None:
@@ -401,6 +407,52 @@ class Layout:
                 far = other.pins["b" if p == "a" else "a"]
                 if not self.is_signal(far):
                     return True
+        return False
+
+    def _divider_pair(self, cid):
+        """Return (lower_id, top_net, mid_net) when `cid` is the upper leg of
+        a resistive voltage divider (schematic_generation.md §4). The lower leg
+        is a resistor from the intermediate net to ground/negative."""
+        inst = self.insts.get(cid)
+        if inst is None or not hasattr(self, "net_pins"):
+            return None
+        c, sym = inst.comp, inst.sym
+        if not sym.two_terminal or len(c.pins) != 2 or sym.type != "resistor":
+            return None
+        na, nb = c.pins.get("a"), c.pins.get("b")
+        if na is None or nb is None or na == nb:
+            return None
+        if not (self.is_signal(na) and self.is_signal(nb)):
+            return None
+        for top, mid in ((na, nb), (nb, na)):
+            if not self._net_driven(top):
+                continue
+            for other, _pin in self.net_pins.get(mid, ()):
+                if other == cid:
+                    continue
+                oi = self.insts.get(other)
+                if oi is None:
+                    continue
+                oc = oi.comp
+                if not oi.sym.two_terminal or len(oc.pins) != 2 or oi.sym.type != "resistor":
+                    continue
+                info = self._shunt_info(other)
+                if info and info[1] == mid and self.orail(info[2]) in ("gnd", "neg"):
+                    return (other, top, mid)
+        return None
+
+    def _net_driven(self, net):
+        """Does `net` have a source or a non-input active pin?"""
+        for cid, p in self.net_pins.get(net, ()):
+            inst = self.insts.get(cid)
+            if inst is None:
+                continue
+            if inst.sym.source:
+                return True
+            if inst.sym.two_terminal or p not in inst.sym.pins:
+                continue
+            if inst.sym.pins[p].kind != "in":
+                return True
         return False
 
     # 2. grouping ----------------------------------------------------------------------
@@ -870,6 +922,23 @@ class Layout:
             if sides["pos"] and sides["low"]:
                 self._attach(sides["low"][0], sides["pos"][0], "under")
 
+        # c1) resistive dividers: the upper series resistor stacks its
+        # ground-side lower leg on the same vertical axis (schematic_generation.md §4).
+        for c in comps:
+            if taken(c.id):
+                continue
+            pair = self._divider_pair(c.id)
+            if pair is None:
+                continue
+            lower, _top, mid = pair
+            if taken(lower):
+                continue
+            info = self._shunt_info(lower)
+            if info is None:
+                continue
+            hp = "a" if c.pins.get("a") == mid else "b"
+            self._attach(lower, c.id, ("divider", hp, info[0]))
+
         # c2) pull-ups on the output net of a series part sit above the wire
         # just outside the `b` pin (tap), like the reference drawing, instead
         # of becoming an extra anchor column on the wrong side of the part.
@@ -890,13 +959,15 @@ class Layout:
                 break
 
         # c3) a pull-up on a net with no series part taps the wire above a
-        # same-region receiver pin instead of becoming an anchor column.
+        # same-region receiver pin instead of becoming an anchor column; an
+        # active receiver is preferred over an interface connector on the same net.
         for (snet, rnet), cid in list(shunt_anchor.items()) if self.pullup_taps else []:
             if taken(cid) or self.orail(rnet) != "pos":
                 continue
             sp = self._shunt_info(cid)[0]
             region = self.insts[cid].comp.attrs.get("region")
-            for c in comps:
+            hosts = []
+            for order, c in enumerate(comps):
                 if c.id == cid or taken(c.id):
                     continue
                 inst = self.insts[c.id]
@@ -909,10 +980,13 @@ class Layout:
                         continue
                     if inst.pin_dir(p) not in ("L", "R"):
                         continue
-                    self._attach(cid, c.id, ("tap", p, sp))
+                    connector = 1 if c.type == "connector" else 0
+                    hosts.append((connector, order, c.id, p))
                     break
-                if taken(cid):
-                    break
+            if hosts:
+                hosts.sort()
+                _, _, host_id, pin = hosts[0]
+                self._attach(cid, host_id, ("tap", pin, sp))
 
         # c4) a gate-drive series resistor stacks vertically above a low-side
         # gate pulldown on its output net, in line with the gate junction.
@@ -1106,6 +1180,11 @@ class Layout:
                     for b in nodes:
                         if a == b:
                             continue
+                        if node_nets[a] == {net} and self._series_output(b, net, driven):
+                            # A shunt on the output of a series part always sits
+                            # after it, even when island BFS distances differ.
+                            edges.add((b, a))
+                            continue
                         if a not in sink and b in sink:
                             edges.add((a, b))
                         elif (a in sink) == (b in sink) and dist[a] < dist[b]:
@@ -1119,12 +1198,29 @@ class Layout:
                             # A part that only hangs off this net is a shunt.
                             # When the carrier is a series part that ends on
                             # this net's `b` pin, the shunt sits on that part's
-                            # output and must come after it (a divider's ground
-                            # leg never sits left of its series part).
+                            # output and must come after it.
                             if self._series_output(b, net, driven):
                                 edges.add((b, a))
                             else:
                                 edges.add((a, b))
+        # A divider's upper leg follows the source/reference active part on
+        # its top net so the cascade reads source -> divider -> receiver.
+        for c in self.ckt.components:
+            if c.id in self.parent:
+                continue
+            pair = self._divider_pair(c.id)
+            if pair is None:
+                continue
+            _, top, _mid = pair
+            for oid, pin in self.net_pins.get(top, ()):
+                if oid == c.id or self.insts[oid].sym.two_terminal:
+                    continue
+                if pin not in self.insts[oid].sym.pins:
+                    continue
+                src, dst = root(oid), root(c.id)
+                edges.discard((dst, src))
+                if src != dst:
+                    edges.add((src, dst))
         outputs = {a for a in anchors if comps[a].type == "output"}
         edges = {(a, b) for a, b in edges if a not in outputs and comps[b].type != "input"}
         # cross-coupled pairs (latches) share a column: merge them for layering
@@ -1664,8 +1760,6 @@ class Layout:
             self._place_child(inst, parent, ("stack", hp, sp))
             pb = self._inst_box(self.insts[previous])
             cb = self._inst_box(inst)
-            import math
-
             d = parent.pin_dir(hp)
             if d == "U":
                 inst.t = inst.moved(0, math.floor(pb[1] - 0.6 - cb[3]))
@@ -1693,7 +1787,64 @@ class Layout:
                 for cid in self.sat_kind
             )
             drop = 1 if stacked else 3
-            inst.t = inst.moved(bx + out[0] * 3 - sx, by - drop - sy)
+            push = 3
+            if out[0] and not parent.sym.two_terminal:
+                corners = [
+                    parent.t.pt((parent.sym.body[0], parent.sym.body[1])),
+                    parent.t.pt((parent.sym.body[2], parent.sym.body[3])),
+                ]
+                body_left = min(x for x, _y in corners)
+                body_right = max(x for x, _y in corners)
+                body_w = body_right - body_left
+                overhang = 0.0
+                for pp, pin in parent.sym.pins.items():
+                    if pin.hidden or DIRS[parent.pin_dir(pp)][0] != out[0]:
+                        continue
+                    width = len(pin.name.strip()) * self.char_w
+                    if 2.0 * width + 1.0 <= body_w:
+                        continue
+                    overhang = max(overhang, width + 0.5)
+                if overhang:
+                    if out[0] > 0:
+                        need = body_right + 0.4 + overhang + 1.0 - bx
+                    else:
+                        need = bx + 1.0 - body_left + 0.4 + overhang
+                    push = max(push, math.ceil(need))
+            inst.t = inst.moved(bx + out[0] * push - sx, by - drop - sy)
+            siblings = sorted(
+                (
+                    cid
+                    for cid, child_kind in self.sat_kind.items()
+                    if self.parent.get(cid) == parent.comp.id
+                    and isinstance(child_kind, tuple)
+                    and child_kind[0] == "tap"
+                    and cid in self.insts
+                ),
+                key=lambda cid: (
+                    parent.pin_pos(self.sat_kind[cid][1])[1]
+                    if self.sat_kind[cid][1] in parent.sym.pins
+                    else 0,
+                    cid,
+                ),
+            )
+            if out[0] != 0 and inst.comp.id in siblings:
+                index = siblings.index(inst.comp.id)
+                inst.t = inst.moved(out[0] * index * TAP_SPACING, 0)
+            return
+        if isinstance(kind, tuple) and kind[0] == "divider":
+            _, hp, sp = kind
+            px, py = parent.pin_pos(hp)
+            d = parent.pin_dir(hp)
+            sx, sy = inst.pin_pos(sp)
+            gap = 0 if len(self.net_pins[parent.comp.pins[hp]]) == 2 else 2
+            if d == "D":
+                inst.t = inst.moved(px - sx, py + gap - sy)
+            elif d == "U":
+                inst.t = inst.moved(px - sx, py - gap - sy)
+            elif d == "L":
+                inst.t = inst.moved(px - gap - sx, py - sy)
+            else:
+                inst.t = inst.moved(px + gap - sx, py - sy)
             return
         if isinstance(kind, tuple):  # stacked on a vertical pin
             _, hp, sp = kind
@@ -1731,8 +1882,6 @@ class Layout:
             inst.t = inst.moved(px - sx, py - sy)
             pb = self._inst_box(parent)
             cb = self._inst_box(inst)
-            import math
-
             inst.t = inst.moved(math.ceil(pb[2] + 0.6 - cb[0]), 0)
             return
         raise ValueError(kind)
@@ -2463,6 +2612,8 @@ class Layout:
             if c.pins.get("a") == c.pins.get("b"):
                 continue
             if any(self.orail(value) is not None for value in c.pins.values()):
+                continue
+            if self._divider_pair(c.id) is not None:
                 continue
             net = c.pins.get("b")
             if net is None or not self.is_signal(net):

@@ -67,15 +67,15 @@ def _overlap(a: tuple[float, float, float, float], b: tuple[float, float, float,
 def test_dual_opamp_unit_can_sit_in_its_own_region() -> None:
     circuit, _ = _board()
     regions = {component.id: component.attrs.get("region") for component in circuit.components}
-    assert regions["U1.1"] == "afe"
-    assert regions["U1.2"] == "vg"
+    assert regions["U1.1"] == "input"
+    assert regions["U1.2"] == "reference"
 
 
 def test_reference_line_sits_below_the_signal_line() -> None:
     circuit, _ = _board()
     layout = _layout(circuit)
-    top_regions = {"input", "afe", "adc", "io"}
-    lower_regions = {"ref", "vdiv", "vg"}
+    top_regions = {"input", "adc_i2c"}
+    lower_regions = {"reference", "decoupling"}
     top = [node.y for node in layout.nodes if node.anchor.comp.attrs.get("region") in top_regions]
     lower = [
         node.y for node in layout.nodes if node.anchor.comp.attrs.get("region") in lower_regions
@@ -93,7 +93,7 @@ def test_bad_unit_region_is_rejected() -> None:
 def test_regions_are_contiguous_bands_in_declared_order() -> None:
     circuit, _ = _board()
     layout = _layout(circuit)
-    regions = ["input", "afe", "ref", "adc", "io"]
+    regions = ["input", "reference", "adc_i2c", "decoupling"]
 
     bands: dict[str, set[int]] = {}
     for node in layout.nodes:
@@ -101,28 +101,17 @@ def test_regions_are_contiguous_bands_in_declared_order() -> None:
         if region is not None:
             bands.setdefault(str(region), set()).add(node.layer)
 
-    assert [region for region in regions if region in bands] == [
-        region for region in regions if region in bands
-    ]
+    assert [region for region in regions if region in bands] == regions
     for previous, following in itertools.pairwise(regions):
-        if previous in bands and following in bands:
-            assert max(bands[previous]) < min(bands[following])
+        assert max(bands[previous]) < min(bands[following])
 
 
-def test_decoupling_caps_stay_in_their_ic_block_and_rail_up() -> None:
+def test_decoupling_caps_sit_in_their_block_and_rail_up() -> None:
     circuit, _ = _board()
     layout = _layout(circuit)
-    blocks = {
-        "C1": "afe",
-        "C2": "afe",
-        "C3": "ref",
-        "C4": "ref",
-        "C5": "adc",
-        "C6": "adc",
-    }
     components = {component.id: component for component in circuit.components}
-    for cap, block in blocks.items():
-        assert components[cap].attrs.get("region") == block, cap
+    for cap in ("C1", "C2", "C3", "C4", "C5", "C6"):
+        assert components[cap].attrs.get("region") == "decoupling", cap
         inst = layout.insts[cap]
         # pin "a" is the rail side after _orient_shunts: it must sit above
         # the ground pin so the sheet reads power-top / ground-bottom.
@@ -191,12 +180,12 @@ def test_region_gaps_and_rows_follow_the_layout_config() -> None:
             max(bottom, current[3]) if current else bottom,
         )
 
-    top_row = ["input", "afe", "adc", "pullups", "io"]
+    top_row = ["input", "adc_i2c"]
     for previous, following in itertools.pairwise(top_row):
         assert boxes[following][0] - boxes[previous][2] >= gap, (previous, following)
 
     top = min(boxes[name][1] for name in top_row)
-    lower_names = [name for name in ("ref", "vdiv", "vg") if name in boxes]
+    lower_names = [name for name in ("reference", "decoupling") if name in boxes]
     lower = min(boxes[name][1] for name in lower_names)
     assert lower - top >= max(boxes[name][3] for name in top_row) - top + row_gap
 
@@ -244,22 +233,43 @@ def test_divider_ground_leg_sits_after_its_series_part() -> None:
         )
     )
     layout = _layout(circuit)
-    assert layout.layer["R1"] < layout.layer["R2"]
+    node = layout.node_of["R1"]
+    assert layout.node_of["R2"] is node
+
+    def pin_xy(component: str, pin: str) -> tuple[float, float]:
+        px, py = layout.insts[component].pin_pos(pin)
+        return (node.x + px, node.y + py)
+
+    r1_a, r1_b = pin_xy("R1", "a"), pin_xy("R1", "b")
+    r2_a, r2_b = pin_xy("R2", "a"), pin_xy("R2", "b")
+    assert r1_a[0] == r1_b[0] == r2_a[0] == r2_b[0]
+    assert r1_a[1] < r1_b[1] < r2_a[1] < r2_b[1]
     drawing, report = build(circuit)
     assert report.ok, report.text()
     metrics = measure_drawing(drawing)
     assert metrics.bends_of("MID") == 0
 
 
-def test_board_divider_nets_are_straight() -> None:
+def test_board_divider_is_one_vertical_stack() -> None:
     circuit, _ = _board()
     layout = _layout(circuit)
-    assert layout.node_of["R1"].x < layout.node_of["R2"].x
+    node = layout.node_of["R1"]
+    assert layout.node_of["R2"] is node
+    assert layout.node_of["U2"].x < node.x
+
+    def pin_xy(component: str, pin: str) -> tuple[float, float]:
+        px, py = layout.insts[component].pin_pos(pin)
+        return (node.x + px, node.y + py)
+
+    r1_a, r1_b = pin_xy("R1", "a"), pin_xy("R1", "b")
+    r2_a, r2_b = pin_xy("R2", "a"), pin_xy("R2", "b")
+    assert r1_a[0] == r1_b[0] == r2_a[0] == r2_b[0]
+    assert r1_a[1] < r1_b[1] < r2_a[1] < r2_b[1]
     drawing, report = build(circuit)
     assert report.ok, report.text()
     metrics = measure_drawing(drawing)
-    assert metrics.bends_of("VREF_2V5") == 0
     assert metrics.bends_of("VG_REF") == 0
+    assert metrics.bends_of("VREF_2V5") <= 1
 
 
 def test_series_part_output_aligns_to_ic_input_row() -> None:
@@ -337,14 +347,12 @@ def test_board_cleanup_leaves_no_jog_short_or_collinear_wire() -> None:
 
 
 def test_board_bias_net_trunk_is_guarded() -> None:
-    """L4 on the board fixture: the declared bias trunk is rejected when it
-    cannot beat the baseline. VG already sits at the 7-bend geometric floor
-    (three source rows plus the U1B feedback wrap), so the guarded variant
-    leaves it unchanged rather than adding crossings. See the plan deviation."""
+    """L4 on the board fixture: the guarded declared-bus variant keeps VG on
+    its routed 6-bend, single-crossing shape instead of adding a jog."""
     assert "VG" in _config()["diagen"]["bus_nets"]
     circuit, _ = _board()
     drawing, report = build(circuit)
     assert report.ok, report.text()
     metrics = measure_drawing(drawing)
-    assert metrics.bends_of("VG") == 7
+    assert metrics.bends_of("VG") == 6
     assert metrics.crossings == 1

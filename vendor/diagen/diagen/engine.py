@@ -642,7 +642,18 @@ def _bias_backbone(net, att, blocked, pins, stubs):
             if len(path) < 2 or any(not clear(q) for q in path):
                 continue
             cost = sum(min(abs(a[0] - q[0]) + abs(a[1] - q[1]) for q in path) for a in att)
-            key = (cost, len(path), by, bx)
+            corners = 0
+            prev_dir = None
+            for a, b in zip(path, path[1:]):
+                step = (b[0] - a[0], b[1] - a[1])
+                direction = (
+                    (step[0] > 0) - (step[0] < 0),
+                    (step[1] > 0) - (step[1] < 0),
+                )
+                if prev_dir is not None and direction != prev_dir:
+                    corners += 1
+                prev_dir = direction
+            key = (cost + 8 * corners, len(path), by, bx)
             if best is None or key < best[0]:
                 best = (key, path)
     return best[1] if best else None

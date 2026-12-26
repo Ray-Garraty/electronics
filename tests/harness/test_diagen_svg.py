@@ -342,10 +342,19 @@ def test_bnc_centre_feeds_r4() -> None:
     assert layout.node_of["J2"].x < layout.node_of["R4"].x  # type: ignore[attr-defined]
 
 
-def test_i2c_pullups_sit_left_of_the_connector() -> None:
+def test_i2c_pullups_sit_between_the_adc_and_the_connector() -> None:
     bodies = dict(_semantics()[1])
     for pullup in ("R3", "R7"):
+        assert bodies["U3"][2] < bodies[pullup][0], pullup
         assert bodies[pullup][2] < bodies["J1"][0], pullup
+    r3, r7 = bodies["R3"], bodies["R7"]
+    assert r3[2] <= r7[0] or r7[2] <= r3[0]
+
+
+def test_ain0_clamp_sits_beside_the_r5_output() -> None:
+    bodies = dict(_semantics()[1])
+    d2_centre = (bodies["D2"][0] + bodies["D2"][2]) / 2.0
+    assert bodies["R5"][2] < d2_centre < bodies["U3"][0]
 
 
 def test_semantic_round_trip_matches_the_netlist() -> None:

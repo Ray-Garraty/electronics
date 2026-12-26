@@ -176,7 +176,7 @@ class LayoutRulesTest(unittest.TestCase):
         self.assertEqual(top[0], bottom[0])                        # vertical
         fb = "a" if r2.comp.pins["a"] == "fb" else "b"
         x, y = r2.pin_pos(fb)
-        self.assertEqual(top[0], x - 1 if r2.pin_dir(fb) == "L" else x + 1)
+        self.assertEqual(top[0], x)                                # same vertical stack
         self.assertGreater(top[1], y)                              # right below the junction
 
     def test_near_ports_of_adjacent_stages_get_separate_columns(self):

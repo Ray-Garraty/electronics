@@ -112,6 +112,7 @@ class _LayoutView(Protocol):
 
     def orail(self, net: str) -> str | None: ...
     def is_signal(self, net: str) -> bool: ...
+    def _divider_pair(self, cid: str) -> tuple[str, str, str] | None: ...
 
 
 def _view(layout: DeterministicLayout) -> _LayoutView:
@@ -120,6 +121,30 @@ def _view(layout: DeterministicLayout) -> _LayoutView:
 
 def _min_dy(first: _NodeView, second: _NodeView, gap: int) -> int:
     return int(_min_dy_raw(first, second, gap))
+
+
+def _divider_source_rows(
+    view: _LayoutView,
+    component: Component,
+    top: str,
+    top_row: float,
+) -> dict[int, int]:
+    desired: dict[int, int] = {}
+    region = component.attrs.get("region")
+    for other_id, other_pin in view.net_pins.get(top, ()):
+        if other_id == component.id:
+            continue
+        other_inst = view.insts.get(other_id)
+        other_node = view.node_of.get(other_id)
+        if other_inst is None or other_node is None or other_inst.sym.two_terminal:
+            continue
+        if other_node.anchor.comp.id != other_id:
+            continue
+        other_region = other_inst.comp.attrs.get("region")
+        if isinstance(region, str) and isinstance(other_region, str) and region != other_region:
+            continue
+        desired[other_node.id] = round(top_row - other_inst.pin_pos(other_pin)[1])
+    return desired
 
 
 class DeterministicLayout(Layout):
@@ -162,6 +187,7 @@ class DeterministicLayout(Layout):
         self._align_series_pin_rows()
         self._align_linked_pin_rows()
         self._align_series_pin_rows()
+        self._align_divider_sources()
         self._place_columns()
         self._pack_region_rows()
         self._normalise_origin()
@@ -198,6 +224,27 @@ class DeterministicLayout(Layout):
             return
         for col in view.cols:
             _align_column(view, col, desired, by_target=True)
+
+    def _align_divider_sources(self) -> None:
+        """Put a divider's source on the upper leg's pin row (schematic_generation.md §4)."""
+        view = _view(self)
+        desired: dict[int, int] = {}
+        for component in view.ckt.components:
+            pair = view._divider_pair(component.id)  # pyright: ignore[reportPrivateUsage]  # ADR 0008: reuse vendored helper
+            if pair is None:
+                continue
+            node = view.node_of.get(component.id)
+            inst = view.insts.get(component.id)
+            if node is None or inst is None or node.anchor.comp.id != component.id:
+                continue
+            _, top, _mid = pair
+            pin = "a" if component.pins.get("a") == top else "b"
+            top_row = node.y + inst.pin_pos(pin)[1]
+            desired.update(_divider_source_rows(view, component, top, top_row))
+        if not desired:
+            return
+        for col in view.cols:
+            _align_column(view, col, desired)
 
     def _pack_region_rows(self) -> None:
         view = _view(self)
@@ -281,6 +328,7 @@ class AlignedDeterministicLayout(DeterministicLayout):
     def _place(self) -> None:
         self._place_y()
         self._align_series_pin_rows()
+        self._align_divider_sources()
         self._place_columns()
         self._pack_region_rows()
         self._normalise_origin()
@@ -407,7 +455,12 @@ def _alignment_target(view: _LayoutView, component: Component) -> tuple[int, int
         return None
     rows.sort()
     row = rows[len(rows) // 2]
-    return node.id, round(row - inst.pin_pos(pin)[1])
+    target = round(row - inst.pin_pos(pin)[1])
+    if view._divider_pair(component.id) is not None:  # pyright: ignore[reportPrivateUsage]  # ADR 0008: reuse vendored helper
+        # The lower leg sits two rows below this pin; the tap row is the
+        # midpoint between the two facing pins (schematic_generation.md §4).
+        target -= 1
+    return node.id, target
 
 
 def _align_column(

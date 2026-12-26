@@ -44,11 +44,11 @@ def _segment(net: str, start: tuple[float, float], end: tuple[float, float]) -> 
 
 def test_baseline_layout_and_bend_totals_match_the_frozen_evidence() -> None:
     metrics = measure_drawing(_baseline())
-    assert metrics.layout_units == (238.2449, 146.1773)
-    assert metrics.extent_mm == (294.64, 134.62)
-    assert metrics.bends == 13
+    assert metrics.layout_units == (174.4295, 100.1773)
+    assert metrics.extent_mm == (147.32, 105.41)
+    assert metrics.bends == 17
     assert metrics.crossings == 1
-    assert metrics.segments == 31
+    assert metrics.segments == 35
 
 
 def test_baseline_per_net_bends_match_the_frozen_evidence() -> None:
@@ -56,17 +56,17 @@ def test_baseline_per_net_bends_match_the_frozen_evidence() -> None:
     expected = {
         "AIN0": 0,
         "AIN1": 2,
-        "SCL": 0,
+        "SCL": 3,
         "SDA": 1,
-        "VG": 7,
+        "VG": 6,
         "VG_REF": 0,
         "VIN_BUF": 0,
         "VIN_ELEC": 0,
-        "VOUT_A": 3,
-        "VREF_2V5": 0,
+        "VOUT_A": 4,
+        "VREF_2V5": 1,
     }
     assert {item.net: item.bends for item in metrics.nets} == expected
-    assert sum(expected.values()) == 13
+    assert sum(expected.values()) == 17
 
 
 def test_straight_net_has_no_bends() -> None:
@@ -128,5 +128,5 @@ def test_parallel_nets_kept_apart_are_not_collinear() -> None:
 
 def test_metrics_table_is_evidence_only() -> None:
     table = format_metrics_table(measure_drawing(_baseline()))
-    assert "| bends | 13 |" in table
-    assert "| VG | 11 | 7 |" in table
+    assert "| bends | 17 |" in table
+    assert "| VG | 10 | 6 |" in table

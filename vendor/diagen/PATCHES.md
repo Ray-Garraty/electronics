@@ -329,3 +329,46 @@ Changes:
   pull-up keeps the three-row drop.
 
 Effect: `+5V_RAW` and `+3V3_RAW` route with zero bends on `ecotitr_main`.
+
+## DG10-1: stacked resistive dividers and clear pull-up taps
+
+Rationale: a resistive voltage divider reads as one vertical stack with the
+receiver tapped at the midpoint row, not as two horizontal legs or an upstream
+anchor column; pull-ups and clamps tap their signal wire beside the source or
+receiver and must clear the host IC's pin-name text
+(schematic_generation.md §4).
+
+Changes:
+
+- `diagen/layout.py`: `_divider_pair` detects an upper series resistor whose
+  intermediate net carries a ground/negative-side resistor, requiring a source
+  or non-input active driver on the top net so feedback shunts are not
+  misclassified. The upper resistor orients vertically, the lower leg attaches
+  with a two-row gap when the midpoint net has other pins, and the divider
+  follows its source in the column order.
+- `diagen/layout.py`: pull-up/clamp taps on a non-two-terminal parent push
+  right of the parent body far enough to clear any visible same-side pin name
+  too long to fit inside; tap siblings are staggered by `TAP_SPACING`. A
+  same-region active receiver is preferred over a connector as the tap host.
+- `diagen/layout.py`: remove shadowing local `import math` statements in
+  `_place_child` (the module-level import already exists).
+
+Effect: `ph_orp_ise` R1/R2 form one vertical divider stack, VG_REF and
+VREF_2V5 route straight, and R3/R7 sit clear of U3 pin names between the ADC
+and J1 without changing `ecotitr_main`'s compact tap layout.
+
+## DG10-2: bend-aware bias trunk selection
+
+Rationale: the declared bias backbone picked the cheapest L trunk by distance
+alone, so a row one grid above the sink row won on cost and produced a
+one-grid jog at the last pin (SEG-01), which cleanup cannot rewrite without
+disconnecting interior taps.
+
+Changes:
+
+- `diagen/engine.py`: `_bias_backbone` adds the cost of each corner to the
+  candidate key, so an L trunk with a one-grid end step loses to a straight
+  clear row.
+
+Effect: `ph_orp_ise` VG routes with 6 bends, one crossing, zero jogs and zero
+avoidable short segments; `ecotitr_main` is unchanged.
