@@ -113,6 +113,19 @@ visual evaluation.
   with its positive-control sample labeled as such, include golden references only as labeled
   style references, and present the previews to the operator for visual evaluation. No production
   code, gate, spec or board artifact changes.
+- D-13 Operator direction after reviewing copperhead (2026-12-26): chose "Пересмотреть G3 под
+  label-pairs" to accept matched net-label pairs as connectivity for long-range/cross-group
+  signal nets (wires remain preferred where the engine routes them). Any change to `README.md`
+  Stage 3, the gate table, `docs/specs/schematic_generation.md` or
+  `harness/gates/connectivity.py` requires explicit operator approval as an SSOT amendment
+  before implementation. No gate, spec or production file changes in this plan.
+- D-14 Operator integration and closure direction (2026-12-26): "Пиши новый план-документ по
+  замене diagen на copperhead"; vendor a pinned copperhead commit with Apache-2.0 provenance and
+  a pinned Node runtime through the user-space toolchain (not a Python port); close this plan
+  with all new candidates recorded NO-GO under the current G3; ADR 0010 records both the NO-GO
+  verdicts and this separate operator decision; author
+  `docs/plans/019_schematic_engine_migration.md` as an operator-directed follow-up, not a
+  TASK-17 GO consequence.
 
 ## Candidate registry
 
@@ -512,7 +525,7 @@ visual evaluation.
         and every criterion.
       VALIDATES: `schematic_generation.md` §1, §2, §7, §8, §12; `README.md` §3 Stage 3, §7 G3.
 
-- [ ] TASK-13: Pilot kicaddy on both boards
+- [x] TASK-13: Pilot kicaddy on both boards
       DEPENDS ON: TASK-1, TASK-2, TASK-4, TASK-5
       PRECONDITIONS: TASK-1, TASK-2, TASK-4 and TASK-5 done; their result files exist under
         `/tmp/opencode/schematic_018_pilot/`; candidate reads only committed board inputs.
@@ -543,7 +556,7 @@ visual evaluation.
         every criterion.
       VALIDATES: `schematic_generation.md` §1, §2, §7, §8, §12; `README.md` §3 Stage 3, §7 G3.
 
-- [ ] TASK-14: Pilot redline deterministic engine on both boards
+- [x] TASK-14: Pilot redline deterministic engine on both boards
       DEPENDS ON: TASK-1, TASK-2, TASK-4, TASK-5
       PRECONDITIONS: TASK-1, TASK-2, TASK-4 and TASK-5 done; their result files exist under
         `/tmp/opencode/schematic_018_pilot/`; candidate reads only committed board inputs.
@@ -575,7 +588,7 @@ visual evaluation.
         every criterion.
       VALIDATES: `schematic_generation.md` §1, §2, §7, §8, §12; `README.md` §3 Stage 3, §7 G3.
 
-- [ ] TASK-15: Pilot cktir-flow and cktir-eda on both boards
+- [x] TASK-15: Pilot cktir-flow and cktir-eda on both boards
       DEPENDS ON: TASK-1, TASK-2, TASK-4, TASK-5
       PRECONDITIONS: TASK-1, TASK-2, TASK-4 and TASK-5 done; their result files exist under
         `/tmp/opencode/schematic_018_pilot/`; candidate reads only committed board inputs.
@@ -607,7 +620,7 @@ visual evaluation.
         criterion.
       VALIDATES: `schematic_generation.md` §1, §2, §7, §8, §12; `README.md` §3 Stage 3, §7 G3.
 
-- [ ] TASK-16: Score new candidates and record the new verdict
+- [x] TASK-16: Score new candidates and record the new verdict
       DEPENDS ON: TASK-10, TASK-11, TASK-12, TASK-13, TASK-14, TASK-15
       PRECONDITIONS: TASK-10..TASK-15 done; `RESULTS_VERDICT.md` and all five new candidate
         result files exist under `/tmp/opencode/schematic_018_pilot/`.
@@ -633,7 +646,7 @@ visual evaluation.
       VERIFICATION: no repository file changed; the new verdict table is complete.
       VALIDATES: `schematic_generation.md` §1, §12; `README.md` §3 Stage 3, §7 G3.
 
-- [ ] TASK-17: Write ADR 0010 and, on GO, author plan 019
+- [x] TASK-17: Write ADR 0010 and, on GO, author plan 019
       DEPENDS ON: TASK-16
       PRECONDITIONS: TASK-16 done; `/tmp/opencode/schematic_018_pilot/RESULTS_VERDICT_NEW.md`
         exists with an explicit GO/NO-GO; `RESULTS_VERDICT.md` is retained.
@@ -642,13 +655,14 @@ visual evaluation.
         consequences; on GO load the `plan-authoring` skill and author
         `docs/plans/019_schematic_engine_migration.md` for the winning engine; on NO-GO record
         that no acceptable OSS replacement was found, do not recommend diagen (D-8), and record
-        that a new architecture decision remains required; do not create plan 019 on NO-GO.
+        that a new architecture decision remains required; do not create plan 019 on NO-GO from
+        this card (D-14 separately directs plan 019 as an operator follow-up).
       DONE WHEN: `docs/adr/0010_schematic_engine_choice.md` exists and cites
         `RESULTS_VERDICT_NEW.md` and `RESULTS_VERDICT.md`; on GO
         `docs/plans/019_schematic_engine_migration.md` exists and passes
-        `scripts/checks/plans.py`; on NO-GO no plan 019 exists and the ADR records the no-diagen
-        next step; `git status --short` shows only the ADR (and plan 019 on GO) plus plan 018
-        checkpoint edits.
+        `scripts/checks/plans.py`; on NO-GO no plan 019 is authored by this card and the ADR
+        records the no-diagen next step (D-14 separately directs a plan 019); `git status --short`
+        shows only the ADR (and plan 019 on GO) plus plan 018 checkpoint edits.
       AFFECTS: docs/adr/0010_schematic_engine_choice.md;
         docs/plans/019_schematic_engine_migration.md
       READ SET: `docs/adr/0002-diagen-layout-engine.md`;
@@ -656,8 +670,8 @@ visual evaluation.
         `docs/specs/schematic_generation.md`; `README.md`.
       LOCKED DECISIONS: D-1; D-2; D-3; D-5; D-6; D-8; D-9; D-11.
       EVIDENCE: the ADR and, on GO, plan 019; `RESULTS_VERDICT_NEW.md` and `RESULTS_VERDICT.md`.
-      NO-GO: do not commit; do not create plan 019 on NO-GO; do not recommend diagen; do not
-        edit production code or gates.
+      NO-GO: do not commit; do not create plan 019 on NO-GO from this card (D-14 separately
+        directs plan 019); do not recommend diagen; do not edit production code or gates.
       ROLLBACK: delete the ADR and, on GO, plan 019 if the operator rejects the verdict; the
         tree returns to clean.
       SPEC IMPACT: new ADR 0010; no spec change in this plan.
@@ -666,7 +680,7 @@ visual evaluation.
         the operator asks for a commit.
       VALIDATES: `README.md` §3 Stage 3; `docs/code_style.md`; ADR 0002 and ADR 0008.
 
-- [ ] TASK-18: Closing adversarial run on scratch
+- [x] TASK-18: Closing adversarial run on scratch
       DEPENDS ON: TASK-17
       PRECONDITIONS: TASK-17 done; ADR 0010 exists; on GO plan 019 exists;
         `/tmp/opencode/schematic_018_pilot/` and the new candidate result files exist.
@@ -692,7 +706,7 @@ visual evaluation.
       VERIFICATION: `git status --short`; `RESULTS_ADVERSARIAL.md` is complete.
       VALIDATES: `schematic_generation.md` §8; `README.md` §7 G3.
 
-- [ ] TASK-19: Prepare SVG sample gallery for tested libraries
+- [x] TASK-19: Prepare SVG sample gallery for tested libraries
       DEPENDS ON: TASK-6, TASK-7, TASK-8, TASK-9, TASK-11
       PRECONDITIONS: TASK-6, TASK-7, TASK-8, TASK-9 and TASK-11 done; their result files and
         generated SVG outputs exist under `/tmp/opencode/schematic_018_pilot/`; D-12 recorded.
@@ -730,7 +744,7 @@ visual evaluation.
         tested library and both boards.
       VALIDATES: `schematic_generation.md` §1, §12; `README.md` §3 Stage 3.
 
-- [ ] TASK-20: Extend SVG sample gallery for new candidate pilots
+- [x] TASK-20: Extend SVG sample gallery for new candidate pilots
       DEPENDS ON: TASK-12, TASK-13, TASK-14, TASK-15, TASK-19
       PRECONDITIONS: TASK-12..TASK-15 and TASK-19 done; `RESULTS_SVG_GALLERY.md` and
         `svg_gallery/` exist; `RESULTS_PPKICAD_LAYOUT.md`, `RESULTS_KICADDY.md`,
@@ -791,6 +805,6 @@ visual evaluation.
 ## Progress
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the
 same step as the work, and an unticked card is not done.
-status: in_progress
-current_task: TASK-13
+status: completed
+current_task: none
 last_updated: 2026-12-26
