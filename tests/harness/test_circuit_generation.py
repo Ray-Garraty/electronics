@@ -6,22 +6,17 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from diagen import engine as diagen_engine
 
-from harness.gates.schematic import SchematicError, export_netlist
+from harness.gates.schematic import export_netlist
 from harness.resolve.context import resolve_context
 from harness.stages.circuit_source import (
-    _symbol_library,
+    CircuitGenerationError,
     build_circuit,
     canonical_schematic_sha256,
     canonical_schematic_text,
     canonical_svg_sha256,
     promote_circuit,
     render_circuit,
-)
-from harness.stages.schematic_layout import (
-    AlignedDeterministicLayout,
-    DeterministicLayout,
 )
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "workspace"
@@ -48,7 +43,7 @@ def test_build_generates_the_model_topology(tmp_path: Path) -> None:
     assert set(build.netlist.components) == {"J9", "R1", "R2", "U1"}
     assert set(build.netlist.nets) >= {"VIN", "MID", "OUT", "+5V", "GND"}
     assert build.kicad_text.startswith("(kicad_sch")
-    assert "diagen" in build.report_text or build.report_text
+    assert "copperhead" in build.report_text
 
 
 def test_generation_is_deterministic(tmp_path: Path) -> None:
@@ -80,26 +75,6 @@ def test_canonical_schematic_hash_excludes_symbol_snapshots() -> None:
     edited_drawing = text.replace('"10k"', '"11k"', 1)
     assert canonical_schematic_sha256(text) == canonical_schematic_sha256(edited_snapshot)
     assert canonical_schematic_sha256(text) != canonical_schematic_sha256(edited_drawing)
-
-
-def test_standalone_symbol_snapshot_loads_past_header_fields(tmp_path: Path) -> None:
-    board = tmp_path / "board"
-    design = board / "design"
-    design.mkdir(parents=True)
-    (design / "DEMO.kicad_sym").write_text(
-        "(kicad_symbol_lib\n"
-        "  (version 20241209)\n"
-        '  (generator "pcb-harness")\n'
-        '  (symbol "local:DEMO"\n'
-        '    (symbol "DEMO_1_1" (pin power_in line (at 0 0 0) (length 0)\n'
-        '      (name "V+" (effects (font (size 1.27 1.27))))\n'
-        '      (number "1" (effects (font (size 1.27 1.27)))))))\n'
-        "  (embedded_fonts no))\n",
-        encoding="utf-8",
-    )
-    library = _symbol_library(board)
-    assert "local:DEMO" in library
-    assert "DEMO" not in library
 
 
 def test_render_writes_candidate_without_touching_committed_files(tmp_path: Path) -> None:
@@ -143,21 +118,13 @@ def test_round_trip_failure_fails_closed(tmp_path: Path, monkeypatch: pytest.Mon
         return path
 
     monkeypatch.setattr("harness.stages.schematic.export_netlist_file", _export)
-    with pytest.raises(SchematicError, match=r"component set|round-trip"):
+    with pytest.raises(CircuitGenerationError, match=r"component set|round-trip"):
         build_circuit(root, context.root)
 
 
-def test_generation_uses_the_deterministic_seam_without_search(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_generation_uses_the_copperhead_engine(tmp_path: Path) -> None:
     root = _workspace(tmp_path)
     context = resolve_context(root, "synth_board", {})
-
-    def fail(*args: object, **kwargs: object) -> None:
-        raise AssertionError("production generation must not run the diagen search")
-
-    monkeypatch.setattr(diagen_engine, "build_with_layout", fail)
-    monkeypatch.setattr(diagen_engine, "search_budget", fail)
     build = build_circuit(root, context.root)
-    assert isinstance(build.layout, (AlignedDeterministicLayout, DeterministicLayout))
+    assert '(generator "copperhead-draft")' in build.kicad_text
     assert build.kicad_text and build.svg and build.sidecar

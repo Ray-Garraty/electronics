@@ -512,12 +512,26 @@ def circuit_values(repo_root: Path, board_root: Path) -> dict[str, str]:
     return values
 
 
+def generation_netlist(circuit: CanonicalCircuit) -> Netlist:
+    """The model as a netlist, with no-connect pins as unconnected nets."""
+    nets: dict[str, frozenset[PinKey]] = {
+        name: frozenset(nodes) for name, nodes in circuit.nets.items()
+    }
+    for ref, pin in sorted(circuit.no_connects):
+        nets[f"unconnected-({ref}-{pin})"] = frozenset({(ref, pin)})
+    return Netlist(
+        components=MappingProxyType(circuit.component_pins()),
+        nets=MappingProxyType(nets),
+    )
+
+
 __all__ = [
     "CIRCUIT_RELPATH",
     "CanonicalCircuit",
     "CircuitError",
     "ResolvedPart",
     "circuit_values",
+    "generation_netlist",
     "load_circuit",
     "load_circuit_document",
 ]

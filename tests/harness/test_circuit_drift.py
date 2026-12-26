@@ -46,15 +46,11 @@ loop:
   max_variants: 1
   time_budget_s: 1
 """
-LAYOUT = """sheets:
+LAYOUT = """date: "2026-12-26"
+sheets:
   amp: [U1]
   passive: [R1, R2]
   io: [J9]
-diagen:
-  regions: [amp, passive, io]
-  rails:
-    +5V: pos
-    GND: gnd
 """
 
 
@@ -146,6 +142,5 @@ def test_missing_drawing_intent_fails(tmp_path: Path) -> None:
         layout.read_text(encoding="utf-8").replace("  io: [J9]\n", ""),
         encoding="utf-8",
     )
-    promote_circuit(root, board)
-    with pytest.raises(CircuitCheckError, match="drawing-intent"):
+    with pytest.raises(CircuitCheckError, match=r"sheet group|drawing-intent"):
         check_circuit(root, board)

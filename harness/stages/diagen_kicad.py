@@ -15,6 +15,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Protocol, cast
 
+from diagen.engine import build_once, score  # pyright: ignore[reportUnknownVariableType]  # DG7: vendored diagen is untyped
 from diagen.geom import Drawing
 from diagen.layout import Layout, Node
 from diagen.netlist import Circuit
@@ -24,7 +25,17 @@ from harness.gates.connectivity import on_segment, transform_point
 from harness.gates.netlist import Netlist
 from harness.gates.schematic_geometry import junction_points
 from harness.gates.sexpr import quote
-from harness.stages.diagen_adapter import GRID_MM, ImportedSymbol, SymbolTable
+from harness.stages.diagen_adapter import (
+    GRID_MM,
+    DiagenAdapterError,
+    ImportedSymbol,
+    SymbolTable,
+)
+from harness.stages.schematic_layout import (
+    AlignedDeterministicLayout,
+    DeterministicLayout,
+    SchematicLayoutError,
+)
 
 _NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "https://pcb-harness.invalid/diagen-kicad")
 _ANGLE_ORDER = (0, 90, 180, 270)
@@ -1181,4 +1192,53 @@ def export_kicad(
     )
 
 
-__all__ = ["DiagenExportError", "KiCadExport", "export_kicad"]
+class _Report(Protocol):
+    ok: bool
+    warnings: list[str]
+    unrouted: list[str]
+
+    def text(self) -> str: ...
+
+
+def resolve_drawing(circuit: Circuit) -> tuple[Drawing, _Report, Layout]:
+    """Place and route once with the deterministic layout that fits and routes.
+
+    Both candidates are one constructive placement and one route with no trial
+    search (ADR 0008); a candidate that cannot fit the A3 frame fails before
+    routing. When more than one candidate routes, the one with the lower
+    readability score (fewer warnings, wires, crossings and bends, smaller
+    area) wins, with the class name as a deterministic tie-break.
+    """
+    failures: list[_Report] = []
+    candidates: list[tuple[int, float, str, Drawing, _Report, Layout]] = []
+    for layout_cls in (AlignedDeterministicLayout, DeterministicLayout):
+        try:
+            drawing, report, layout = cast(
+                tuple[Drawing, _Report, Layout],
+                build_once(circuit, {"_rounds": 6, "_cleanup": True}, layout_cls),
+            )
+        except SchematicLayoutError:
+            continue
+        if report.ok:
+            candidates.append(
+                (
+                    len(report.warnings),
+                    cast(float, score(report)),
+                    layout_cls.__name__,
+                    drawing,
+                    report,
+                    layout,
+                )
+            )
+        else:
+            failures.append(report)
+    if candidates:
+        _, _, _, drawing, report, layout = min(candidates, key=lambda item: item[:3])
+        return drawing, report, layout
+    if failures:
+        report = min(failures, key=lambda item: len(item.unrouted))
+        raise DiagenAdapterError("diagen report is not OK: " + report.text())
+    raise DiagenAdapterError("diagen: no deterministic placement fits the A3 frame")
+
+
+__all__ = ["DiagenExportError", "KiCadExport", "export_kicad", "resolve_drawing"]

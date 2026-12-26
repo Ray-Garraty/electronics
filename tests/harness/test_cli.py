@@ -22,6 +22,12 @@ def _workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return root
 
 
+def _declare_local_j9(root: Path) -> None:
+    manifest = root / "boards" / "synth_board" / "board.yaml"
+    text = manifest.read_text(encoding="utf-8").replace("local_parts: []", "local_parts: [J9]")
+    manifest.write_text(text, encoding="utf-8")
+
+
 def _hash(output: str, name: str) -> str:
     match = re.search(rf"{name}=([0-9a-f]{{64}})", output)
     assert match is not None
@@ -422,12 +428,13 @@ def test_schematic_relayout_writes_diagen_candidate_evidence(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     root = _workspace(tmp_path, monkeypatch)
+    _declare_local_j9(root)
     assert main(["schematic", "relayout"]) == 0
     assert "board=synth_board" in capsys.readouterr().out
     candidate = root / "boards" / "synth_board" / "output" / "diagen"
     assert (candidate / "kicad" / "diagen.kicad_sch").is_file()
     assert (candidate / "svg" / "diagen.svg").is_file()
-    assert (candidate / "diagen_report.md").read_text(encoding="utf-8").startswith("OK")
+    assert "drafted:" in (candidate / "copperhead_report.md").read_text(encoding="utf-8")
     assert (candidate / "hashes.json").is_file()
 
 
@@ -437,12 +444,13 @@ def test_schematic_promote_replaces_schematic_with_a_diagen_export(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     root = _workspace(tmp_path, monkeypatch)
+    _declare_local_j9(root)
     assert main(["schematic", "promote"]) == 0
     assert "svg=boards/synth_board/design/schematic.svg" in capsys.readouterr().out
     schematic = (root / "boards" / "synth_board" / "design" / "schematic.kicad_sch").read_text(
         encoding="utf-8"
     )
-    assert '(generator "diagen")' in schematic
+    assert '(generator "copperhead-draft")' in schematic
 
 
 def test_schematic_rejects_removed_schematizer_options(

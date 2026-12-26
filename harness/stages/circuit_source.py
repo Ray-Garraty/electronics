@@ -12,29 +12,24 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import uuid
-from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from types import MappingProxyType
 
-from harness.gates.circuit import CanonicalCircuit, CircuitError, load_circuit
-from harness.gates.netlist import Netlist, PinKey
-from harness.gates.schematic import SCHEMATIC_PATH, SIDECAR_PATH
-from harness.gates.sexpr import Node, parse, quote
+from harness.gates.circuit import generation_netlist
+from harness.gates.netlist import connected_nets
+from harness.gates.schematic import (
+    SCHEMATIC_PATH,
+    SIDECAR_PATH,
+    SchematicError,
+    export_netlist,
+)
+from harness.gates.sexpr import Node, parse
 from harness.render.schematic import sidecar_json
 from harness.render.svg import canonical_svg_text
-from harness.stages.schematic import (
-    DiagenBuild,
-    build_diagen_from,
-    verify_round_trip,
-)
-from harness.stages.symbol_units import merge_power_units
+from harness.stages.schematic import CopperheadBuild, build_copperhead
 
 CANDIDATE_DIR = Path("output") / "circuit"
 SYMBOL_SUFFIX = ".kicad_sym"
-_UNCONNECTED = "unconnected-"
-_UUID_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "https://pcb-harness.invalid/circuit-source")
 _GENERATOR_LINE = re.compile(r"^\s*\(generator(?:_version)?\s")
 
 
@@ -140,14 +135,14 @@ def _matching_paren(text: str, start: int) -> int:
     raise CircuitGenerationError("circuit: unterminated symbol S-expression")
 
 
-def _container(text: str, tag: str) -> tuple[int, int]:
+def container_bounds(text: str, tag: str) -> tuple[int, int]:
     start = text.find(f"({tag}")
     if start < 0:
         return (-1, -1)
     return start, _matching_paren(text, start)
 
 
-def _direct_symbols(block: str) -> list[tuple[str, str]]:
+def direct_symbol_blocks(block: str) -> list[tuple[str, str]]:
     """Return ``(name, text)`` for direct child symbols of a container body."""
     symbols: list[tuple[str, str]] = []
     index = 1
@@ -163,155 +158,16 @@ def _direct_symbols(block: str) -> list[tuple[str, str]]:
     return symbols
 
 
-def _symbol_library(board_root: Path) -> dict[str, str]:
-    library: dict[str, str] = {}
-    design = board_root / "design"
-    if design.is_dir():
-        for path in sorted(design.glob(f"*{SYMBOL_SUFFIX}")):
-            try:
-                text = path.read_text(encoding="utf-8")
-            except OSError as exc:
-                raise CircuitGenerationError(
-                    f"circuit: cannot read snapshot '{path}': {exc}"
-                ) from exc
-            start, end = _container(text, "kicad_symbol_lib")
-            if start < 0:
-                continue
-            for name, block in _direct_symbols(text[start:end]):
-                library.setdefault(name, block)
-                if ":" not in name:
-                    library.setdefault(f"local:{name}", block)
-    schematic = board_root / SCHEMATIC_PATH
-    if schematic.is_file():
-        text = schematic.read_text(encoding="utf-8")
-        start, end = _container(text, "lib_symbols")
-        if start >= 0:
-            for name, block in _direct_symbols(text[start:end]):
-                library.setdefault(name, block)
-    return library
-
-
-def _required_symbols(circuit: CanonicalCircuit) -> list[str]:
-    return sorted({part.symbol for part in circuit.parts.values()})
-
-
-def _assemble(library: Mapping[str, str], symbols: list[str]) -> str:
-    blocks: list[str] = []
-    for symbol in symbols:
-        block = library.get(symbol)
-        if block is None:
-            block = library.get(symbol.rsplit(":", 1)[-1])
-        if block is None:
-            block = library.get(f"local:{symbol}")
-        if block is None:
-            raise CircuitGenerationError(
-                f"circuit: no symbol snapshot for '{symbol}'; add it under design/ "
-                "or to the committed schematic lib_symbols"
-            )
-        blocks.append(block)
-    return "(lib_symbols\n" + "\n".join(blocks) + ")"
-
-
-def _units(block: str) -> list[int]:
-    units = {
-        int(match.group(1))
-        for match in re.finditer(r'\(symbol\s+"[^"]*_(\d+)_\d+"', block)
-        if int(match.group(1)) > 0
-    }
-    return sorted(units) or [1]
-
-
-def _placed_node(part_ref: str, symbol: str, unit: int, value: str, footprint: str) -> str:
-    identity = f"{part_ref}:{unit}"
-    return "\n".join(
-        [
-            f"  (symbol (lib_id {quote(symbol)}) (at 0 0 0) (unit {unit})",
-            "    (in_bom yes) (on_board yes) (dnp no)",
-            f"    (uuid {quote(str(uuid.uuid5(_UUID_NAMESPACE, identity)))})",
-            f'    (property "Reference" {quote(part_ref)}',
-            "      (at 0 0 0) (effects (font (size 1.27 1.27))))",
-            f'    (property "Value" {quote(value)}',
-            "      (at 0 0 0) (effects (font (size 1.27 1.27))))",
-            f'    (property "Footprint" {quote(footprint)}',
-            "      (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))",
-            '    (property "Datasheet" ""',
-            "      (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes))))",
-        ]
-    )
-
-
-def build_scaffold(board_root: Path, circuit: CanonicalCircuit) -> str:
-    """Assemble the schematic scaffold (symbols + placed units + title)."""
-    title = circuit.title or board_root.name
-    library = _symbol_library(board_root)
-    symbols = _assemble(library, _required_symbols(circuit))
-    preliminary = "\n".join(
-        [
-            "(kicad_sch",
-            "  (version 20250114)",
-            '  (generator "pcb-harness")',
-            '  (generator_version "9.0")',
-            '  (uuid "00000000-0000-0000-0000-000000000000")',
-            '  (paper "A3")',
-            symbols,
-            "  (title_block",
-            f"    (title {quote(title)}))",
-            ")",
-        ]
-    )
+def build_circuit(repo_root: Path, board_root: Path) -> CopperheadBuild:
+    """Generate the verified copperhead build from ``design/circuit.yaml``."""
+    _ = repo_root
     try:
-        merged = merge_power_units(preliminary)
-    except Exception as exc:
-        raise CircuitGenerationError(f"circuit: cannot merge symbol units: {exc}") from exc
-    start, end = _container(merged, "lib_symbols")
-    if start < 0:
-        raise CircuitGenerationError("circuit: assembled scaffold has no lib_symbols")
-    merged_symbols = dict(_direct_symbols(merged[start:end]))
-    placed: list[str] = []
-    for ref in sorted(circuit.parts):
-        part = circuit.parts[ref]
-        block = merged_symbols.get(part.symbol) or merged_symbols.get(
-            part.symbol.rsplit(":", 1)[-1]
-        )
-        if block is None:
-            raise CircuitGenerationError(f"circuit: no merged symbol for '{part.symbol}'")
-        placed.extend(
-            _placed_node(ref, part.symbol, unit, part.value, part.footprint)
-            for unit in _units(block)
-        )
-    body = merged.rstrip()
-    if not body.endswith(")"):
-        raise CircuitGenerationError("circuit: assembled scaffold is not a closed list")
-    return body[:-1] + "\n".join(placed) + "\n)\n"
-
-
-def generation_netlist(circuit: CanonicalCircuit) -> Netlist:
-    """The model as a netlist, with no-connect pins as unconnected nets."""
-    nets: dict[str, frozenset[PinKey]] = {
-        name: frozenset(nodes) for name, nodes in circuit.nets.items()
-    }
-    for ref, pin in sorted(circuit.no_connects):
-        nets[f"{_UNCONNECTED}({ref}-{pin})"] = frozenset({(ref, pin)})
-    return Netlist(
-        components=MappingProxyType(circuit.component_pins()),
-        nets=MappingProxyType(nets),
-    )
-
-
-def build_circuit(repo_root: Path, board_root: Path) -> DiagenBuild:
-    """Generate the verified diagen build from ``design/circuit.yaml``."""
-    try:
-        circuit = load_circuit(repo_root, board_root)
-    except CircuitError as exc:
+        return build_copperhead(board_root)
+    except SchematicError as exc:
         raise CircuitGenerationError(str(exc)) from exc
-    netlist = generation_netlist(circuit)
-    scaffold = build_scaffold(board_root, circuit)
-    build = build_diagen_from(board_root, netlist, scaffold)
-    verify_round_trip(build, board_root)
-    return build
 
 
-def _write_candidate(build: DiagenBuild, output: Path) -> CircuitCandidate:
+def _write_candidate(build: CopperheadBuild, output: Path) -> CircuitCandidate:
     kicad_dir = output / "kicad"
     svg_dir = output / "svg"
     kicad_dir.mkdir(parents=True, exist_ok=True)
@@ -323,7 +179,7 @@ def _write_candidate(build: DiagenBuild, output: Path) -> CircuitCandidate:
     svg_path.write_text(build.svg, encoding="utf-8")
     sidecar_text = sidecar_json(build.sidecar)
     sidecar_path.write_text(sidecar_text, encoding="utf-8")
-    (output / "diagen_report.md").write_text(build.report_text + "\n", encoding="utf-8")
+    (output / "copperhead_report.md").write_text(build.report_text, encoding="utf-8")
     kicad_sha = canonical_schematic_sha256(build.kicad_text)
     svg_sha = canonical_svg_sha256(build.svg)
     sidecar_sha = hashlib.sha256(sidecar_text.encode("utf-8")).hexdigest()
@@ -344,7 +200,7 @@ def _write_candidate(build: DiagenBuild, output: Path) -> CircuitCandidate:
         svg_sha256=svg_sha,
         sidecar_sha256=sidecar_sha,
         components=len(build.netlist.components),
-        nets=len(build.netlist.nets),
+        nets=len(connected_nets(build.netlist)),
     )
 
 
@@ -366,8 +222,6 @@ def promote_circuit(repo_root: Path, board_root: Path) -> CircuitPromotion:
     temporary = schematic_path.with_suffix(".kicad_sch.tmp")
     temporary.write_text(build.kicad_text, encoding="utf-8")
     temporary.replace(schematic_path)
-    from harness.gates.schematic import export_netlist
-
     netlist_path = export_netlist(board_root)
     svg_path = board_root / "design" / "schematic.svg"
     sidecar_path = board_root / SIDECAR_PATH
@@ -381,7 +235,7 @@ def promote_circuit(repo_root: Path, board_root: Path) -> CircuitPromotion:
         kicad_sha256=canonical_schematic_sha256(build.kicad_text),
         svg_sha256=canonical_svg_sha256(build.svg),
         components=len(build.netlist.components),
-        nets=len(build.netlist.nets),
+        nets=len(connected_nets(build.netlist)),
     )
 
 
@@ -391,10 +245,11 @@ __all__ = [
     "CircuitGenerationError",
     "CircuitPromotion",
     "build_circuit",
-    "build_scaffold",
     "canonical_schematic_sha256",
     "canonical_schematic_text",
     "canonical_svg_sha256",
+    "container_bounds",
+    "direct_symbol_blocks",
     "generation_netlist",
     "promote_circuit",
     "render_circuit",

@@ -2,6 +2,11 @@
 # drawing has body-forced bends, so it declares its own quality budget. The L6
 # drawing gates are still exercised; production boards set their own budget in
 # their design/schematic_layout.yaml.
+date: "2026-12-26"
+sheets:
+  amp: [U1]
+  passive: [R1, R2]
+  io: [J9]
 quality:
   bend_max: 6
   align_max: 3

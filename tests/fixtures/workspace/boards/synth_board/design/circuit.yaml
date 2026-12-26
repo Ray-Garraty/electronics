@@ -25,12 +25,12 @@ nets:
     - { ref: J9, pin: "2" }
   +5V:
     - { ref: U1, pin: "3" }
+    - { ref: J9, pin: "4" }
   GND:
     - { ref: U1, pin: "4" }
+    - { ref: J9, pin: "3" }
 no_connect:
   - { ref: U1, pin: "5" }
-  - { ref: J9, pin: "3" }
-  - { ref: J9, pin: "4" }
   - { ref: J9, pin: "5" }
 rails:
   +5V: pos

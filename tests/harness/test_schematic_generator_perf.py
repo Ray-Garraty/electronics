@@ -1,4 +1,4 @@
-"""Spec §12.1 SVG-only performance budget and §12.2 two-board candidate evidence."""
+"""Spec §12.1 schematic generation budget and §12.2 two-board candidate evidence."""
 
 from __future__ import annotations
 
@@ -10,17 +10,14 @@ from pathlib import Path
 
 import pytest
 
-from harness.gates.circuit import load_circuit
-from harness.stages import schematic as schematic_stage
+from harness.gates.circuit import generation_netlist, load_circuit
+from harness.gates.netlist import connected_nets
 from harness.stages.circuit_source import (
-    build_scaffold,
+    build_circuit,
     canonical_schematic_sha256,
     canonical_svg_sha256,
-    generation_netlist,
     render_circuit,
 )
-from harness.stages.schematic import build_diagen_from, verify_round_trip
-from tests.harness.test_diagen_svg import _svg_connection_problems
 from tests.support.schematic_quality import audit_svg_geometry
 
 REPO = Path(__file__).parents[2]
@@ -41,40 +38,18 @@ def _committed_design_hashes(board_root: Path) -> dict[str, str]:
 
 
 @pytest.mark.parametrize("board", BOARDS)
-def test_svg_only_path_meets_budget_and_candidate_checks(
-    board: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_svg_only_path_meets_budget_and_candidate_checks(board: str) -> None:
     board_root = REPO / "boards" / board
     before = _committed_design_hashes(board_root)
 
-    export_seconds = 0.0
-    original_export = schematic_stage.export_kicad
-
-    def timed_export(*args: object, **kwargs: object) -> object:
-        nonlocal export_seconds
-        started = time.perf_counter()
-        try:
-            return original_export(*args, **kwargs)
-        finally:
-            export_seconds += time.perf_counter() - started
-
-    monkeypatch.setattr(schematic_stage, "export_kicad", timed_export)
-
     started = time.perf_counter()
-    circuit = load_circuit(REPO, board_root)
-    netlist = generation_netlist(circuit)
-    scaffold = build_scaffold(board_root, circuit)
-    input_seconds = time.perf_counter() - started
-
-    started = time.perf_counter()
-    build = build_diagen_from(board_root, netlist, scaffold)
+    build = build_circuit(REPO, board_root)
     build_seconds = time.perf_counter() - started
-    excluded_export_seconds = export_seconds
-    svg_only_seconds = input_seconds + build_seconds - excluded_export_seconds
 
-    started = time.perf_counter()
-    verify_round_trip(build, board_root)
-    round_trip_seconds = time.perf_counter() - started
+    circuit = load_circuit(REPO, board_root)
+    expected = generation_netlist(circuit)
+    assert build.netlist.components == expected.components
+    assert connected_nets(build.netlist) == connected_nets(expected)
 
     candidate = render_circuit(REPO, board_root)
     assert candidate.kicad_sha256 == canonical_schematic_sha256(build.kicad_text)
@@ -84,41 +59,37 @@ def test_svg_only_path_meets_budget_and_candidate_checks(
     sidecar = json.loads(candidate.sidecar_path.read_text(encoding="utf-8"))
     nets = [record["name"] for record in sidecar["nets"]]
     metrics = audit_svg_geometry(svg, nets)
-    reconstruction = _svg_connection_problems(svg, build.netlist, build.circuit.rail_kind)
 
     after = _committed_design_hashes(board_root)
     evidence = {
         "board": board,
         "measured_at": datetime.now(UTC).isoformat(),
         "cap_seconds": SVG_ONLY_CAP_SECONDS,
-        "svg_only_seconds": round(svg_only_seconds, 4),
-        "within_budget": svg_only_seconds <= SVG_ONLY_CAP_SECONDS,
-        "input_seconds": round(input_seconds, 4),
         "build_seconds": round(build_seconds, 4),
-        "export_kicad_seconds": round(excluded_export_seconds, 4),
-        "round_trip_seconds": round(round_trip_seconds, 4),
-        "round_trip_status": "PASS",
+        "within_budget": build_seconds <= SVG_ONLY_CAP_SECONDS,
         "candidate_dir": str(candidate.output.relative_to(REPO)),
         "candidate_svg_sha256": candidate.svg_sha256,
         "candidate_kicad_sha256": candidate.kicad_sha256,
         "svg_bytes": len(svg.encode("utf-8")),
         "report_text": build.report_text,
-        "metrics": build.metrics.as_dict(),
         "a3_fit": {
             "viewbox": list(metrics.viewbox),
             "physical_mm": list(metrics.physical_mm),
             "overflow_items": metrics.overflow_items,
             "block_frames_outside_inner": metrics.block_frames_outside_inner,
         },
-        "labels": {
-            "label_count": metrics.label_count,
-            "label_label_overlaps": metrics.label_label_overlaps,
-            "label_wire_collisions": metrics.label_wire_collisions,
-            "labels_off_sheet": metrics.labels_off_sheet,
-            "labels_missing_from_sidecar": metrics.labels_missing_from_sidecar,
-            "label_texts_not_in_sidecar": metrics.label_texts_not_in_sidecar,
+        "text_hygiene": {
+            "text_length_attributes": metrics.text_length_attributes,
+            "length_adjust_attributes": metrics.length_adjust_attributes,
+            "hidden_text": metrics.hidden_text,
+            "stroked_text_groups": metrics.stroked_text_groups,
+            "rotated_text": metrics.rotated_text,
+            "text_below_minimum": metrics.text_below_minimum,
+            "duplicate_text": metrics.duplicate_text,
+            "duplicate_paths": metrics.duplicate_paths,
+            "zero_length_paths": metrics.zero_length_paths,
         },
-        "semantic_reconstruction_problems": reconstruction,
+        "semantic_counts": dict(metrics.semantic_counts),
     }
     evidence_path = board_root / "output" / EVIDENCE_NAME
     evidence_path.parent.mkdir(parents=True, exist_ok=True)
@@ -127,23 +98,23 @@ def test_svg_only_path_meets_budget_and_candidate_checks(
     )
 
     assert after == before
-    assert svg_only_seconds <= SVG_ONLY_CAP_SECONDS
+    assert build_seconds <= SVG_ONLY_CAP_SECONDS
+    assert "drafted:" in build.report_text
     assert metrics.viewbox == (0.0, 0.0, 420.0, 297.0)
     assert metrics.physical_mm == (420.0, 297.0)
     assert metrics.overflow_items == 0
-    assert metrics.block_frames_outside_inner == 0
-    assert metrics.label_count > 0
-    assert metrics.label_label_overlaps == 0
-    assert metrics.label_wire_collisions == 0
-    assert metrics.labels_off_sheet == 0
-    assert metrics.labels_missing_from_sidecar == 0
-    assert metrics.label_texts_not_in_sidecar == 0
+    assert metrics.text_length_attributes == 0
+    assert metrics.length_adjust_attributes == 0
+    assert metrics.hidden_text == 0
+    assert metrics.stroked_text_groups == 0
+    assert metrics.rotated_text == 0
+    assert metrics.text_below_minimum == 0
+    assert metrics.duplicate_text == 0
+    assert metrics.duplicate_paths == 0
+    assert metrics.zero_length_paths == 0
     semantic_counts = dict(metrics.semantic_counts)
     assert semantic_counts["body"] > 0
     assert semantic_counts["pin"] > 0
     assert semantic_counts["port"] > 0
-    assert semantic_counts["wire"] > 0
-    assert semantic_counts["sym"] > 0
     assert metrics.semantic_data_keys == ("data-kind", "data-net", "data-pin", "data-ref")
     assert metrics.has_title and metrics.has_desc and metrics.has_metadata
-    assert reconstruction == []

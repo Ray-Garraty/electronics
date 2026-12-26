@@ -328,7 +328,7 @@ Fault classes for the closing TASK-11 run, each RED-first on scratch copies unde
         check`.
       VALIDATES: README Stage 3 data input contract; RD-4; RD-6.
 
-- [ ] TASK-5: Switch the Stage 3 generator backend from diagen to copperhead
+- [x] TASK-5: Switch the Stage 3 generator backend from diagen to copperhead
       DEPENDS ON: TASK-2, TASK-4
       PRECONDITIONS: TASK-2 approved G3 amendment landed; TASK-4 adapter/CLI contracts,
         tests and build are green (RD-6 signatures available to import).
@@ -640,5 +640,5 @@ Fault classes for the closing TASK-11 run, each RED-first on scratch copies unde
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in
 the same step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-5
+current_task: TASK-6
 last_updated: 2026-12-26

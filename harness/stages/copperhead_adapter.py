@@ -121,15 +121,15 @@ def _layout_groups(sheets: object, parts: Mapping[str, ResolvedPart]) -> dict[st
 def _embedded_symbols(schematic_text: str) -> dict[str, str]:
     from harness.stages.circuit_source import (
         CircuitGenerationError,
-        _container,  # pyright: ignore[reportPrivateUsage]  # RD-6: reuse the existing symbol-block extractor
-        _direct_symbols,  # pyright: ignore[reportPrivateUsage]  # RD-6: reuse the existing symbol-block extractor
+        container_bounds,
+        direct_symbol_blocks,
     )
 
     try:
-        start, end = _container(schematic_text, "lib_symbols")
+        start, end = container_bounds(schematic_text, "lib_symbols")
         if start < 0:
             raise CopperheadInputError("stage3: schematic has no lib_symbols block")
-        return dict(_direct_symbols(schematic_text[start:end]))
+        return dict(direct_symbol_blocks(schematic_text[start:end]))
     except CircuitGenerationError as exc:
         raise CopperheadInputError(f"stage3: {exc}") from exc
 

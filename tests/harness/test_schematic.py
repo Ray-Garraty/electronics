@@ -41,6 +41,9 @@ _HASH = re.compile(r"([a-z_]+_sha256)=([0-9a-f]{64})")
 def _workspace(tmp_path: Path) -> Path:
     root = tmp_path / "repo"
     shutil.copytree(FIXTURE, root)
+    manifest = root / BOARD / "board.yaml"
+    text = manifest.read_text(encoding="utf-8").replace("local_parts: []", "local_parts: [J9]")
+    manifest.write_text(text, encoding="utf-8")
     subprocess.run(["git", "init", "-q"], cwd=root, check=True)
     return root
 

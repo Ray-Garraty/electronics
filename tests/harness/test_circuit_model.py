@@ -55,7 +55,7 @@ def test_net_partition_and_no_connects(tmp_path: Path) -> None:
     circuit = load_circuit(root, board)
     assert list(circuit.nets) == ["+5V", "GND", "MID", "OUT", "VIN"]
     assert circuit.nets["MID"] == (("R1", "2"), ("R2", "1"), ("U1", "1"))
-    assert circuit.no_connects == frozenset({("U1", "5"), ("J9", "3"), ("J9", "4"), ("J9", "5")})
+    assert circuit.no_connects == frozenset({("U1", "5"), ("J9", "5")})
     assert dict(circuit.rails) == {"+5V": "pos", "GND": "gnd"}
     netlist = circuit.to_netlist()
     assert netlist.components["U1"] == frozenset(str(n) for n in range(1, 6))

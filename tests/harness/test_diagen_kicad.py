@@ -22,8 +22,12 @@ from harness.gates.schematic import schematic_title
 from harness.gates.schematic_geometry import check_schematic_geometry
 from harness.gates.sexpr import child_lists, child_value, first_child, iter_lists, parse, scalar
 from harness.stages.diagen_adapter import SymbolTable, build_diagen_circuit
-from harness.stages.diagen_kicad import DiagenExportError, _power_symbol_def, export_kicad
-from harness.stages.schematic import resolve_drawing
+from harness.stages.diagen_kicad import (
+    DiagenExportError,
+    _power_symbol_def,
+    export_kicad,
+    resolve_drawing,
+)
 
 REPO = Path(__file__).parents[2]
 DESIGN = REPO / "boards" / "ph_orp_ise" / "design"

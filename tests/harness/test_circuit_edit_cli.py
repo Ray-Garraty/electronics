@@ -49,6 +49,14 @@ def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _set_layout_sheets(board: Path, sheets: dict[str, list[str]]) -> None:
+    path = board / "design" / "schematic_layout.yaml"
+    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert isinstance(document, dict)
+    document["sheets"] = sheets
+    path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+
+
 def _pin_refs(nodes: list[dict[str, object]]) -> set[tuple[str, str]]:
     return {(cast(str, node["ref"]), str(node["pin"])) for node in nodes}
 
@@ -62,6 +70,7 @@ def test_remove_bridge_requires_an_explicit_choice(tmp_path: Path) -> None:
 
 def test_remove_with_merge_rewrites_the_topology(tmp_path: Path) -> None:
     root, board = _workspace(tmp_path)
+    _set_layout_sheets(board, {"amp": ["U1"], "passive": ["R2"], "io": ["J9"]})
     result = remove_ref(root, board, "R1", merge=("VIN", "MID"))
     document = _document(board)
     assert "R1" not in cast(dict[str, object], document["parts"])
@@ -82,6 +91,7 @@ def test_remove_keep_nets_leaves_both_nets(tmp_path: Path) -> None:
 
 def test_add_catalog_part_connects_explicit_pins(tmp_path: Path) -> None:
     root, board = _workspace(tmp_path)
+    _set_layout_sheets(board, {"amp": ["U1"], "passive": ["R1", "R2", "R3"], "io": ["J9"]})
     add_ref(
         root,
         board,
@@ -98,6 +108,7 @@ def test_add_catalog_part_connects_explicit_pins(tmp_path: Path) -> None:
 
 def test_add_local_part_updates_the_board_manifest(tmp_path: Path) -> None:
     root, board = _workspace(tmp_path)
+    _set_layout_sheets(board, {"amp": ["U1"], "passive": ["R1", "R2"], "io": ["J9", "J8"]})
     add_ref(
         root,
         board,
@@ -167,6 +178,7 @@ def test_split_unknown_pin_fails(tmp_path: Path) -> None:
 
 def test_removing_a_removed_part_fails_cleanly(tmp_path: Path) -> None:
     root, board = _workspace(tmp_path)
+    _set_layout_sheets(board, {"amp": ["U1"], "passive": ["R2"], "io": ["J9"]})
     remove_ref(root, board, "R1", merge=("VIN", "MID"))
     with pytest.raises(CircuitEditError, match="not in the circuit"):
         remove_ref(root, board, "R1", keep_nets=True)
@@ -175,7 +187,7 @@ def test_removing_a_removed_part_fails_cleanly(tmp_path: Path) -> None:
 def test_renaming_a_net_to_itself_is_a_no_op(tmp_path: Path) -> None:
     root, board = _workspace(tmp_path)
     result = rename_net(root, board, "GND", "GND", dry_run=True)
-    assert result.net_partition["GND"] == frozenset({("U1", "4")})
+    assert result.net_partition["GND"] == frozenset({("U1", "4"), ("J9", "3")})
 
 
 def test_dry_run_leaves_every_file_untouched(tmp_path: Path) -> None:
