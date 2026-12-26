@@ -420,7 +420,7 @@ def _power_text(
     )
 
 
-def _power_symbol_def(lib_id: str) -> str:
+def _power_symbol_def(lib_id: str, kind: str | None = None) -> str:
     """A minimal standard power symbol for a board snapshot that lacks one.
 
     The placed instances already reference KiCad's ``power:<net>`` convention;
@@ -433,7 +433,17 @@ def _power_symbol_def(lib_id: str) -> str:
     flag = net == "PWR_FLAG"
     reference = "#FLG" if flag else "#PWR"
     pin_type = "power_out" if flag else "power_in"
-    value_y = -3.81
+    if kind is None:
+        lowered = net.lower()
+        kind = (
+            "gnd"
+            if lowered in {"0", "gnd", "ground", "vss", "agnd", "dgnd", "com"} or "gnd" in lowered
+            else "neg"
+            if lowered.startswith("-") or lowered in {"vee", "v-"}
+            else "pos"
+        )
+    origin_y = 1.27 if kind == "pos" else -1.27
+    value_y = 3.81 if kind == "pos" else -3.81
     lines = [f'  (symbol "{lib_id}"']
     if not flag:
         lines.append("    (power)")
@@ -457,11 +467,11 @@ def _power_symbol_def(lib_id: str) -> str:
         "      (effects (font (size 1.27 1.27)) (hide yes)))",
         f'    (symbol "{net}_0_1"',
         "      (polyline",
-        "        (pts (xy 0 0) (xy 0 -1.27))",
+        f"        (pts (xy 0 0) (xy 0 {origin_y:g}))",
         "        (stroke (width 0) (type default))",
         "        (fill (type none)))",
         "      (polyline",
-        "        (pts (xy -1.27 -1.27) (xy 1.27 -1.27))",
+        f"        (pts (xy -1.27 {origin_y:g}) (xy 1.27 {origin_y:g}))",
         "        (stroke (width 0) (type default))",
         "        (fill (type none))))",
         f'    (symbol "{net}_1_1"',
@@ -475,13 +485,14 @@ def _power_symbol_def(lib_id: str) -> str:
 
 
 def _augment_lib_symbols(
-    lib_symbols: str, names: set[str], rail_nets: set[str]
+    lib_symbols: str, names: set[str], rail_kinds: Mapping[str, str]
 ) -> tuple[str, set[str]]:
     additions: list[str] = []
-    wanted = {"local:PWR_FLAG", *(f"power:{net}" for net in sorted(rail_nets))}
+    wanted = {"local:PWR_FLAG", *(f"power:{net}" for net in sorted(rail_kinds))}
     for lib_id in sorted(wanted):
         if lib_id not in names:
-            additions.append(_power_symbol_def(lib_id))
+            kind = rail_kinds.get(lib_id.split(":", 1)[-1]) if lib_id.startswith("power:") else None
+            additions.append(_power_symbol_def(lib_id, kind))
             names.add(lib_id)
     if not additions:
         return lib_symbols, names
@@ -1030,13 +1041,13 @@ def export_kicad(
     path = f"/{root_uuid}"
     lib_symbols = _lib_symbols_block(source_schematic)
     names = _lib_symbol_names(lib_symbols)
-    rail_nets = {
-        net
+    rail_kinds = {
+        net: kind
         for component in circuit.components
         for net in component.pins.values()
-        if _rail_kind(circuit, net) is not None
+        if (kind := _rail_kind(circuit, net)) is not None
     }
-    lib_symbols, names = _augment_lib_symbols(lib_symbols, names, rail_nets)
+    lib_symbols, names = _augment_lib_symbols(lib_symbols, names, rail_kinds)
     flag = next(
         (
             name

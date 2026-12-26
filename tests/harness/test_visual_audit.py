@@ -9,6 +9,7 @@ the G3 approval.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -58,7 +59,7 @@ def test_committed_baseline_snapshot() -> None:
     _no_drift("text overlaps", schematic.text_overlaps, 26)
     _no_drift("part overlaps", schematic.part_overlaps, 31)
     _no_drift("crossings", schematic.crossings, 2)
-    _no_drift("wirelength mm", schematic.wirelength_mm, pytest.approx(577.85))
+    _no_drift("wirelength mm", schematic.wirelength_mm, pytest.approx(584.2))
 
 
 def test_committed_power_unit_snapshot() -> None:
@@ -77,3 +78,35 @@ def test_committed_power_unit_snapshot() -> None:
     assert "TLC4502_1_1" in sub_symbols
     kinds = [scalar(pin, 1) for pin in child_lists(sub_symbols["TLC4502_1_1"], "pin")]
     _no_drift("TLC4502_1_1 power pins", kinds.count("power_in"), 2)
+    supply: dict[str, tuple[float, int]] = {}
+    for pin in child_lists(sub_symbols["TLC4502_1_1"], "pin"):
+        name = scalar(first_child(pin, "name") or (), 1)
+        at = first_child(pin, "at")
+        if name in {"V+", "V-"} and at is not None:
+            supply[name] = (float(scalar(at, 2) or 0), int(scalar(at, 3) or 0))
+    _no_drift("V+ above V-", supply["V+"][0] > supply["V-"][0], True)
+    _no_drift("V+ points into body", supply["V+"][1], 270)
+    _no_drift("V- points into body", supply["V-"][1], 90)
+
+
+def test_u1_supply_pins_and_rails_face_the_right_way() -> None:
+    svg = _read(DESIGN / "schematic.svg")
+    pins = {
+        match.group(1): (float(match.group(2)), float(match.group(3)))
+        for match in re.finditer(
+            r'<circle class="pin" data-ref="U1" data-pin="(\d+)" '
+            r'cx="([^"]+)" cy="([^"]+)"',
+            svg,
+        )
+    }
+    assert pins["8"][1] < pins["4"][1]
+    ports = {
+        (float(match.group(3)), float(match.group(4))): (match.group(1), match.group(2))
+        for match in re.finditer(
+            r'<circle class="port" data-net="([^"]+)" data-kind="(\w+)" '
+            r'cx="([^"]+)" cy="([^"]+)"',
+            svg,
+        )
+    }
+    assert ports[pins["8"]] == ("+5V", "pos")
+    assert ports[pins["4"]] == ("GND", "gnd")

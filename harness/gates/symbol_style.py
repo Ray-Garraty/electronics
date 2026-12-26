@@ -49,6 +49,33 @@ _PARALLEL_EPSILON = 1e-6
 _CONCENTRIC_EPSILON = 1e-6
 _MIN_SEGMENT_MM = 0.5
 _MIN_PLATE_GAP_MM = 0.2
+_POSITIVE_SUPPLY_NAMES = {
+    "V+",
+    "+V",
+    "VCC",
+    "VDD",
+    "VBAT",
+    "VSUP",
+    "AVDD",
+    "DVDD",
+    "VS+",
+    "+VS",
+    "V++",
+}
+_NEGATIVE_SUPPLY_NAMES = {
+    "V-",
+    "-V",
+    "VEE",
+    "VSS",
+    "VSSA",
+    "VSSD",
+    "GND",
+    "AGND",
+    "DGND",
+    "VS-",
+    "-VS",
+    "V--",
+}
 
 
 class SymbolStyleError(Exception):
@@ -513,6 +540,28 @@ def check_pin_names_inside(symbol: Node, label: str) -> None:
             raise SymbolStyleError(f"{label}: pin name {name!r} is outside the symbol body")
 
 
+def check_supply_pin_orientation(symbol: Node, label: str) -> None:
+    positive: list[float] = []
+    negative: list[float] = []
+    for pin in iter_lists(symbol, "pin"):
+        name_node = first_child(pin, "name")
+        name = (scalar(name_node, 1) if name_node is not None else "") or ""
+        at = first_child(pin, "at")
+        y = _float(scalar(at, 2)) if at is not None else None
+        if y is None:
+            continue
+        upper = name.strip().upper()
+        if upper in _POSITIVE_SUPPLY_NAMES:
+            positive.append(y)
+        elif upper in _NEGATIVE_SUPPLY_NAMES:
+            negative.append(y)
+    if positive and negative and min(positive) <= max(negative):
+        raise SymbolStyleError(
+            f"{label}: supply pin orientation is inverted; positive supply must sit "
+            "above ground/negative"
+        )
+
+
 def check_polarity_marks(symbol: Node, label: str) -> None:
     triangle = _triangle_points(symbol)
     if not triangle:
@@ -656,6 +705,8 @@ def check_symbol(symbol: Node, kind: str, label: str) -> None:
         check_pin_names_inside(symbol, label)
     if kind == OPAMP:
         check_polarity_marks(symbol, label)
+    if kind in {IC, OPAMP}:
+        check_supply_pin_orientation(symbol, label)
     check_lead_contact(symbol, label)
 
 

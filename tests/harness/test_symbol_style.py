@@ -279,6 +279,46 @@ def test_polarity_outside_triangle_fixture_fails() -> None:
         check_symbol(_lib_symbol("polarity_outside_triangle.kicad_sch"), OPAMP, "U1")
 
 
+def _opamp_with_supply(positive_y: float, negative_y: float) -> str:
+    def supply(pin_name: str, number: str, y: float) -> str:
+        angle = 270 if y > 0 else 90
+        return (
+            f"(pin power_in line (at -2.54 {y} {angle}) (length 3.81)"
+            f' (name "{pin_name}" (effects (font (size 1.27 1.27))))'
+            f' (number "{number}" (effects (font (size 1.27 1.27)))))'
+        )
+
+    return (
+        '(symbol "test:OPAMP"'
+        ' (symbol "OPAMP_0_1"'
+        " (polyline (pts (xy -5.08 5.08) (xy 5.08 0) (xy -5.08 -5.08) (xy -5.08 5.08))"
+        " (stroke (width 0.254) (type default)) (fill (type none)))"
+        ' (text "+" (at -4 2.54 0) (effects (font (size 1.27 1.27))))'
+        ' (text "-" (at -4 -2.54 0) (effects (font (size 1.27 1.27)))))'
+        ' (symbol "OPAMP_1_1"'
+        " (pin input line (at -7.62 2.54 0) (length 2.54)"
+        ' (name "+" (effects (font (size 1.27 1.27))))'
+        ' (number "3" (effects (font (size 1.27 1.27)))))'
+        " (pin input line (at -7.62 -2.54 0) (length 2.54)"
+        ' (name "-" (effects (font (size 1.27 1.27))))'
+        ' (number "2" (effects (font (size 1.27 1.27)))))'
+        " (pin output line (at 7.62 0 180) (length 2.54)"
+        ' (name "~" (effects (font (size 1.27 1.27))))'
+        ' (number "1" (effects (font (size 1.27 1.27)))))'
+        f" {supply('V+', '8', positive_y)}"
+        f" {supply('V-', '4', negative_y)}))"
+    )
+
+
+def test_opamp_supply_pins_positive_above_negative_passes() -> None:
+    check_symbol(parse(_opamp_with_supply(7.62, -7.62)), OPAMP, "U1")
+
+
+def test_opamp_supply_pins_inverted_fail() -> None:
+    with pytest.raises(SymbolStyleError, match="supply pin orientation is inverted"):
+        check_symbol(parse(_opamp_with_supply(-7.62, 7.62)), OPAMP, "U1")
+
+
 def _fuse(through: bool = True, hidden: bool = True, rectangular: bool = True) -> str:
     pin_numbers = "(pin_numbers (hide yes))" if hidden else ""
     body = ""

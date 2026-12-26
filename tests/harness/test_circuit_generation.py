@@ -11,6 +11,7 @@ from diagen import engine as diagen_engine
 from harness.gates.schematic import SchematicError, export_netlist
 from harness.resolve.context import resolve_context
 from harness.stages.circuit_source import (
+    _symbol_library,
     build_circuit,
     canonical_schematic_sha256,
     canonical_schematic_text,
@@ -79,6 +80,26 @@ def test_canonical_schematic_hash_excludes_symbol_snapshots() -> None:
     edited_drawing = text.replace('"10k"', '"11k"', 1)
     assert canonical_schematic_sha256(text) == canonical_schematic_sha256(edited_snapshot)
     assert canonical_schematic_sha256(text) != canonical_schematic_sha256(edited_drawing)
+
+
+def test_standalone_symbol_snapshot_loads_past_header_fields(tmp_path: Path) -> None:
+    board = tmp_path / "board"
+    design = board / "design"
+    design.mkdir(parents=True)
+    (design / "DEMO.kicad_sym").write_text(
+        "(kicad_symbol_lib\n"
+        "  (version 20241209)\n"
+        '  (generator "pcb-harness")\n'
+        '  (symbol "local:DEMO"\n'
+        '    (symbol "DEMO_1_1" (pin power_in line (at 0 0 0) (length 0)\n'
+        '      (name "V+" (effects (font (size 1.27 1.27))))\n'
+        '      (number "1" (effects (font (size 1.27 1.27)))))))\n'
+        "  (embedded_fonts no))\n",
+        encoding="utf-8",
+    )
+    library = _symbol_library(board)
+    assert "local:DEMO" in library
+    assert "DEMO" not in library
 
 
 def test_render_writes_candidate_without_touching_committed_files(tmp_path: Path) -> None:

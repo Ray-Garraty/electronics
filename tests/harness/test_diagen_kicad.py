@@ -20,7 +20,7 @@ from harness.gates.connectivity import check_wire_connectivity
 from harness.gates.netlist import Netlist, parse_netlist
 from harness.gates.schematic import schematic_title
 from harness.gates.schematic_geometry import check_schematic_geometry
-from harness.gates.sexpr import child_lists, child_value, first_child, parse
+from harness.gates.sexpr import child_lists, child_value, first_child, iter_lists, parse, scalar
 from harness.stages.diagen_adapter import SymbolTable, build_diagen_circuit
 from harness.stages.diagen_kicad import DiagenExportError, _power_symbol_def, export_kicad
 from harness.stages.schematic import resolve_drawing
@@ -198,3 +198,24 @@ def test_pwr_flag_is_not_a_naming_power_symbol() -> None:
     assert "(power)" not in flag
     assert "(power)" in rail
     assert "(pin power_out" in flag
+
+
+def _glyph_ys(symbol_text: str) -> list[float]:
+    ys: list[float] = []
+    for polyline in iter_lists(parse(symbol_text), "polyline"):
+        pts = first_child(polyline, "pts")
+        if pts is None:
+            continue
+        for xy in child_lists(pts, "xy"):
+            y = scalar(xy, 2)
+            if y is not None:
+                ys.append(float(y))
+    return ys
+
+
+def test_power_symbol_glyph_points_away_from_the_pin() -> None:
+    for lib_id, kind in (("power:+5V", "pos"), ("power:GND", "gnd"), ("power:-5V", "neg")):
+        ys = _glyph_ys(_power_symbol_def(lib_id, kind))
+        assert 0 in ys
+        assert all(y >= 0 for y in ys) if kind == "pos" else all(y <= 0 for y in ys)
+        assert any(y != 0 for y in ys)

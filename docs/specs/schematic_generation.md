@@ -239,6 +239,11 @@ coordinates. There are no floating symbols.
   carries its net name below it so the two stay distinguishable, and the label
   box never crosses a wire or another text.
 - A power symbol's name matches the netlist net name exactly.
+- A positive supply symbol (`+5V`, `+3V3`, another `pos` rail) stands above its
+  pin or wire end so the wire enters it only from below; a ground or negative
+  symbol stands below so the wire enters it only from above. Supply pins face
+  up (`V+`) and ground/negative pins face down (`V-`); an inverted glyph is an
+  error.
 - Every IC shows and connects its power and ground pins. A 100 nF capacitor to
   ground per power pin (plus an optional bulk capacitor) is mandatory. All rail-only
   bypass/bulk capacitors form one dedicated decoupling block (§6.1 rule 4), grouped
@@ -520,6 +525,8 @@ the same items against the coordinates.
 - [ ] The double border, zone markers (`1`-`8`, `A`-`F`) and the lower-right title block are present and clear of the drawing.
 - [ ] Signal flows left to right; power is at the top, ground at the bottom.
 - [ ] Every ground and power symbol touches a pin or a wire.
+- [ ] Every positive rail symbol is entered from below and every ground symbol
+  from above; supply `V+` sits above `V-`.
 - [ ] Every connected node of degree >= 3 has exactly one junction dot; a connected
   crossing is dotted; an unconnected crossing is unmarked; a two-wire bend has no dot.
 - [ ] IC/op-amp/ADC/connector pin numbers are visible; R/C/D pin numbers are hidden.

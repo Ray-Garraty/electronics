@@ -155,11 +155,10 @@ def _direct_symbols(block: str) -> list[tuple[str, str]]:
         if block[index] != "(":
             index += 1
             continue
-        match = re.match(r'\(symbol\s+"([^"]+)"', block[index:])
-        if match is None:
-            break
         end = _matching_paren(block, index)
-        symbols.append((match.group(1), block[index:end]))
+        match = re.match(r'\(symbol\s+"([^"]+)"', block[index:])
+        if match is not None:
+            symbols.append((match.group(1), block[index:end]))
         index = end
     return symbols
 

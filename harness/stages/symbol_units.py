@@ -57,17 +57,6 @@ def _pin_kinds(block: str) -> list[str]:
     return re.findall(r"\(pin\s+(\w+)", block)
 
 
-def _flip_vertical(block: str) -> str:
-    """Mirror the copied power pins across the host unit's horizontal axis."""
-
-    def flip(match: re.Match[str]) -> str:
-        x, y, angle = match.group(1), float(match.group(2)), match.group(3)
-        rotated = {"90": "270", "270": "90"}.get(angle, angle)
-        return f"(at {x} {-y:g} {rotated})"
-
-    return re.sub(r"\(at\s+([-0-9.]+)\s+([-0-9.]+)\s+(\d+)\)", flip, block)
-
-
 def _find_power_unit(by_unit: dict[int, tuple[str, int, int]], lib_block: str) -> int | None:
     for unit, (_name, start, end) in by_unit.items():
         if unit in (0, 1):
@@ -98,7 +87,6 @@ def _merge_library(lib_block: str) -> tuple[str, int | None]:
     if header_end < 0:
         raise SymbolMergeError(f"{_GATE}: power unit has no body")
     inner = power_text[header_end + 1 : -1].rstrip()
-    inner = _flip_vertical(inner)
     _, ustart, uend = by_unit[1]
     unit_text = lib_block[ustart:uend]
     merged_unit = unit_text[:-1].rstrip() + "\n" + inner + "\n      )"
