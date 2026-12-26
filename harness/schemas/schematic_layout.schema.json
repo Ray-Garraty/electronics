@@ -6,6 +6,11 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "date": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+      "description": "Deterministic YYYY-MM-DD date used by the Stage 3 schematic engine; never wall-clock."
+    },
     "notes": {
       "type": "array",
       "items": {

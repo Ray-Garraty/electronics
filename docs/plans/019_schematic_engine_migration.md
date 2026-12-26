@@ -266,7 +266,7 @@ Fault classes for the closing TASK-11 run, each RED-first on scratch copies unde
         `git status --short`.
       VALIDATES: ADR 0010 D-14; README §7 determinism supply chain.
 
-- [ ] TASK-4: Build copperhead input converter and CLI gateway
+- [x] TASK-4: Build copperhead input converter and CLI gateway
       DEPENDS ON: TASK-3
       PRECONDITIONS: TASK-3 npm package and Node phase done; pilot converter exists at
         `/tmp/opencode/schematic_018_pilot/copperhead/convert_to_intent.py`; both boards'
@@ -640,5 +640,5 @@ Fault classes for the closing TASK-11 run, each RED-first on scratch copies unde
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in
 the same step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-4
+current_task: TASK-5
 last_updated: 2026-12-26

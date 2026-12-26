@@ -1,3 +1,6 @@
+# Deterministic date metadata recorded in the generated schematic.
+date: "2026-12-26"
+
 # Factual sheet notes rendered in the lower-right annotation block.
 notes:
   - "A. Input: J2 BNC -> R4 -> U1A buffer -> R5 -> AIN0; D2 clamps AIN0 to +3V3; BNC screen and J3 tie to VG."
