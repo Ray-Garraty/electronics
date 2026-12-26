@@ -17,6 +17,9 @@
 #                 system JRE is older, a user-space Temurin JDK is provisioned
 #                 under $PREFIX (no sudo).
 #    yq           install Mike Farah's yq into $PREFIX/bin if not on PATH.
+#    shfmt        install pinned shfmt into $PREFIX/bin (shell formatting gate).
+#    node         install pinned Node ${NODE_VERSION} + npm into $PREFIX (no
+#                 sudo) and the pinned copperhead npm package from the registry.
 #    avr          install an AVR compiler (PlatformIO atmelavr) and avrdude into
 #                 $PREFIX (no sudo); compile a trivial .c to .hex as a smoke test.
 #    mcp          uv-install the KiCad MCP bridge (kicad-mcp-pro by default;
@@ -28,12 +31,16 @@
 #
 #  Network: github.com / objects.githubusercontent.com are needed for the
 #  pcb2gcode, Freerouting and yq downloads; pypi.org for the MCP bridge and
-#  PlatformIO core; api.registry.platformio.org for the AVR compiler/avrdude.
+#  PlatformIO core; api.registry.platformio.org for the AVR compiler/avrdude;
+#  nodejs.org and registry.npmjs.org for Node and the copperhead npm build;
+#  github.com for the pinned shfmt binary.
 #  The KiCad 9 PPA (system.sh) needs the Ubuntu archive.
 #
 #  Env overrides: PREFIX, PCB2GCODE_PIN, FREEROUTING_PIN, FREEROUTING_JAVA_MAJOR,
 #                 AVR_PLATFORM, AVR_AVRDUDE_PKG,
-#                 MCP_PKG, MCP_PYTHON, PCB2GCODE_JOBS, PCB2GCODE_CXX_FLAGS_RELEASE
+#                 MCP_PKG, MCP_PYTHON, PCB2GCODE_JOBS, PCB2GCODE_CXX_FLAGS_RELEASE,
+#                 NODE_VERSION, NODE_SHA256, COPPERHEAD_VERSION,
+#                 COPPERHEAD_TARBALL_SHA256
 #
 #  Provisioning order on a fresh dev PC (two layers):
 #    1. sudo scripts/provision/dev_pc/system.sh     system deps (root)
@@ -62,6 +69,13 @@ MCP_PKG="${MCP_PKG:-kicad-mcp-pro}"
 MCP_PYTHON="${MCP_PYTHON:-3.13}"
 AVR_PLATFORM="${AVR_PLATFORM:-atmelavr@5.3.0}"
 AVR_AVRDUDE_PKG="${AVR_AVRDUDE_PKG:-platformio/tool-avrdude@1.80100.0}"
+SHFMT_VERSION="v3.12.0"
+SHFMT_SHA256_AMD64="d9fbb2a9c33d13f47e7618cf362a914d029d02a6df124064fff04fd688a745ea"
+SHFMT_SHA256_ARM64="5f3fe3fa6a9f766e6a182ba79a94bef8afedafc57db0b1ad32b0f67fae971ba4"
+NODE_VERSION="${NODE_VERSION:-26.15.1}"
+NODE_SHA256="${NODE_SHA256:-382e7f8a496c242fcfa2063d23d7904cb5b0629a6cb059e26548f047511e41ae}"
+COPPERHEAD_VERSION="${COPPERHEAD_VERSION:-0.15.1}"
+COPPERHEAD_TARBALL_SHA256="${COPPERHEAD_TARBALL_SHA256:-6c77aac8db582ee56e700861604fc82e75d01ce84e056e71cfd57b5feb2c9632}"
 PIO_HOME="${PLATFORMIO_CORE_DIR:-$HOME/.platformio}"
 
 PCB_SRC="$CACHE/pcb2gcode-src"
@@ -69,6 +83,8 @@ PCB_BUILD="$CACHE/pcb2gcode-build"
 FR_DIR="$PREFIX/share/freerouting"
 FR_JAR="$FR_DIR/freerouting.jar"
 JDK_DIR="$PREFIX/share/temurin-${FREEROUTING_JAVA_MAJOR}"
+NODE_DIR="$PREFIX/share/node-v${NODE_VERSION}"
+COPPERHEAD_HOME="$PREFIX/share/copperhead"
 FR_JAVA=""
 UV=""
 PIO=""
@@ -93,7 +109,7 @@ fi
 [ -n "${HOME:-}" ] || die "HOME unset"
 
 # Single source of truth for the mode vocabulary.
-MODES=(dev pcb2gcode freerouting yq avr mcp verify all)
+MODES=(dev pcb2gcode freerouting yq shfmt node avr mcp verify all)
 DO_MCP=1
 
 usage() {
@@ -106,10 +122,12 @@ Modes (default: all):
   pcb2gcode    build pcb2gcode ${PCB2GCODE_PIN} into ${PREFIX}
   freerouting  download Freerouting ${FREEROUTING_PIN} jar + wrapper into ${PREFIX}
   yq           install Mike Farah's yq into ${BIN} (skipped if already on PATH)
+  shfmt        install pinned shfmt ${SHFMT_VERSION} into ${BIN}
+  node         install pinned Node ${NODE_VERSION} and copperhead npm ${COPPERHEAD_VERSION} into ${PREFIX}
   avr          install PlatformIO ${AVR_PLATFORM} AVR compiler + avrdude into ${PREFIX}
   mcp          uv install ${MCP_PKG} on Python ${MCP_PYTHON} (non-critical; warns on failure)
   verify       self-check provisioning, write DEPENDENCY_MATRIX.md
-  all          dev + pcb2gcode + freerouting + yq + avr + mcp + verify
+  all          dev + pcb2gcode + freerouting + yq + shfmt + node + avr + mcp + verify
 
 Flags:
   --skip-mcp   do not install the MCP bridge
@@ -117,7 +135,9 @@ Flags:
 
 Env overrides: PREFIX, PCB2GCODE_PIN, FREEROUTING_PIN, FREEROUTING_JAVA_MAJOR,
                AVR_PLATFORM, AVR_AVRDUDE_PKG,
-               MCP_PKG, MCP_PYTHON, PCB2GCODE_JOBS, PCB2GCODE_CXX_FLAGS_RELEASE
+               MCP_PKG, MCP_PYTHON, PCB2GCODE_JOBS, PCB2GCODE_CXX_FLAGS_RELEASE,
+               NODE_VERSION, NODE_SHA256, COPPERHEAD_VERSION,
+               COPPERHEAD_TARBALL_SHA256
 Exit status: 0 on completion, 1 on a failed phase, 2 on a bad invocation.
 EOF
 	exit 0
@@ -275,6 +295,138 @@ cmd_yq() {
 	chmod +x "$BIN/yq"
 	"$BIN/yq" --version >/dev/null 2>&1 || die "yq binary not runnable"
 	echo "OK: yq @ $BIN/yq ($("$BIN/yq" --version 2>&1 | head -n1))"
+}
+
+# ── shfmt (shell formatting gate) ──────────────────────────────────
+cmd_shfmt() {
+	echo "==== shfmt ${SHFMT_VERSION} (user-space) ===="
+	local arch sha asset url
+	case "$(uname -m)" in
+	x86_64 | amd64)
+		arch=amd64
+		sha="$SHFMT_SHA256_AMD64"
+		;;
+	aarch64 | arm64)
+		arch=arm64
+		sha="$SHFMT_SHA256_ARM64"
+		;;
+	*)
+		die "unsupported arch for shfmt: $(uname -m)"
+		;;
+	esac
+	asset="shfmt_${SHFMT_VERSION}_linux_${arch}"
+	url="https://github.com/mvdan/sh/releases/download/${SHFMT_VERSION}/${asset}"
+	if [ -x "$BIN/shfmt" ] && "$BIN/shfmt" --version 2>/dev/null | grep -q "$SHFMT_VERSION"; then
+		echo "== already present: $BIN/shfmt ($("$BIN/shfmt" --version 2>/dev/null | head -n1))"
+		return 0
+	fi
+	mkdir -p "$BIN" "$CACHE"
+	curl -sSfL --max-time 180 "$url" -o "$CACHE/$asset" ||
+		die "shfmt ${SHFMT_VERSION} download failed (${url})"
+	echo "${sha}  ${CACHE}/${asset}" | sha256sum -c - ||
+		die "shfmt ${SHFMT_VERSION} sha256 mismatch (${CACHE}/${asset})"
+	cp "$CACHE/$asset" "$BIN/shfmt"
+	chmod +x "$BIN/shfmt"
+	"$BIN/shfmt" --version >/dev/null || die "shfmt binary not runnable"
+	echo "OK: shfmt @ $BIN/shfmt ($("$BIN/shfmt" --version | head -n1))"
+}
+
+# ── Node.js + pinned copperhead ────────────────────────────────────
+node_arch() {
+	case "$(uname -m)" in
+	x86_64 | amd64) echo x64 ;;
+	*) die "unsupported arch for pinned Node tarball: $(uname -m)" ;;
+	esac
+}
+
+node_wrapper() {
+	local name="$1"
+	local target="$NODE_DIR/bin/$name"
+	[ -x "$target" ] || return 0
+	mkdir -p "$BIN"
+	cat >"$BIN/$name" <<EOF
+#!/usr/bin/env bash
+export PATH="$NODE_DIR/bin:\$PATH"
+exec "$target" "\$@"
+EOF
+	chmod +x "$BIN/$name"
+}
+
+cmd_node() {
+	echo "==== Node ${NODE_VERSION} + copperhead (user-space) ===="
+	need curl
+	local arch tarball url got
+	arch="$(node_arch)"
+	tarball="$CACHE/node-v${NODE_VERSION}-linux-${arch}.tar.xz"
+	url="https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${arch}.tar.xz"
+	got=""
+	if [ -x "$NODE_DIR/bin/node" ]; then
+		got="$("$NODE_DIR/bin/node" --version 2>/dev/null || true)"
+	fi
+	if [ "$got" != "v${NODE_VERSION}" ]; then
+		mkdir -p "$CACHE" "$NODE_DIR"
+		if [ ! -s "$tarball" ]; then
+			echo "== downloading ${url}"
+			curl -sSfL --max-time 600 "$url" -o "$tarball" ||
+				die "Node ${NODE_VERSION} download failed (${url})"
+		fi
+		echo "${NODE_SHA256}  ${tarball}" | sha256sum -c - ||
+			die "Node ${NODE_VERSION} tarball sha256 mismatch ($tarball)"
+		rm -rf "$NODE_DIR"
+		mkdir -p "$NODE_DIR"
+		tar -xJf "$tarball" -C "$NODE_DIR" --strip-components=1 ||
+			die "Node ${NODE_VERSION} archive could not be extracted"
+		got="$("$NODE_DIR/bin/node" --version 2>/dev/null || true)"
+		[ "$got" = "v${NODE_VERSION}" ] ||
+			die "provisioned Node reports '${got:-<none>}', expected v${NODE_VERSION}"
+	fi
+	local name
+	for name in node npm npx; do
+		node_wrapper "$name"
+	done
+	"$BIN/node" --version >/dev/null || die "node wrapper is not runnable: $BIN/node"
+	"$BIN/npm" --version >/dev/null || die "npm wrapper is not runnable: $BIN/npm"
+
+	local ch_tarball="$CACHE/copperhead-${COPPERHEAD_VERSION}.tgz"
+	local installed=""
+	if [ -f "$COPPERHEAD_HOME/node_modules/copperhead/package.json" ]; then
+		installed="$("$NODE_DIR/bin/node" -e \
+			'process.stdout.write(require(process.argv[1]).version)' \
+			"$COPPERHEAD_HOME/node_modules/copperhead/package.json" 2>/dev/null || true)"
+	fi
+	if [ "$installed" != "$COPPERHEAD_VERSION" ] ||
+		[ ! -f "$COPPERHEAD_HOME/node_modules/copperhead/dist/cli.js" ]; then
+		mkdir -p "$CACHE" "$COPPERHEAD_HOME"
+		if [ ! -s "$ch_tarball" ]; then
+			echo "== downloading copperhead@${COPPERHEAD_VERSION} tarball ..."
+			curl -sSfL --max-time 600 \
+				"https://registry.npmjs.org/copperhead/-/copperhead-${COPPERHEAD_VERSION}.tgz" \
+				-o "$ch_tarball" ||
+				die "copperhead ${COPPERHEAD_VERSION} download failed"
+		fi
+		echo "${COPPERHEAD_TARBALL_SHA256}  ${ch_tarball}" | sha256sum -c - ||
+			die "copperhead ${COPPERHEAD_VERSION} tarball sha256 mismatch ($ch_tarball)"
+		echo "== npm install copperhead@${COPPERHEAD_VERSION} into ${COPPERHEAD_HOME} ..."
+		if ! (
+			cd "$COPPERHEAD_HOME" || exit 1
+			export PATH="$NODE_DIR/bin:$PATH"
+			export npm_config_cache="$CACHE/npm"
+			"$BIN/npm" install --omit=dev --no-audit --no-fund --no-save --no-package-lock \
+				"$ch_tarball"
+		); then
+			die "copperhead npm install failed in $COPPERHEAD_HOME"
+		fi
+	fi
+	[ -f "$COPPERHEAD_HOME/node_modules/copperhead/dist/cli.js" ] ||
+		die "copperhead package did not install dist/cli.js"
+	cat >"$BIN/copperhead" <<EOF
+#!/usr/bin/env bash
+exec "$NODE_DIR/bin/node" "$COPPERHEAD_HOME/node_modules/copperhead/dist/cli.js" "\$@"
+EOF
+	chmod +x "$BIN/copperhead"
+	"$BIN/copperhead" --version >/dev/null || die "copperhead wrapper is not runnable: $BIN/copperhead"
+	echo "OK: node $("$BIN/node" --version) @ $BIN/node"
+	echo "OK: copperhead ${COPPERHEAD_VERSION} @ $BIN/copperhead"
 }
 
 # ── AVR toolchain (PlatformIO atmelavr) ────────────────────────────
@@ -499,6 +651,39 @@ cmd_verify() {
 	command_check avr-gcc "AVR compiler (avr-gcc)" "" 1
 	command_check avrdude "avrdude (AVR flash)" "" 1
 
+	# Pinned Node runtime + copperhead npm package (user-space)
+	local node_path node_ver
+	node_path="$(command -v node 2>/dev/null || true)"
+	node_ver="$(node --version 2>/dev/null || true)"
+	if [ -n "$node_path" ] && [ "$node_ver" = "v${NODE_VERSION}" ]; then
+		row "node" "Node = v${NODE_VERSION}" "$node_path" "$node_ver" "PASS"
+		printf '  PASS  %-12s %s (%s)\n' "node" "$node_ver" "$node_path"
+	else
+		row "node" "Node = v${NODE_VERSION}" "${node_path:-—}" "${node_ver:-—}" "FAIL"
+		printf '  FAIL  %-12s expected v%s, got %s (re-run: toolchain.sh node)\n' \
+			"node" "$NODE_VERSION" "${node_ver:-missing}"
+		fail=1
+	fi
+	local copperhead_ver=""
+	if [ -f "$COPPERHEAD_HOME/node_modules/copperhead/package.json" ]; then
+		copperhead_ver="$("$NODE_DIR/bin/node" -e \
+			'process.stdout.write(require(process.argv[1]).version)' \
+			"$COPPERHEAD_HOME/node_modules/copperhead/package.json" 2>/dev/null || true)"
+	fi
+	if [ -x "$BIN/copperhead" ] &&
+		[ "$copperhead_ver" = "$COPPERHEAD_VERSION" ] &&
+		[ -f "$COPPERHEAD_HOME/node_modules/copperhead/dist/cli.js" ]; then
+		row "copperhead" "copperhead CLI (dist/cli.js) ${COPPERHEAD_VERSION}" \
+			"$BIN/copperhead" "npm ${copperhead_ver}" "PASS"
+		printf '  PASS  %-12s npm %s (%s)\n' "copperhead" "$copperhead_ver" "$BIN/copperhead"
+	else
+		row "copperhead" "copperhead CLI (dist/cli.js) ${COPPERHEAD_VERSION}" \
+			"${BIN}/copperhead" "—" "FAIL"
+		printf '  FAIL  %-12s npm %s missing or wrong version (re-run: toolchain.sh node)\n' \
+			"copperhead" "$COPPERHEAD_VERSION"
+		fail=1
+	fi
+
 	# Freerouting is a Java jar behind a wrapper. `-h` prints usage and exits
 	# without starting the GUI, so it validates the jar/Java pairing too.
 	if [ -x "$BIN/freerouting" ] && [ -s "$FR_JAR" ] && timeout 60 "$BIN/freerouting" -h >/dev/null 2>&1; then
@@ -515,6 +700,7 @@ cmd_verify() {
 	fi
 
 	command_check yq "yq" "" 1
+	command_check shfmt "shfmt (shell format)" "" 1
 	command_check jq "jq" "" 1
 	command_check git "git" "" 1
 	command_check make "make" "" 1
@@ -573,6 +759,8 @@ run_mode() {
 	pcb2gcode) cmd_pcb2gcode ;;
 	freerouting) cmd_freerouting ;;
 	yq) cmd_yq ;;
+	shfmt) cmd_shfmt ;;
+	node) cmd_node ;;
 	avr) cmd_avr ;;
 	mcp)
 		if [ "$DO_MCP" -eq 1 ]; then cmd_mcp; else echo "== mcp skipped (--skip-mcp)"; fi
@@ -583,6 +771,8 @@ run_mode() {
 		cmd_pcb2gcode
 		cmd_freerouting
 		cmd_yq
+		cmd_shfmt
+		cmd_node
 		cmd_avr
 		if [ "$DO_MCP" -eq 1 ]; then cmd_mcp; else echo "== mcp skipped (--skip-mcp)"; fi
 		cmd_verify

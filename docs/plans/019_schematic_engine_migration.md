@@ -41,16 +41,21 @@ uncertainty: med
   provenance, provision a pinned Node runtime through `scripts/provision/dev_pc/toolchain.sh`
   (user-space, no sudo), invoke copperhead as an external deterministic CLI, not a Python
   port; migrate to copperhead rather than keeping diagen as a fallback.
+- D-15 (operator, 2026-12-26): do not vendor the full upstream copperhead source tree, docs or
+  sample images; keep only the engine, or install it as an npm dependency. The pinned npm
+  package is installed into the user-space prefix and only provenance, license and notice
+  records stay under `vendor/copperhead/`.
 - RD-1 (plan 018 TASK-11 measured evidence): copperhead candidate commit is
   `30788dbfe7d3631bcf2da59663027f28aad58890` (version 0.15.1, Apache-2.0); the pilot CLI
   is `node repo/dist/cli.js --repo <workdir> draft schematic`; draft is LLM/network-free.
 - RD-2: pin Node runtime to v26.15.1, the pilot-measured runtime; the toolchain phase
   downloads, sha256-verifies and installs it under the user-space prefix. A recon-proven
   equivalent pin is acceptable only if v26.15.1 is unavailable (recorded in TASK-1).
-- RD-3: vendor copperhead source at the pinned commit under `vendor/copperhead/` (no
-  `node_modules`, no built `dist`, no `.git`); `.gitignore` and
-  `harness/schemas/artifact_classification.yaml` classify the generated build outputs;
-  `toolchain.sh` performs `npm ci` and `npm run build` in user space.
+- RD-3: amended by D-15: install the pinned copperhead npm package (version 0.15.1,
+  sha256-verified tarball) into the user-space prefix via `toolchain.sh node`; keep only
+  `vendor/copperhead/PROVENANCE.md`, `LICENSE` and `NOTICE` in the repository; no upstream source,
+  docs, tests or sample images are vendored; no repository-local build outputs or `.gitignore`
+  rules are added.
 - RD-4: `design/schematic_layout.yaml` gains an optional deterministic `date: YYYY-MM-DD`
   metadata field (schema update plus both committed boards); the copperhead intent hint
   uses it and never the wall-clock date. Missing metadata fails input conversion.
@@ -209,24 +214,22 @@ Fault classes for the closing TASK-11 run, each RED-first on scratch copies unde
         tests/harness/test_schematic.py tests/harness/test_schematic_drawing_gate.py -q`.
       VALIDATES: README §7 G3; docs/specs/schematic_generation.md connectivity rules.
 
-- [ ] TASK-3: Vendor pinned copperhead and provision pinned Node in the user-space toolchain
+- [x] TASK-3: Vendor pinned copperhead and provision pinned Node in the user-space toolchain
       DEPENDS ON: TASK-1
       PRECONDITIONS: TASK-1 GO recorded and Node pin confirmed; pinned copperhead commit
         `30788dbfe7d3631bcf2da59663027f28aad58890` reachable for a one-time source fetch;
         `scripts/provision/dev_pc/toolchain.sh` is the only provisioning owner.
       ACTIONS:
-        - Vendor the pinned copperhead source tree at the recorded commit under
-          `vendor/copperhead/` without `.git`, `node_modules` or `dist`; include LICENSE
-          and write `vendor/copperhead/PROVENANCE.md` with repository URL, commit, version
-          0.15.1, Apache-2.0 license, source snapshot sha256 and the deterministic build
-          commands.
-        - Add a `node` phase and verify row to `scripts/provision/dev_pc/toolchain.sh`
-          that installs the pinned Node tarball under the user-space prefix with sha256
-          verification (no sudo), installs dependencies in `vendor/copperhead/` from the
-          lockfile and builds `dist/cli.js`; update `scripts/provision/dev_pc/README.md`.
-        - Add the generated build paths, if any, to `.gitignore` and
-          `harness/schemas/artifact_classification.yaml`; keep README §4.2 classification
-          aligned so the gitignore drift gate passes.
+        - Record the pinned copperhead provenance in `vendor/copperhead/PROVENANCE.md` and keep
+          only the upstream `LICENSE` and `NOTICE` beside it; the full source tree, docs, tests
+          and sample images are not vendored (D-15); record repository URL, commit, version
+          0.15.1, Apache-2.0 license, snapshot/tarball sha256 and the deterministic build commands.
+        - Add a `node` phase and verify row to `scripts/provision/dev_pc/toolchain.sh` that
+          installs the pinned Node and copperhead npm tarballs into the user-space prefix with
+          sha256 verification (no sudo), writes wrappers and reports the copperhead dist row;
+          update `scripts/provision/dev_pc/README.md` and README §5 toolchain roles.
+        - No repository-local generated paths are introduced, so `.gitignore` and
+          `harness/schemas/artifact_classification.yaml` stay unchanged and the drift gate passes.
       DONE WHEN: `bash scripts/provision/dev_pc/toolchain.sh node` exits 0;
         `bash scripts/provision/dev_pc/toolchain.sh verify` shows the pinned node row and
         copperhead dist row PASS with exit 0; `git status --short` shows no untracked
@@ -235,7 +238,8 @@ Fault classes for the closing TASK-11 run, each RED-first on scratch copies unde
       AFFECTS:
         vendor/copperhead
         vendor/copperhead/PROVENANCE.md
-        vendor/copperhead/dist/cli.js
+        vendor/copperhead/LICENSE
+        vendor/copperhead/NOTICE
         scripts/provision/dev_pc/toolchain.sh
         scripts/provision/dev_pc/README.md
         .gitignore
@@ -249,9 +253,9 @@ Fault classes for the closing TASK-11 run, each RED-first on scratch copies unde
         - harness/schemas/artifact_classification.yaml
         - .gitignore
         - README.md
-      LOCKED DECISIONS: RD-1, RD-2, RD-3.
-      EVIDENCE: `PROVENANCE.md`; toolchain phase output and verify matrix under
-        `/tmp/opencode/`; gitignore gate output.
+      LOCKED DECISIONS: RD-1, RD-2, RD-3, D-15.
+      EVIDENCE: `vendor/copperhead/PROVENANCE.md`; `/tmp/opencode/task3_node.log`,
+        `/tmp/opencode/task3_verify.log`, `/tmp/opencode/task3_make_check.log`; gitignore gate output.
       NO-GO: do not add Python dependencies or port copperhead to Python; do not vendor
         `node_modules`/`dist`; do not ask for sudo or edit `system.sh`.
       ROLLBACK: delete `vendor/copperhead/` and revert the toolchain/gitignore edits by
@@ -264,7 +268,7 @@ Fault classes for the closing TASK-11 run, each RED-first on scratch copies unde
 
 - [ ] TASK-4: Build copperhead input converter and CLI gateway
       DEPENDS ON: TASK-3
-      PRECONDITIONS: TASK-3 vendor and Node phase done; pilot converter exists at
+      PRECONDITIONS: TASK-3 npm package and Node phase done; pilot converter exists at
         `/tmp/opencode/schematic_018_pilot/copperhead/convert_to_intent.py`; both boards'
         `circuit.yaml` and `schematic_layout.yaml` exist.
       ACTIONS:
@@ -278,7 +282,7 @@ Fault classes for the closing TASK-11 run, each RED-first on scratch copies unde
           both boards' `design/schematic_layout.yaml`; missing or malformed date must
           raise `CopperheadInputError`.
         - Implement `harness/stages/copperhead_cli.py` with `run_draft(...) -> Path` per
-          RD-6: invoke the pinned Node CLI on the pinned `vendor/copperhead/dist/cli.js`
+          RD-6: invoke the pinned Node CLI on the installed `copperhead` npm package
           with the work directory, capture logs, fail closed on missing runtime, timeout
           or non-zero exit, and verify the generated `.kicad_sch` exists.
         - Write `tests/harness/test_copperhead_adapter.py` and
@@ -636,5 +640,5 @@ Fault classes for the closing TASK-11 run, each RED-first on scratch copies unde
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in
 the same step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-3
+current_task: TASK-4
 last_updated: 2026-12-26
