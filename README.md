@@ -117,11 +117,16 @@ missing any pin or connection point MUST NOT be shown for review. Candidate and
 per-sheet images are evidence only.
 
 G-Lib → G3: symbol identity (§6.8) or declared board-local; drawing conventions
-(§6.8.1); every component pin wired to another component pin — a net label is an
-annotation, not connectivity; an unused pin only with an X or NC; netlist-phase
-invariants PASS; ERC 0 errors / 0 critical warnings, every remaining warning
-justified by type under `erc:` in `design/justifications.yaml`; engine report OK;
-exported netlist equals canonical; image-reconstructed partition equals canonical.
+(§6.8.1); every connected component pin joined to another component pin by a
+continuous wire or, for a signal net, by a matched net-label pair; a wire is
+required within one `schematic_layout.yaml` group, matched label pairs are accepted
+only between different groups, and power/ground rail connections keep
+wire/power-symbol semantics (a rail label is not connectivity); an unmatched label
+or a label-only same-group connection is a violation; an unused pin only with an X
+or NC; netlist-phase invariants PASS; ERC 0 errors / 0 critical warnings, every
+remaining warning justified by type under `erc:` in `design/justifications.yaml`;
+engine report OK; exported netlist equals canonical; image-reconstructed partition
+equals canonical.
 `reports/erc_report.md` is generated from that SSOT plus the actual warning types
 and counts. Human approves the image; log approval + schematic/netlist/image/sidecar
 hashes (§7 hash normalization).
@@ -493,7 +498,7 @@ timestamp title — a re-export never invalidates an unchanged approval.
 | G1 | schema + human | supported `schema_version`; data valid; checklist matches; data hash approved | revise |
 | G2 | human + stock + machine | RU-available, manufacturable packages, approved | revise |
 | G-Lib | catalog + contract | exact symbol+footprint pair or declared local; pin map bijective | fix placement or declare local |
-| G3 | ERC + conventions + wiring + netlist + engine + human | 0 errors/0 critical; §6.8.1 symbols; every pin wired or NC; G1-approved netlist invariants; engine OK; exported netlist = canonical; image partition = canonical; image+sidecar approved | fix schematic |
+| G3 | ERC + conventions + wiring + netlist + engine + human | 0 errors/0 critical; §6.8.1 symbols; every pin wired, matched-label across groups, or NC; G1-approved netlist invariants; engine OK; exported netlist = canonical; image partition = canonical; image+sidecar approved | fix schematic |
 | G4 | SPICE | all metrics in band, no unevaluable metric | loop to G3 |
 | G-Parity | netlist↔PCB + pin map | partition + normalized names equal; refs/pins complete; no undeclared pad connected | fix layout or variant |
 | G5 | DRC + rules + effective minima + invariants + human | 0 errors/0 unconnected; `effective >= derived`; layout invariants pass; constraints + design-source hashes match; image approved | re-route |

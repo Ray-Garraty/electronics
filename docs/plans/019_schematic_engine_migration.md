@@ -154,7 +154,7 @@ Fault classes for the closing TASK-11 run, each RED-first on scratch copies unde
         file; `git status --short` shows no new tracked changes.
       VALIDATES: README §7 determinism; ADR 0010 D-14.
 
-- [ ] TASK-2: Amend G3 for matched net-label pairs behind operator approval
+- [x] TASK-2: Amend G3 for matched net-label pairs behind operator approval
       DEPENDS ON: TASK-1
       PRECONDITIONS: TASK-1 GO verdict recorded; operator approval is obtainable through
         the Question Tool; current `harness/gates/connectivity.py` and
@@ -636,5 +636,5 @@ Fault classes for the closing TASK-11 run, each RED-first on scratch copies unde
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in
 the same step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-2
+current_task: TASK-3
 last_updated: 2026-12-26

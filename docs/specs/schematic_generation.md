@@ -110,7 +110,7 @@ It is a style reference only, never a netlist or coordinate source.
 | Coaxial connector (BNC) | two concentric circles: the outer unfilled circle is the screen/shield, the smaller filled circle at the same centre is the central contact; a lead runs from the outer circle to the shield pin and from the inner circle to the centre pin |
 | Ground | IEC 60417 ground symbol; `AGND` and `DGND` are functional signal grounds |
 | Power | power symbol with a bar and the net name (`+5V`, `+3V3`, `VEE`) |
-| Net label | name on the wire; same-named labels form one net |
+| Net label | name on the wire; same-named labels form one net (matched net-label pair across groups per README.md §7 G3) |
 | NC | no-connect cross on the pin |
 
 Pin-number visibility. Numbers are shown only where they carry information:
@@ -205,14 +205,18 @@ Two crossing wires without a dot are not connected.
   column upstream of the series part or receiver. Multiple pull-ups on adjacent
   bus pins sit side by side between the IC and the interface connector,
   staggered so their bodies and labels clear.
-- Nets that cross the sheet (power, ground, buses) use power symbols and labels, not
-  one long wire. A label with a single occurrence is an error.
+- Nets that cross the sheet (power, ground, buses) use power symbols and wires, not
+  one long wire. A signal net crossing two `schematic_layout.yaml` groups may use a
+  matched net-label pair; an unmatched label is an error (README.md §7 G3 owns the
+  connectivity rule).
 - A bias net that spans functional regions may be declared by the board as a
   `bus_nets` entry. It is then routed as one trunk with orthogonal taps, never as
   a staircase of point-to-point jogs, and the trunk is kept only when the whole
   net routes and it adds no crossings.
-- A fully wired net carries no label. A label appears only at a block boundary, at a
-  source or at a sink; it is an annotation, not a substitute for a wire.
+- Within one schematic group a signal net is carried by a continuous wire; a matched
+  net-label pair is accepted only between different groups, and wires remain
+  preferred where the generator routes them. Power/ground rails keep wire and
+  power-symbol semantics; a rail label is never connectivity (README.md §7 G3).
 - A label stub is one straight segment from the anchor to its wire, never a
   Pi-shaped detour. When no wire endpoint has clear label space, the label
   attaches to the interior of a wire segment with one perpendicular stub.

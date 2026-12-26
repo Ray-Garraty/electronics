@@ -3,6 +3,7 @@ from __future__ import annotations
 import itertools
 import math
 from collections import defaultdict
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from harness.common.typing_extract import parsed_number
@@ -26,7 +27,7 @@ NodeKey = tuple[int, int]
 
 
 class WireConnectivityError(Exception):
-    """A component pin is not joined to another component by a wire."""
+    """A component pin is not joined by a wire or a matched cross-group net label."""
 
 
 @dataclass(frozen=True)
@@ -37,7 +38,17 @@ class ConnectivitySummary:
     no_connects: int
 
 
-def check_wire_connectivity(schematic_text: str) -> ConnectivitySummary:
+def check_wire_connectivity(
+    schematic_text: str,
+    groups: Mapping[str, str] | None = None,
+    rails: Iterable[str] = (),
+) -> ConnectivitySummary:
+    """Check G3 connectivity: continuous wires or matched cross-group net labels.
+
+    A signal net may cross different ``schematic_layout.yaml`` groups through a
+    matched net-label pair; within one group it needs a continuous wire. Rails
+    keep wire/power-symbol semantics and an unmatched label is a violation.
+    """
     try:
         root = parse(schematic_text)
     except SexprError as exc:
@@ -53,17 +64,27 @@ def check_wire_connectivity(schematic_text: str) -> ConnectivitySummary:
     wires = _wires(root)
     junctions = _positions(root, "junction")
     no_connects = _no_connect_positions(root)
+    labels = _net_labels(root)
+    _check_labels(labels, rails)
 
-    union = _build_union(pins, wires, junctions)
+    wire_union = _build_union(pins, wires, junctions)
+    if labels:
+        label_points: dict[str, list[Point]] = defaultdict(list)
+        for name, position in labels:
+            label_points[name].append(position)
+        union = _build_union(pins, wires, junctions, label_points)
+        _check_group_connections(pins, wire_union, union, groups)
+    else:
+        union = wire_union
     floating = _floating_pins(pins, no_connects, union)
 
     if floating:
         shown = ", ".join(f"{ref}.{pin}" for ref, pin in sorted(floating)[:20])
         more = "" if len(floating) <= 20 else f" (+{len(floating) - 20} more)"
         raise WireConnectivityError(
-            f"{GATE}: {len(floating)} component pin(s) are not joined by a wire to "
-            f"another component: {shown}{more}. Net labels are annotations, not "
-            "connections; wire every on-board pin to another component."
+            f"{GATE}: {len(floating)} component pin(s) are not joined by a wire or a "
+            f"matched cross-group net label to another component: {shown}{more}. "
+            "Wire every on-board pin or use a matched net-label pair only between groups."
         )
     return ConnectivitySummary(
         pins=len(pins),
@@ -73,10 +94,43 @@ def check_wire_connectivity(schematic_text: str) -> ConnectivitySummary:
     )
 
 
+def _net_labels(root: Node) -> list[tuple[str, Point]]:
+    labels: list[tuple[str, Point]] = []
+    for kind in ("label", "global_label", "hierarchical_label"):
+        for node in child_lists(root, kind):
+            name = (scalar(node, 1) or "").strip()
+            if not name or name.upper() == "NC":
+                continue
+            position = _at(node)
+            if position is not None:
+                labels.append((name, position))
+    return labels
+
+
+def _check_labels(labels: list[tuple[str, Point]], rails: Iterable[str]) -> None:
+    rail_names = set(rails)
+    counts: dict[str, int] = defaultdict(int)
+    for name, position in labels:
+        if name in rail_names:
+            raise WireConnectivityError(
+                f"{GATE}: rail net '{name}' at {position} must use wire or power-symbol "
+                "connectivity, not a net label."
+            )
+        counts[name] += 1
+    for name, count in sorted(counts.items()):
+        if count == 1:
+            raise WireConnectivityError(
+                f"{GATE}: unmatched net label '{name}': a net label used for connectivity "
+                "must have a matching label in another schematic group; "
+                "move it with a wire or pair it."
+            )
+
+
 def _build_union(
     pins: dict[PinKey, Point],
     wires: list[tuple[Point, Point]],
     junctions: list[Point],
+    labels: Mapping[str, list[Point]] | None = None,
 ) -> _UnionFind:
     union = _UnionFind()
     for start, end in wires:
@@ -84,7 +138,70 @@ def _build_union(
     _union_junctions(union, junctions, wires)
     _union_overlapping_wires(union, wires)
     _union_pins(union, pins, wires)
+    if labels:
+        _union_labels(union, pins, wires, labels)
     return union
+
+
+def _union_labels(
+    union: _UnionFind,
+    pins: dict[PinKey, Point],
+    wires: list[tuple[Point, Point]],
+    labels: Mapping[str, list[Point]],
+) -> None:
+    for points in labels.values():
+        for point in points:
+            _attach_label(union, pins, wires, point)
+        for other in points[1:]:
+            union.union(_key(points[0]), _key(other))
+
+
+def _attach_label(
+    union: _UnionFind,
+    pins: dict[PinKey, Point],
+    wires: list[tuple[Point, Point]],
+    point: Point,
+) -> None:
+    for start, end in wires:
+        if _close(point, start) or _close(point, end) or _on_segment(point, start, end):
+            union.union(_key(point), _key(start))
+            union.union(_key(point), _key(end))
+    for position in pins.values():
+        if _close(point, position):
+            union.union(_key(point), _key(position))
+
+
+def _check_group_connections(
+    pins: dict[PinKey, Point],
+    wire_union: _UnionFind,
+    union: _UnionFind,
+    groups: Mapping[str, str] | None,
+) -> None:
+    wire_root = {pin: wire_union.find(_key(position)) for pin, position in pins.items()}
+    members_by_root: dict[NodeKey, list[PinKey]] = defaultdict(list)
+    for pin, position in pins.items():
+        members_by_root[union.find(_key(position))].append(pin)
+    for members in members_by_root.values():
+        for index, first in enumerate(members):
+            for second in members[index + 1 :]:
+                if wire_root[first] == wire_root[second]:
+                    continue
+                first_group = _pin_group(first[0], groups)
+                second_group = _pin_group(second[0], groups)
+                if first_group == second_group:
+                    raise WireConnectivityError(
+                        f"{GATE}: net labels connect {first[0]}.{first[1]} and "
+                        f"{second[0]}.{second[1]} within the same schematic group "
+                        f"'{first_group}' without a continuous wire; wire every "
+                        "same-group connection and use matched label pairs only "
+                        "between different groups."
+                    )
+
+
+def _pin_group(reference: str, groups: Mapping[str, str] | None) -> str:
+    if groups is None:
+        return ""
+    return groups.get(reference, "")
 
 
 def _union_junctions(

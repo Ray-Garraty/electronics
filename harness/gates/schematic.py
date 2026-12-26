@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
+import yaml
+
 from harness.common.hashing import require_sha256_file, sha256_bytes
 from harness.common.paths import NETLIST_PATH, SCHEMATIC_PATH, SIDECAR_PATH
 from harness.common.toolchain import require_tool
@@ -837,6 +839,63 @@ def _check_drawing_metrics(diagen: DiagenEvidence | None) -> DrawingSummary | No
         raise SchematicError(str(exc)) from exc
 
 
+def _layout_groups(sheets: object) -> dict[str, str] | None:
+    if sheets is None:
+        return None
+    if not isinstance(sheets, dict):
+        raise SchematicError(f"{GATE}: design/schematic_layout.yaml sheets must be a mapping")
+    mapping: dict[str, str] = {}
+    entries = cast(dict[object, object], sheets)
+    for raw_group, raw_refs in entries.items():
+        if not isinstance(raw_group, str) or not isinstance(raw_refs, list):
+            raise SchematicError(
+                f"{GATE}: design/schematic_layout.yaml sheet entries must map "
+                "a group name to a list of refs"
+            )
+        for ref in cast(list[object], raw_refs):
+            if not isinstance(ref, str):
+                raise SchematicError(
+                    f"{GATE}: design/schematic_layout.yaml sheet '{raw_group}' has a non-string ref"
+                )
+            mapping[ref] = raw_group
+    return mapping or None
+
+
+def _layout_rails(raw_rails: object) -> frozenset[str]:
+    if raw_rails is None:
+        return frozenset()
+    if not isinstance(raw_rails, dict):
+        raise SchematicError(
+            f"{GATE}: design/schematic_layout.yaml rails must map rail names to symbols"
+        )
+    names = list(cast(dict[object, object], raw_rails))
+    rail_names = [name for name in names if isinstance(name, str)]
+    if len(rail_names) != len(names):
+        raise SchematicError(
+            f"{GATE}: design/schematic_layout.yaml rails must map rail names to symbols"
+        )
+    return frozenset(rail_names)
+
+
+def _connectivity_scope(board_root: Path) -> tuple[dict[str, str] | None, frozenset[str]]:
+    """Load the layout group partition and rail names for G3 connectivity."""
+    path = board_root / "design" / "schematic_layout.yaml"
+    if not path.is_file():
+        return None, frozenset()
+    try:
+        document = cast(object, yaml.safe_load(path.read_text(encoding="utf-8")))
+    except (OSError, yaml.YAMLError) as exc:
+        raise SchematicError(
+            f"{GATE}: design/schematic_layout.yaml is not readable: {exc}"
+        ) from exc
+    if document is None:
+        return None, frozenset()
+    if not isinstance(document, dict):
+        raise SchematicError(f"{GATE}: design/schematic_layout.yaml must be a mapping")
+    layout = cast(dict[str, object], document)
+    return _layout_groups(layout.get("sheets")), _layout_rails(layout.get("rails"))
+
+
 def check_g3(repo_root: Path, context: Context, diagen: DiagenEvidence | None = None) -> G3Result:
     board_root = context.root
     try:
@@ -856,8 +915,9 @@ def check_g3(repo_root: Path, context: Context, diagen: DiagenEvidence | None = 
     except OSError as exc:
         raise SchematicError(f"{GATE}: design/schematic.kicad_sch cannot be read: {exc}") from exc
     require_flat_schematic(schematic_text)
+    groups, rails = _connectivity_scope(board_root)
     try:
-        connectivity = check_wire_connectivity(schematic_text)
+        connectivity = check_wire_connectivity(schematic_text, groups=groups, rails=rails)
     except WireConnectivityError as exc:
         raise SchematicError(str(exc)) from exc
     try:
