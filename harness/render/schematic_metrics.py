@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 from diagen.geom import Drawing
@@ -121,9 +122,9 @@ def _point_key(point: Point) -> tuple[float, float]:
     return (round(point[0], 6), round(point[1], 6))
 
 
-def _net_segments(drawing: Drawing) -> list[tuple[str, Segment]]:
+def _net_segments(wires: Mapping[str, Iterable[Sequence[Point]]]) -> list[tuple[str, Segment]]:
     segments: list[tuple[str, Segment]] = []
-    for net, paths in drawing.wires.items():
+    for net, paths in wires.items():
         for path in paths:
             if len(path) != 2:
                 continue
@@ -196,8 +197,8 @@ def _collinear_pairs(segments: list[tuple[str, Segment]]) -> int:
     return pairs
 
 
-def _pin_points(drawing: Drawing) -> set[tuple[float, float]]:
-    return {_point_key(point) for point in drawing.pins}
+def _pin_points(pins: Iterable[Point]) -> set[tuple[float, float]]:
+    return {_point_key(point) for point in pins}
 
 
 def _short_partition(
@@ -302,9 +303,18 @@ def _extent(segments: list[tuple[str, Segment]]) -> tuple[float, float, float, f
     return (min(xs), min(ys), max(xs), max(ys))
 
 
-def measure_drawing(drawing: Drawing) -> DrawingMetrics:
-    """Measure per-net bends, segments, crossings and layout extent."""
-    flat = _net_segments(drawing)
+def measure_geometry(
+    wires: Mapping[str, Iterable[Sequence[Point]]],
+    pins: Iterable[Point],
+    bbox: tuple[float, float, float, float],
+) -> DrawingMetrics:
+    """Measure per-net bends, segments, crossings and layout extent.
+
+    ``wires``, ``pins`` and ``bbox`` are in grid units (1.27 mm), the same
+    object the diagen ``Drawing`` exposes and the engine-agnostic schematic
+    measurement callers convert their coordinates to.
+    """
+    flat = _net_segments(wires)
     by_net: dict[str, list[Segment]] = defaultdict(list)
     for net, segment in flat:
         by_net[net].append(segment)
@@ -330,16 +340,16 @@ def measure_drawing(drawing: Drawing) -> DrawingMetrics:
     usable_width = SHEET_WIDTH_MM - 2 * SHEET_MARGIN_MM
     usable_height = SHEET_HEIGHT_MM - 2 * SHEET_MARGIN_MM
     all_lengths = [_length(segment) for _, segment in flat]
-    pin_leads, avoidable_short = _short_partition(all_lengths, flat, _pin_points(drawing))
+    pin_points = _pin_points(pins)
+    pin_leads, avoidable_short = _short_partition(all_lengths, flat, pin_points)
     jogs, u_turns = _jog_counts(by_net)
-    pin_points = _pin_points(drawing)
     align_offsets = _align_offsets(by_net, pin_points)
     signal_nets = len(nets)
     straight = sum(1 for item in nets if item.straight)
     return DrawingMetrics(
         layout_units=(
-            round(drawing.bbox[2] - drawing.bbox[0], 4),
-            round(drawing.bbox[3] - drawing.bbox[1], 4),
+            round(bbox[2] - bbox[0], 4),
+            round(bbox[3] - bbox[1], 4),
         ),
         extent_mm=(round(extent_width, 4), round(extent_height, 4)),
         wire_length_mm=round(sum(all_lengths), 4),
@@ -363,6 +373,11 @@ def measure_drawing(drawing: Drawing) -> DrawingMetrics:
         ),
         nets=tuple(nets),
     )
+
+
+def measure_drawing(drawing: Drawing) -> DrawingMetrics:
+    """Measure the diagen ``Drawing`` through the engine-agnostic core."""
+    return measure_geometry(drawing.wires, drawing.pins, drawing.bbox)
 
 
 def format_metrics_table(metrics: DrawingMetrics) -> str:
@@ -400,9 +415,11 @@ def format_metrics_table(metrics: DrawingMetrics) -> str:
 
 
 __all__ = [
+    "GRID_MM",
     "PARALLEL_CLEARANCE_MM",
     "DrawingMetrics",
     "NetGeometry",
     "format_metrics_table",
     "measure_drawing",
+    "measure_geometry",
 ]

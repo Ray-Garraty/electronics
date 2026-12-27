@@ -112,6 +112,24 @@ def first_child(node: Node, name: str) -> tuple[Node, ...] | None:
     return children[0] if children else None
 
 
+def hidden(node: Node) -> bool:
+    """Return True when a sexpr node carries KiCad's ``hide`` flag.
+
+    KiCad emits both the new ``(hide yes)`` list form and the legacy bare
+    ``hide`` atom inside ``effects`` and ``pin_numbers`` nodes.
+    """
+    if not isinstance(node, tuple):
+        return False
+    for child in node[1:]:
+        if child == "hide":
+            return True
+        if isinstance(child, tuple) and head(child) == "hide":
+            value = scalar(child, 1)
+            if value is None or value.lower() in {"yes", "true"}:
+                return True
+    return False
+
+
 def scalar(node: Node, index: int = 1) -> str | None:
     if not isinstance(node, tuple) or len(node) <= index:
         return None

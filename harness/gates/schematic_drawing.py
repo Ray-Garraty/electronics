@@ -1,18 +1,32 @@
-"""L6 drawing-geometry gates for the resolved diagen schematic.
+"""L6 drawing-geometry gates for the resolved schematic drawing.
 
 These are hard gates on the same ``DrawingMetrics`` the stage records as
 evidence (README §7 / G3). They read a single board-declared bend budget from
 ``design/schematic_layout.yaml``; the operator fixed it to ``2`` with no
 exceptions (decision log, L6). A net over budget fails the gate, it is not
-silently downgraded.
+silently downgraded. Copperhead schematics are measured from their committed
+S-expression wires and pins; the gate rules are identical.
 """
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from harness.render.schematic_metrics import DrawingMetrics
+from harness.gates.connectivity import (
+    build_union,
+    library_pins,
+    net_labels,
+    placed_pins,
+    point_key,
+    positions,
+    wires,
+)
+from harness.gates.sexpr import Node, SexprError, first_child, parse
+from harness.render.schematic_metrics import GRID_MM, DrawingMetrics, measure_geometry
+
+Point = tuple[float, float]
 
 GATE = "G3"
 DEFAULT_BEND_MAX = 2
@@ -97,6 +111,75 @@ def check_drawing_metrics(
     )
 
 
+def _to_grid(point: Point) -> Point:
+    return (point[0] / GRID_MM, point[1] / GRID_MM)
+
+
+def _wire_net_map(
+    root: Node,
+    pins: Mapping[tuple[str, str], Point],
+    segments: list[tuple[Point, Point]],
+) -> dict[str, list[list[Point]]]:
+    label_map: dict[str, list[Point]] = defaultdict(list)
+    for name, position in net_labels(root):
+        label_map[name].append(position)
+    union = build_union(dict(pins), segments, positions(root, "junction"), dict(label_map))
+    names: dict[tuple[int, int], str] = {}
+    for name in sorted(label_map):
+        for position in label_map[name]:
+            names.setdefault(union.find(point_key(position)), name)
+    pins_by_root: dict[tuple[int, int], list[str]] = defaultdict(list)
+    for (ref, pin), position in pins.items():
+        pins_by_root[union.find(point_key(position))].append(f"{ref}.{pin}")
+    grouped: dict[tuple[int, int], list[tuple[Point, Point]]] = defaultdict(list)
+    for start, end in segments:
+        grouped[union.find(point_key(start))].append((start, end))
+    wire_map: dict[str, list[list[Point]]] = {}
+    for root_key in sorted(grouped):
+        base = names.get(root_key)
+        if base is None:
+            base = ";".join(sorted(pins_by_root.get(root_key, []))) or (
+                f"net:{root_key[0]}:{root_key[1]}"
+            )
+        unique = base
+        index = 2
+        while unique in wire_map:
+            unique = f"{base}#{index}"
+            index += 1
+        wire_map[unique] = [[_to_grid(start), _to_grid(end)] for start, end in grouped[root_key]]
+    return wire_map
+
+
+def _grid_bbox(points: list[Point]) -> tuple[float, float, float, float]:
+    if not points:
+        return (0.0, 0.0, 0.0, 0.0)
+    xs = [point[0] for point in points]
+    ys = [point[1] for point in points]
+    return (min(xs), min(ys), max(xs), max(ys))
+
+
+def measure_schematic(schematic_text: str) -> DrawingMetrics:
+    """Measure the committed copperhead schematic with the L6 metric core."""
+    try:
+        root = parse(schematic_text)
+    except SexprError as exc:
+        raise SchematicDrawingError(
+            f"{GATE}: design/schematic.kicad_sch is not valid S-expression: {exc}"
+        ) from exc
+    lib_symbols = first_child(root, "lib_symbols")
+    if lib_symbols is None:
+        raise SchematicDrawingError(f"{GATE}: schematic has no lib_symbols block")
+    pins = placed_pins(root, library_pins(lib_symbols))
+    segments = wires(root)
+    wire_map = _wire_net_map(root, pins, segments)
+    raw_points = [*pins.values(), *(point for pair in segments for point in pair)]
+    return measure_geometry(
+        wire_map,
+        [_to_grid(point) for point in pins.values()],
+        _grid_bbox([_to_grid(point) for point in raw_points]),
+    )
+
+
 __all__ = [
     "DEFAULT_ALIGN_MAX",
     "DEFAULT_BEND_MAX",
@@ -104,4 +187,5 @@ __all__ = [
     "DrawingSummary",
     "SchematicDrawingError",
     "check_drawing_metrics",
+    "measure_schematic",
 ]

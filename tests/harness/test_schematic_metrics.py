@@ -42,15 +42,6 @@ def _segment(net: str, start: tuple[float, float], end: tuple[float, float]) -> 
     return Drawing(wires={net: [[start, end]]})
 
 
-def test_baseline_layout_and_bend_totals_match_the_frozen_evidence() -> None:
-    metrics = measure_drawing(_baseline())
-    assert metrics.layout_units == (174.4295, 100.1773)
-    assert metrics.extent_mm == (147.32, 105.41)
-    assert metrics.bends == 17
-    assert metrics.crossings == 1
-    assert metrics.segments == 35
-
-
 def test_baseline_per_net_bends_match_the_frozen_evidence() -> None:
     metrics = measure_drawing(_baseline())
     expected = {

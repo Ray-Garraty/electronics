@@ -458,6 +458,7 @@ class _UnionFind:
 build_union = _build_union
 close_point = _close
 library_pins = _lib_pins
+net_labels = _net_labels
 no_connect_positions = _no_connect_positions
 on_segment = _on_segment
 placed_pins = _placed_pins
@@ -476,6 +477,7 @@ __all__ = [
     "check_wire_connectivity",
     "close_point",
     "library_pins",
+    "net_labels",
     "no_connect_positions",
     "on_segment",
     "placed_pins",

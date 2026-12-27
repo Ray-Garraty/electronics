@@ -4,6 +4,10 @@
 	(generator_version "9.0")
 	(uuid "11111111-1111-1111-1111-111111111111")
 	(paper "A4")
+	(title_block
+		(title "Synthetic canonical circuit fixture")
+		(date "2026-12-26")
+	)
 	(lib_symbols
 		(symbol "local:SYNTH_OPAMP"
 			(pin_names

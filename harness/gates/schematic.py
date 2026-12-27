@@ -37,15 +37,18 @@ from harness.gates.netlist import (
     parse_netlist,
 )
 from harness.gates.schematic_drawing import (
+    DEFAULT_ALIGN_MAX,
     DEFAULT_BEND_MAX,
     DrawingSummary,
     SchematicDrawingError,
     check_drawing_metrics,
+    measure_schematic,
 )
 from harness.gates.schematic_geometry import (
     GeometrySummary,
     SchematicGeometryError,
     check_schematic_geometry,
+    power_references,
 )
 from harness.gates.sexpr import (
     Node,
@@ -53,6 +56,7 @@ from harness.gates.sexpr import (
     child_lists,
     child_value,
     first_child,
+    hidden,
     parse,
     scalar,
 )
@@ -261,6 +265,28 @@ def schematic_title(schematic_text: str) -> str:
     return child_value(title_block, "title") or ""
 
 
+def schematic_date(schematic_text: str) -> str:
+    title_block = first_child(_schematic_root(schematic_text), "title_block")
+    if title_block is None:
+        return ""
+    return child_value(title_block, "date") or ""
+
+
+def _require_schematic_metadata(schematic_text: str, sheet: SheetMetadata) -> None:
+    title = schematic_title(schematic_text)
+    if title != sheet.title:
+        raise SchematicError(
+            f"{GATE}: design/schematic.kicad_sch title {title!r} does not match the "
+            f"canonical sheet title {sheet.title!r}"
+        )
+    date = schematic_date(schematic_text)
+    if date != sheet.date:
+        raise SchematicError(
+            f"{GATE}: design/schematic.kicad_sch date {date!r} does not match the "
+            f"deterministic layout date {sheet.date!r}"
+        )
+
+
 def export_svg(
     board_root: Path,
     netlist: Netlist,
@@ -292,6 +318,7 @@ def export_svg(
         schematic_text = schematic.read_text(encoding="utf-8")
     except OSError as exc:
         raise SchematicError(f"{GATE}: cannot read the schematic render inputs: {exc}") from exc
+    _require_schematic_metadata(schematic_text, sheet)
     title = sheet.title
     sidecar = build_sidecar(
         schematic_components(schematic_text),
@@ -382,14 +409,7 @@ def _hidden_texts(root: Node) -> set[str]:
 
 def _effects_hidden(node: Node) -> bool:
     effects = first_child(node, "effects")
-    if effects is None:
-        return False
-    hide = first_child(effects, "hide")
-    if hide is None:
-        return False
-    return (scalar(hide) or "").lower() in {"yes", "true"} or any(
-        entry == "hide" for entry in hide[1:] if isinstance(entry, str)
-    )
+    return effects is not None and hidden(effects)
 
 
 def _ports(root: Node) -> list[tuple[str, str, tuple[float, float]]]:
@@ -403,9 +423,15 @@ def _ports(root: Node) -> list[tuple[str, str, tuple[float, float]]]:
             y = _number(scalar(at, 2))
             if x is not None and y is not None:
                 ports.append((scalar(node, 1) or "", name, (x, y)))
+    lib_symbols = first_child(root, "lib_symbols")
+    power_refs: set[str] = power_references(root, lib_symbols) if lib_symbols is not None else set()
     for symbol in child_lists(root, "symbol"):
+        reference = _reference(symbol)
         lib_id = child_value(symbol, "lib_id") or ""
-        if not lib_id.startswith("power:"):
+        is_power = (
+            reference in power_refs or lib_id.startswith("power:") or reference.startswith("#PWR")
+        )
+        if not is_power or reference.startswith("#FLG") or _property(symbol, "Value") == "PWR_FLAG":
             continue
         at = first_child(symbol, "at")
         if at is None:
@@ -865,6 +891,54 @@ def _check_drawing_metrics(diagen: DiagenEvidence | None) -> DrawingSummary | No
         raise SchematicError(str(exc)) from exc
 
 
+def _drawing_quality(board_root: Path) -> tuple[int, int, dict[str, int]]:
+    layout = _layout_mapping(board_root)
+    try:
+        validate_document(layout, SCHEMATIC_LAYOUT_SCHEMA, "design/schematic_layout.yaml")
+    except ManifestError as exc:
+        raise SchematicError(f"{GATE}: {exc}") from exc
+    raw = layout.get("quality")
+    if raw is None:
+        return DEFAULT_BEND_MAX, DEFAULT_ALIGN_MAX, {}
+    if not isinstance(raw, dict):
+        raise SchematicError(f"{GATE}: design/schematic_layout.yaml quality must be a mapping")
+    quality = cast(dict[str, object], raw)
+    bend_max = quality.get("bend_max", DEFAULT_BEND_MAX)
+    align_max = quality.get("align_max", DEFAULT_ALIGN_MAX)
+    if not isinstance(bend_max, int) or isinstance(bend_max, bool) or bend_max < 0:
+        raise SchematicError(f"{GATE}: design/schematic_layout.yaml quality.bend_max is invalid")
+    if not isinstance(align_max, int) or isinstance(align_max, bool) or align_max < 0:
+        raise SchematicError(f"{GATE}: design/schematic_layout.yaml quality.align_max is invalid")
+    raw_exceptions = quality.get("bend_exceptions")
+    exceptions: dict[str, int] = {}
+    if raw_exceptions is not None:
+        if not isinstance(raw_exceptions, dict):
+            raise SchematicError(
+                f"{GATE}: design/schematic_layout.yaml quality.bend_exceptions must be a mapping"
+            )
+        for name, limit in cast(dict[object, object], raw_exceptions).items():
+            if (
+                not isinstance(name, str)
+                or not isinstance(limit, int)
+                or isinstance(limit, bool)
+                or limit < 0
+            ):
+                raise SchematicError(
+                    f"{GATE}: design/schematic_layout.yaml quality.bend_exceptions is invalid"
+                )
+            exceptions[name] = limit
+    return bend_max, align_max, exceptions
+
+
+def _check_schematic_drawing(board_root: Path, schematic_text: str) -> DrawingSummary:
+    bend_max, align_max, exceptions = _drawing_quality(board_root)
+    try:
+        metrics = measure_schematic(schematic_text)
+        return check_drawing_metrics(metrics, bend_max, align_max, exceptions)
+    except SchematicDrawingError as exc:
+        raise SchematicError(str(exc)) from exc
+
+
 def _layout_mapping(board_root: Path) -> dict[str, object]:
     path = board_root / "design" / "schematic_layout.yaml"
     if not path.is_file():
@@ -1017,9 +1091,10 @@ def check_g3(repo_root: Path, context: Context, diagen: DiagenEvidence | None = 
     _check_erc(erc, board_root)
     if diagen is None:
         svg_path = export_svg(board_root, netlist)
+        drawing = _check_schematic_drawing(board_root, schematic_text)
     else:
         svg_path = _require_diagen_svg(board_root, diagen)
-    drawing = _check_drawing_metrics(diagen)
+        drawing = _check_drawing_metrics(diagen)
     semantic_findings = _semantic_findings(svg_path.read_text(encoding="utf-8"), netlist)
     if semantic_findings:
         raise SchematicError(
@@ -1071,5 +1146,6 @@ __all__ = [
     "require_flat_schematic",
     "run_erc",
     "schematic_components",
+    "schematic_date",
     "schematic_title",
 ]

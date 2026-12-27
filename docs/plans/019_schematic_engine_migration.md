@@ -520,7 +520,7 @@ Fault classes for the closing TASK-13 run, each RED-first on scratch copies unde
         tests/harness/test_copperhead_stage.py tests/harness/test_schematic.py -q`.
       VALIDATES: docs/specs/schematic_generation.md §8; RD-4; RD-7; RD-10.
 
-- [ ] TASK-9: Adapt the G3 gate and drawing checks to copperhead schematics
+- [x] TASK-9: Adapt the G3 gate and drawing checks to copperhead schematics
       DEPENDS ON: TASK-2, TASK-8
       PRECONDITIONS: TASK-2 amended connectivity checker approved; TASK-8 copperhead render
         path is green; current gate tests pass.
@@ -751,5 +751,5 @@ Fault classes for the closing TASK-13 run, each RED-first on scratch copies unde
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in
 the same step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-9
-last_updated: 2026-12-26
+current_task: TASK-10
+last_updated: 2026-12-27

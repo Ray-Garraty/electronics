@@ -50,6 +50,7 @@ from harness.gates.sexpr import (
     child_value,
     first_child,
     head,
+    hidden,
     parse,
     scalar,
 )
@@ -169,12 +170,15 @@ def _angle(node: Node) -> float:
     return parsed_number(scalar(at, 3) or "0") or 0.0 if at is not None else 0.0
 
 
-def _justify(node: Node) -> str:
+def _justify(node: Node, *, default: str = "left") -> str:
     effects = first_child(node, "effects")
     if effects is None:
-        return "left"
+        return default
     justify = first_child(effects, "justify")
-    return (scalar(justify, 1) or "left").lower() if justify is not None else "left"
+    if justify is None:
+        return default
+    tokens = [entry.lower() for entry in justify[1:] if isinstance(entry, str)]
+    return " ".join(tokens) if tokens else default
 
 
 def _labels(root: Node) -> list[_Label]:
@@ -205,19 +209,25 @@ def _label_box(text: str, point: Point, angle: float, justify: str, kind: str) -
 
     KiCad normalizes the text side from the justification: horizontal labels run
     right for ``left`` and left for ``right``; vertical labels run up for ``left``
-    and down for ``right``. The perpendicular band is shared by both axes.
+    and down for ``right``. A ``bottom``-justified label sits above the anchor so
+    its wire stays on the lower edge instead of crossing the glyph box.
     """
     width = max(GRID_MM, len(text) * GRID_MM * LABEL_CHAR_WIDTH)
+    tokens = justify.split()
     x, y = point
-    positive = justify != "right" if kind == "label" else angle in (0.0, 90.0)
+    positive = ("right" not in tokens) if kind == "label" else angle in (0.0, 90.0)
     if angle in (0.0, 180.0):
         low = y - LABEL_TEXT_ABOVE
-        high = y + LABEL_TEXT_BELOW
+        high = y if "bottom" in tokens else y + LABEL_TEXT_BELOW
+        if "center" in tokens:
+            return (x - width / 2, low, x + width / 2, high)
         if positive:
             return (x, low, x + width, high)
         return (x - width, low, x, high)
     low = x - LABEL_TEXT_ABOVE
-    high = x + LABEL_TEXT_BELOW
+    high = x if "bottom" in tokens else x + LABEL_TEXT_BELOW
+    if "center" in tokens:
+        return (low, y - width / 2, high, y + width / 2)
     if positive:
         return (low, y - width, high, y)
     return (low, y, high, y + width)
@@ -410,6 +420,7 @@ def _junction_nodes(
             points[_key(point)] = point
     for point in pins.values():
         points[_key(point)] = point
+    component_pins = [point for (ref, _pin), point in pins.items() if not ref.startswith("#")]
     nodes: list[Point] = []
     for point in points.values():
         degree = sum(1 for start, end in wires if _close(point, start) or _close(point, end))
@@ -418,7 +429,7 @@ def _junction_nodes(
             for start, end in wires
             if _on_segment(point, start, end) and not (_close(point, start) or _close(point, end))
         )
-        degree += sum(1 for position in pins.values() if _close(point, position))
+        degree += sum(1 for position in component_pins if _close(point, position))
         if degree >= 3:
             nodes.append(point)
     return nodes
@@ -571,7 +582,7 @@ def _property_text_items(root: Node) -> list[_TextItem]:
             point = _at(prop)
             if not text or point is None or _hidden(prop):
                 continue
-            box = _label_box(text, point, _angle(prop), _justify(prop), "label")
+            box = _label_box(text, point, _angle(prop), _justify(prop, default="center"), "label")
             items.append(_TextItem(text, point, box, _instance_key(symbol)))
     return items
 
@@ -619,24 +630,12 @@ def _is_flag(reference: str) -> bool:
 
 def _pin_numbers_hidden(symbol: Node) -> bool:
     node = first_child(symbol, "pin_numbers")
-    if node is None:
-        return False
-    hide = first_child(node, "hide")
-    if hide is not None:
-        return (scalar(hide) or "").lower() in {"yes", "true"}
-    return any(entry == "hide" for entry in node[1:] if isinstance(entry, str))
+    return node is not None and hidden(node)
 
 
 def _hidden(node: Node) -> bool:
     effects = first_child(node, "effects")
-    if effects is None:
-        return False
-    hide = first_child(effects, "hide")
-    if hide is None:
-        return False
-    return (scalar(hide) or "").lower() in {"yes", "true"} or any(
-        entry == "hide" for entry in hide[1:] if isinstance(entry, str)
-    )
+    return effects is not None and hidden(effects)
 
 
 def _symbol_overlap_findings(root: Node, lib_symbols: Node) -> list[str]:
@@ -775,11 +774,11 @@ def _coincident_pin_groups(
 
 
 def _power_references(root: Node, lib_symbols: Node) -> set[str]:
-    power_libs = {
-        scalar(symbol)
-        for symbol in child_lists(lib_symbols, "symbol")
-        if scalar(symbol) and first_child(symbol, "power") is not None
-    }
+    power_libs: set[str] = set()
+    for symbol in child_lists(lib_symbols, "symbol"):
+        name = scalar(symbol)
+        if name and first_child(symbol, "power") is not None:
+            power_libs.add(name)
     references: set[str] = set()
     for placed in child_lists(root, "symbol"):
         reference = _reference(placed)
@@ -888,7 +887,7 @@ def _placed_body_boxes(root: Node, lib_symbols: Node) -> list[Box]:
     for symbol in child_lists(root, "symbol"):
         lib_id = child_value(symbol, "lib_id")
         at = first_child(symbol, "at")
-        if not lib_id or at is None:
+        if not lib_id or at is None or _is_flag(_reference(symbol)):
             continue
         placed_x = parsed_number(scalar(at, 1))
         placed_y = parsed_number(scalar(at, 2))
@@ -942,10 +941,14 @@ def _segment_enters_box(start: Point, end: Point, box: Box) -> bool:
     return lower < upper
 
 
+power_references = _power_references
+
+
 __all__ = [
     "GATE",
     "GRID_MM",
     "GeometrySummary",
     "SchematicGeometryError",
     "check_schematic_geometry",
+    "power_references",
 ]
