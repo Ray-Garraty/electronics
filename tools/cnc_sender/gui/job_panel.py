@@ -4,20 +4,30 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QFileDialog,
     QGridLayout,
+    QHBoxLayout,
     QLabel,
     QListWidget,
     QProgressBar,
     QPushButton,
+    QSlider,
     QVBoxLayout,
     QWidget,
 )
 
-from tools.cnc_sender.job import JobPlan, JobResult
+from tools.cnc_sender.gui.controls import SLIDER_STYLE, NumberField, SmoothSlider
+from tools.cnc_sender.job import (
+    ENGRAVING_DEPTH_DEFAULT_PERCENT,
+    ENGRAVING_DEPTH_MAX_PERCENT,
+    ENGRAVING_DEPTH_MIN_PERCENT,
+    JobPlan,
+    JobResult,
+    engraving_base_z_mm,
+)
 from tools.cnc_sender.state import JobState
 
 
@@ -27,6 +37,7 @@ class JobPanel(QWidget):
     pause_requested = Signal()
     resume_requested = Signal()
     stop_requested = Signal()
+    depth_percent_changed = Signal(int)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -36,6 +47,8 @@ class JobPanel(QWidget):
         self._ready = False
         self._loaded = False
         self._map_available = False
+        self._engraving_depth = False
+        self._syncing_depth = False
         self._status = "idle"
         self.file_label = QLabel("файл не загружен")
         self.sha_label = QLabel("—")
@@ -45,6 +58,21 @@ class JobPanel(QWidget):
         self.pause_button = QPushButton("Пауза")
         self.resume_button = QPushButton("Продолжить")
         self.stop_button = QPushButton("Стоп")
+        self.depth_slider = SmoothSlider(Qt.Orientation.Horizontal)
+        self.depth_slider.setRange(ENGRAVING_DEPTH_MIN_PERCENT, ENGRAVING_DEPTH_MAX_PERCENT)
+        self.depth_slider.setValue(ENGRAVING_DEPTH_DEFAULT_PERCENT)
+        self.depth_slider.setTickPosition(QSlider.TickPosition.TicksBelow)
+        self.depth_slider.setTickInterval(10)
+        self.depth_slider.setSingleStep(1)
+        self.depth_slider.setPageStep(5)
+        self.depth_slider.setStyleSheet(SLIDER_STYLE)
+        self.depth_slider.setMinimumHeight(28)
+        self.depth_field = NumberField()
+        self.depth_field.returnPressed.connect(self._apply_depth_field)
+        self.depth_field.editingFinished.connect(self._apply_depth_field)
+        self.depth_slider.valueChanged.connect(self._update_depth_field)
+        self.depth_slider.valueChanged.connect(self._emit_depth_percent)
+        self._update_depth_field(self.depth_slider.value())
         self.check_mode = QCheckBox("Проверочный режим (без движения)")
         self.use_map = QCheckBox("Учесть карту высот")
         self.use_map.setEnabled(False)
@@ -70,9 +98,16 @@ class JobPanel(QWidget):
         buttons.addWidget(self.pause_button, 0, 2)
         buttons.addWidget(self.resume_button, 0, 3)
         buttons.addWidget(self.stop_button, 0, 4)
+        depth_row = QHBoxLayout()
+        depth_title = QLabel("Глубина Z, %")
+        depth_title.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        depth_row.addWidget(depth_title)
+        depth_row.addWidget(self.depth_slider, 1)
+        depth_row.addWidget(self.depth_field)
         layout = QVBoxLayout(self)
         layout.addLayout(forms)
         layout.addLayout(buttons)
+        layout.addLayout(depth_row)
         layout.addWidget(self.check_mode)
         layout.addWidget(self.use_map)
         layout.addWidget(self.progress)
@@ -94,6 +129,8 @@ class JobPanel(QWidget):
 
     def set_loaded(self, plan: JobPlan) -> None:
         self._loaded = True
+        self._engraving_depth = engraving_base_z_mm(plan) is not None
+        self._reset_depth()
         self.file_label.setText(str(plan.path))
         self.sha_label.setText(plan.sha256[:16])
         self.lines_label.setText(f"{plan.line_count} строк")
@@ -103,6 +140,8 @@ class JobPanel(QWidget):
         """Clear loaded job, map availability and use_map after a disconnect/loss."""
         self._loaded = False
         self._map_available = False
+        self._engraving_depth = False
+        self._reset_depth()
         self._status = "idle"
         self.use_map.setChecked(False)
         self.file_label.setText("файл не загружен")
@@ -167,6 +206,35 @@ class JobPanel(QWidget):
         self.use_map.setEnabled(use_map)
         if not use_map:
             self.use_map.setChecked(False)
+        depth_enabled = self._connected and self._engraving_depth
+        self.depth_slider.setEnabled(depth_enabled)
+        self.depth_field.setEnabled(depth_enabled)
+
+    def _reset_depth(self) -> None:
+        self._syncing_depth = True
+        self.depth_slider.blockSignals(True)
+        self.depth_slider.setValue(ENGRAVING_DEPTH_DEFAULT_PERCENT)
+        self.depth_field.setText(str(ENGRAVING_DEPTH_DEFAULT_PERCENT))
+        self.depth_slider.blockSignals(False)
+        self._syncing_depth = False
+
+    def _update_depth_field(self, value: int) -> None:
+        self.depth_field.setText(str(value))
+
+    def _apply_depth_field(self) -> None:
+        text = self.depth_field.text().strip()
+        if text.isdigit():
+            value = min(
+                max(int(text), ENGRAVING_DEPTH_MIN_PERCENT),
+                ENGRAVING_DEPTH_MAX_PERCENT,
+            )
+            self.depth_slider.setValue(value)
+        self.depth_field.setText(str(self.depth_slider.value()))
+
+    def _emit_depth_percent(self, value: int) -> None:
+        if self._syncing_depth or not self._engraving_depth:
+            return
+        self.depth_percent_changed.emit(value)
 
 
 __all__ = ["JobPanel"]

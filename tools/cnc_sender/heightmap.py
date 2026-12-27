@@ -191,13 +191,20 @@ def _render(
     feed: float | None,
     comment: str,
     line: JobLine,
+    delta: float = 0.0,
 ) -> JobLine:
     parts = [motion, f"X{_format(x)}", f"Y{_format(y)}", f"Z{_format(z)}"]
     if feed is not None:
         parts.append(f"F{_format(feed)}")
     if comment:
         parts.append(comment)
-    return JobLine(line_no=line.line_no, kind=LINE_CODE, text=" ".join(parts), pauses=line.pauses)
+    return JobLine(
+        line_no=line.line_no,
+        kind=LINE_CODE,
+        text=" ".join(parts),
+        pauses=line.pauses,
+        map_delta=delta,
+    )
 
 
 def _motion_context(state: _State, values: dict[str, float], line_no: int) -> tuple[bool, float]:
@@ -249,12 +256,13 @@ def _first_xy(
         raise TransformError(f"line {line.line_no}: no known start position")
     if end_z < 0:
         raise TransformError(f"line {line.line_no}: first X/Y move must be at a safe Z")
-    z = end_z + _bicubic_delta(heightmap, end_x, end_y, line.line_no)
+    delta = _bicubic_delta(heightmap, end_x, end_y, line.line_no)
+    z = end_z + delta
     _add_segments(total, 1)
     state.x = end_x
     state.y = end_y
     state.z = end_z
-    return [_render(motion, end_x, end_y, z, values.get("F"), comment, line)]
+    return [_render(motion, end_x, end_y, z, values.get("F"), comment, line, delta)]
 
 
 def _subdivide(
@@ -283,7 +291,8 @@ def _subdivide(
         x = start_x + (end_x - start_x) * ratio
         y = start_y + (end_y - start_y) * ratio
         original_z = start_z + (end_z - start_z) * ratio
-        z = original_z + _bicubic_delta(heightmap, x, y, line.line_no)
+        delta = _bicubic_delta(heightmap, x, y, line.line_no)
+        z = original_z + delta
         emitted.append(
             _render(
                 motion,
@@ -293,6 +302,7 @@ def _subdivide(
                 feed if index == 1 else None,
                 comment if index == count else "",
                 line,
+                delta,
             )
         )
     state.x = end_x

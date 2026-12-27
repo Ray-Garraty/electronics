@@ -4,34 +4,25 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtCore import QRect, QRectF, QRegularExpression, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import (
-    QIcon,
-    QMouseEvent,
-    QPainter,
-    QPaintEvent,
-    QPalette,
-    QPixmap,
-    QRegularExpressionValidator,
-)
+from PySide6.QtCore import QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QIcon, QPainter, QPaintEvent, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QPushButton,
     QSizePolicy,
     QSlider,
     QStyle,
     QStyleOptionButton,
-    QStyleOptionSlider,
     QStylePainter,
     QVBoxLayout,
     QWidget,
 )
 
+from tools.cnc_sender.gui.controls import SLIDER_STYLE, NumberField, SmoothSlider
 from tools.cnc_sender.gui.dialogs import ask_confirmation
 from tools.cnc_sender.gui.icons import svg_icon
 from tools.cnc_sender.motion import JOG_MAX_STEP_MM
@@ -82,24 +73,6 @@ _HOME_SVG = """\
 """
 
 _HOME_ICON_SIZE = 32
-
-_SLIDER_STYLE = """
-QSlider::groove:horizontal {
-    height: 8px;
-    background: #d6d6d6;
-    border-radius: 4px;
-}
-QSlider::sub-page:horizontal {
-    background: #3d8ec9;
-    border-radius: 4px;
-}
-QSlider::handle:horizontal {
-    width: 24px;
-    margin: -8px 0;
-    border-radius: 12px;
-    background: #3d8ec9;
-}
-"""
 
 
 class _WrappedButton(QPushButton):
@@ -161,72 +134,6 @@ class _WrappedButton(QPushButton):
             Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
             text,
         )
-
-
-class _SmoothSlider(QSlider):
-    """Slider whose handle tracks the cursor from anywhere on the groove, not only on the handle."""
-
-    def __init__(self, orientation: Qt.Orientation, parent: QWidget | None = None) -> None:
-        super().__init__(orientation, parent)
-        self._drag_offset = 0
-
-    def _sub_control(self, control: QStyle.SubControl) -> QRect:
-        option = QStyleOptionSlider()
-        self.initStyleOption(option)
-        return self.style().subControlRect(QStyle.ComplexControl.CC_Slider, option, control, self)
-
-    def _value_at(self, x: int) -> int:
-        groove = self._sub_control(QStyle.SubControl.SC_SliderGroove)
-        handle = self._sub_control(QStyle.SubControl.SC_SliderHandle)
-        span = groove.width() - handle.width()
-        if span <= 0:
-            return self.minimum()
-        position = x - self._drag_offset - groove.x() - handle.width() // 2
-        return QStyle.sliderValueFromPosition(self.minimum(), self.maximum(), position, span, False)
-
-    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802 - Qt override
-        if event.button() != Qt.MouseButton.LeftButton:
-            super().mousePressEvent(event)
-            return
-        option = QStyleOptionSlider()
-        self.initStyleOption(option)
-        handle = self.style().subControlRect(
-            QStyle.ComplexControl.CC_Slider,
-            option,
-            QStyle.SubControl.SC_SliderHandle,
-            self,
-        )
-        x = int(event.position().x())
-        on_handle = handle.x() <= x <= handle.x() + handle.width()
-        self._drag_offset = x - (handle.x() + handle.width() // 2) if on_handle else 0
-        self.setSliderDown(True)
-        self.setSliderPosition(self._value_at(x))
-        event.accept()
-
-    def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802 - Qt override
-        if self.isSliderDown():
-            self.setSliderPosition(self._value_at(int(event.position().x())))
-            event.accept()
-            return
-        super().mouseMoveEvent(event)
-
-    def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802 - Qt override
-        if event.button() == Qt.MouseButton.LeftButton and self.isSliderDown():
-            self.setSliderPosition(self._value_at(int(event.position().x())))
-            self.setSliderDown(False)
-            event.accept()
-            return
-        super().mouseReleaseEvent(event)
-
-
-class _NumberField(QLineEdit):
-    """Digits-only numeric field with a fixed width shared by every slider row."""
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setAlignment(Qt.AlignmentFlag.AlignRight)
-        self.setValidator(QRegularExpressionValidator(QRegularExpression(r"\d{0,6}"), self))
-        self.setFixedWidth(self.fontMetrics().horizontalAdvance("000000") + 16)
 
 
 class ManualPanel(QWidget):
@@ -317,7 +224,7 @@ class ManualPanel(QWidget):
         self._jog_button(grid, "↓", "Y", -1, 2, 1)
         self._jog_button(grid, "Z+", "Z", 1, 0, 3)
         self._jog_button(grid, "Z-", "Z", -1, 2, 3)
-        self.step_slider = _SmoothSlider(Qt.Orientation.Horizontal)
+        self.step_slider = SmoothSlider(Qt.Orientation.Horizontal)
         self.step_slider.setRange(
             round(_STEP_SLIDER_MIN_MM * _STEP_SLIDER_UNITS_PER_MM),
             round(JOG_MAX_STEP_MM * _STEP_SLIDER_UNITS_PER_MM),
@@ -327,9 +234,9 @@ class ManualPanel(QWidget):
         self.step_slider.setTickInterval(100)
         self.step_slider.setSingleStep(100)
         self.step_slider.setPageStep(100)
-        self.step_slider.setStyleSheet(_SLIDER_STYLE)
+        self.step_slider.setStyleSheet(SLIDER_STYLE)
         self.step_slider.setMinimumHeight(28)
-        self.step_field = _NumberField()
+        self.step_field = NumberField()
         self.step_field.returnPressed.connect(self._apply_step_field)
         self.step_field.editingFinished.connect(self._apply_step_field)
         self.step_slider.valueChanged.connect(self._update_step_label)
@@ -341,22 +248,22 @@ class ManualPanel(QWidget):
         self.speed_slider.setTickInterval(10)
         self.speed_slider.setSingleStep(10)
         self.speed_slider.setPageStep(10)
-        self.speed_slider.setStyleSheet(_SLIDER_STYLE)
+        self.speed_slider.setStyleSheet(SLIDER_STYLE)
         self.speed_slider.setMinimumHeight(28)
-        self.speed_field = _NumberField()
+        self.speed_field = NumberField()
         self.speed_field.returnPressed.connect(self._apply_speed_field)
         self.speed_field.editingFinished.connect(self._apply_speed_field)
         self.speed_slider.valueChanged.connect(self._update_speed_label)
         self._update_speed_label(self.speed_slider.value())
-        self.spindle_slider = _SmoothSlider(Qt.Orientation.Horizontal)
+        self.spindle_slider = SmoothSlider(Qt.Orientation.Horizontal)
         self.spindle_slider.setRange(0, 0)
         self.spindle_slider.setTickPosition(QSlider.TickPosition.TicksBelow)
         self.spindle_slider.setTickInterval(10)
         self.spindle_slider.setSingleStep(1)
         self.spindle_slider.setPageStep(10)
-        self.spindle_slider.setStyleSheet(_SLIDER_STYLE)
+        self.spindle_slider.setStyleSheet(SLIDER_STYLE)
         self.spindle_slider.setMinimumHeight(28)
-        self.spindle_field = _NumberField()
+        self.spindle_field = NumberField()
         self.spindle_field.returnPressed.connect(self._apply_spindle_field)
         self.spindle_field.editingFinished.connect(self._apply_spindle_field)
         self.spindle_slider.valueChanged.connect(self._update_spindle_label)

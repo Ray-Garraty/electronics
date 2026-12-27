@@ -10,13 +10,16 @@ send-response protocol, pausing on ``M0`` and stopping on operator request.
 from __future__ import annotations
 
 import contextlib
+import math
 import re
+import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
 from harness.common.gcode_contract import load_message_markers
+from harness.common.gcode_z import rewrite_z, word_values, z_values
 from harness.common.hashing import sha256_bytes
 from tools.cnc_sender import preflight
 from tools.cnc_sender.session import (
@@ -49,6 +52,7 @@ class JobLine:
     kind: str
     text: str
     pauses: bool
+    map_delta: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -207,12 +211,85 @@ class JobResult:
     check_mode: bool
 
 
+ENGRAVING_DEPTH_DEFAULT_PERCENT = 50
+ENGRAVING_DEPTH_MIN_PERCENT = 1
+ENGRAVING_DEPTH_MAX_PERCENT = 100
+_VBIT_MARKER = re.compile(r"^Change tool bit to V-bit(?:\s|$)", re.IGNORECASE)
+
+
+class EngravingDepth:
+    """Thread-safe live Z-depth scale for one loaded V-bit engraving job.
+
+    The value is the absolute Z of the 100% pass as a percentage of the
+    nominal cutting depth from the NC file.  Only shallower values are
+    allowed (``[base, 0)``) and the base must satisfy the machine profile
+    (``base >= max_z_work``).  It is never persisted or logged.
+    """
+
+    def __init__(
+        self,
+        base_z_mm: float,
+        *,
+        max_z_work_mm: float | None = None,
+        percent: int = ENGRAVING_DEPTH_DEFAULT_PERCENT,
+    ) -> None:
+        if not math.isfinite(base_z_mm) or base_z_mm >= 0.0:
+            raise ValueError(f"engraving base Z must be negative, got {base_z_mm!r}")
+        if max_z_work_mm is not None and base_z_mm < max_z_work_mm:
+            raise ValueError(
+                f"engraving depth {base_z_mm:g} mm exceeds max_z_work {max_z_work_mm:g} mm"
+            )
+        self._base_z_mm = float(base_z_mm)
+        self._lock = threading.Lock()
+        self._percent = ENGRAVING_DEPTH_DEFAULT_PERCENT
+        self.set_percent(percent)
+
+    @property
+    def base_z_mm(self) -> float:
+        return self._base_z_mm
+
+    @property
+    def percent(self) -> int:
+        with self._lock:
+            return self._percent
+
+    def set_percent(self, percent: int) -> None:
+        if type(percent) is not int:
+            raise ValueError(f"depth percent must be an integer, got {percent!r}")
+        if not ENGRAVING_DEPTH_MIN_PERCENT <= percent <= ENGRAVING_DEPTH_MAX_PERCENT:
+            raise ValueError(
+                f"depth percent must be in "
+                f"{ENGRAVING_DEPTH_MIN_PERCENT}..{ENGRAVING_DEPTH_MAX_PERCENT}, got {percent}"
+            )
+        with self._lock:
+            self._percent = percent
+
+    def factor(self) -> float:
+        return self.percent / 100.0
+
+
+def engraving_base_z_mm(plan: JobPlan) -> float | None:
+    """Return the nominal deepest cutting Z for a V-bit isolation plan."""
+    if not any(_VBIT_MARKER.match(alert.text) for alert in plan.alerts):
+        return None
+    negatives = [value for line in plan.wire_lines for value in z_values(line.text) if value < 0.0]
+    if not negatives:
+        return None
+    return min(negatives)
+
+
 class _InterruptError(Exception):
     """The operator asked to stop the job."""
 
 
 class _FailedError(Exception):
     """The stream cannot continue safely."""
+
+
+def _format_z(value: float) -> str:
+    if value == 0:
+        return "0"
+    return f"{value:.5f}".rstrip("0").rstrip(".")
 
 
 class _Runner:
@@ -224,6 +301,7 @@ class _Runner:
         actor: str,
         check_mode: bool,
         on_alert: Callable[[str], None] | None,
+        depth: EngravingDepth | None,
     ) -> None:
         self._session = session
         self._plan = plan
@@ -231,6 +309,12 @@ class _Runner:
         self._actor = actor
         self._check_mode = check_mode
         self._on_alert = on_alert
+        self._depth = depth
+        self._depth_factor = depth.factor() if depth is not None else 1.0
+        self._modal_z: float | None = None
+        self._current_delta = 0.0
+        self._modal_feed: float | None = None
+        self._plunge_feed: float | None = None
         self._alert_index = 0
         self._paused = False
         self._pause_active = False
@@ -305,16 +389,99 @@ class _Runner:
         for line in self._plan.wire_lines:
             self._emit_alerts(line.line_no)
             self._maybe_pause()
+            self._sync_depth()
+            prepared = self._prepare_line(line)
             if line.pauses and not self._check_mode:
                 self._pause_for_tool_change(line)
             else:
-                self._send_line(line)
+                self._send_line(line, prepared)
                 self._maybe_pause()
 
-    def _send_line(self, line: JobLine) -> None:
+    def _sync_depth(self) -> None:
+        if self._depth is None:
+            return
+        factor = self._depth.factor()
+        if factor == self._depth_factor:
+            return
+        previous = self._depth_factor
+        self._depth_factor = factor
+        if self._modal_z is None or self._modal_z >= 0.0:
+            return
+        current = self._modal_z * previous + self._current_delta
+        target = self._modal_z * factor + self._current_delta
+        if abs(target - current) <= 1e-9:
+            return
+        self._insert_z_move(target)
+
+    def _prepare_line(self, line: JobLine) -> str:
+        if self._depth is None:
+            return line.text
+        delta = line.map_delta
+        feeds = word_values(line.text, "F")
+        if feeds:
+            self._modal_feed = feeds[-1]
+        values = z_values(line.text)
+        factor = self._depth.factor()
+        if factor != self._depth_factor:
+            self._sync_depth()
+            factor = self._depth_factor
+        self._depth_factor = factor
+        if not values:
+            return line.text
+        nominal = values[-1] - delta
+        self._modal_z = nominal
+        self._current_delta = delta
+        if nominal < 0.0 and self._modal_feed is not None:
+            self._plunge_feed = self._modal_feed
+        if nominal >= 0.0 or factor == 1.0:
+            return line.text
+        return rewrite_z(
+            line.text,
+            lambda z, d=delta, f=factor: ((z - d) * f + d) if (z - d) < 0.0 else z,
+        )
+
+    def _insert_z_move(self, target_z: float) -> None:
+        feed = self._plunge_feed if self._plunge_feed is not None else self._modal_feed
+        text = f"G1 Z{_format_z(target_z)}"
+        if feed is not None:
+            text += f" F{_format_z(feed)}"
+        self._send_auxiliary(text)
+        if (
+            feed is not None
+            and self._modal_feed is not None
+            and abs(feed - self._modal_feed) > 1e-9
+        ):
+            self._send_auxiliary(f"G1 F{_format_z(self._modal_feed)}")
+
+    def _send_auxiliary(self, text: str) -> None:
         try:
             responses = self._session.command(
-                line.text,
+                text,
+                actor=self._actor,
+                subsystem="job",
+                on_poll=self._on_poll,
+            )
+        except MachineResetError:
+            raise
+        except SessionCancelledError as exc:
+            raise _InterruptError(str(exc)) from exc
+        except ConnectionLostError:
+            raise
+        except SessionError as exc:
+            self._feed_hold()
+            raise _FailedError(str(exc)) from exc
+        error = next(
+            (response for response in responses if response.startswith(("error:", "ALARM:"))),
+            None,
+        )
+        if error is not None:
+            self._feed_hold()
+            raise _FailedError(error)
+
+    def _send_line(self, line: JobLine, text: str | None = None) -> None:
+        try:
+            responses = self._session.command(
+                line.text if text is None else text,
                 actor=self._actor,
                 subsystem="job",
                 metadata={"line_no": line.line_no, "file_sha256": self._plan.sha256},
@@ -484,21 +651,35 @@ def run_job(
     actor: str = "job",
     check_mode: bool = False,
     on_alert: Callable[[str], None] | None = None,
+    depth: EngravingDepth | None = None,
 ) -> JobResult:
     """Stream ``plan`` through an open session with pause/resume/stop control."""
-    runner = _Runner(session, plan, control or Control(), actor, check_mode, on_alert)
+    runner = _Runner(
+        session,
+        plan,
+        control or Control(),
+        actor,
+        check_mode,
+        on_alert,
+        depth,
+    )
     return runner.run()
 
 
 __all__ = [
+    "ENGRAVING_DEPTH_DEFAULT_PERCENT",
+    "ENGRAVING_DEPTH_MAX_PERCENT",
+    "ENGRAVING_DEPTH_MIN_PERCENT",
     "LINE_BLANK",
     "LINE_CODE",
     "LINE_COMMENT",
     "Control",
+    "EngravingDepth",
     "JobAlert",
     "JobLine",
     "JobPlan",
     "JobPlanError",
     "JobResult",
+    "engraving_base_z_mm",
     "run_job",
 ]

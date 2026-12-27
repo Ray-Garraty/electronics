@@ -18,7 +18,10 @@ import sys
 from pathlib import Path
 from typing import cast
 
-_Z_WORD = re.compile(r"([Zz])(-?\d+(?:\.\d+)?)")
+from harness.common.gcode_z import scale_negative_z
+from harness.common.gcode_z import split_code_comment as _split_comment
+from harness.common.gcode_z import z_values_in_text as _z_values
+
 _FEED = re.compile(r"[Ff](\d+(?:\.\d+)?)")
 _M0 = re.compile(r"^\s*M0(?:\s|$)", re.MULTILINE)
 _RETRACT = re.compile(r"^\s*G0*0\s+Z(-?\d+(?:\.\d+)?)\s*\(\s*retract\s*\)", re.IGNORECASE)
@@ -27,38 +30,7 @@ _RAPID_BEGIN = "( rapid move to begin"
 DEFAULT_LEVELS: tuple[int, ...] = (50, 75, 100)
 
 
-def _decimals(text: str) -> int:
-    _, dot, frac = text.partition(".")
-    return len(frac) if dot else 0
-
-
-def _split_comment(line: str) -> tuple[str, str]:
-    cuts = [index for index in (line.find("("), line.find(";")) if index >= 0]
-    if not cuts:
-        return line, ""
-    index = min(cuts)
-    return line[:index], line[index:]
-
-
-def _scale_line(line: str, coefficient: float) -> str:
-    code, comment = _split_comment(line)
-
-    def replace(match: re.Match[str]) -> str:
-        value = float(match.group(2))
-        if value >= 0.0:
-            return match.group(0)
-        scaled = value * coefficient
-        return match.group(1) + f"{scaled:.{_decimals(match.group(2))}f}"
-
-    return _Z_WORD.sub(replace, code) + comment
-
-
-def _z_values(text: str) -> list[float]:
-    return [
-        float(match.group(2))
-        for line in text.splitlines()
-        for match in _Z_WORD.finditer(_split_comment(line)[0])
-    ]
+_scale_line = scale_negative_z
 
 
 def _feeds(text: str) -> set[float]:

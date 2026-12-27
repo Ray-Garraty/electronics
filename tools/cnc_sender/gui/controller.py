@@ -33,7 +33,14 @@ from tools.cnc_sender.events import probe_telemetry_summary
 from tools.cnc_sender.gui.profiles import MachineProfile, locate
 from tools.cnc_sender.gui.tasks import SerialWorker
 from tools.cnc_sender.heightmap import transform_payload, transform_plan
-from tools.cnc_sender.job import Control, JobPlan, JobResult, run_job
+from tools.cnc_sender.job import (
+    Control,
+    EngravingDepth,
+    JobPlan,
+    JobResult,
+    engraving_base_z_mm,
+    run_job,
+)
 from tools.cnc_sender.limits_config import LimitsConfig, load_limits_config
 from tools.cnc_sender.mapfile import CandleMap, load_map
 from tools.cnc_sender.motion import (
@@ -344,6 +351,7 @@ class SenderController:
         self._session: Session | None = None
         self._state = MachineState()
         self._plan: JobPlan | None = None
+        self._engraving_depth: EngravingDepth | None = None
         self._map: CandleMap | None = None
         self._machine_profile: MachineProfile | None = None
         self._limits: LimitsConfig | None = None
@@ -427,6 +435,7 @@ class SenderController:
 
     def _clear_loaded_state(self) -> None:
         self._plan = None
+        self._engraving_depth = None
         self._map = None
         self._last_status_error = None
 
@@ -528,6 +537,21 @@ class SenderController:
 
     def load_job(self, path: Path) -> None:
         self._submit("загрузка NC", self._load_job, path)
+
+    @property
+    def engraving_depth(self) -> EngravingDepth | None:
+        return self._engraving_depth
+
+    def set_engraving_depth_percent(self, percent: int) -> None:
+        depth = self._engraving_depth
+        if depth is None:
+            raise ControllerError(
+                "глубина гравировки недоступна: файл не является гравировкой V-фрезой"
+            )
+        try:
+            depth.set_percent(percent)
+        except ValueError as exc:
+            raise ControllerError(str(exc)) from exc
 
     def start_job(self, *, check_mode: bool = False, use_map: bool = False) -> None:
         self._require_gate(_JOB_LABEL, "coordinates")
@@ -987,7 +1011,16 @@ class SenderController:
 
     def _load_job(self, path: Path) -> None:
         plan = JobPlan.from_path(Path(path), repo_root=self.repo_root)
+        base = engraving_base_z_mm(plan)
+        depth: EngravingDepth | None = None
+        if base is not None:
+            limits = self._require_limits()
+            try:
+                depth = EngravingDepth(base, max_z_work_mm=limits.max_z_work)
+            except ValueError as exc:
+                raise ControllerError(f"глубина гравировки вне профиля: {exc}") from exc
         self._plan = plan
+        self._engraving_depth = depth
         self._emit_text(
             self.on_log,
             f"NC: {plan.path.name}, строк {plan.line_count}, sha256 {plan.sha256[:12]}",
@@ -1028,6 +1061,7 @@ class SenderController:
                 actor="gui",
                 check_mode=check_mode,
                 on_alert=self._emit_alert,
+                depth=self._engraving_depth,
             )
         except ConnectionLostError as exc:
             self._finish_lost_job(plan, exc, check_mode)

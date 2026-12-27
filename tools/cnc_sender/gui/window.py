@@ -213,6 +213,7 @@ class MainWindow(QMainWindow):
         self.job_panel.pause_requested.connect(self.controller.pause_job)
         self.job_panel.resume_requested.connect(self.controller.resume_job)
         self.job_panel.stop_requested.connect(self.controller.stop_job)
+        self.job_panel.depth_percent_changed.connect(self._on_depth_percent)
         self.heightmap_panel.probe_requested.connect(self._on_heightmap_probe_requested)
         self.heightmap_panel.load_map_requested.connect(
             lambda path: self.controller.load_map_file(Path(path))
@@ -554,6 +555,12 @@ class MainWindow(QMainWindow):
 
     def _on_start_job(self, check_mode: bool, use_map: bool) -> None:
         self.controller.start_job(check_mode=check_mode, use_map=use_map)
+
+    def _on_depth_percent(self, percent: int) -> None:
+        try:
+            self.controller.set_engraving_depth_percent(percent)
+        except ControllerError as exc:
+            self._on_error(str(exc))
 
     def _on_command(self, text: str) -> None:
         try:
