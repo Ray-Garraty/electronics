@@ -4,15 +4,22 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
+import subprocess
+from pathlib import Path
 from xml.sax.saxutils import unescape
 
 import pytest
 
+from harness.gates.circuit import generation_netlist, load_circuit
+from harness.gates.schematic import SchematicError, export_svg
 from harness.render.schematic import (
     SchematicRenderError,
     render_readable_svg,
     validate_readable_svg,
 )
+from harness.resolve.context import resolve_context
+from harness.stages.schematic import build_copperhead, promote_board
 
 TITLE = "copperhead demo board"
 DATE = "2026-12-26"
@@ -208,3 +215,91 @@ def test_copperhead_render_validation_rejects_contract_drift() -> None:
             notes=NOTES,
             engine=ENGINE,
         )
+
+
+FIXTURE = Path(__file__).parents[1] / "fixtures" / "workspace"
+BOARD = "synth_board"
+FIXTURE_TITLE = "Synthetic canonical circuit fixture"
+FIXTURE_DATE = "2026-12-26"
+FIXTURE_NOTES = (
+    "Check the board before fabrication.",
+    "Reflow the connectors at 260 C.",
+)
+
+
+def _fixture_workspace(tmp_path: Path, notes: tuple[str, ...] = ()) -> Path:
+    root = tmp_path / "repo"
+    shutil.copytree(FIXTURE, root)
+    manifest = root / "boards" / BOARD / "board.yaml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace("local_parts: []", "local_parts: [J9]"),
+        encoding="utf-8",
+    )
+    if notes:
+        layout = root / "boards" / BOARD / "design" / "schematic_layout.yaml"
+        block = "notes:\n" + "".join(f'  - "{note}"\n' for note in notes)
+        layout.write_text(
+            layout.read_text(encoding="utf-8").replace(
+                f'date: "{FIXTURE_DATE}"\n', f'date: "{FIXTURE_DATE}"\n{block}'
+            ),
+            encoding="utf-8",
+        )
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    return root
+
+
+def _assert_sheet_metadata(svg: str, sidecar: dict[str, object]) -> None:
+    assert re.search(rf'class="title"[^>]*>{re.escape(FIXTURE_TITLE)}</text>', svg)
+    assert f">{FIXTURE_DATE}</text>" in svg
+    assert ">NOTES</text>" in svg
+    for note in FIXTURE_NOTES:
+        assert note in svg
+    assert "diagen" not in svg.lower()
+    assert sidecar["title"] == FIXTURE_TITLE
+    assert _embedded_metadata(svg) == sidecar
+
+
+def test_copperhead_build_uses_canonical_title_date_and_notes(tmp_path: Path) -> None:
+    root = _fixture_workspace(tmp_path, FIXTURE_NOTES)
+    board_root = root / "boards" / BOARD
+    build = build_copperhead(board_root)
+    assert f'(title "{FIXTURE_TITLE}")' in build.kicad_text
+    assert '(title "schematic")' not in build.kicad_text
+    _assert_sheet_metadata(build.svg, build.sidecar)
+
+
+def test_copperhead_gate_export_svg_uses_board_metadata(tmp_path: Path) -> None:
+    root = _fixture_workspace(tmp_path, FIXTURE_NOTES)
+    board_root = root / "boards" / BOARD
+    context = resolve_context(root, BOARD, {})
+    promote_board(context)
+    promoted_svg = (board_root / "design" / "schematic.svg").read_text(encoding="utf-8")
+    promoted_sidecar = json.loads(
+        (board_root / "design" / "schematic.json").read_text(encoding="utf-8")
+    )
+    _assert_sheet_metadata(promoted_svg, promoted_sidecar)
+    netlist = generation_netlist(load_circuit(root, board_root))
+    svg_path = export_svg(board_root, netlist)
+    svg = svg_path.read_text(encoding="utf-8")
+    sidecar = json.loads((board_root / "design" / "schematic.json").read_text(encoding="utf-8"))
+    _assert_sheet_metadata(svg, sidecar)
+
+
+@pytest.mark.parametrize("value", [None, "2026/12/26", "2026-02-30"])
+def test_gate_export_svg_rejects_missing_or_malformed_layout_date(
+    tmp_path: Path, value: str | None
+) -> None:
+    root = _fixture_workspace(tmp_path)
+    board_root = root / "boards" / BOARD
+    layout = board_root / "design" / "schematic_layout.yaml"
+    lines = [
+        line
+        for line in layout.read_text(encoding="utf-8").splitlines()
+        if not line.startswith("date:")
+    ]
+    if value is not None:
+        lines.insert(0, f'date: "{value}"')
+    layout.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    netlist = generation_netlist(load_circuit(root, board_root))
+    with pytest.raises(SchematicError, match="date"):
+        export_svg(board_root, netlist)

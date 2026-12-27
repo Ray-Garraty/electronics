@@ -181,6 +181,7 @@ def _copy_into(dst: Path, src: Path) -> None:
         "spec/parsed.json",
         "spec/invariants.yaml",
         "spec/decisions.md",
+        "design/circuit.yaml",
         "design/schematic.kicad_sch",
         "design/schematic_layout.yaml",
         "design/board.kicad_pcb",

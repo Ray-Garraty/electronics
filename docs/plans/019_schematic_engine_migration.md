@@ -473,7 +473,7 @@ Fault classes for the closing TASK-13 run, each RED-first on scratch copies unde
         tests/harness/test_copperhead_render.py tests/harness/test_schematic_quality.py -q`.
       VALIDATES: docs/specs/schematic_generation.md §2/§8 semantic SVG/sidecar contract.
 
-- [ ] TASK-8: Normalize copperhead title, date, notes and engine inputs in the pipeline
+- [x] TASK-8: Normalize copperhead title, date, notes and engine inputs in the pipeline
       DEPENDS ON: TASK-5, TASK-7
       PRECONDITIONS: TASK-7 renderer accepts the RD-10 inputs; TASK-5 `build_copperhead`
         produces a verified copperhead `.kicad_sch`; boards carry `date` (and `notes` where
@@ -751,5 +751,5 @@ Fault classes for the closing TASK-13 run, each RED-first on scratch copies unde
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in
 the same step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-8
+current_task: TASK-9
 last_updated: 2026-12-26

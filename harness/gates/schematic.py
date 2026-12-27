@@ -58,6 +58,7 @@ from harness.gates.sexpr import (
 )
 from harness.gates.symbol_style import SymbolStyleError, check_board_symbols
 from harness.render.schematic import (
+    ACTIVE_ENGINE,
     SchematicRenderError,
     build_sidecar,
     render_readable_svg,
@@ -67,6 +68,12 @@ from harness.render.schematic_metrics import DrawingMetrics
 from harness.render.svg import canonical_svg_sha256
 from harness.render.values import format_value
 from harness.resolve.context import Context
+from harness.schemas.manifest import (
+    CIRCUIT_SCHEMA,
+    SCHEMATIC_LAYOUT_SCHEMA,
+    ManifestError,
+    validate_document,
+)
 
 GATE = "G3"
 _ATTR_RE = re.compile(r'([\w:-]+)="([^"]*)"')
@@ -91,6 +98,16 @@ class ErcViolation:
 class ErcReport:
     errors: tuple[ErcViolation, ...]
     warnings: tuple[ErcViolation, ...]
+
+
+@dataclass(frozen=True)
+class SheetMetadata:
+    """Deterministic sheet metadata supplied to the readable SVG renderer."""
+
+    title: str
+    date: str
+    notes: tuple[str, ...] = ()
+    engine: str = ACTIVE_ENGINE
 
 
 @dataclass(frozen=True)
@@ -244,7 +261,13 @@ def schematic_title(schematic_text: str) -> str:
     return child_value(title_block, "title") or ""
 
 
-def export_svg(board_root: Path, netlist: Netlist) -> Path:
+def export_svg(
+    board_root: Path,
+    netlist: Netlist,
+    *,
+    metadata: SheetMetadata | None = None,
+) -> Path:
+    sheet = metadata if metadata is not None else load_sheet_metadata(board_root)
     schematic = _schematic_path(board_root)
     design = board_root / "design"
     design.mkdir(parents=True, exist_ok=True)
@@ -269,7 +292,7 @@ def export_svg(board_root: Path, netlist: Netlist) -> Path:
         schematic_text = schematic.read_text(encoding="utf-8")
     except OSError as exc:
         raise SchematicError(f"{GATE}: cannot read the schematic render inputs: {exc}") from exc
-    title = schematic_title(schematic_text)
+    title = sheet.title
     sidecar = build_sidecar(
         schematic_components(schematic_text),
         netlist.components,
@@ -299,6 +322,9 @@ def export_svg(board_root: Path, netlist: Netlist) -> Path:
             ports=_ports(root),
             value_map=_value_map(schematic_components(schematic_text)),
             hidden_texts=_hidden_texts(root),
+            date=sheet.date,
+            notes=sheet.notes,
+            engine=sheet.engine,
         )
     except SchematicRenderError as exc:
         raise SchematicError(f"{GATE}: {exc}") from exc
@@ -839,6 +865,72 @@ def _check_drawing_metrics(diagen: DiagenEvidence | None) -> DrawingSummary | No
         raise SchematicError(str(exc)) from exc
 
 
+def _layout_mapping(board_root: Path) -> dict[str, object]:
+    path = board_root / "design" / "schematic_layout.yaml"
+    if not path.is_file():
+        raise SchematicError(
+            f"{GATE}: design/schematic_layout.yaml is missing; add date: YYYY-MM-DD"
+        )
+    try:
+        raw = cast(object, yaml.safe_load(path.read_text(encoding="utf-8")))
+    except (OSError, yaml.YAMLError) as exc:
+        raise SchematicError(
+            f"{GATE}: design/schematic_layout.yaml is not readable: {exc}"
+        ) from exc
+    if not isinstance(raw, dict):
+        raise SchematicError(f"{GATE}: design/schematic_layout.yaml must be a mapping")
+    return cast(dict[str, object], raw)
+
+
+def _circuit_title(board_root: Path) -> str:
+    path = board_root / "design" / "circuit.yaml"
+    if not path.is_file():
+        raise SchematicError(
+            f"{GATE}: design/circuit.yaml is missing; add the canonical board title"
+        )
+    try:
+        raw = cast(object, yaml.safe_load(path.read_text(encoding="utf-8")))
+    except (OSError, yaml.YAMLError) as exc:
+        raise SchematicError(f"{GATE}: design/circuit.yaml is not readable: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise SchematicError(f"{GATE}: design/circuit.yaml must be a mapping")
+    document = cast(dict[str, object], raw)
+    try:
+        validate_document(document, CIRCUIT_SCHEMA, "design/circuit.yaml")
+    except ManifestError as exc:
+        raise SchematicError(f"{GATE}: {exc}") from exc
+    title = document.get("title")
+    if not isinstance(title, str) or not title:
+        raise SchematicError(f"{GATE}: design/circuit.yaml has no title for the sheet title block")
+    return title
+
+
+def load_sheet_metadata(board_root: Path, *, title: str | None = None) -> SheetMetadata:
+    """Load the canonical sheet title, deterministic date, notes and engine."""
+    document = _layout_mapping(board_root)
+    try:
+        validate_document(document, SCHEMATIC_LAYOUT_SCHEMA, "design/schematic_layout.yaml")
+    except ManifestError as exc:
+        raise SchematicError(f"{GATE}: {exc}") from exc
+    raw_date = document.get("date", "")
+    if not isinstance(raw_date, str):
+        raise SchematicError(f"{GATE}: design/schematic_layout.yaml date must be a string")
+    raw_notes = document.get("notes", [])
+    if not isinstance(raw_notes, list):
+        raise SchematicError(f"{GATE}: design/schematic_layout.yaml notes must be a list")
+    entries = cast(list[object], raw_notes)
+    if any(not isinstance(item, str) for item in entries):
+        raise SchematicError(f"{GATE}: design/schematic_layout.yaml notes must be strings")
+    notes = tuple(cast(list[str], entries))
+    resolved_title = _circuit_title(board_root) if title is None else title
+    return SheetMetadata(
+        title=resolved_title,
+        date=raw_date,
+        notes=notes,
+        engine=ACTIVE_ENGINE,
+    )
+
+
 def _layout_groups(sheets: object) -> dict[str, str] | None:
     if sheets is None:
         return None
@@ -882,17 +974,7 @@ def _connectivity_scope(board_root: Path) -> tuple[dict[str, str] | None, frozen
     path = board_root / "design" / "schematic_layout.yaml"
     if not path.is_file():
         return None, frozenset()
-    try:
-        document = cast(object, yaml.safe_load(path.read_text(encoding="utf-8")))
-    except (OSError, yaml.YAMLError) as exc:
-        raise SchematicError(
-            f"{GATE}: design/schematic_layout.yaml is not readable: {exc}"
-        ) from exc
-    if document is None:
-        return None, frozenset()
-    if not isinstance(document, dict):
-        raise SchematicError(f"{GATE}: design/schematic_layout.yaml must be a mapping")
-    layout = cast(dict[str, object], document)
+    layout = _layout_mapping(board_root)
     return _layout_groups(layout.get("sheets")), _layout_rails(layout.get("rails"))
 
 
@@ -980,10 +1062,12 @@ __all__ = [
     "ErcViolation",
     "G3Result",
     "SchematicError",
+    "SheetMetadata",
     "check_g3",
     "export_netlist",
     "export_netlist_file",
     "export_svg",
+    "load_sheet_metadata",
     "require_flat_schematic",
     "run_erc",
     "schematic_components",

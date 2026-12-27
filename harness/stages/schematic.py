@@ -2,29 +2,39 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
-from harness.gates.circuit import CircuitError, generation_netlist, load_circuit
+from harness.gates.circuit import (
+    CanonicalCircuit,
+    CircuitError,
+    generation_netlist,
+    load_circuit,
+)
 from harness.gates.netlist import Netlist, NetlistError, connected_nets, parse_netlist
 from harness.gates.schematic import (
     SCHEMATIC_PATH,
     SIDECAR_PATH,
     G3Result,
     SchematicError,
+    SheetMetadata,
     check_g3,
     export_netlist,
     export_netlist_file,
     export_svg,
+    load_sheet_metadata,
 )
+from harness.gates.sexpr import quote
 from harness.render.schematic import sidecar_json
 from harness.resolve.context import Context
 from harness.stages.copperhead_adapter import CopperheadInputError, build_intent
 from harness.stages.copperhead_cli import CopperheadCliError, run_draft
 
 CANDIDATE_DIR = Path("output") / "copperhead"
+_DRAFT_TITLE_BLOCK_RE = re.compile(r'(\(title_block\s*\(\s*title\s+)"(?:[^"\\]|\\.)*"', re.DOTALL)
 
 
 @dataclass(frozen=True)
@@ -48,13 +58,22 @@ def _sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def _canonical_netlist(board_root: Path) -> Netlist:
+def _canonical_circuit(board_root: Path) -> CanonicalCircuit:
     board = board_root.resolve()
     try:
-        circuit = load_circuit(board.parents[1], board)
+        return load_circuit(board.parents[1], board)
     except CircuitError as exc:
         raise SchematicError(str(exc)) from exc
-    return generation_netlist(circuit)
+
+
+def _normalize_draft_title(kicad_text: str, title: str) -> str:
+    def replace(match: re.Match[str]) -> str:
+        return match.group(1) + quote(title)
+
+    normalized, count = _DRAFT_TITLE_BLOCK_RE.subn(replace, kicad_text, count=1)
+    if count != 1:
+        raise SchematicError("stage3: copperhead draft title_block title is missing")
+    return normalized
 
 
 def _verify_round_trip(kicad_text: str, board_root: Path, expected: Netlist) -> None:
@@ -85,7 +104,11 @@ def _check_supplied_netlist(netlist_path: Path, expected: Netlist) -> None:
         raise SchematicError("supplied netlist does not match the canonical circuit topology")
 
 
-def _render_semantic(kicad_text: str, netlist: Netlist) -> tuple[str, dict[str, object]]:
+def _render_semantic(
+    kicad_text: str,
+    netlist: Netlist,
+    metadata: SheetMetadata,
+) -> tuple[str, dict[str, object]]:
     render_netlist = Netlist(components=netlist.components, nets=connected_nets(netlist))
     with tempfile.TemporaryDirectory(prefix="copperhead-render-") as tmp:
         root = Path(tmp)
@@ -93,7 +116,7 @@ def _render_semantic(kicad_text: str, netlist: Netlist) -> tuple[str, dict[str, 
         design.mkdir(parents=True, exist_ok=True)
         (design / "schematic.kicad_sch").write_text(kicad_text, encoding="utf-8")
         try:
-            svg_path = export_svg(root, render_netlist)
+            svg_path = export_svg(root, render_netlist, metadata=metadata)
             svg = svg_path.read_text(encoding="utf-8")
             sidecar_text = (root / SIDECAR_PATH).read_text(encoding="utf-8")
         except OSError as exc:
@@ -110,7 +133,9 @@ def _render_semantic(kicad_text: str, netlist: Netlist) -> tuple[str, dict[str, 
 def build_copperhead(board_root: Path, netlist_path: Path | None = None) -> CopperheadBuild:
     """Generate one deterministic copperhead draft and its semantic render."""
     board = board_root.resolve()
-    expected = _canonical_netlist(board)
+    circuit = _canonical_circuit(board)
+    expected = generation_netlist(circuit)
+    metadata = load_sheet_metadata(board, title=circuit.title)
     if netlist_path is not None:
         _check_supplied_netlist(netlist_path, expected)
     with tempfile.TemporaryDirectory(prefix="copperhead-") as tmp:
@@ -122,12 +147,14 @@ def build_copperhead(board_root: Path, netlist_path: Path | None = None) -> Copp
         except (CopperheadInputError, CopperheadCliError) as exc:
             raise SchematicError(str(exc)) from exc
         try:
-            kicad_text = generated.read_text(encoding="utf-8")
+            kicad_text = _normalize_draft_title(
+                generated.read_text(encoding="utf-8"), metadata.title
+            )
             report_text = (draft_dir / "copperhead_draft.log").read_text(encoding="utf-8")
         except OSError as exc:
             raise SchematicError(str(exc)) from exc
     _verify_round_trip(kicad_text, board, expected)
-    svg, sidecar = _render_semantic(kicad_text, expected)
+    svg, sidecar = _render_semantic(kicad_text, expected, metadata)
     return CopperheadBuild(
         kicad_text=kicad_text,
         netlist=expected,
