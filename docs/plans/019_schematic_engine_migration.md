@@ -25,8 +25,8 @@ human G3 approval, and finally removes diagen.
 ## Estimate
 
 effort: M
-expected_sessions: 2
-task_count: 11
+expected_sessions: 4
+task_count: 13
 risk: high
 uncertainty: med
 
@@ -71,13 +71,21 @@ uncertainty: med
   raises `CopperheadCliError` fail-closed on timeout, missing runtime or non-zero exit.
 - RD-7: existing Stage 3 public functions `relayout_board`, `promote_board`,
   `render_board`, `check_board` keep their signatures; candidate outputs move to the
-  board `output/copperhead/` directory only after TASK-8; eliases and approval records
+  board `output/copperhead/` directory only after TASK-10; eliases and approval records
   stay board-owned and human.
 - RD-8: board migration order is `ph_orp_ise` then `ecotitr_main`; each board's G3
   approval is issued by the operator through the Question Tool and recorded as a fenced
   yaml block in `boards/<id>/spec/decisions.md`; no agent self-approval.
 - RD-9: `uv.lock` is regenerated only by `uv lock` after `pyproject.toml` changes; it is
   never hand-edited and is not a loaded read set (generated lockfile).
+- RD-10: `render_readable_svg` keeps its current parameters and gains three optional
+  keyword-only inputs for the copperhead sheet layer: `date: str = ""`,
+  `notes: Iterable[str] = ()` and `engine: str = ""`. Empty defaults preserve existing
+  callers until the pipeline supplies them; when supplied, the renderer emits and
+  `validate_readable_svg` enforces the `docs/specs/schematic_generation.md` §8
+  frame/title-block/date/notes/engine contract. The pipeline supplies the board title from
+  `circuit.yaml: title`, the layout `date` and `notes`, and `copperhead` as the engine; a
+  missing or malformed date fails closed (RD-4).
 
 ## Discovery
 
@@ -100,12 +108,17 @@ uncertainty: med
       behind explicit operator approval.
 - [x] Measured sizes for budgets: `uv.lock` 154,242 B (not loaded); `vendor/diagen`
       removed by directory scope; board schematic outputs are directory write scopes.
-- [x] High-risk unknowns named with kill-criteria in TASK-1 and TASK-12; recon-first
+- [x] TASK-6 split measured 2026-12-26 with `card_context.py` on this plan: TASK-6
+      134,284 B (131.1 KiB), TASK-7 139,000 B (135.7 KiB), TASK-8 94,811 B (92.6 KiB),
+      all <=150 KiB hard cap; command `.venv/bin/python
+      .opencode/skills/plan-authoring/scripts/card_context.py
+      docs/plans/019_schematic_engine_migration.md TASK-<n>`.
+- [x] High-risk unknowns named with kill-criteria in TASK-1 and TASK-13; recon-first
       ordering; no feature card relies on an unverified mechanism.
 
 ## Adversarial probes
 
-Fault classes for the closing TASK-11 run, each RED-first on scratch copies under
+Fault classes for the closing TASK-13 run, each RED-first on scratch copies under
 `/tmp/opencode/schematic_019_adversarial/`:
 
 - Determinism: two copperhead draft/semantic render runs from committed inputs are
@@ -376,50 +389,141 @@ Fault classes for the closing TASK-11 run, each RED-first on scratch copies unde
         tests/acceptance/test_section_11.py -q`.
       VALIDATES: README Stage 3; ADR 0010 D-14.
 
-- [ ] TASK-6: Adapt the semantic SVG and sidecar render layer to copperhead output
+- [x] TASK-6: Isolate the readable SVG renderer from the legacy diagen drawing renderer
       DEPENDS ON: TASK-5
-      PRECONDITIONS: TASK-5 Stage 3 generator produces copperhead `.kicad_sch`; semantic
-        contract remains `docs/specs/schematic_generation.md`.
+      PRECONDITIONS: TASK-5 Stage 3 path uses copperhead; `harness/render/schematic.py` holds
+        both the engine-agnostic readable SVG layer and the legacy diagen drawing renderer;
+        current renderer tests pass.
       ACTIONS:
-        - Adapt `harness/render/schematic.py` to consume copperhead `.kicad_sch` geometry
-          and metadata and emit the semantic SVG/sidecar contract (real text/palette/
-          metadata/sidecar, notes/legend, title block with board title and deterministic
-          date, metadata naming the active engine, no raw kicad-cli glyph-only SVG).
-        - Implement deterministic normalization in the generator pipeline if copperhead
-          raw title block carries only the file stem or lacks notes; never hand-edit
-          committed output.
-        - Add `tests/harness/test_copperhead_render.py` covering real text extraction,
-          metadata/sidecar equality, board title/date, notes/legend and no diagen string in
-          generated output; update existing render tests touched by contract changes.
+        - Move `render_diagen_svg`, `SemanticPin`, `SemanticPort` and the diagen `Drawing`
+          glyph/placement helpers and `from diagen import geom` out of
+          `harness/render/schematic.py` into a new `harness/render/diagen_svg.py`; keep
+          `render_readable_svg`, `validate_readable_svg`, `build_sidecar` and `sidecar_json`
+          in `harness/render/schematic.py`.
+        - Preserve the names imported by `harness/stages/schematic_layout.py` and
+          `harness/stages/diagen_adapter.py` so those modules need no edit; remove the
+          diagen import and engine-named comments from `harness/render/schematic.py`.
+        - Move the diagen-renderer test cases out of `tests/harness/test_schematic_render.py`
+          into `tests/harness/test_diagen_svg.py` and update imports so both files pass.
       DONE WHEN: `.venv/bin/pytest tests/harness/test_schematic_render.py
-        tests/harness/test_copperhead_render.py tests/harness/test_schematic_quality.py -q`
-        exits 0; generated SVG contains semantic metadata/sidecar and no raw glyph-only
-        replacement; `rg -w diagen harness/render/schematic.py` exits 1 and control
-        `rg -w copperhead harness/render/schematic.py` exits 0; `make check` passes.
+        tests/harness/test_diagen_svg.py tests/harness/test_copperhead_stage.py -q` exits 0;
+        `rg -w diagen harness/render/schematic.py` exits 1 with control
+        `rg -c 'render_readable_svg' harness/render/schematic.py` exits 0 with count > 0;
+        `harness/render/diagen_svg.py` contains the moved renderer; `make check` passes.
       AFFECTS:
         harness/render/schematic.py
-        tests/harness/test_copperhead_render.py
+        harness/render/diagen_svg.py
+        tests/harness/test_schematic_render.py
+        tests/harness/test_diagen_svg.py
+      READ SET:
+        - harness/render/schematic.py
+        - tests/harness/test_schematic_render.py
+        - tests/harness/test_diagen_svg.py
+      LOCKED DECISIONS: RD-5 keeps the semantic SVG/sidecar layer; engine behavior unchanged.
+      EVIDENCE: pytest logs; rg/control output; moved-module path; `make check` output.
+      NO-GO: do not change readable SVG behavior; do not delete legacy diagen modules or
+        vendored source in this card; do not weaken a render validation.
+      ROLLBACK: restore the two modules and tests by re-editing from pre-card content.
+      SPEC IMPACT: none; module layout only.
+      VERIFICATION: `make check`; `.venv/bin/pytest tests/harness/test_schematic_render.py
+        tests/harness/test_diagen_svg.py tests/harness/test_copperhead_stage.py -q`.
+      VALIDATES: RD-5 semantic layer retention; AGENTS DRY and module ownership.
+
+- [ ] TASK-7: Emit the copperhead semantic frame, title block, date and notes in the renderer
+      DEPENDS ON: TASK-6
+      PRECONDITIONS: TASK-6 isolated the readable renderer; `render_readable_svg` and
+        `validate_readable_svg` are engine-agnostic; current readable-SVG tests pass.
+      ACTIONS:
+        - Extend `harness/render/schematic.py` readable-SVG output with the fixed A3 double
+          border, zone markers, lower-right title block (sheet title, netlist source, paper
+          format, sheet number, deterministic date), notes/legend block and active-engine
+          metadata per RD-5 and RD-10; keep real text, palette, `<metadata>`/sidecar,
+          semantic classes and reject raw stroked-glyph-only input.
+        - Add the optional keyword-only inputs locked by RD-10 (`date`, `notes`, `engine`
+          with empty defaults so existing callers keep working); normalize only explicit
+          values and never wall-clock; extend `validate_readable_svg` to enforce the
+          frame/title-block/date/notes/engine contract when those inputs are supplied.
+        - Update `tests/harness/test_schematic_render.py` and add
+          `tests/harness/test_copperhead_render.py` covering real text extraction,
+          metadata/sidecar equality, board title/date, notes/legend, active-engine metadata,
+          no `diagen` string and glyph-only rejection.
+      DONE WHEN: `.venv/bin/pytest tests/harness/test_schematic_render.py
+        tests/harness/test_copperhead_render.py tests/harness/test_schematic_quality.py -q`
+        exits 0; renderer output from explicit title/date/notes/engine inputs contains the
+        A3 double border, zone markers, title block, deterministic date, notes/legend and
+        semantic metadata/sidecar; `rg -w diagen harness/render/schematic.py` exits 1 with
+        control `rg -w copperhead harness/render/schematic.py` exits 0; `make check` passes.
+      AFFECTS:
+        harness/render/schematic.py
         tests/harness
+        tests/harness/test_copperhead_render.py
       READ SET:
         - docs/specs/schematic_generation.md
         - harness/render/schematic.py
-      LOCKED DECISIONS: RD-5; RD-7.
+      LOCKED DECISIONS: RD-5; RD-10.
       EVIDENCE: pytest logs; sample SVG/sidecar under `/tmp/opencode/`; semantic checks
-        reported by tests.
+        reported by tests; `make check` output.
       NO-GO: do not relax the semantic contract or drawing rules to pass; do not ship raw
-        kicad-cli glyph SVG; do not hand-edit generated SVG/sidecar.
-      ROLLBACK: restore `harness/render/schematic.py` and tests by re-editing; renderer is
-        the only write scope.
+        kicad-cli glyph SVG; do not hand-edit generated SVG/sidecar; do not add diagen code.
+      ROLLBACK: restore `harness/render/schematic.py` and tests by re-editing from pre-card
+        content; renderer is the only production write scope.
       SPEC IMPACT: none; implements the existing schematic-generation spec for the new
         engine's raw output.
       VERIFICATION: `make check`; `.venv/bin/pytest tests/harness/test_schematic_render.py
         tests/harness/test_copperhead_render.py tests/harness/test_schematic_quality.py -q`.
-      VALIDATES: docs/specs/schematic_generation.md semantic SVG/sidecar contract.
+      VALIDATES: docs/specs/schematic_generation.md §2/§8 semantic SVG/sidecar contract.
 
-- [ ] TASK-7: Adapt the G3 gate and drawing checks to copperhead schematics
-      DEPENDS ON: TASK-2, TASK-6
-      PRECONDITIONS: TASK-2 amended connectivity checker approved; TASK-6 semantic
-        renderer green; current gate tests pass.
+- [ ] TASK-8: Normalize copperhead title, date, notes and engine inputs in the pipeline
+      DEPENDS ON: TASK-5, TASK-7
+      PRECONDITIONS: TASK-7 renderer accepts the RD-10 inputs; TASK-5 `build_copperhead`
+        produces a verified copperhead `.kicad_sch`; boards carry `date` (and `notes` where
+        present) in `design/schematic_layout.yaml` and `title` in `design/circuit.yaml`.
+      ACTIONS:
+        - In `harness/stages/schematic.py` normalize the copperhead draft title block title
+          from the file stem to the canonical `circuit.yaml: title` and pass the layout
+          `date`, `notes` and active engine name to the render seam; never use the wall-clock
+          date and never hand-edit a committed output.
+        - Update `harness/gates/schematic.py` `export_svg` to supply the RD-10 inputs on
+          both the gate path and the Stage 3 candidate path and fail closed on a
+          missing/malformed date; keep `relayout_board`, `promote_board`, `render_board` and
+          `check_board` signatures unchanged (RD-7).
+        - Extend `tests/harness/test_copperhead_render.py` with end-to-end copperhead render
+          assertions (board title from `circuit.yaml`, deterministic date, notes/legend,
+          metadata/sidecar equality, no diagen string) and update the `tests/harness` tests
+          touched by the `export_svg` inputs.
+      DONE WHEN: `.venv/bin/pytest tests/harness/test_copperhead_render.py
+        tests/harness/test_schematic_render.py tests/harness/test_schematic_quality.py
+        tests/harness/test_copperhead_stage.py tests/harness/test_schematic.py -q` exits 0; the
+        generated copperhead SVG title block carries the board title and layout date and
+        its notes/legend carries the layout notes; `make check` passes; `git diff
+        --name-only -- boards/` is empty (no committed design artifact changed).
+      AFFECTS:
+        harness/stages/schematic.py
+        harness/gates/schematic.py
+        tests/harness
+        tests/harness/test_copperhead_render.py
+      READ SET:
+        - docs/specs/schematic_generation.md
+        - harness/gates/schematic.py
+        - harness/stages/schematic.py
+        - harness/schemas/schematic_layout.schema.json
+      LOCKED DECISIONS: RD-4, RD-5, RD-7, RD-10; the board title source is
+        `circuit.yaml: title`, and the date/notes source is `design/schematic_layout.yaml`.
+      EVIDENCE: pytest logs; sample SVG/sidecar under `/tmp/opencode/`; `make check` output.
+      NO-GO: do not change the Stage 3 public signatures; do not use wall-clock date; do not
+        hand-edit committed board artifacts; do not relax the render/gate contract.
+      ROLLBACK: restore the two pipeline modules and tests by re-editing from pre-card
+        content; committed board artifacts are untouched by this card.
+      SPEC IMPACT: none; threads existing §8 metadata inputs into the semantic render.
+      VERIFICATION: `make check`; `.venv/bin/pytest tests/harness/test_copperhead_render.py
+        tests/harness/test_schematic_render.py tests/harness/test_schematic_quality.py
+        tests/harness/test_copperhead_stage.py tests/harness/test_schematic.py -q`.
+      VALIDATES: docs/specs/schematic_generation.md §8; RD-4; RD-7; RD-10.
+
+- [ ] TASK-9: Adapt the G3 gate and drawing checks to copperhead schematics
+      DEPENDS ON: TASK-2, TASK-8
+      PRECONDITIONS: TASK-2 amended connectivity checker approved; TASK-8 copperhead render
+        path is green; current gate tests pass.
       ACTIONS:
         - Update `harness/gates/schematic.py` and `harness/gates/schematic_drawing.py`
           (and `harness/gates/schematic_geometry.py` only where required) to validate
@@ -460,10 +564,11 @@ Fault classes for the closing TASK-11 run, each RED-first on scratch copies unde
         -q`.
       VALIDATES: README §7 G3; docs/specs/schematic_generation.md drawing rules.
 
-- [ ] TASK-8: Migrate both committed boards to copperhead and obtain human G3 approvals
-      DEPENDS ON: TASK-5, TASK-6, TASK-7
-      PRECONDITIONS: TASK-5/6/7 green; both boards' committed `circuit.yaml` and
-        `schematic_layout.yaml` valid; operator available for G3 approval via Question Tool.
+- [ ] TASK-10: Migrate both committed boards to copperhead and obtain human G3 approvals
+      DEPENDS ON: TASK-5, TASK-8, TASK-9
+      PRECONDITIONS: TASK-5, TASK-8 and TASK-9 are green; both boards' committed `circuit.yaml`
+        and `schematic_layout.yaml` are valid; operator available for G3 approval via the
+        Question Tool.
       ACTIONS:
         - Migrate `ph_orp_ise` first and then `ecotitr_main`: on a scratch copy or via the
           existing circuit/render workflow regenerate the copperhead candidate, verify two
@@ -503,17 +608,20 @@ Fault classes for the closing TASK-11 run, each RED-first on scratch copies unde
         for both boards; `.venv/bin/pytest` relevant circuit/schematic suites.
       VALIDATES: README Stage 3 and §7 G3; board spec approval contract.
 
-- [ ] TASK-9: Remove the diagen engine, tests, dependency and vendored source
-      DEPENDS ON: TASK-8
+- [ ] TASK-11: Remove the diagen engine, tests, dependency and vendored source
+      DEPENDS ON: TASK-10
       PRECONDITIONS: both boards G3-approved on copperhead; no production module imports
-        diagen; TASK-8 gate green.
+        diagen; TASK-10 gate green.
       ACTIONS:
         - Delete `harness/stages/diagen_adapter.py`, `harness/stages/diagen_kicad.py`,
           `harness/stages/schematic_layout.py` (or confirm its remaining engine-agnostic
-          loader moved to an owned module), `vendor/diagen/`, and all diagen-specific test
-          files under `tests/harness/` (`test_diagen_*.py`), plus any diagen-only helper
-          config entries in `scripts/checks/configs.py`, `scripts/checks/gate.py` and
-          `scripts/checks/dead_code_allowlist.json`.
+          loader moved to an owned module), `harness/render/diagen_svg.py`, `vendor/diagen/`,
+          and all diagen-specific test files under `tests/harness/` (`test_diagen_*.py`), plus
+          any diagen-only helper config entries in `scripts/checks/configs.py`,
+          `scripts/checks/gate.py` and `scripts/checks/dead_code_allowlist.json`.
+        - Remove the residual diagen-only `diagen_text_metrics` helper from
+          `harness/render/schematic.py` once `harness/stages/diagen_adapter.py` is gone; keep
+          the engine-agnostic readable renderer intact.
         - Remove `diagen` from `pyproject.toml` dependencies and its pyright extra path;
           replace `test-diagen` in `Makefile` with a copperhead test target; regenerate
           `uv.lock` with `uv lock` only (RD-9); remove the obsolete `schematic_layout`
@@ -524,6 +632,8 @@ Fault classes for the closing TASK-11 run, each RED-first on scratch copies unde
         harness/check suites exits 0; `git ls-files vendor/diagen` is empty.
       AFFECTS:
         harness/stages
+        harness/render/diagen_svg.py
+        harness/render/schematic.py
         tests/harness
         vendor/diagen
         pyproject.toml
@@ -539,6 +649,7 @@ Fault classes for the closing TASK-11 run, each RED-first on scratch copies unde
         - scripts/checks/configs.py
         - scripts/checks/gate.py
         - harness/schemas/schematic_layout.schema.json
+        - harness/render/schematic.py
       LOCKED DECISIONS: RD-9; D-8 (diagen is not a fallback).
       EVIDENCE: removal diff; `uv lock --check`; `make check`; pytest logs.
       NO-GO: do not leave a diagen fallback or dual-engine switch; do not hand-edit
@@ -552,9 +663,9 @@ Fault classes for the closing TASK-11 run, each RED-first on scratch copies unde
         tests/checks -q`; `git ls-files vendor/diagen`.
       VALIDATES: D-8; AGENTS DRY/no alternate implementation.
 
-- [ ] TASK-10: Rename CLI/engine labels to copperhead and record the ADR
-      DEPENDS ON: TASK-9
-      PRECONDITIONS: TASK-9 removed diagen production modules; TASK-8 approvals exist.
+- [ ] TASK-12: Rename CLI/engine labels to copperhead and record the ADR
+      DEPENDS ON: TASK-11
+      PRECONDITIONS: TASK-11 removed diagen production modules; TASK-10 approvals exist.
       ACTIONS:
         - Update `harness/cli/main.py` options/help/default candidate directory text from
           `output/diagen`/diagen wording to `output/copperhead`/copperhead; co-change any
@@ -587,9 +698,9 @@ Fault classes for the closing TASK-11 run, each RED-first on scratch copies unde
         updated CLI tests).
       VALIDATES: ADR 0010 follow-up; AGENTS repo-shape provenance.
 
-- [ ] TASK-11: Closing adversarial run and residual live-item record
-      DEPENDS ON: TASK-10
-      PRECONDITIONS: TASK-10 green; both boards approved; TASK-1 recon artifacts retained.
+- [ ] TASK-13: Closing adversarial run and residual live-item record
+      DEPENDS ON: TASK-12
+      PRECONDITIONS: TASK-12 is green; both boards approved; TASK-1 recon artifacts retained.
       ACTIONS:
         - On throwaway copies under `/tmp/opencode/schematic_019_adversarial/`, execute
           the five fault-class probes in the plan's Adversarial probes section: RED
@@ -633,12 +744,12 @@ Fault classes for the closing TASK-11 run, each RED-first on scratch copies unde
 - `uv lock --check` exits 0; `git status --short` contains no untracked generated
   artifacts; `/tmp/opencode/schematic_019_adversarial/RESULTS.md` records all five
   adversarial fault classes GREEN after RED reproduction.
-- All eleven task cards are `[x]`, with `status`/`current_task` derived from the ticks.
+- All thirteen task cards are `[x]`, with `status`/`current_task` derived from the ticks.
 
 ## Progress
 
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in
 the same step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-6
+current_task: TASK-7
 last_updated: 2026-12-26
