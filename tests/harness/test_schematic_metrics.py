@@ -120,4 +120,66 @@ def test_parallel_nets_kept_apart_are_not_collinear() -> None:
 def test_metrics_table_is_evidence_only() -> None:
     table = format_metrics_table(measure_drawing(_baseline()))
     assert "| bends | 17 |" in table
-    assert "| VG | 10 | 6 |" in table
+    assert "| VG | 13 | 6 |" in table
+
+
+def test_split_collinear_wire_pieces_merge_into_one_run() -> None:
+    drawing = Drawing(
+        wires={"A": [[(0, 0), (2, 0)], [(2, 0), (4, 0)]]},
+    )
+    metrics = measure_drawing(drawing)
+    assert metrics.segments == 1
+    assert metrics.bends == 0
+    assert metrics.nets[0].straight
+
+
+def test_tapped_rail_trunk_counts_only_end_corners_as_bends() -> None:
+    drawing = Drawing(
+        wires={
+            "RAIL": [
+                [(0, 0), (2, 0)],
+                [(2, 0), (4, 0)],
+                [(4, 0), (6, 0)],
+                [(0, 0), (0, -1)],
+                [(2, 0), (2, -1)],
+                [(4, 0), (4, -1)],
+                [(6, 0), (6, -1)],
+            ]
+        }
+    )
+    metrics = measure_drawing(drawing)
+    assert metrics.bends_of("RAIL") == 2
+
+
+def test_pin_lead_one_grid_offset_is_not_a_jog_or_short_segment() -> None:
+    drawing = Drawing(
+        wires={"A": [[(0, 0), (2, 0)], [(2, 0), (2, 1)], [(2, 1), (4, 1)]]},
+        pins=((0, 0), (4, 1)),
+    )
+    metrics = measure_drawing(drawing)
+    assert metrics.jogs == 0
+    assert metrics.avoidable_short_segments == 0
+
+
+def test_label_bridged_collinear_pins_are_not_an_alignment_offset() -> None:
+    drawing = Drawing(
+        wires={"A": [[(0, 0), (2, 0)], [(4, 0), (6, 0)]]},
+        pins=((0, 0), (6, 0)),
+    )
+    metrics = measure_drawing(drawing)
+    assert metrics.align_offsets == 0
+
+
+def test_wired_collinear_pins_with_a_bend_are_an_alignment_offset() -> None:
+    drawing = Drawing(
+        wires={
+            "A": [
+                [(0, 0), (2, 0)],
+                [(2, 0), (2, 1)],
+                [(2, 1), (4, 1)],
+                [(4, 1), (4, 0)],
+            ]
+        },
+        pins=((0, 0), (4, 0)),
+    )
+    assert measure_drawing(drawing).align_offsets == 1

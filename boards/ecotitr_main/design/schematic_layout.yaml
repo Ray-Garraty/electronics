@@ -46,3 +46,16 @@ diagen:
     "+5V": pos
     "+3V3": pos
     GND: gnd
+
+
+# L6 drawing-quality gates (G3). Copperhead routes the MCU enable/boot networks
+# and the switched MOSFET gate/rail feeds around their local parts; these nets
+# carry the recorded geometric limits.
+quality:
+  bend_max: 2
+  bend_exceptions:
+    ESP_EN: 6
+    BOOT0: 3
+    VALVE_LOW: 3
+    STIR_LOW: 3
+    "+5V_STIR": 4

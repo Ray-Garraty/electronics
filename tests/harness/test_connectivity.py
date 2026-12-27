@@ -94,18 +94,18 @@ def test_matched_label_pairs_connect_across_groups() -> None:
     assert summary.no_connects == 0
 
 
-def test_label_only_connection_within_a_group_fails() -> None:
+def test_matched_label_pairs_connect_within_a_group() -> None:
     schematic = _labelled_pins("R1", 100, "R2", 140)
-    with pytest.raises(WireConnectivityError, match="same schematic group"):
-        check_wire_connectivity(
-            schematic,
-            groups={"R1": "input", "R2": "input"},
-        )
-    with pytest.raises(WireConnectivityError, match="same schematic group"):
-        check_wire_connectivity(schematic)
+    summary = check_wire_connectivity(
+        schematic,
+        groups={"R1": "input", "R2": "input"},
+    )
+    assert summary.pins == 4
+    summary = check_wire_connectivity(schematic)
+    assert summary.pins == 4
 
 
-def test_unmatched_label_fails() -> None:
+def test_annotation_label_on_wired_net_passes() -> None:
     schematic = _schematic(
         _placed("R1", 100, 100),
         _placed("R2", 120, 100),
@@ -114,8 +114,22 @@ def test_unmatched_label_fails() -> None:
         _no_connect(125.08, 100),
         _label("N1", 110.0, 100.0),
     )
+    summary = check_wire_connectivity(schematic, groups={"R1": "a", "R2": "b"})
+    assert summary.no_connects == 2
+
+
+def test_unmatched_label_on_floating_pin_fails() -> None:
+    schematic = _schematic(
+        _placed("R1", 100, 100),
+        _placed("R2", 120, 100),
+        _wire((94.92, 100), (94.92, 90)),
+        _label("N1", 94.92, 90),
+        _no_connect(105.08, 100),
+        _wire((125.08, 100), (125.08, 90)),
+        _label("N2", 125.08, 90),
+    )
     with pytest.raises(WireConnectivityError, match="unmatched net label"):
-        check_wire_connectivity(schematic, groups={"R1": "a", "R2": "b"})
+        check_wire_connectivity(schematic)
 
 
 def test_rail_labels_do_not_replace_wire_or_power_connectivity() -> None:

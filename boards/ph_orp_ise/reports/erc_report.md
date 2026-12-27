@@ -2,7 +2,7 @@
 
 ERC is run by `pcb erc` (`kicad-cli sch erc`, all severities).
 - erc_errors: 0
-- erc_warnings: 76
+- erc_warnings: 66
 - erc_warning_types: 2
 
 ## ERC justifications

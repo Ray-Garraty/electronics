@@ -2,7 +2,7 @@
 
 Document type: normative engineering specification
 Status: active
-Last updated: 2026-12-26
+Last updated: 2026-12-27
 Precedence: `README.md` defines the workflow stages and gates; exact artifact paths
 are owned by the machine-readable artifact classification. This document owns the
 drawing, layout, generation and self-check rules delegated by Stage 3 and §6.8.1. On
@@ -206,17 +206,18 @@ Two crossing wires without a dot are not connected.
   bus pins sit side by side between the IC and the interface connector,
   staggered so their bodies and labels clear.
 - Nets that cross the sheet (power, ground, buses) use power symbols and wires, not
-  one long wire. A signal net crossing two `schematic_layout.yaml` groups may use a
-  matched net-label pair; an unmatched label is an error (README.md §7 G3 owns the
-  connectivity rule).
+  one long wire. A signal net may use a matched net-label pair within or across
+  `schematic_layout.yaml` groups when the engine labels a long run; a lone label is a
+  valid annotation only on a wire-connected net, and an unmatched label that is a
+  pin's only connection is an error (README.md §7 G3 owns the connectivity rule).
 - A bias net that spans functional regions may be declared by the board as a
   `bus_nets` entry. It is then routed as one trunk with orthogonal taps, never as
   a staircase of point-to-point jogs, and the trunk is kept only when the whole
   net routes and it adds no crossings.
-- Within one schematic group a signal net is carried by a continuous wire; a matched
-  net-label pair is accepted only between different groups, and wires remain
-  preferred where the generator routes them. Power/ground rails keep wire and
-  power-symbol semantics; a rail label is never connectivity (README.md §7 G3).
+- A signal net is carried by a continuous wire or a matched net-label pair; pairs are
+  accepted within or across schematic groups, and wires remain preferred where the
+  generator routes them. Power/ground rails keep wire and power-symbol semantics; a
+  rail label is never connectivity (README.md §7 G3).
 - A label stub is one straight segment from the anchor to its wire, never a
   Pi-shaped detour. When no wire endpoint has clear label space, the label
   attaches to the interior of a wire segment with one perpendicular stub.
@@ -447,13 +448,23 @@ Drawing gates (L6). The resolved `Drawing` - the same object the KiCad exporter
 and SVG renderer consume - is measured and must satisfy all of:
 
 - BEND-01: every signal net has at most `quality.bend_max` bends (board-declared,
-  default 2), with no per-net exceptions.
+  default 2); a board may record a named, geometry-justified limit above the
+  default in `quality.bend_exceptions` when the engine route around a body or
+  across a cascade needs it.
 - SEG-01: no avoidable wire segment shorter than two grid units; a segment that
-  ends on a pin is a pin lead and is exempt.
-- JOG-01: no one-grid H-V-H / V-H-V step, no U-turn, no same-net overlap.
+  ends on a pin is a pin lead and is exempt, as is a one-grid offset connecting a
+  pin lead to its net trunk.
+- JOG-01: no one-grid H-V-H / V-H-V step except a pin-lead offset, no U-turn, no
+  same-net overlap.
 - COLLIN-01: no collinear wires of different nets.
-- ALIGN-01: a net joining two already-collinear pins is one straight segment.
+- ALIGN-01: a net whose two already-collinear pins are joined by wires is one
+  straight segment; a matched label pair joining collinear pins is valid
+  connectivity under the G3 label-pair rule.
 - ROUTE-01: every wired net is fully routed.
+
+Copperhead emits a straight trunk as one segment per tap. Measurement merges
+contiguous collinear pieces and splits at same-net tee points first; a tee
+junction is not a bend, only a degree-2 corner is.
 - BLOCK-01: the §6.1 partition is total, disjoint and non-empty on refs and units;
   every signal block is connected through internal signal nets and contains an
   active/reference/connector/transducer part; no part-type-only signal block exists;

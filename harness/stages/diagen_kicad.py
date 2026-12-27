@@ -1059,14 +1059,19 @@ def export_kicad(
         if (kind := _rail_kind(circuit, net)) is not None
     }
     lib_symbols, names = _augment_lib_symbols(lib_symbols, names, rail_kinds)
-    flag = next(
-        (
-            name
-            for name in sorted(names)
-            if name.endswith("PWR_FLAG") and not name.startswith("power:")
-        ),
-        None,
-    ) or next((name for name in sorted(names) if name.endswith("PWR_FLAG")), None)
+    flag = (
+        "local:PWR_FLAG"
+        if "local:PWR_FLAG" in names
+        else next(
+            (
+                name
+                for name in sorted(names)
+                if name.endswith("PWR_FLAG") and not name.startswith("power:")
+            ),
+            None,
+        )
+        or next((name for name in sorted(names) if name.endswith("PWR_FLAG")), None)
+    )
     if flag is None:
         raise DiagenExportError("PWR_FLAG symbol is unavailable")
 

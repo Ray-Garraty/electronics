@@ -106,20 +106,23 @@ def _check_supplied_netlist(netlist_path: Path, expected: Netlist) -> None:
 
 def _render_semantic(
     kicad_text: str,
-    netlist: Netlist,
     metadata: SheetMetadata,
+    board_root: Path,
 ) -> tuple[str, dict[str, object]]:
-    render_netlist = Netlist(components=netlist.components, nets=connected_nets(netlist))
     with tempfile.TemporaryDirectory(prefix="copperhead-render-") as tmp:
         root = Path(tmp)
         design = root / "design"
         design.mkdir(parents=True, exist_ok=True)
         (design / "schematic.kicad_sch").write_text(kicad_text, encoding="utf-8")
         try:
-            svg_path = export_svg(root, render_netlist, metadata=metadata)
+            netlist_path = export_netlist_file(
+                design / "schematic.kicad_sch", root / "candidate.net", board_root
+            )
+            exported = parse_netlist(netlist_path.read_text(encoding="utf-8"))
+            svg_path = export_svg(root, exported, metadata=metadata)
             svg = svg_path.read_text(encoding="utf-8")
             sidecar_text = (root / SIDECAR_PATH).read_text(encoding="utf-8")
-        except OSError as exc:
+        except (OSError, NetlistError) as exc:
             raise SchematicError(str(exc)) from exc
         try:
             sidecar = json.loads(sidecar_text)
@@ -154,7 +157,7 @@ def build_copperhead(board_root: Path, netlist_path: Path | None = None) -> Copp
         except OSError as exc:
             raise SchematicError(str(exc)) from exc
     _verify_round_trip(kicad_text, board, expected)
-    svg, sidecar = _render_semantic(kicad_text, expected, metadata)
+    svg, sidecar = _render_semantic(kicad_text, metadata, board)
     return CopperheadBuild(
         kicad_text=kicad_text,
         netlist=expected,

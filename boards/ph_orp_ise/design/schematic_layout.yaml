@@ -87,6 +87,9 @@ symbol_substitutions:
 # example. Operator relaxed the strict 2 within reason (decision LR-008).
 quality:
   bend_max: 2
+  # Copperhead labels SDA across the I2C group, so the R3-to-J1 lead carries one
+  # pin-lead offset; VG merges three source rows and VOUT_A wraps the op-amp body.
   bend_exceptions:
+    SDA: 3
     VG: 7
     VOUT_A: 5

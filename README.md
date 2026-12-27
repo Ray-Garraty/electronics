@@ -118,15 +118,15 @@ per-sheet images are evidence only.
 
 G-Lib → G3: symbol identity (§6.8) or declared board-local; drawing conventions
 (§6.8.1); every connected component pin joined to another component pin by a
-continuous wire or, for a signal net, by a matched net-label pair; a wire is
-required within one `schematic_layout.yaml` group, matched label pairs are accepted
-only between different groups, and power/ground rail connections keep
-wire/power-symbol semantics (a rail label is not connectivity); an unmatched label
-or a label-only same-group connection is a violation; an unused pin only with an X
-or NC; netlist-phase invariants PASS; ERC 0 errors / 0 critical warnings, every
-remaining warning justified by type under `erc:` in `design/justifications.yaml`;
-engine report OK; exported netlist equals canonical; image-reconstructed partition
-equals canonical.
+continuous wire or, for a signal net, by a matched net-label pair; matched pairs are
+accepted within or across `schematic_layout.yaml` groups (wires remain preferred
+where the engine routes them), a lone net label is a valid annotation only on an
+already wire-connected net, and an unmatched label that is a pin's only connection
+is a violation; power/ground rail connections keep wire/power-symbol semantics (a
+rail label is not connectivity); an unused pin only with an X or NC; netlist-phase
+invariants PASS; ERC 0 errors / 0 critical warnings, every remaining warning
+justified by type under `erc:` in `design/justifications.yaml`; engine report OK;
+exported netlist equals canonical; image-reconstructed partition equals canonical.
 `reports/erc_report.md` is generated from that SSOT plus the actual warning types
 and counts. Human approves the image; log approval + schematic/netlist/image/sidecar
 hashes (§7 hash normalization).

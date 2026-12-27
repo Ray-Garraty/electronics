@@ -158,3 +158,17 @@ decisions:
     decision: "The burette full/empty limit sensors are active Omron EE-SX95x-R NPN open-collector photomicrosensors powered from +3V3 (operator bench-verified; the datasheet supply range is 5-24 VDC). One 4-pin JST-XH connector J5 carries +3V3, GND, LIMIT_EMPTY and LIMIT_FULL; J6 is removed. The 10 kOhm pull-ups R7/R18 and 220 Ohm series resistors R5/R6 are retained."
     rationale: "Operator: «они активные - им требуется добавить питание +3.3В»; bench test at 3.3 V «прекрасно работает»; multimeter test confirmed an NPN open-collector output (no change signal-to-GND, 0..3.3 V signal-to-+3V3) and negligible OFF leakage at 3.3 V, so the 10 kOhm pull-ups are adequate. Operator declined +5V sensor supply as apparently risky for the ESP32 GPIO; +3.3V retained. Deviation from the datasheet 5-24 V supply range is accepted by the operator; risk: no vendor guarantee at 3.3 V."
 ```
+
+## G1 approval 2026-12-27
+
+Operator approved the rendered invariants checklist through the Question Tool.
+
+```yaml
+gate: G1
+approved: true
+date: 2026-12-27
+actor: operator
+rationale: "Operator approved the rendered G1 invariants checklist for ecotitr_main via the Question Tool."
+invariants_sha256: 808c3b2e39943b344106b3cf79e388696474ed370c4db0d5f366970140e49739
+invariants_md_sha256: 40ce7d37217bd40146481586947fce5a6790aaaa686729771bb80e6d1987b6b7
+```

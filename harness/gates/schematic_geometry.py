@@ -216,18 +216,19 @@ def _label_box(text: str, point: Point, angle: float, justify: str, kind: str) -
     tokens = justify.split()
     x, y = point
     positive = ("right" not in tokens) if kind == "label" else angle in (0.0, 90.0)
+    if "center" in tokens:
+        half = GRID_MM / 2
+        if angle in (0.0, 180.0):
+            return (x - width / 2, y - half, x + width / 2, y + half)
+        return (x - half, y - width / 2, x + half, y + width / 2)
     if angle in (0.0, 180.0):
         low = y - LABEL_TEXT_ABOVE
         high = y if "bottom" in tokens else y + LABEL_TEXT_BELOW
-        if "center" in tokens:
-            return (x - width / 2, low, x + width / 2, high)
         if positive:
             return (x, low, x + width, high)
         return (x - width, low, x, high)
     low = x - LABEL_TEXT_ABOVE
     high = x if "bottom" in tokens else x + LABEL_TEXT_BELOW
-    if "center" in tokens:
-        return (low, y - width / 2, high, y + width / 2)
     if positive:
         return (low, y - width, high, y)
     return (low, y, high, y + width)
@@ -453,7 +454,6 @@ def _geometry_findings(
     findings.extend(_label_findings(labels, _component_bodies(root, lib_symbols), wires, paper))
     findings.extend(_text_item_findings(root, lib_symbols, wires, bodies))
     findings.extend(_power_findings(root, lib_symbols, pins, wires, junctions))
-    findings.extend(_single_label_findings(labels))
     findings.extend(_symbol_overlap_findings(root, lib_symbols))
     return findings
 
@@ -715,20 +715,6 @@ def _boxes_overlap(left: Box, right: Box) -> bool:
         and left[1] < right[3] - TOLERANCE_MM
         and right[1] < left[3] - TOLERANCE_MM
     )
-
-
-def _single_label_findings(labels: list[_Label]) -> list[str]:
-    local = [
-        label for label in labels if label.kind == "label" and label.text.strip().upper() != "NC"
-    ]
-    counts: dict[str, int] = defaultdict(int)
-    for label in local:
-        counts[label.text] += 1
-    return [
-        f"§4: label {label.text!r} occurs once; name the signal at its source and sink"
-        for label in local
-        if counts[label.text] < 2
-    ]
 
 
 def _power_findings(

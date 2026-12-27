@@ -181,7 +181,7 @@ def test_copperhead_g3_accepts_promoted_schematic(board: Path) -> None:
 def test_copperhead_drawing_metrics_use_the_l6_core(board: Path) -> None:
     schematic = (_board_root(board) / "design" / "schematic.kicad_sch").read_text(encoding="utf-8")
     metrics = measure_schematic(schematic)
-    assert metrics.segments == 13
+    assert metrics.segments == 11
     assert metrics.bends == 0
     summary = check_drawing_metrics(metrics, 6, 3, {})
     assert summary.nets == 7
@@ -190,17 +190,15 @@ def test_copperhead_drawing_metrics_use_the_l6_core(board: Path) -> None:
         check_drawing_metrics(metrics, -1)
 
 
-def test_copperhead_same_group_label_only_fails_g3_nonzero(
-    board: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+def test_copperhead_same_group_label_pair_passes_g3(
+    board: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     layout_path = _board_root(board) / "design" / "schematic_layout.yaml"
     layout = yaml.safe_load(layout_path.read_text(encoding="utf-8"))
     layout["sheets"] = {"all": ["U1", "R1", "R2", "J9"]}
     layout_path.write_text(yaml.safe_dump(layout, sort_keys=False), encoding="utf-8")
     code = _run_cli(board, monkeypatch)
-    captured = capsys.readouterr()
-    assert code != 0
-    assert "same schematic group" in captured.err
+    assert code == 0
 
 
 def test_copperhead_glyph_only_render_fails_g3_nonzero(

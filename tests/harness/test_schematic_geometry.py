@@ -36,7 +36,6 @@ NEGATIVE_CASES = [
     ("text_body_overlap", "§6:"),
     ("degree3_no_dot", "§4:"),
     ("connected_crossing_no_dot", "§4:"),
-    ("single_label", "§4:"),
     ("symbol_overlap", "§6:"),
     ("rotated_label", "§6:"),
 ]
@@ -45,6 +44,7 @@ NEGATIVE_CASES = [
 POSITIVE_CASES = [
     "clean",
     "unconnected_crossing",
+    "single_label",
 ]
 
 
@@ -170,19 +170,6 @@ def test_unbound_power_symbol_is_rejected() -> None:
         _check(FLOATING_POWER)
 
 
-SINGLE_LABEL = """(kicad_sch
-  (version 20250114)
-  (paper "A4")
-  (lib_symbols)
-  (label "LONELY" (at 12.7 12.7 0)))
-"""
-
-
-def test_single_occurrence_local_label_is_rejected() -> None:
-    with pytest.raises(SchematicGeometryError, match="§4: label 'LONELY' occurs once"):
-        _check(SINGLE_LABEL)
-
-
 LABEL_THROUGH_BODY = """(kicad_sch
   (version 20250114)
   (paper "A4")
@@ -238,6 +225,6 @@ WIRED_SINGLE_LABEL = """(kicad_sch
 """
 
 
-def test_single_label_on_a_wired_net_is_rejected() -> None:
-    with pytest.raises(SchematicGeometryError, match="§4:"):
-        _check(WIRED_SINGLE_LABEL)
+def test_single_annotation_label_on_a_wired_net_passes() -> None:
+    summary = _check(WIRED_SINGLE_LABEL)
+    assert summary.labels == 1

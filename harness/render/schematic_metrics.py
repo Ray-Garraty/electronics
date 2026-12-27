@@ -122,6 +122,10 @@ def _point_key(point: Point) -> tuple[float, float]:
     return (round(point[0], 6), round(point[1], 6))
 
 
+def _snap_point(point: Point) -> Point:
+    return (round(point[0], 6), round(point[1], 6))
+
+
 def _net_segments(wires: Mapping[str, Iterable[Sequence[Point]]]) -> list[tuple[str, Segment]]:
     segments: list[tuple[str, Segment]] = []
     for net, paths in wires.items():
@@ -132,15 +136,114 @@ def _net_segments(wires: Mapping[str, Iterable[Sequence[Point]]]) -> list[tuple[
     return segments
 
 
+def _merge_touching(left: Segment, right: Segment) -> Segment | None:
+    """Merge two collinear segments that meet exactly at one endpoint."""
+    if _horizontal(left) and _horizontal(right):
+        if abs(left[0][1] - right[0][1]) > 1e-9:
+            return None
+        a0, a1 = sorted((left[0][0], left[1][0]))
+        b0, b1 = sorted((right[0][0], right[1][0]))
+        if min(a1, b1) - max(a0, b0) > 1e-9:
+            return None
+        if abs(a1 - b0) > 1e-9 and abs(b1 - a0) > 1e-9:
+            return None
+        y = left[0][1]
+        return ((min(a0, b0), y), (max(a1, b1), y))
+    if _vertical(left) and _vertical(right):
+        if abs(left[0][0] - right[0][0]) > 1e-9:
+            return None
+        a0, a1 = sorted((left[0][1], left[1][1]))
+        b0, b1 = sorted((right[0][1], right[1][1]))
+        if min(a1, b1) - max(a0, b0) > 1e-9:
+            return None
+        if abs(a1 - b0) > 1e-9 and abs(b1 - a0) > 1e-9:
+            return None
+        x = left[0][0]
+        return ((x, min(a0, b0)), (x, max(a1, b1)))
+    return None
+
+
+def _normalize_net_segments(segments: list[Segment]) -> list[Segment]:
+    """Merge touching collinear wire pieces and split at same-net tee points.
+
+    Copperhead emits a straight trunk as one segment per tap. Measuring those
+    split pieces as separate segments would invent bends and alignment offsets
+    that are not in the geometry (plan 019 G3 drawing amendment).
+    """
+    current = _merge_collinear(
+        [(_snap_point(segment[0]), _snap_point(segment[1])) for segment in segments]
+    )
+    points = sorted({_point_key(point) for segment in current for point in segment})
+    result: list[Segment] = []
+    for segment in current:
+        result.extend(_split_at_points(segment, points))
+    return result
+
+
+def _merge_collinear(segments: list[Segment]) -> list[Segment]:
+    current = segments
+    changed = True
+    while changed:
+        changed = False
+        for index in range(len(current)):
+            for other in range(index + 1, len(current)):
+                merged = _merge_touching(current[index], current[other])
+                if merged is None:
+                    continue
+                current = [
+                    segment
+                    for position, segment in enumerate(current)
+                    if position not in (index, other)
+                ]
+                current.append(merged)
+                changed = True
+                break
+            if changed:
+                break
+    return current
+
+
+def _split_at_points(segment: Segment, points: list[tuple[float, float]]) -> list[Segment]:
+    if _horizontal(segment):
+        y = segment[0][1]
+        low, high = sorted((segment[0][0], segment[1][0]))
+        inside = sorted(x for x, py in points if abs(py - y) <= 1e-9 and low < x < high)
+        return _split_axis(low, high, inside, axis=0, fixed=y)
+    if _vertical(segment):
+        x = segment[0][0]
+        low, high = sorted((segment[0][1], segment[1][1]))
+        inside = sorted(y for px, y in points if abs(px - x) <= 1e-9 and low < y < high)
+        return _split_axis(low, high, inside, axis=1, fixed=x)
+    return [segment]
+
+
+def _split_axis(
+    low: float, high: float, inside: list[float], *, axis: int, fixed: float
+) -> list[Segment]:
+    coords = [low, *inside, high]
+    pieces: list[Segment] = []
+    for index in range(len(coords) - 1):
+        start, end = coords[index], coords[index + 1]
+        if axis == 0:
+            pieces.append(((start, fixed), (end, fixed)))
+        else:
+            pieces.append(((fixed, start), (fixed, end)))
+    return pieces
+
+
 def _net_bends(segments: list[Segment]) -> int:
-    directions: dict[tuple[float, float], set[str]] = defaultdict(set)
+    incidence: dict[tuple[float, float], list[int]] = defaultdict(list)
     for segment in segments:
-        orientation = "h" if _horizontal(segment) else "v" if _vertical(segment) else "?"
+        kind = 0 if _horizontal(segment) else 1 if _vertical(segment) else 2
         for point in segment:
-            directions[_point_key(point)].add(orientation)
-    # A tee is a junction, not a bend: the trunk stays straight and the branch
-    # is perpendicular to it. Only a vertex with both directions counts.
-    return sum(1 for value in directions.values() if value == {"h", "v"})
+            incidence[_point_key(point)].append(kind)
+    # A tee (2 collinear pieces + 1 branch) is a junction, not a bend; only a
+    # degree-2 corner with one horizontal and one vertical piece counts.
+    bends = 0
+    for kinds in incidence.values():
+        if kinds.count(0) == 1 and kinds.count(1) == 1 and kinds.count(2) == 0:
+            bends += 1
+    return bends
 
 
 def _intersection(left: Segment, right: Segment) -> Point | None:
@@ -201,32 +304,68 @@ def _pin_points(pins: Iterable[Point]) -> set[tuple[float, float]]:
     return {_point_key(point) for point in pins}
 
 
+def _perpendicular(left: Segment, right: Segment) -> bool:
+    return _horizontal(left) != _horizontal(right)
+
+
+def _is_pin_offset_step(
+    segment: Segment, segments: list[Segment], pins: set[tuple[float, float]]
+) -> bool:
+    """Accept copperhead's one-grid offset between a pin lead and its trunk."""
+    a, b = segment
+    if abs(a[0] - b[0]) + abs(a[1] - b[1]) > 1.0 + 1e-9:
+        return False
+    for endpoint, other in ((a, b), (b, a)):
+        if _point_key(other) in pins:
+            continue
+        for neighbour in segments:
+            if _point_key(a) not in {_point_key(neighbour[0]), _point_key(neighbour[1])} and (
+                _point_key(b) not in {_point_key(neighbour[0]), _point_key(neighbour[1])}
+            ):
+                continue
+            if not _perpendicular(neighbour, segment):
+                continue
+            if _point_key(endpoint) in {_point_key(neighbour[0]), _point_key(neighbour[1])}:
+                far = (
+                    neighbour[1]
+                    if _point_key(neighbour[0]) == _point_key(endpoint)
+                    else neighbour[0]
+                )
+                if _point_key(far) in pins:
+                    return True
+    return False
+
+
 def _short_partition(
-    lengths: list[float], flat: list[tuple[str, Segment]], pins: set[tuple[float, float]]
+    lengths: list[float],
+    flat: list[tuple[str, Segment]],
+    pins: set[tuple[float, float]],
+    by_net: Mapping[str, list[Segment]],
 ) -> tuple[int, int]:
-    """Split short segments into pin leads (allowed) and avoidable ones."""
+    """Split short segments into pin leads/offsets (allowed) and avoidable ones."""
     pin_leads = avoidable = 0
-    for length, (_net, segment) in zip(lengths, flat, strict=False):
+    for length, (net, segment) in zip(lengths, flat, strict=False):
         if length >= 2 * GRID_MM - 1e-9:
             continue
-        if _point_key(segment[0]) in pins or _point_key(segment[1]) in pins:
+        on_pin = _point_key(segment[0]) in pins or _point_key(segment[1]) in pins
+        if on_pin or _is_pin_offset_step(segment, by_net[net], pins):
             pin_leads += 1
         else:
             avoidable += 1
     return pin_leads, avoidable
 
 
-def _perpendicular(left: Segment, right: Segment) -> bool:
-    return _horizontal(left) != _horizontal(right)
-
-
-def _jog_counts(by_net: dict[str, list[Segment]]) -> tuple[int, int]:
+def _jog_counts(
+    by_net: dict[str, list[Segment]], pins: set[tuple[float, float]]
+) -> tuple[int, int]:
     """Count one-grid H-V-H (or V-H-V) steps and the U-turns among them."""
     jogs = u_turns = 0
     for segments in by_net.values():
         for segment in segments:
             a, b = segment
             if abs(a[0] - b[0]) + abs(a[1] - b[1]) != 1:
+                continue
+            if _is_pin_offset_step(segment, segments, pins):
                 continue
             perp = [s for s in segments if s is not segment and _perpendicular(s, segment)]
             at_a = [s for s in perp if a in s]
@@ -270,12 +409,31 @@ def _parallel_overlaps(by_net: dict[str, list[Segment]]) -> int:
     return pairs
 
 
-def _align_offsets(by_net: dict[str, list[Segment]], pins: set[tuple[float, float]]) -> int:
-    """Two-pin nets whose pins are already collinear but the wire still bends.
+def _connected(points: tuple[tuple[float, float], ...], segments: list[Segment]) -> bool:
+    parent = {point: point for point in points}
+    for segment in segments:
+        for point in segment:
+            parent.setdefault(_point_key(point), _point_key(point))
 
-    A net that joins two aligned pins should be one straight segment; a bend
-    there is an avoidable alignment offset. Nets with more than two pins are
-    left to the bend budget.
+    def find(point: tuple[float, float]) -> tuple[float, float]:
+        while parent[point] != point:
+            parent[point] = parent[parent[point]]
+            point = parent[point]
+        return point
+
+    for segment in segments:
+        left = find(_point_key(segment[0]))
+        right = find(_point_key(segment[1]))
+        if left != right:
+            parent[right] = left
+    return find(points[0]) == find(points[1])
+
+
+def _align_offsets(by_net: dict[str, list[Segment]], pins: set[tuple[float, float]]) -> int:
+    """Two collinear wired pins should be joined by one straight wire segment.
+
+    A label pair joining two collinear pins is valid connectivity under the
+    amended G3 rule and is not an alignment offset.
     """
     offsets = 0
     for segments in by_net.values():
@@ -285,6 +443,8 @@ def _align_offsets(by_net: dict[str, list[Segment]], pins: set[tuple[float, floa
             continue
         (x1, y1), (x2, y2) = pin_ends
         if x1 != x2 and y1 != y2:
+            continue
+        if not _connected((pin_ends[0], pin_ends[1]), segments):
             continue
         straight = len(segments) == 1 and {
             _point_key(segments[0][0]),
@@ -314,10 +474,13 @@ def measure_geometry(
     object the diagen ``Drawing`` exposes and the engine-agnostic schematic
     measurement callers convert their coordinates to.
     """
-    flat = _net_segments(wires)
-    by_net: dict[str, list[Segment]] = defaultdict(list)
-    for net, segment in flat:
-        by_net[net].append(segment)
+    raw_by_net: dict[str, list[Segment]] = defaultdict(list)
+    for net, segment in _net_segments(wires):
+        raw_by_net[net].append(segment)
+    by_net: dict[str, list[Segment]] = {
+        net: _normalize_net_segments(segments) for net, segments in raw_by_net.items()
+    }
+    flat = [(net, segment) for net in sorted(by_net) for segment in by_net[net]]
 
     nets: list[NetGeometry] = []
     for net in sorted(by_net):
@@ -341,8 +504,8 @@ def measure_geometry(
     usable_height = SHEET_HEIGHT_MM - 2 * SHEET_MARGIN_MM
     all_lengths = [_length(segment) for _, segment in flat]
     pin_points = _pin_points(pins)
-    pin_leads, avoidable_short = _short_partition(all_lengths, flat, pin_points)
-    jogs, u_turns = _jog_counts(by_net)
+    pin_leads, avoidable_short = _short_partition(all_lengths, flat, pin_points, by_net)
+    jogs, u_turns = _jog_counts(by_net, pin_points)
     align_offsets = _align_offsets(by_net, pin_points)
     signal_nets = len(nets)
     straight = sum(1 for item in nets if item.straight)
