@@ -502,6 +502,26 @@ class SenderController:
         limits = self._require_limits()
         return (limits.max_feed_xy, limits.max_feed_z)
 
+    def spindle_rpm_limit(self) -> int:
+        limits = self._require_limits()
+        return limits.max_spindle_rpm
+
+    def set_spindle_speed(self, rpm: int) -> None:
+        self._check_spindle_rpm(rpm)
+        self.send_command(f"S{rpm}")
+
+    def start_spindle(self, rpm: int) -> None:
+        self._check_spindle_rpm(rpm)
+        self.send_command(f"M3 S{rpm}")
+
+    def stop_spindle(self) -> None:
+        self.send_command("M5")
+
+    def _check_spindle_rpm(self, rpm: int) -> None:
+        limit = self.spindle_rpm_limit()
+        if rpm < 0 or rpm > limit:
+            raise ControllerError(f"обороты шпинделя {rpm} вне диапазона 0..{limit}")
+
     def send_command(self, text: str) -> None:
         command = validate_raw_command(text)
         self._submit("команда", self._send_command, command, gate="ready")

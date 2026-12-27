@@ -10,7 +10,6 @@ from tools.cnc_sender.events import read_events
 from tools.cnc_sender.fake_grbl import FakeGrbl
 from tools.cnc_sender.limits_config import LimitsConfig, load_limits_config
 from tools.cnc_sender.motion import (
-    JOG_STEPS,
     MotionCancelledError,
     MotionError,
     cancel_jog,
@@ -47,13 +46,9 @@ def _lines(fake: FakeGrbl) -> list[str]:
     return list(fake.written)
 
 
-def test_jog_steps_are_the_four_discrete_values() -> None:
-    assert JOG_STEPS == (0.01, 0.1, 1.0, 10.0)
-
-
-def test_jog_sends_the_exact_relative_line_for_every_step(tmp_path: Path) -> None:
+def test_jog_accepts_any_step_in_the_linear_range(tmp_path: Path) -> None:
     session, _journal, fake = _session(tmp_path)
-    for step in JOG_STEPS:
+    for step in (0.01, 0.1, 0.5, 1.0, 3.47, 5.0, 10.0):
         before = len(fake.written)
         jog(session, "X", 1, step, None, LIMITS)
         expected = f"$J=G91 X+{step:.3f} F200"
@@ -61,10 +56,11 @@ def test_jog_sends_the_exact_relative_line_for_every_step(tmp_path: Path) -> Non
     session.release()
 
 
-def test_jog_rejects_a_step_outside_the_set(tmp_path: Path) -> None:
+@pytest.mark.parametrize("step", [0.001, 10.5, -1.0, float("nan")])
+def test_jog_rejects_a_step_outside_the_range(tmp_path: Path, step: float) -> None:
     session, _journal, _fake = _session(tmp_path)
     with pytest.raises(MotionError, match="step"):
-        jog(session, "X", 1, 0.5, None, LIMITS)
+        jog(session, "X", 1, step, None, LIMITS)
     session.release()
 
 

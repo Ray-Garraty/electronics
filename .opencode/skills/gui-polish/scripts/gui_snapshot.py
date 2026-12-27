@@ -43,6 +43,9 @@ class _IdleController:
     def jog_feed_limits(self) -> tuple[float, float]:
         return (200.0, 200.0)
 
+    def spindle_rpm_limit(self) -> int:
+        return 12000
+
     def calibration_defaults(self) -> dict[str, float]:
         return {"X": 284.869, "Y": 158.406, "Z": 39.491}
 

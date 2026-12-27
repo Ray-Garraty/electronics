@@ -63,6 +63,7 @@ def gui(app: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> I
     controller.connected = False
     controller.homed_in_session = True
     controller.jog_feed_limits.return_value = (200.0, 200.0)
+    controller.spindle_rpm_limit.return_value = 12000
     controller.calibration_defaults.return_value = {
         "X": 284.869,
         "Y": 158.406,
@@ -160,7 +161,7 @@ def test_each_jog_arrow_calls_jog_with_axis_direction_and_step(gui: Gui) -> None
     controller, window = gui
     _activate(controller, window)
     panel = window.manual_panel
-    panel.step_slider.setValue(3)
+    panel.step_slider.setValue(panel.step_slider.maximum() * 3 // 4)
     panel.speed_slider.setValue(75)
     step = panel.step_value()
     feed = 75.0
@@ -171,6 +172,34 @@ def test_each_jog_arrow_calls_jog_with_axis_direction_and_step(gui: Gui) -> None
         for axis, direction in (("X", -1), ("X", 1), ("Y", -1), ("Y", 1), ("Z", -1), ("Z", 1))
     }
     assert {args for args, _kwargs in controller.jog.call_args_list} == expected
+
+
+def test_spindle_slider_sends_the_selected_rpm_to_the_controller(gui: Gui) -> None:
+    controller, window = gui
+    _activate(controller, window)
+    panel = window.manual_panel
+    assert panel.spindle_slider.maximum() == 120
+    panel.spindle_slider.setValue(30)
+    assert controller.set_spindle_speed.call_args == call(3000)
+
+
+def test_spindle_button_starts_with_selected_rpm_and_stops(gui: Gui) -> None:
+    controller, window = gui
+    _activate(controller, window)
+    panel = window.manual_panel
+    panel.spindle_slider.setValue(30)
+    panel.spindle_button.click()
+    assert controller.start_spindle.call_args == call(3000)
+    assert not panel.spindle_button.isEnabled()
+    window.busy_changed.emit(True)
+    window.busy_changed.emit(False)
+    assert panel.spindle_button.isEnabled()
+    assert not panel.spindle_slider.isEnabled()
+    panel.spindle_button.click()
+    assert controller.stop_spindle.called
+    window.busy_changed.emit(True)
+    window.busy_changed.emit(False)
+    assert panel.spindle_slider.isEnabled()
 
 
 def test_z_up_jog_uses_the_slider_speed_without_the_downward_z_cap(gui: Gui) -> None:

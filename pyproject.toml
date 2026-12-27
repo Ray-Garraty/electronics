@@ -93,6 +93,7 @@ exclude = [
 	"tools/cnc_sender/gui/window.py",
 	"tools/cnc_sender/gui/appearance.py",
 	"tools/cnc_sender/gui/__main__.py",
+	"tools/cnc_sender/gui/icons.py",
 ]
 typeCheckingMode = "strict"
 pythonVersion = "3.11"

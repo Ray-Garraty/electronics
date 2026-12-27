@@ -22,5 +22,11 @@
     "symbol": "_place",
     "rule": "STY-009",
     "reason": "Override called dynamically by diagen Layout.run; deterministic placement seam (ADR 0008)."
+  },
+  {
+    "file": "tools/cnc_sender/gui/manual_panel.py",
+    "symbol": "paintEvent",
+    "rule": "STY-009",
+    "reason": "Qt QPushButton paintEvent override called by Qt; wrapped text and rotating spindle icon rendering."
   }
 ]

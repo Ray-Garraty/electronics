@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QByteArray, QSize, Qt, Signal
-from PySide6.QtGui import QIcon, QPainter, QPalette, QPixmap, QTextCursor
-from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtGui import QFont, QPalette, QTextCursor
 from PySide6.QtWidgets import (
     QComboBox,
     QGroupBox,
@@ -16,6 +15,9 @@ from PySide6.QtWidgets import (
 )
 
 from tools.cnc_sender.gui.controller import ControllerError, validate_raw_command
+from tools.cnc_sender.gui.icons import svg_icon
+
+LOG_FONT_SCALE = 0.7
 
 _ERASER_SVG = """\
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
@@ -30,15 +32,13 @@ _ERASER_SVG = """\
 """
 
 
-def _eraser_icon(size: int, color: str) -> QIcon:
-    scale = 2
-    pixmap = QPixmap(size * scale, size * scale)
-    pixmap.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(pixmap)
-    QSvgRenderer(QByteArray(_ERASER_SVG.format(color=color).encode())).render(painter)
-    painter.end()
-    pixmap.setDevicePixelRatio(scale)
-    return QIcon(pixmap)
+def _scaled_log_font(base: QFont) -> QFont:
+    font = QFont(base)
+    if base.pointSizeF() > 0:
+        font.setPointSizeF(base.pointSizeF() * LOG_FONT_SCALE)
+    else:
+        font.setPixelSize(max(1, round(base.pixelSize() * LOG_FONT_SCALE)))
+    return font
 
 
 class LogPanel(QGroupBox):
@@ -50,6 +50,7 @@ class LogPanel(QGroupBox):
         self._connected = False
         self._busy = False
         self._text = QPlainTextEdit()
+        self._text.setFont(_scaled_log_font(self._text.font()))
         self._text.setReadOnly(True)
         self._text.setMaximumBlockCount(2000)
         self.command_field = QComboBox()
@@ -69,7 +70,7 @@ class LogPanel(QGroupBox):
         send.setFixedSize(button_width, button_height)
         icon_size = QSize(button_height, button_height)
         color = self.palette().color(QPalette.ColorRole.WindowText).name()
-        clear.setIcon(_eraser_icon(button_height, color))
+        clear.setIcon(svg_icon(_ERASER_SVG, button_height, color))
         clear.setIconSize(icon_size)
         command_row = QHBoxLayout()
         command_row.addWidget(self.command_field, 1)

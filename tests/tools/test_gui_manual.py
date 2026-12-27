@@ -13,7 +13,6 @@ from PySide6.QtWidgets import QApplication
 
 from tools.cnc_sender.gui.log_panel import LogPanel
 from tools.cnc_sender.gui.manual_panel import ManualPanel
-from tools.cnc_sender.motion import JOG_STEPS
 
 LABELS = {
     "Домой",
@@ -39,17 +38,53 @@ def _panel() -> ManualPanel:
 
 def test_the_four_macro_labels_exist(app: QApplication) -> None:
     panel = _panel()
-    texts = {button.text() for button in panel.macro_buttons.values()}
-    assert texts == LABELS
+    buttons = panel.macro_buttons
+    assert not buttons["home"].icon().isNull()
+    assert buttons["home"].toolTip() == "Домой"
+    texts = {button.text() for key, button in buttons.items() if key != "home"}
+    assert texts == LABELS - {"Домой"}
 
 
-def test_the_slider_exposes_exactly_the_four_jog_steps(app: QApplication) -> None:
+def test_the_step_slider_rounds_to_whole_millimetres(app: QApplication) -> None:
     panel = _panel()
-    seen = []
-    for index in range(len(JOG_STEPS)):
-        panel.step_slider.setValue(index)
-        seen.append(panel.step_value())
-    assert tuple(seen) == JOG_STEPS
+    panel.step_slider.setValue(panel.step_slider.minimum())
+    assert panel.step_value() == 1.0
+    panel.step_slider.setValue(panel.step_slider.maximum())
+    assert panel.step_value() == 10.0
+    panel.step_slider.setValue(347)
+    assert panel.step_value() == 3.0
+    assert panel.step_field.text() == "3"
+    panel.step_slider.setValue(350)
+    assert panel.step_value() == 4.0
+    assert panel.step_field.text() == "4"
+
+
+def test_step_speed_and_spindle_fields_are_synchronized_with_their_sliders(
+    app: QApplication,
+) -> None:
+    panel = _panel()
+    panel.set_jog_speed_max(500.0)
+    panel.set_spindle_rpm_max(12000)
+    panel.step_field.setText("5")
+    panel.step_field.returnPressed.emit()
+    assert panel.step_value() == 5.0
+    assert panel.step_slider.value() == 500
+    assert panel.step_field.text() == "5"
+    panel.speed_field.setText("75")
+    panel.speed_field.returnPressed.emit()
+    assert panel.jog_speed() == 75.0
+    assert panel.speed_slider.value() == 75
+    assert panel.speed_field.text() == "75"
+    emitted: list[int] = []
+    panel.spindle_speed_requested.connect(emitted.append)
+    panel.spindle_field.setText("3000")
+    panel.spindle_field.returnPressed.emit()
+    assert panel.spindle_speed() == 3000
+    assert panel.spindle_slider.value() == 30
+    assert panel.spindle_field.text() == "3000"
+    assert emitted == [3000]
+    panel.spindle_slider.setValue(45)
+    assert panel.spindle_field.text() == "4500"
 
 
 def test_the_speed_slider_is_in_mm_per_min(app: QApplication) -> None:
@@ -59,6 +94,54 @@ def test_the_speed_slider_is_in_mm_per_min(app: QApplication) -> None:
     assert panel.jog_speed() == 200.0
     panel.speed_slider.setValue(75)
     assert panel.jog_speed() == 75.0
+
+
+def test_the_spindle_button_toggles_blocks_spam_clicks_and_has_a_motor_icon(
+    app: QApplication,
+) -> None:
+    panel = _panel()
+    emitted: list[bool] = []
+    panel.spindle_toggle_requested.connect(emitted.append)
+    assert not panel.spindle_button.icon().isNull()
+    assert panel.spindle_button.isCheckable()
+    panel.spindle_button.click()
+    assert emitted == [True]
+    assert not panel.spindle_button.isEnabled()
+    assert not panel.spindle_slider.isEnabled()
+    assert not panel.spindle_field.isEnabled()
+    panel.spindle_button.click()
+    assert emitted == [True]
+    panel.set_busy(True)
+    panel.set_busy(False)
+    assert panel.spindle_button.isEnabled()
+    assert not panel.spindle_slider.isEnabled()
+    assert not panel.spindle_field.isEnabled()
+    assert panel._spindle_timer.isActive()
+    panel._advance_spindle_icon()
+    assert panel.spindle_button._icon_angle == 3.0
+    panel.spindle_button.click()
+    assert emitted == [True, False]
+    panel.set_busy(True)
+    panel.set_busy(False)
+    assert panel.spindle_button.isEnabled()
+    assert panel.spindle_slider.isEnabled()
+    assert panel.spindle_field.isEnabled()
+    assert not panel._spindle_timer.isActive()
+    assert panel.spindle_button._icon_angle == 0.0
+
+
+def test_the_spindle_slider_emits_hundreds_of_rpm(app: QApplication) -> None:
+    panel = _panel()
+    panel.set_spindle_rpm_max(12000)
+    emitted: list[int] = []
+    panel.spindle_speed_requested.connect(emitted.append)
+    assert panel.spindle_slider.maximum() == 120
+    assert panel.spindle_speed() == 6000
+    assert panel.spindle_field.text() == "6000"
+    panel.spindle_slider.setValue(30)
+    assert panel.spindle_speed() == 3000
+    assert panel.spindle_field.text() == "3000"
+    assert emitted == [3000]
 
 
 def test_the_default_speed_is_200_mm_per_min(app: QApplication) -> None:
@@ -72,7 +155,7 @@ def test_the_default_speed_is_200_mm_per_min(app: QApplication) -> None:
 
 def test_each_jog_button_emits_axis_direction_and_the_selected_step(app: QApplication) -> None:
     panel = _panel()
-    panel.step_slider.setValue(2)
+    panel.step_slider.setValue(panel.step_slider.maximum() // 2)
     step = panel.step_value()
     emitted: list[tuple[str, int, float]] = []
     panel.jog_requested.connect(

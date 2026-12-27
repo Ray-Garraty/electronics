@@ -21,8 +21,9 @@ spoilboard_penetration_mm: 5.0
 max_spindle_rpm: 12000
 gcode_dialect: grbl_1_1
 # Legacy fields required by limits.schema.json. Their removal (stock_xy_mm,
-# require_height_map, default_z_work) and the spindle_s_max addition are recorded
-# as agreed but not yet implemented model changes in decisions.md.
+# require_height_map, default_z_work) is recorded as an agreed but not yet
+# implemented model change in decisions.md. Spindle S is real rpm 0..max_spindle_rpm
+# with GRBL $30=12000, $31=0.
 require_height_map: true
 default_z_work: -0.12
 stock_xy_mm: [100, 70]

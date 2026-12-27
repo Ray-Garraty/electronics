@@ -33,6 +33,7 @@ class LimitsConfig:
     max_feed_xy: float
     max_feed_z: float
     max_probe_feed_z_mm_min: float
+    max_spindle_rpm: int
     path: Path
     sha256: str
     travel_x_mm: float | None = None
@@ -79,6 +80,7 @@ def load_limits_config(path: Path) -> LimitsConfig:
         max_feed_xy=_number(record, "max_feed_xy"),
         max_feed_z=_number(record, "max_feed_z"),
         max_probe_feed_z_mm_min=_number(record, "max_probe_feed_z_mm_min"),
+        max_spindle_rpm=int(_number(record, "max_spindle_rpm")),
         path=path,
         sha256=sha256_bytes(raw),
         travel_x_mm=_optional_number(record, "travel_x_mm"),

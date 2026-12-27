@@ -19,7 +19,8 @@ from tools.cnc_sender.protocol import GrblSettings
 from tools.cnc_sender.session import Session, SessionError
 from tools.cnc_sender.state import BASELINE_COMMANDS, MachineState, parse_work_coordinates
 
-JOG_STEPS: tuple[float, ...] = (0.01, 0.1, 1.0, 10.0)
+JOG_MIN_STEP_MM = 0.01
+JOG_MAX_STEP_MM = 10.0
 DEFAULT_FEED_MM_MIN = 200.0
 _AXES = ("X", "Y", "Z")
 _DIRECTIONS = frozenset({-1, 1})
@@ -50,12 +51,12 @@ def _direction(value: int) -> int:
 
 
 def _step(value: float) -> float:
-    if isinstance(value, bool):
-        raise MotionError("step must be one of 0.01, 0.1, 1 or 10 mm")
-    for candidate in JOG_STEPS:
-        if float(value) == candidate:
-            return candidate
-    raise MotionError("step must be one of 0.01, 0.1, 1 or 10 mm")
+    if isinstance(value, bool) or not math.isfinite(value):
+        raise MotionError("step must be between 0.01 and 10 mm")
+    step = float(value)
+    if not (JOG_MIN_STEP_MM <= step <= JOG_MAX_STEP_MM):
+        raise MotionError("step must be between 0.01 and 10 mm")
+    return step
 
 
 def _feed(
@@ -596,7 +597,8 @@ def goto_work_xy(
 
 
 __all__ = [
-    "JOG_STEPS",
+    "JOG_MAX_STEP_MM",
+    "JOG_MIN_STEP_MM",
     "MotionCancelledError",
     "MotionError",
     "cancel_jog",

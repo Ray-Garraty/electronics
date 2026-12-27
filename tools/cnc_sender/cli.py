@@ -625,7 +625,7 @@ def _parser() -> argparse.ArgumentParser:
         "--step",
         type=float,
         default=None,
-        help="signed step: 0.01, 0.1, 1 or 10 mm; the sign selects the direction",
+        help="signed step in 0.01..10 mm; the sign selects the direction",
     )
     jog_parser.add_argument(
         "--feed", type=float, default=None, help="feed mm/min (default: profile cap)"

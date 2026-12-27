@@ -94,6 +94,18 @@ class FakeController:
     def jog_feed_limits(self) -> tuple[float, float]:
         return (200.0, 200.0)
 
+    def spindle_rpm_limit(self) -> int:
+        return 12000
+
+    def set_spindle_speed(self, rpm: int) -> None:
+        self.calls.append(f"spindle:{rpm}")
+
+    def start_spindle(self, rpm: int) -> None:
+        self.calls.append(f"spindle_start:{rpm}")
+
+    def stop_spindle(self) -> None:
+        self.calls.append("spindle_stop")
+
     def emergency_stop(self) -> None:
         self.calls.append("emergency_stop")
 

@@ -155,6 +155,7 @@ class MainWindow(QMainWindow):
         self._wire_panels()
         self._restore_settings()
         self._configure_jog_feed()
+        self._configure_spindle()
         self._configure_calibration()
         self._timer = QTimer(self)
         self._timer.setInterval(200)
@@ -204,6 +205,8 @@ class MainWindow(QMainWindow):
         self.manual_panel.macro_requested.connect(self._on_macro)
         self.manual_panel.jog_requested.connect(self._on_jog)
         self.manual_panel.jog_cancel_requested.connect(self.controller.emergency_stop)
+        self.manual_panel.spindle_speed_requested.connect(self._on_spindle_speed)
+        self.manual_panel.spindle_toggle_requested.connect(self._on_spindle_toggle)
         self.log_panel.command_requested.connect(self._on_command)
         self.job_panel.load_requested.connect(lambda path: self.controller.load_job(Path(path)))
         self.job_panel.start_requested.connect(self._on_start_job)
@@ -513,6 +516,25 @@ class MainWindow(QMainWindow):
     def _configure_jog_feed(self) -> None:
         max_xy, max_z = self.controller.jog_feed_limits()
         self.manual_panel.set_jog_speed_max(max(max_xy, max_z))
+
+    def _configure_spindle(self) -> None:
+        self.manual_panel.set_spindle_rpm_max(self.controller.spindle_rpm_limit())
+
+    def _on_spindle_speed(self, rpm: int) -> None:
+        try:
+            self.controller.set_spindle_speed(rpm)
+        except ControllerError as exc:
+            self._on_error(str(exc))
+
+    def _on_spindle_toggle(self, running: bool) -> None:
+        try:
+            if running:
+                self.controller.start_spindle(self.manual_panel.spindle_speed())
+            else:
+                self.controller.stop_spindle()
+        except ControllerError as exc:
+            self.manual_panel.spindle_command_failed()
+            self._on_error(str(exc))
 
     def _configure_calibration(self) -> None:
         self.calibration_panel.set_travel_defaults(self.controller.calibration_defaults())

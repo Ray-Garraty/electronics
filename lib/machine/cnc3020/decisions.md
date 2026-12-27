@@ -118,7 +118,8 @@ min_copper_width_mm: 0.2
   `drill-feed` 200.
 - Horizontal feeds default to `max_feed_xy` = 200; lower per board via
   `cam_overrides`.
-- Spindle `S` is GRBL PWM 0–1000, not rpm: `S = round(rpm / 12000 * 1000)`.
+- Spindle `S` is real rpm 0–12000: GRBL `$30=12000`, `$31=0`, so `S = rpm` and
+  PWM is linear over 0–100 % (`S12000` = 100 %). 8-bit PWM gives ≈47 rpm per step.
 - Height map and probing are the sender's job, not the harness. Candle or
   `pcb-sender` both write and read the interoperable `candle map v3` `.map`
   file; neither producer is privileged (plan 005 D-1/D-11).
@@ -134,7 +135,6 @@ min_copper_width_mm: 0.2
   `pcb-sender` produces the shared `candle map v3` file (plan 005 D-11).
 - Remove `default_z_work`: `z_work` is derived by the harness from bit geometry,
   copper thickness and trace gap; `max_z_work` is the safety cap.
-- Add `spindle_s_max`; G7 checks `S` in `1..spindle_s_max`, not rpm.
 - Multiple mills per role with `default: true` (implemented).
 - Multi-pass outline with `max_cut_infeed_mm` (implemented).
 

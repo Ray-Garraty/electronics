@@ -108,8 +108,9 @@ def test_connect_and_disconnect_publish_the_machine_state(tmp_path: Path) -> Non
     controller.on_status = statuses.append
     try:
         controller.connect("fake")
-        _wait_until(lambda: bool(statuses) and statuses[-1].state == "Idle")
-        assert controller.connected
+        _wait_until(
+            lambda: controller.connected and bool(statuses) and statuses[-1].state == "Idle"
+        )
         assert any(state.state == "Idle" for state in statuses)
         controller.disconnect()
         _wait_until(lambda: not controller.connected)
@@ -1440,6 +1441,25 @@ def test_raw_motion_offset_and_reset_are_rejected_when_state_is_not_ready(
             controller.send_command(raw)
         assert fake.written == written
         assert [event.payload.get("line") for event in _line_sent_events(journal)] == lines_before
+    finally:
+        controller.shutdown()
+
+
+def test_set_spindle_speed_sends_an_s_word_and_rejects_out_of_range(tmp_path: Path) -> None:
+    fake = FakeGrbl()
+    controller = _controller(tmp_path, fake)
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        assert controller.worker.wait_idle(3.0)
+        assert controller.spindle_rpm_limit() == 12000
+        controller.set_spindle_speed(3000)
+        _wait_until(lambda: "S3000" in fake.written)
+        assert controller.worker.wait_idle(3.0)
+        written = list(fake.written)
+        with pytest.raises(ControllerError):
+            controller.set_spindle_speed(12001)
+        assert fake.written == written
     finally:
         controller.shutdown()
 
