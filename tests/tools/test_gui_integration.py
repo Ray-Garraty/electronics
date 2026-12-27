@@ -246,17 +246,16 @@ def test_job_load_start_and_run_controls_call_the_controller(gui: Gui, tmp_path:
     plan = JobPlan.from_path(nc, repo_root=REPO_ROOT)
     window.job_loaded.emit(plan)
     window.map_ready.emit(load_map(MAP_FIXTURE))
-    panel.check_mode.setChecked(True)
     panel.use_map.setChecked(True)
-    panel.start_button.click()
-    assert controller.start_job.call_args == call(check_mode=True, use_map=True)
+    panel.run_button.click()
+    assert controller.start_job.call_args == call(use_map=True)
 
     panel.update_job(JobState(status="running", line_count=7, lines_sent=2))
     panel.pause_button.click()
     panel.update_job(JobState(status="paused", line_count=7, lines_sent=2))
-    panel.resume_button.click()
+    panel.pause_button.click()
     panel.update_job(JobState(status="running", line_count=7, lines_sent=4))
-    panel.stop_button.click()
+    panel.run_button.click()
     assert controller.pause_job.called
     assert controller.resume_job.called
     assert controller.stop_job.called

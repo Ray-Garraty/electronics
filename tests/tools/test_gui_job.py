@@ -53,39 +53,41 @@ def test_a_loaded_plan_enables_start_and_shows_its_facts(app: QApplication) -> N
     panel.set_loaded(plan)
     assert plan.path.name in panel.file_label.text()
     assert str(plan.line_count) in panel.lines_label.text()
-    assert panel.start_button.isEnabled()
+    assert panel.run_button.isEnabled()
 
 
-def test_start_emits_check_mode_and_map_flags(app: QApplication) -> None:
+def test_start_emits_the_map_flag(app: QApplication) -> None:
     panel = _panel()
     panel.set_loaded(_plan())
-    received: list[tuple[bool, bool]] = []
-    panel.start_requested.connect(lambda check, use_map: received.append((check, use_map)))
-    panel.check_mode.setChecked(True)
-    panel.start_button.click()
-    assert received == [(True, False)]
+    received: list[bool] = []
+    panel.start_requested.connect(received.append)
+    panel.run_button.click()
+    assert received == [False]
     panel.set_map_available(True)
     assert panel.use_map.isEnabled()
     panel.use_map.setChecked(True)
-    panel.start_button.click()
-    assert received[-1] == (True, True)
+    panel.run_button.click()
+    assert received[-1] is True
 
 
 def test_job_status_drives_the_buttons(app: QApplication) -> None:
     panel = _panel()
     panel.set_loaded(_plan())
+    assert panel.run_button.toolTip() == "Старт"
     panel.update_job(JobState(status="running", line_count=10, lines_sent=3))
-    assert not panel.start_button.isEnabled()
+    assert panel.run_button.isEnabled()
+    assert panel.run_button.toolTip() == "Стоп"
     assert panel.pause_button.isEnabled()
-    assert not panel.resume_button.isEnabled()
-    assert panel.stop_button.isEnabled()
+    assert panel.pause_button.toolTip() == "Пауза"
     panel.update_job(JobState(status="paused", line_count=10, lines_sent=3))
-    assert panel.resume_button.isEnabled()
-    assert not panel.pause_button.isEnabled()
+    assert panel.run_button.isEnabled()
+    assert panel.pause_button.isEnabled()
+    assert panel.pause_button.toolTip() == "Продолжить"
     panel.set_busy(False)
     panel.update_job(JobState(status="completed", line_count=10, lines_sent=10))
-    assert panel.start_button.isEnabled()
-    assert not panel.stop_button.isEnabled()
+    assert panel.run_button.isEnabled()
+    assert panel.run_button.toolTip() == "Старт"
+    assert not panel.pause_button.isEnabled()
 
 
 def test_job_controls_require_ready_and_keep_stop_available(app: QApplication) -> None:
@@ -96,29 +98,32 @@ def test_job_controls_require_ready_and_keep_stop_available(app: QApplication) -
     actions: list[str] = []
     panel.start_requested.connect(lambda *_: actions.append("start"))
     panel.stop_requested.connect(lambda: actions.append("stop"))
-    assert not panel.start_button.isEnabled()
-    assert not panel.check_mode.isEnabled()
+    pauses: list[str] = []
+    panel.pause_requested.connect(lambda: pauses.append("pause"))
+    panel.resume_requested.connect(lambda: pauses.append("resume"))
+    assert not panel.run_button.isEnabled()
     assert not panel.use_map.isEnabled()
     assert panel.load_button.isEnabled()
-    panel.start_button.click()
+    panel.run_button.click()
     assert actions == []
     panel.set_ready(True)
-    assert panel.start_button.isEnabled()
-    assert panel.check_mode.isEnabled()
+    assert panel.run_button.isEnabled()
     assert panel.use_map.isEnabled()
     panel.update_job(JobState(status="running", line_count=10, lines_sent=3))
     panel.set_busy(True)
     panel.set_ready(False)
-    assert not panel.start_button.isEnabled()
-    assert not panel.check_mode.isEnabled()
+    assert panel.run_button.isEnabled()
     assert not panel.use_map.isEnabled()
     assert panel.pause_button.isEnabled()
-    assert panel.stop_button.isEnabled()
-    panel.stop_button.click()
+    panel.pause_button.click()
+    assert pauses == ["pause"]
+    panel.run_button.click()
     assert actions == ["stop"]
     panel.update_job(JobState(status="paused", line_count=10, lines_sent=3))
-    assert panel.resume_button.isEnabled()
-    assert panel.stop_button.isEnabled()
+    assert panel.pause_button.isEnabled()
+    assert panel.run_button.isEnabled()
+    panel.pause_button.click()
+    assert pauses == ["pause", "resume"]
 
 
 def test_progress_and_alerts_update_the_panel(app: QApplication) -> None:
@@ -136,14 +141,15 @@ def test_reset_clears_loaded_job_map_and_use_map(app: QApplication) -> None:
     panel.set_loaded(_plan())
     panel.set_map_available(True)
     panel.use_map.setChecked(True)
-    assert panel.start_button.isEnabled()
+    assert panel.run_button.isEnabled()
     assert panel.use_map.isEnabled()
     assert panel.use_map.isChecked()
     panel.reset()
-    assert not panel.start_button.isEnabled()
+    assert not panel.run_button.isEnabled()
     assert not panel.use_map.isEnabled()
     assert not panel.use_map.isChecked()
     assert panel.file_label.text() == "файл не загружен"
-    assert panel.sha_label.text() == "—"
-    assert panel.lines_label.text() == "0 строк"
+    assert panel.lines_label.text() == ""
+    assert panel.lines_label.isHidden()
     assert panel.progress.value() == 0
+    assert panel.progress.isHidden()

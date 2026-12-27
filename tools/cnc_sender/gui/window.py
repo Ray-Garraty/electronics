@@ -553,8 +553,8 @@ class MainWindow(QMainWindow):
         else:
             self.controller.jog(axis, direction, step, feed)
 
-    def _on_start_job(self, check_mode: bool, use_map: bool) -> None:
-        self.controller.start_job(check_mode=check_mode, use_map=use_map)
+    def _on_start_job(self, use_map: bool) -> None:
+        self.controller.start_job(use_map=use_map)
 
     def _on_depth_percent(self, percent: int) -> None:
         try:

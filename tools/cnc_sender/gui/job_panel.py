@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import (
     QCheckBox,
     QFileDialog,
@@ -20,6 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from tools.cnc_sender.gui.controls import SLIDER_STYLE, NumberField, SmoothSlider
+from tools.cnc_sender.gui.icons import svg_icon
 from tools.cnc_sender.job import (
     ENGRAVING_DEPTH_DEFAULT_PERCENT,
     ENGRAVING_DEPTH_MAX_PERCENT,
@@ -30,10 +32,36 @@ from tools.cnc_sender.job import (
 )
 from tools.cnc_sender.state import JobState
 
+_FOLDER_SVG = """\
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"
+ fill="none" stroke="{color}" stroke-width="2" stroke-linejoin="round"/>
+</svg>
+"""
+
+_PLAY_SVG = """\
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+<path d="M8 5v14l11-7z" fill="{color}"/>
+</svg>
+"""
+
+_STOP_SVG = """\
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+<rect x="6" y="6" width="12" height="12" rx="1" fill="{color}"/>
+</svg>
+"""
+
+_PAUSE_SVG = """\
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+<rect x="7" y="5" width="3.5" height="14" rx="1" fill="{color}"/>
+<rect x="13.5" y="5" width="3.5" height="14" rx="1" fill="{color}"/>
+</svg>
+"""
+
 
 class JobPanel(QWidget):
     load_requested = Signal(str)
-    start_requested = Signal(bool, bool)
+    start_requested = Signal(bool)
     pause_requested = Signal()
     resume_requested = Signal()
     stop_requested = Signal()
@@ -51,13 +79,25 @@ class JobPanel(QWidget):
         self._syncing_depth = False
         self._status = "idle"
         self.file_label = QLabel("файл не загружен")
-        self.sha_label = QLabel("—")
-        self.lines_label = QLabel("0 строк")
-        self.load_button = QPushButton("Загрузить NC")
-        self.start_button = QPushButton("Старт")
-        self.pause_button = QPushButton("Пауза")
-        self.resume_button = QPushButton("Продолжить")
-        self.stop_button = QPushButton("Стоп")
+        self.lines_label = QLabel("")
+        self.lines_label.setVisible(False)
+        color = self.palette().color(QPalette.ColorRole.ButtonText).name()
+        folder_icon = svg_icon(_FOLDER_SVG, 20, color)
+        self._play_icon = svg_icon(_PLAY_SVG, 20, color)
+        self._stop_icon = svg_icon(_STOP_SVG, 20, color)
+        self._pause_icon = svg_icon(_PAUSE_SVG, 20, color)
+        self.load_button = QPushButton()
+        self.load_button.setIcon(folder_icon)
+        self.load_button.setToolTip("Загрузить NC")
+        self.run_button = QPushButton()
+        self.run_button.setIcon(self._play_icon)
+        self.run_button.setToolTip("Старт")
+        self.pause_button = QPushButton()
+        self.pause_button.setIcon(self._pause_icon)
+        self.pause_button.setToolTip("Пауза")
+        for button in (self.load_button, self.run_button, self.pause_button):
+            button.setFixedSize(36, 36)
+            button.setIconSize(QSize(20, 20))
         self.depth_slider = SmoothSlider(Qt.Orientation.Horizontal)
         self.depth_slider.setRange(ENGRAVING_DEPTH_MIN_PERCENT, ENGRAVING_DEPTH_MAX_PERCENT)
         self.depth_slider.setValue(ENGRAVING_DEPTH_DEFAULT_PERCENT)
@@ -73,31 +113,26 @@ class JobPanel(QWidget):
         self.depth_slider.valueChanged.connect(self._update_depth_field)
         self.depth_slider.valueChanged.connect(self._emit_depth_percent)
         self._update_depth_field(self.depth_slider.value())
-        self.check_mode = QCheckBox("Проверочный режим (без движения)")
         self.use_map = QCheckBox("Учесть карту высот")
         self.use_map.setEnabled(False)
         self.progress = QProgressBar()
         self.progress.setRange(0, 1)
         self.progress.setValue(0)
+        self.progress.setVisible(False)
         self.alerts = QListWidget()
         self.alerts.setMaximumHeight(110)
         self.load_button.clicked.connect(self._choose_file)
-        self.start_button.clicked.connect(self._emit_start)
-        self.pause_button.clicked.connect(self.pause_requested.emit)
-        self.resume_button.clicked.connect(self.resume_requested.emit)
-        self.stop_button.clicked.connect(self.stop_requested.emit)
+        self.run_button.clicked.connect(self._on_run_clicked)
+        self.pause_button.clicked.connect(self._on_pause_clicked)
         forms = QGridLayout()
         forms.addWidget(QLabel("Файл"), 0, 0)
         forms.addWidget(self.file_label, 0, 1, 1, 3)
-        forms.addWidget(QLabel("sha256"), 1, 0)
-        forms.addWidget(self.sha_label, 1, 1, 1, 3)
-        forms.addWidget(self.lines_label, 2, 0, 1, 4)
-        buttons = QGridLayout()
-        buttons.addWidget(self.load_button, 0, 0)
-        buttons.addWidget(self.start_button, 0, 1)
-        buttons.addWidget(self.pause_button, 0, 2)
-        buttons.addWidget(self.resume_button, 0, 3)
-        buttons.addWidget(self.stop_button, 0, 4)
+        forms.addWidget(self.lines_label, 1, 0, 1, 4)
+        buttons = QHBoxLayout()
+        buttons.addWidget(self.load_button)
+        buttons.addWidget(self.run_button)
+        buttons.addWidget(self.pause_button)
+        buttons.addStretch(1)
         depth_row = QHBoxLayout()
         depth_title = QLabel("Глубина Z, %")
         depth_title.setAlignment(Qt.AlignmentFlag.AlignVCenter)
@@ -108,7 +143,6 @@ class JobPanel(QWidget):
         layout.addLayout(forms)
         layout.addLayout(buttons)
         layout.addLayout(depth_row)
-        layout.addWidget(self.check_mode)
         layout.addWidget(self.use_map)
         layout.addWidget(self.progress)
         layout.addWidget(QLabel("Сообщения из файла"))
@@ -132,8 +166,9 @@ class JobPanel(QWidget):
         self._engraving_depth = engraving_base_z_mm(plan) is not None
         self._reset_depth()
         self.file_label.setText(str(plan.path))
-        self.sha_label.setText(plan.sha256[:16])
         self.lines_label.setText(f"{plan.line_count} строк")
+        self.lines_label.setVisible(True)
+        self.progress.setVisible(True)
         self._apply_state()
 
     def reset(self) -> None:
@@ -145,10 +180,11 @@ class JobPanel(QWidget):
         self._status = "idle"
         self.use_map.setChecked(False)
         self.file_label.setText("файл не загружен")
-        self.sha_label.setText("—")
-        self.lines_label.setText("0 строк")
+        self.lines_label.setText("")
+        self.lines_label.setVisible(False)
         self.progress.setRange(0, 1)
         self.progress.setValue(0)
+        self.progress.setVisible(False)
         self._apply_state()
 
     def set_map_available(self, available: bool) -> None:
@@ -190,18 +226,34 @@ class JobPanel(QWidget):
         return path or None
 
     def _emit_start(self) -> None:
-        self.start_requested.emit(self.check_mode.isChecked(), self.use_map.isChecked())
+        self.start_requested.emit(self.use_map.isChecked())
+
+    def _on_run_clicked(self) -> None:
+        if self._status in {"running", "paused"}:
+            self.stop_requested.emit()
+        else:
+            self._emit_start()
+
+    def _on_pause_clicked(self) -> None:
+        if self._status == "paused":
+            self.resume_requested.emit()
+        elif self._status == "running":
+            self.pause_requested.emit()
 
     def _apply_state(self) -> None:
         base = self._connected and not self._busy
         running = self._status in {"running", "paused"} or self._busy
         job_running = self._status in {"running", "paused"}
         self.load_button.setEnabled(base and not running)
-        self.start_button.setEnabled(base and self._ready and self._loaded and not running)
-        self.pause_button.setEnabled(self._connected and self._status == "running")
-        self.resume_button.setEnabled(self._connected and self._status == "paused")
-        self.stop_button.setEnabled(self._connected and job_running)
-        self.check_mode.setEnabled(base and self._ready and not running)
+        start_allowed = base and self._ready and self._loaded and not running
+        stop_allowed = self._connected and job_running
+        self.run_button.setEnabled(start_allowed or stop_allowed)
+        self.run_button.setIcon(self._stop_icon if job_running else self._play_icon)
+        self.run_button.setToolTip("Стоп" if job_running else "Старт")
+        paused = self._status == "paused"
+        self.pause_button.setEnabled(self._connected and job_running)
+        self.pause_button.setIcon(self._play_icon if paused else self._pause_icon)
+        self.pause_button.setToolTip("Продолжить" if paused else "Пауза")
         use_map = base and self._ready and not running and self._map_available
         self.use_map.setEnabled(use_map)
         if not use_map:

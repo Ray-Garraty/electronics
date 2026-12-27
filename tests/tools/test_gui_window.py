@@ -763,7 +763,7 @@ def test_window_close_cancels_blocked_probe_worker(app: QApplication, tmp_path: 
         assert not map_path.exists()
         assert window.status_panel.state_text == "—"
         assert not window.manual_panel.macro_buttons["home"].isEnabled()
-        assert not window.job_panel.start_button.isEnabled()
+        assert not window.job_panel.run_button.isEnabled()
         written = list(fake.written)
         time.sleep(0.05)
         assert fake.written == written
@@ -894,7 +894,7 @@ def test_disconnect_clears_loaded_job_map_and_use_map_from_the_window(
         window.map_ready.emit(load_map(MAPS / "candle_v3_3x2_lf.map"))
         app.processEvents()
         job_panel = window.job_panel
-        assert job_panel.start_button.isEnabled()
+        assert job_panel.run_button.isEnabled()
         assert job_panel.use_map.isEnabled()
         job_panel.use_map.setChecked(True)
         assert job_panel.use_map.isChecked()
@@ -902,7 +902,7 @@ def test_disconnect_clears_loaded_job_map_and_use_map_from_the_window(
         controller.connected = False
         window.status_received.emit(MachineState())
         app.processEvents()
-        assert not job_panel.start_button.isEnabled()
+        assert not job_panel.run_button.isEnabled()
         assert not job_panel.use_map.isEnabled()
         assert not job_panel.use_map.isChecked()
         assert job_panel.file_label.text() == "файл не загружен"
@@ -911,12 +911,12 @@ def test_disconnect_clears_loaded_job_map_and_use_map_from_the_window(
         controller.connected = True
         window.status_received.emit(MachineState(state="Idle"))
         app.processEvents()
-        assert not job_panel.start_button.isEnabled()
+        assert not job_panel.run_button.isEnabled()
         assert not job_panel.use_map.isChecked()
         assert not window.heightmap_panel.probe_button.isEnabled()
         window.job_loaded.emit(plan)
         app.processEvents()
-        assert job_panel.start_button.isEnabled()
+        assert job_panel.run_button.isEnabled()
         assert not job_panel.use_map.isEnabled()
         window.map_ready.emit(load_map(MAPS / "candle_v3_3x2_lf.map"))
         app.processEvents()
