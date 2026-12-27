@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime
+import itertools
 import json
 import math
 import re
@@ -204,11 +205,19 @@ def render_readable_svg(
         raise SchematicRenderError("kicad-cli SVG export contains no text to render")
 
     visible = _unrotate_text(visible)
-    visible = _apply_typography(visible)
     if hidden_texts:
         visible = _drop_texts(visible, hidden_texts)
     if value_map is not None:
         visible = _apply_values(visible, sidecar, value_map)
+    visible = _dedupe(visible)
+    visible = _layout_texts(
+        visible,
+        sidecar,
+        pin_points or {},
+        body_boxes or (),
+        ports or (),
+        value_map,
+    )
     visible = _dedupe(visible)
     visible = _drop_zero_length(visible)
     if junctions is not None:
@@ -283,6 +292,7 @@ def validate_readable_svg(
     notes_tuple = _note_list(notes)
     if date or notes_tuple or engine:
         _check_sheet_layer(svg, title, date, notes_tuple, engine)
+    _check_text_collisions(svg)
 
 
 def _text_nodes(svg: str) -> list[tuple[dict[str, str], str]]:
@@ -607,21 +617,345 @@ def _reposition_text(svg: str, x: float, y: float) -> str:
     return _TEXT_TAG_RE.sub(move, svg)
 
 
-def _apply_typography(svg: str) -> str:
-    def add_attributes(match: re.Match[str]) -> str:
-        tag = match.group(0)
-        if "dominant-baseline=" not in tag:
-            tag = tag[:-1] + ' dominant-baseline="alphabetic">'
-        if "text-anchor=" not in tag:
-            tag = tag[:-1] + ' text-anchor="start">'
-        tag = re.sub(
-            r'font-size="[^"]*"',
-            f'font-size="{BODY_FONT_MM:g}"',
-            tag,
-        )
-        return tag
+_TIER_KEYS = {
+    "reference": "body",
+    "value": "body",
+    "pin-name": "pin_name",
+    "pin-number": "pin_number",
+    "net": "net",
+    "power": "power",
+    "head": "heading",
+    "title": "title",
+}
+_POWER_NET_RE = re.compile(r"^(?:[+-]|(?:A|D)?GND$|V(?:CC|DD|EE|SS|REF|BUS))")
 
-    return _TEXT_TAG_RE.sub(add_attributes, svg)
+
+def _text_tier_size(css: str) -> float:
+    return _rule_number("typography", _TIER_KEYS.get(css, "body"), BODY_FONT_MM)
+
+
+def _is_power_net(name: str) -> bool:
+    return bool(_POWER_NET_RE.match(name.upper()))
+
+
+def _svg_path_segments(svg: str) -> list[Wire]:
+    segments: list[Wire] = []
+    for match in _PATH_TAG_RE.finditer(svg):
+        attrs = dict(_ATTR_RE.findall(match.group(0)))
+        path = attrs.get("d")
+        if not path:
+            continue
+        points = _path_points(path)
+        if not points:
+            continue
+        for start, end in itertools.pairwise(points):
+            if not _points_close(start, end):
+                segments.append((start, end))
+    return segments
+
+
+def _nearest_point(
+    x: float, y: float, points: list[tuple[object, Point]]
+) -> tuple[float, object, Point] | None:
+    best: tuple[float, object, Point] | None = None
+    for key, (px, py) in points:
+        distance = math.hypot(px - x, py - y)
+        if best is None or distance < best[0]:
+            best = (distance, key, (px, py))
+    return best
+
+
+def _classify_text(
+    content: str,
+    x: float,
+    y: float,
+    reference_list: list[str],
+    value_set: frozenset[str],
+    net_names: frozenset[str],
+    pin_list: list[tuple[tuple[str, str], Point]],
+    ports: list[tuple[str, str, Point]],
+) -> tuple[str, str, tuple[str, str] | None]:
+    for ref in reference_list:
+        if content == ref or _is_ref(content, ref):
+            return "reference", "", None
+    if content in value_set:
+        return "value", "", None
+    pin_hit = _nearest_point(x, y, [(key, point) for key, point in pin_list])
+    pin_dist = pin_hit[0] if pin_hit is not None else None
+    port_hit = _nearest_point(
+        x, y, [(f"{net}\0{kind}", point) for net, kind, point in ports if net == content]
+    )
+    port_dist = port_hit[0] if port_hit is not None else None
+    if content in net_names:
+        css = "power" if _is_power_net(content) else "net"
+        if port_dist is not None and port_dist < 2.5:
+            return css, "", None
+        if pin_hit is not None and pin_dist is not None and pin_dist < 14.0:
+            key = cast(tuple[str, str], pin_hit[1])
+            passive = key[0][:1].upper() in {"C", "R", "L", "D", "F"}
+            if not (passive and css == "power"):
+                return "pin-name", "", key
+        return css, "", None
+    if pin_hit is not None and pin_dist is not None and pin_dist < 14.0:
+        key = cast(tuple[str, str], pin_hit[1])
+        if content == key[1] and pin_dist < 9.0:
+            return "pin-number", "", key
+        return "pin-name", "", key
+    return "value", "", None
+
+
+def _body_box_for_ref(
+    ref: str,
+    pin: Point,
+    body_map: Mapping[str, list[Box]],
+    all_bodies: list[Box],
+) -> Box | None:
+    boxes = list(body_map.get(ref, ()))
+    if not boxes:
+        boxes = all_bodies
+    if not boxes:
+        return None
+    return min(
+        boxes,
+        key=lambda box: math.hypot(
+            (box[0] + box[2]) / 2.0 - pin[0], (box[1] + box[3]) / 2.0 - pin[1]
+        ),
+    )
+
+
+def _pin_text_anchor(
+    css: str,
+    size: float,
+    pin: Point,
+    raw_x: float,
+    box: Box,
+) -> tuple[float, float, str] | None:
+    px, py = pin
+    bx0, by0, bx2, by2 = box
+    margin = 0.45
+    if css == "pin-number":
+        if px <= bx0 + 0.01:
+            return ((px + bx0) / 2.0, py - 0.55, "middle")
+        if px >= bx2 - 0.01:
+            return ((px + bx2) / 2.0, py - 0.55, "middle")
+        if py <= by0 + 0.01 or py >= by2 - 0.01:
+            if raw_x < px - 0.05:
+                return (px - 0.55, py + 0.28 * size, "end")
+            return (px + 0.55, py + 0.28 * size, "start")
+        return None
+    if px <= bx0 + 0.01:
+        return (bx0 + margin, py + 0.28 * size, "start")
+    if px >= bx2 - 0.01:
+        return (bx2 - margin, py + 0.28 * size, "end")
+    if py <= by0 + 0.01:
+        return (px, by0 + margin + _TEXT_ASCENT * size, "middle")
+    if py >= by2 - 0.01:
+        return (px, by2 - margin - _TEXT_DESCENT * size, "middle")
+    return None
+
+
+def _candidate_offsets(step: float, rings: int) -> Iterable[tuple[float, float]]:
+    yield (0.0, 0.0)
+    for radius in range(1, rings + 1):
+        for ix in range(-radius, radius + 1):
+            for iy in range(-radius, radius + 1):
+                if max(abs(ix), abs(iy)) != radius:
+                    continue
+                yield (ix * step, iy * step)
+
+
+def _layout_texts(  # noqa: C901
+    svg: str,
+    sidecar: Mapping[str, object],
+    pin_points: Mapping[tuple[str, str], Point],
+    body_boxes: Iterable[tuple[str, Box]],
+    ports: Iterable[tuple[str, str, Point]],
+    value_map: Mapping[str, str] | None,
+) -> str:
+    references, values, net_names = _sidecar_sets(sidecar)
+    value_set = set(values)
+    if value_map:
+        value_set.update(value_map.values())
+    pin_list = sorted(pin_points.items())
+    port_list = sorted(ports, key=lambda item: (item[0], item[1], item[2]))
+    body_list = list(body_boxes)
+    body_map: dict[str, list[Box]] = {}
+    for ref, box in body_list:
+        body_map.setdefault(ref, []).append(box)
+    all_bodies = [box for _, box in body_list]
+    wires = _svg_path_segments(svg)
+    bounds = _frame_content_bounds() if (pin_list or all_bodies or port_list) else None
+
+    records: list[dict[str, object]] = []
+    for match in _TEXT_NODE_RE.finditer(svg):
+        attrs = dict(_ATTR_RE.findall(match.group(1)))
+        content = unescape(re.sub(r"<[^>]+>", "", match.group(2))).strip()
+        x = _number(attrs.get("x"))
+        y = _number(attrs.get("y"))
+        if x is None or y is None:
+            records.append(
+                {
+                    "match": match,
+                    "attrs": attrs,
+                    "content": content,
+                    "x": x,
+                    "y": y,
+                    "anchor": attrs.get("text-anchor", "start"),
+                    "original": match.group(0),
+                }
+            )
+            continue
+        anchor = attrs.get("text-anchor", "start")
+        css, _, pin_key = _classify_text(
+            content, x, y, sorted(references), frozenset(value_set), net_names, pin_list, port_list
+        )
+        size = _text_tier_size(css)
+        fill = (
+            _COLOUR_PIN
+            if css == "pin-number"
+            else _COLOUR_WIRE
+            if css in {"net", "power"}
+            else "#000000"
+        )
+        base_x, base_y, base_anchor = x, y, anchor
+        pin_box: Box | None = None
+        if css in {"pin-number", "pin-name"} and pin_key is not None:
+            pin = pin_points.get(pin_key)
+            if pin is not None:
+                pin_box = _body_box_for_ref(pin_key[0], pin, body_map, all_bodies)
+                if pin_box is not None:
+                    placed_anchor = _pin_text_anchor(css, size, pin, x, pin_box)
+                    if css == "pin-name":
+                        width = _text_width_mm(content, size)
+                        bx0, by0, bx2, by2 = pin_box
+                        fit = width <= (bx2 - bx0 - 0.9) and size <= (by2 - by0 - 0.9)
+                        if not fit:
+                            px, py = pin
+                            if px <= bx0 + 0.01:
+                                placed_anchor = (bx2 + 0.45, py + 0.28 * size, "start")
+                            elif px >= bx2 - 0.01:
+                                placed_anchor = (bx0 - 0.45, py + 0.28 * size, "end")
+                            else:
+                                placed_anchor = (px, py + 0.28 * size, "middle")
+                    if placed_anchor is not None:
+                        base_x, base_y, base_anchor = placed_anchor
+        records.append(
+            {
+                "match": match,
+                "attrs": attrs,
+                "content": content,
+                "x": base_x,
+                "y": base_y,
+                "raw_x": x,
+                "raw_y": y,
+                "anchor": base_anchor,
+                "original": match.group(0),
+                "css": css,
+                "size": size,
+                "fill": fill,
+                "pin_box": pin_box,
+            }
+        )
+
+    placed: list[TextBox] = []
+    order = sorted(
+        range(len(records)),
+        key=lambda index: (
+            {
+                "pin-number": 0,
+                "pin-name": 1,
+                "reference": 2,
+                "value": 3,
+                "net": 4,
+                "power": 5,
+            }.get(str(records[index].get("css", "value")), 6),
+            index,
+        ),
+    )
+    rendered: dict[int, str] = {}
+    for index in order:
+        record = records[index]
+        if "css" not in record:
+            rendered[index] = cast(str, record["original"])
+            continue
+        content = cast(str, record["content"])
+        css = cast(str, record["css"])
+        size = cast(float, record["size"])
+        anchor = cast(str, record["anchor"])
+        fill = cast(str, record["fill"])
+        base_x = cast(float, record["x"])
+        base_y = cast(float, record["y"])
+        pin_box = cast(Box | None, record["pin_box"])
+        selected: tuple[float, float] | None = None
+        for allow_obstacles in (True, False):
+            for dx, dy in _candidate_offsets(0.25, 40 if allow_obstacles else 24):
+                px, py = base_x + dx, base_y + dy
+                box = _text_box_mm(px, py, size, anchor, content)
+                if allow_obstacles and bounds is not None and not _inside(box, bounds):
+                    continue
+                if _overlaps_any(box, placed, margin=0.1):
+                    continue
+                inside_body = css == "pin-name" and any(_inside(box, body) for body in all_bodies)
+                if not inside_body:
+                    if _overlaps_any(box, all_bodies, margin=0.15):
+                        continue
+                    padded = (box[0] - 0.15, box[1] - 0.15, box[2] + 0.15, box[3] + 0.15)
+                    if any(_wire_hits_box(wire, padded) for wire in wires):
+                        continue
+                selected = (px, py)
+                break
+            if selected is not None:
+                break
+        if selected is None:
+            selected = (base_x, base_y)
+        px, py = selected
+        placed.append(_text_box_mm(px, py, size, anchor, content))
+        attrs = cast(dict[str, str], record.get("attrs", {}))
+        weight = ' font-weight="bold"' if attrs.get("font-weight") == "bold" else ""
+        style = ' font-style="italic"' if attrs.get("font-style") == "italic" else ""
+        rendered[index] = (
+            f'<text x="{_mm(px)}" y="{_mm(py)}" class="{css}" '
+            f'font-size="{size:g}" text-anchor="{anchor}" '
+            f'dominant-baseline="alphabetic"{weight}{style} '
+            f'fill="{fill}" stroke="none">{escape(content)}</text>'
+        )
+
+    counter = iter(range(len(records)))
+
+    def replace(match: re.Match[str]) -> str:
+        index = next(counter, None)
+        if index is None or index >= len(records):
+            return match.group(0)
+        return rendered[index]
+
+    return _TEXT_NODE_RE.sub(replace, svg)
+
+
+def _check_text_collisions(svg: str) -> None:
+    boxes: list[tuple[str, TextBox]] = []
+    for attrs, content in _text_nodes(svg):
+        if attrs.get("class") in {"frt", "frame"}:
+            continue
+        x = _number(attrs.get("x"))
+        y = _number(attrs.get("y"))
+        size = _number(attrs.get("font-size"))
+        if x is None or y is None or size is None:
+            continue
+        box = _text_box_mm(
+            x,
+            y,
+            size,
+            attrs.get("text-anchor", "start"),
+            content,
+            bold=attrs.get("font-weight") == "bold",
+        )
+        boxes.append((content, box))
+    for i, (left_text, left) in enumerate(boxes):
+        for right_text, right in boxes[i + 1 :]:
+            if _overlaps(left, right, tolerance=0.01):
+                raise SchematicRenderError(
+                    f"§6: readable SVG text {left_text!r} overlaps {right_text!r}"
+                )
 
 
 def _drop_texts(svg: str, hidden: Iterable[str]) -> str:
@@ -629,7 +963,7 @@ def _drop_texts(svg: str, hidden: Iterable[str]) -> str:
 
     def drop(match: re.Match[str]) -> str:
         content = unescape(re.sub(r"<[^>]+>", "", match.group(1))).strip()
-        return "" if content in blocked else match.group(0)
+        return "" if content in blocked or content.startswith("#") else match.group(0)
 
     return _TEXT_ELEMENT_RE.sub(drop, svg)
 
@@ -1443,7 +1777,8 @@ def _text_element(
     style = ' font-style="italic"' if italic else ""
     return (
         f'<text class="{css}" x="{_mm(x)}" y="{_mm(y)}" '
-        f'font-size="{size:g}" text-anchor="{anchor}"{weight}{style} '
+        f'font-size="{size:g}" text-anchor="{anchor}" '
+        f'dominant-baseline="alphabetic"{weight}{style} '
         f'fill="{fill}" stroke="none">{escape(content)}</text>'
     )
 

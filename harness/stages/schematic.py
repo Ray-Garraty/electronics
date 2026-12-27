@@ -30,8 +30,9 @@ from harness.gates.schematic import (
 from harness.gates.sexpr import quote
 from harness.render.schematic import sidecar_json
 from harness.resolve.context import Context
-from harness.stages.copperhead_adapter import CopperheadInputError, build_intent
+from harness.stages.copperhead_adapter import CopperheadInputError, build_intent, load_layout
 from harness.stages.copperhead_cli import CopperheadCliError, run_draft
+from harness.stages.schematic_placement import apply_placement_hints
 
 CANDIDATE_DIR = Path("output") / "copperhead"
 _DRAFT_TITLE_BLOCK_RE = re.compile(r'(\(title_block\s*\(\s*title\s+)"(?:[^"\\]|\\.)*"', re.DOTALL)
@@ -104,6 +105,11 @@ def _check_supplied_netlist(netlist_path: Path, expected: Netlist) -> None:
         raise SchematicError("supplied netlist does not match the canonical circuit topology")
 
 
+def _strip_power_flag_glyph(kicad_text: str) -> str:
+    lines = [line for line in kicad_text.splitlines(keepends=True) if "xy -1.016 1.905" not in line]
+    return "".join(lines)
+
+
 def _render_semantic(
     kicad_text: str,
     metadata: SheetMetadata,
@@ -113,7 +119,9 @@ def _render_semantic(
         root = Path(tmp)
         design = root / "design"
         design.mkdir(parents=True, exist_ok=True)
-        (design / "schematic.kicad_sch").write_text(kicad_text, encoding="utf-8")
+        (design / "schematic.kicad_sch").write_text(
+            _strip_power_flag_glyph(kicad_text), encoding="utf-8"
+        )
         try:
             netlist_path = export_netlist_file(
                 design / "schematic.kicad_sch", root / "candidate.net", board_root
@@ -153,6 +161,7 @@ def build_copperhead(board_root: Path, netlist_path: Path | None = None) -> Copp
             kicad_text = _normalize_draft_title(
                 generated.read_text(encoding="utf-8"), metadata.title
             )
+            kicad_text = apply_placement_hints(kicad_text, load_layout(board), circuit)
             report_text = (draft_dir / "copperhead_draft.log").read_text(encoding="utf-8")
         except OSError as exc:
             raise SchematicError(str(exc)) from exc

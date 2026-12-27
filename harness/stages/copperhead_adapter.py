@@ -57,6 +57,10 @@ def _load_layout(board_root: Path) -> dict[str, object]:
     return document
 
 
+def load_layout(board_root: Path) -> dict[str, object]:
+    return _load_layout(board_root)
+
+
 def _layout_date(document: Mapping[str, object]) -> str:
     raw = document.get("date")
     if not isinstance(raw, str) or not raw:
