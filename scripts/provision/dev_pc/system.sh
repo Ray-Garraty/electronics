@@ -56,6 +56,8 @@ APT_PKGS=(
 	libboost-program-options-dev libboost-filesystem-dev libboost-system-dev
 	libboost-test-dev libgtkmm-2.4-dev libglibmm-2.4-dev
 	gerbv librsvg2-dev libgeos++-dev
+	# Qt xcb platform plugin (pcb-sender GUI)
+	libxcb-cursor0
 )
 DNF_PKGS=(
 	gcc gcc-c++ make cmake pkgconf-pkg-config git curl wget unzip
@@ -66,6 +68,7 @@ DNF_PKGS=(
 	kicad
 	boost-devel gtkmm24-devel glibmm24-devel
 	gerbv-devel librsvg2-devel geos-devel
+	xcb-util-cursor
 )
 PACMAN_PKGS=(
 	base-devel cmake pkgconf git curl wget unzip
@@ -76,6 +79,7 @@ PACMAN_PKGS=(
 	kicad
 	boost gtkmm2 glibmm
 	gerbv librsvg geos
+	xcb-util-cursor
 )
 
 kicad_major() {
@@ -137,6 +141,21 @@ pacman)
 	pacman -Sy --needed --noconfirm "${PACMAN_PKGS[@]}"
 	;;
 esac
+
+# ── serial port access for the operator user ───────────────────────
+# /dev/ttyUSB* (CNC controller) is root:dialout; the GUI opens it as the
+# invoking user. Membership only takes effect after a fresh login.
+OPERATOR_USER="${SUDO_USER:-}"
+if [[ -n "$OPERATOR_USER" && "$OPERATOR_USER" != "root" ]]; then
+	if getent group dialout >/dev/null 2>&1; then
+		if id -nG "$OPERATOR_USER" | tr ' ' '\n' | grep -qx dialout; then
+			echo "==> ${OPERATOR_USER} already in dialout"
+		else
+			echo "==> adding ${OPERATOR_USER} to dialout (re-login required)"
+			usermod -aG dialout "$OPERATOR_USER"
+		fi
+	fi
+fi
 
 # ── verify the system-owned tools ──────────────────────────────────
 echo "==> verifying system tools..."
