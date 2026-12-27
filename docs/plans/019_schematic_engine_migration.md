@@ -429,7 +429,7 @@ Fault classes for the closing TASK-13 run, each RED-first on scratch copies unde
         tests/harness/test_diagen_svg.py tests/harness/test_copperhead_stage.py -q`.
       VALIDATES: RD-5 semantic layer retention; AGENTS DRY and module ownership.
 
-- [ ] TASK-7: Emit the copperhead semantic frame, title block, date and notes in the renderer
+- [x] TASK-7: Emit the copperhead semantic frame, title block, date and notes in the renderer
       DEPENDS ON: TASK-6
       PRECONDITIONS: TASK-6 isolated the readable renderer; `render_readable_svg` and
         `validate_readable_svg` are engine-agnostic; current readable-SVG tests pass.
@@ -751,5 +751,5 @@ Fault classes for the closing TASK-13 run, each RED-first on scratch copies unde
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in
 the same step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-7
+current_task: TASK-8
 last_updated: 2026-12-26

@@ -326,3 +326,85 @@ def test_visual_rules_loader_is_shared(tmp_path: Path, monkeypatch: pytest.Monke
         common_visual_rules.load_visual_rules.cache_clear()
         schematic._canvas_rule.cache_clear()
         schematic._pin_number_rules.cache_clear()
+
+
+def _sheet_layer() -> str:
+    return render_readable_svg(
+        RAW_SVG,
+        SIDECAR,
+        "demo",
+        date="2026-12-26",
+        notes=["Check the board before fabrication."],
+        engine="copperhead",
+    )
+
+
+def test_sheet_layer_emits_double_border_zone_markers_title_block_date_and_notes() -> None:
+    rendered = _sheet_layer()
+    assert 'data-engine="copperhead"' in rendered
+    assert '<rect class="frame" x="0" y="0" width="420" height="297" fill="#FFFFFF"' in rendered
+    assert '<rect class="frame" x="15" y="5" width="400" height="287" fill="none"' in rendered
+    assert '<rect class="frame" x="20" y="10" width="390" height="277" fill="none"' in rendered
+    for column in range(1, 9):
+        assert f">{column}</text>" in rendered
+    for row in ("A", "B", "C", "D", "E", "F"):
+        assert f">{row}</text>" in rendered
+    assert re.search(r'class="title"[^>]*>demo</text>', rendered)
+    assert "Source: schematic.kicad_sch netlist" in rendered
+    assert ">Format</text>" in rendered
+    assert ">A3</text>" in rendered
+    assert ">Sheet</text>" in rendered
+    assert ">1 / 1</text>" in rendered
+    assert ">Date</text>" in rendered
+    assert ">2026-12-26</text>" in rendered
+    assert ">NOTES</text>" in rendered
+    assert "Check the board before fabrication." in rendered
+
+
+def test_sheet_layer_is_byte_deterministic() -> None:
+    assert _sheet_layer() == _sheet_layer()
+
+
+@pytest.mark.parametrize("date", ["", "2026/12/26", "2026-02-30"])
+def test_sheet_layer_rejects_missing_or_malformed_date(date: str) -> None:
+    with pytest.raises(SchematicRenderError, match="date"):
+        render_readable_svg(
+            RAW_SVG,
+            SIDECAR,
+            "demo",
+            date=date,
+            notes=["Check the board before fabrication."],
+            engine="copperhead",
+        )
+
+
+def test_sheet_layer_rejects_unknown_engine() -> None:
+    with pytest.raises(SchematicRenderError, match="engine"):
+        render_readable_svg(RAW_SVG, SIDECAR, "demo", date="2026-12-26", engine="other")
+
+
+def test_sheet_layer_validation_rejects_frame_date_notes_and_engine_drift() -> None:
+    rendered = _sheet_layer()
+    kwargs = {
+        "date": "2026-12-26",
+        "notes": ["Check the board before fabrication."],
+        "engine": "copperhead",
+    }
+    validate_readable_svg(rendered, SIDECAR, "demo", **kwargs)
+    without_border = rendered.replace(
+        '<rect class="frame" x="15" y="5" width="400" height="287" fill="none" '
+        'stroke="#000000" stroke-width="0.25"/>',
+        "",
+        1,
+    )
+    with pytest.raises(SchematicRenderError, match="double drawing border"):
+        validate_readable_svg(without_border, SIDECAR, "demo", **kwargs)
+    wrong_date = rendered.replace(">2026-12-26</text>", ">2026-12-27</text>")
+    with pytest.raises(SchematicRenderError, match="title block"):
+        validate_readable_svg(wrong_date, SIDECAR, "demo", **kwargs)
+    wrong_note = rendered.replace("Check the board before fabrication.", "other")
+    with pytest.raises(SchematicRenderError, match="notes/legend"):
+        validate_readable_svg(wrong_note, SIDECAR, "demo", **kwargs)
+    wrong_engine = rendered.replace('data-engine="copperhead"', 'data-engine="other"')
+    with pytest.raises(SchematicRenderError, match="data-engine"):
+        validate_readable_svg(wrong_engine, SIDECAR, "demo", **kwargs)

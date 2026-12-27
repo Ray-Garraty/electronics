@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import datetime
 import json
 import math
 import re
@@ -12,6 +13,8 @@ from xml.sax.saxutils import escape, unescape
 from harness.common.visual_rules import load_visual_rules
 
 SCHEMA_VERSION = 1
+ACTIVE_ENGINE = "copperhead"
+_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _A_SIZES = {
     "A0": (1189.0, 841.0),
     "A1": (841.0, 594.0),
@@ -67,6 +70,7 @@ _ROOT_TAG_RE = re.compile(r"<svg\b[^>]*>", re.DOTALL)
 _STROKED_RE = re.compile(r'<g class="stroked-text">.*?</g>\s*', re.DOTALL)
 _TEXT_TAG_RE = re.compile(r"<text\b[^>]*>")
 _TEXT_ELEMENT_RE = re.compile(r"<text\b[^>]*>(.*?)</text>", re.DOTALL)
+_TEXT_NODE_RE = re.compile(r"<text\b([^>]*)>(.*?)</text>", re.DOTALL)
 _TEXT_LENGTH_RE = re.compile(r'\s+textLength="[^"]*"')
 _LENGTH_ADJUST_RE = re.compile(r'\s+lengthAdjust="[^"]*"')
 _HIDDEN_TEXT_RE = re.compile(r'<text[^>]*(?:opacity="0"|visibility="hidden"|display="none")')
@@ -142,6 +146,32 @@ def sidecar_json(sidecar: Mapping[str, object]) -> str:
     return json.dumps(sidecar, indent=2, sort_keys=True) + "\n"
 
 
+def _validated_date(value: str) -> str:
+    if not value:
+        raise SchematicRenderError("§8: the sheet title block requires a deterministic date")
+    if _DATE_RE.fullmatch(value) is None:
+        raise SchematicRenderError(f"§8: sheet date {value!r} must be YYYY-MM-DD")
+    try:
+        datetime.date.fromisoformat(value)
+    except ValueError as exc:
+        raise SchematicRenderError(
+            f"§8: sheet date {value!r} is not a valid calendar date"
+        ) from exc
+    return value
+
+
+def _validated_engine(value: str) -> str:
+    if value and value != ACTIVE_ENGINE:
+        raise SchematicRenderError(
+            f"§8: active schematic engine must be {ACTIVE_ENGINE!r}, got {value!r}"
+        )
+    return value
+
+
+def _note_list(notes: Iterable[str]) -> tuple[str, ...]:
+    return tuple(note.strip() for note in notes if note.strip())
+
+
 def render_readable_svg(
     raw: str,
     sidecar: Mapping[str, object],
@@ -153,7 +183,14 @@ def render_readable_svg(
     ports: Iterable[tuple[str, str, Point]] | None = None,
     value_map: Mapping[str, str] | None = None,
     hidden_texts: Iterable[str] | None = None,
+    date: str = "",
+    notes: Iterable[str] = (),
+    engine: str = "",
 ) -> str:
+    notes_tuple = _note_list(notes)
+    if date or notes_tuple or engine:
+        _validated_date(date)
+        _validated_engine(engine)
     stripped, removed = _STROKED_RE.subn("", raw)
     if removed == 0:
         raise SchematicRenderError(
@@ -179,7 +216,7 @@ def render_readable_svg(
     visible = _replace_element(visible, "title", title)
     visible = _replace_element(visible, "desc", _description(sidecar, title))
     visible = _insert_style(visible)
-    visible = _canvas(visible, title)
+    visible = _canvas(visible, title, date=date, notes=notes_tuple, engine=engine)
     if pin_points or body_boxes or ports:
         visible = _add_semantics(visible, pin_points or {}, body_boxes or (), ports or ())
     visible = _strip_text_metrics(visible)
@@ -198,6 +235,9 @@ def render_readable_svg(
         value_map=value_map,
         hidden_texts=hidden_texts,
         require_semantics=bool(pin_points or body_boxes or ports),
+        date=date,
+        notes=notes_tuple,
+        engine=engine,
     )
     return visible
 
@@ -211,6 +251,9 @@ def validate_readable_svg(
     value_map: Mapping[str, str] | None = None,
     hidden_texts: Iterable[str] | None = None,
     require_semantics: bool = False,
+    date: str = "",
+    notes: Iterable[str] = (),
+    engine: str = "",
 ) -> None:
     """Fail closed when the readable SVG violates schematic_generation.md §2/§4/§8."""
     if "textLength=" in svg or "lengthAdjust=" in svg:
@@ -237,6 +280,146 @@ def validate_readable_svg(
     _check_colours(svg)
     _check_metadata(svg, sidecar, title)
     _check_required_texts(text_elements, sidecar, value_map, hidden_texts)
+    notes_tuple = _note_list(notes)
+    if date or notes_tuple or engine:
+        _check_sheet_layer(svg, title, date, notes_tuple, engine)
+
+
+def _text_nodes(svg: str) -> list[tuple[dict[str, str], str]]:
+    nodes: list[tuple[dict[str, str], str]] = []
+    for match in _TEXT_NODE_RE.finditer(svg):
+        attrs = dict(_ATTR_RE.findall(match.group(1)))
+        content = unescape(re.sub(r"<[^>]+>", "", match.group(2))).strip()
+        nodes.append((attrs, content))
+    return nodes
+
+
+def _rect_nodes(svg: str) -> list[dict[str, str]]:
+    return [
+        dict(_ATTR_RE.findall(match.group(1)))
+        for match in re.finditer(r"<rect\b([^>]*?)/>", svg, re.DOTALL)
+    ]
+
+
+def _rect_match(attrs: dict[str, str], x: float, y: float, width: float, height: float) -> bool:
+    actual = [_number(attrs.get(name)) for name in ("x", "y", "width", "height")]
+    if any(value is None for value in actual):
+        return False
+    values = cast(list[float], actual)
+    return all(
+        _near(actual_value, expected)
+        for actual_value, expected in zip(values, (x, y, width, height), strict=True)
+    )
+
+
+def _check_sheet_layer(
+    svg: str, title: str, date: str, notes: tuple[str, ...], engine: str
+) -> None:
+    _validated_date(date)
+    _validated_engine(engine)
+    _check_frame_border(svg)
+    _check_zone_markers(svg)
+    _check_title_block(svg, title, date)
+    if engine:
+        _check_engine_metadata(svg, engine)
+    if notes:
+        _check_notes_block(svg, notes)
+
+
+def _check_frame_border(svg: str) -> None:
+    frames = [attrs for attrs in _rect_nodes(svg) if attrs.get("class") == "frame"]
+    background = any(
+        _rect_match(attrs, 0.0, 0.0, PAGE_WIDTH_MM, PAGE_HEIGHT_MM) for attrs in frames
+    )
+    outer = any(_rect_match(attrs, 15.0, 5.0, 400.0, 287.0) for attrs in frames)
+    inner = any(_rect_match(attrs, 20.0, 10.0, 390.0, 277.0) for attrs in frames)
+    if not (background and outer and inner):
+        raise SchematicRenderError("§8: readable SVG must have the fixed A3 double drawing border")
+
+
+def _check_zone_markers(svg: str) -> None:
+    markers = [
+        (attrs, content) for attrs, content in _text_nodes(svg) if attrs.get("class") == "frt"
+    ]
+    top = _marker_set(markers, axis="y", upper=10.0)
+    bottom = _marker_set(markers, axis="y", lower=287.0)
+    left = _marker_set(markers, axis="x", upper=20.0)
+    right = _marker_set(markers, axis="x", lower=410.0)
+    columns = {str(index) for index in range(1, _FRAME_COLUMNS + 1)}
+    rows = {chr(ord("A") + index) for index in range(_FRAME_ROWS)}
+    if not (columns <= top and columns <= bottom and rows <= left and rows <= right):
+        raise SchematicRenderError("§8: readable SVG is missing the frame zone markers")
+
+
+def _marker_set(
+    markers: list[tuple[dict[str, str], str]],
+    *,
+    axis: str,
+    upper: float | None = None,
+    lower: float | None = None,
+) -> set[str]:
+    found: set[str] = set()
+    for attrs, content in markers:
+        value = _number(attrs.get(axis))
+        if value is None:
+            continue
+        if (upper is not None and value < upper) or (lower is not None and value > lower):
+            found.add(content)
+    return found
+
+
+def _check_title_block(svg: str, title: str, date: str) -> None:
+    block = any(
+        attrs.get("class") == "fr" and _rect_match(attrs, 230.0, 257.0, 180.0, 30.0)
+        for attrs in _rect_nodes(svg)
+    )
+    if not block:
+        raise SchematicRenderError("§8: readable SVG has no lower-right title block")
+    texts = [(attrs, content) for attrs, content in _text_nodes(svg) if _in_title_block(attrs)]
+    titles = [content for attrs, content in texts if attrs.get("class") == "title"]
+    if titles != [title]:
+        raise SchematicRenderError("§8: title block sheet title is missing or duplicated")
+    contents = {content for _, content in texts}
+    required = (
+        "Source: schematic.kicad_sch netlist",
+        "Format",
+        "A3",
+        "Sheet",
+        "1 / 1",
+        "Date",
+        date,
+    )
+    missing = [text for text in required if text not in contents]
+    if missing:
+        raise SchematicRenderError(f"§8: title block is missing {missing[0]!r}")
+
+
+def _in_title_block(attrs: dict[str, str]) -> bool:
+    x = _number(attrs.get("x"))
+    y = _number(attrs.get("y"))
+    return x is not None and y is not None and 230.0 <= x <= 410.0 and 257.0 <= y <= 287.0
+
+
+def _check_engine_metadata(svg: str, engine: str) -> None:
+    root = _ROOT_TAG_RE.search(svg)
+    if root is None:
+        raise SchematicRenderError("§8: readable SVG has no root element")
+    attrs = dict(_ATTR_RE.findall(root.group(0)))
+    if attrs.get("data-engine") != engine:
+        raise SchematicRenderError(f"§8: readable SVG data-engine metadata is not {engine!r}")
+
+
+def _check_notes_block(svg: str, notes: tuple[str, ...]) -> None:
+    texts = _text_nodes(svg)
+    headings = {content for attrs, content in texts if attrs.get("class") == "head"}
+    if "NOTES" not in headings:
+        raise SchematicRenderError("§8: readable SVG has no notes/legend block")
+    note_text = " ".join(content for attrs, content in texts if attrs.get("class") == "note")
+    normalized = " ".join(note_text.split())
+    for note in notes:
+        expected = " ".join(note.split())
+        if expected and expected not in normalized:
+            raise SchematicRenderError("§8: notes/legend block is missing a layout note")
 
 
 def _check_duplicates(svg: str) -> None:
@@ -509,7 +692,57 @@ def _add_semantics(
     return svg.replace("</svg>", "\n".join(elements) + "\n</svg>")
 
 
-def _canvas(svg: str, title: str) -> str:
+def _sheet_obstacle_boxes(svg_body: str) -> list[TextBox]:
+    boxes: list[TextBox] = []
+    for tag in _TAG_RE.findall(svg_body):
+        name_match = re.match(r"<([\w:]+)", tag)
+        if name_match is None:
+            continue
+        name = name_match.group(1)
+        if name == "text":
+            continue
+        attrs = dict(_ATTR_RE.findall(tag))
+        points = _tag_points(name, attrs)
+        if not points:
+            continue
+        boxes.append(
+            (
+                min(point[0] for point in points),
+                min(point[1] for point in points),
+                max(point[0] for point in points),
+                max(point[1] for point in points),
+            )
+        )
+    for match in _TEXT_NODE_RE.finditer(svg_body):
+        attrs = dict(_ATTR_RE.findall(match.group(1)))
+        x = _number(attrs.get("x"))
+        y = _number(attrs.get("y"))
+        if x is None or y is None:
+            continue
+        content = unescape(re.sub(r"<[^>]+>", "", match.group(2))).strip()
+        size = _number(attrs.get("font-size")) or BODY_FONT_MM
+        anchor = attrs.get("text-anchor", "start")
+        boxes.append(
+            _text_box_mm(
+                x,
+                y,
+                size,
+                anchor,
+                content,
+                bold=attrs.get("font-weight") == "bold",
+            )
+        )
+    return boxes
+
+
+def _canvas(
+    svg: str,
+    title: str,
+    *,
+    date: str = "",
+    notes: Iterable[str] = (),
+    engine: str = "",
+) -> str:
     root = _ROOT_TAG_RE.search(svg)
     if root is None:
         return svg
@@ -529,6 +762,21 @@ def _canvas(svg: str, title: str) -> str:
     tag = _set_attr(root.group(0), "width", f"{PAGE_WIDTH_MM:g}mm")
     tag = _set_attr(tag, "height", f"{PAGE_HEIGHT_MM:g}mm")
     tag = _set_attr(tag, "viewBox", f"0 0 {PAGE_WIDTH_MM:g} {PAGE_HEIGHT_MM:g}")
+    if engine:
+        tag = _set_attr(tag, "data-engine", engine)
+    note_list = _note_list(notes)
+    if date or note_list or engine:
+        layers = _sheet_frame(title, date=date)
+        if note_list:
+            placed: list[TextBox] = []
+            obstacles = _sheet_obstacle_boxes(body)
+            note_lines = _notes_lines(note_list, placed, obstacles, _frame_content_bounds())
+            if not note_lines:
+                raise SchematicRenderError(
+                    f"§8: the {PAGE_NAME} sheet has no clear space for the notes/legend block"
+                )
+            layers = layers + note_lines
+        return svg[: root.start()] + tag + "\n".join(layers) + body
     background = (
         f'<rect class="frame" x="0" y="0" width="{PAGE_WIDTH_MM:g}" '
         f'height="{PAGE_HEIGHT_MM:g}" fill="#FFFFFF"/>'
@@ -1219,7 +1467,7 @@ def _frame_content_bounds() -> TextBox:
     )
 
 
-def _sheet_frame(title: str) -> list[str]:
+def _sheet_frame(title: str, *, date: str = "") -> list[str]:
     """The deterministic drawing border, zone markers and title block."""
     inner_x, inner_y = 20.0, 10.0
     inner_w, inner_h = 390.0, 277.0
@@ -1319,8 +1567,8 @@ def _sheet_frame(title: str) -> list[str]:
         cell(352, 285.8, "1 / 1"),
         cell(382, 273.8, "Format"),
         cell(382, 277.8, "A3"),
-        cell(382, 281.8, "Scale"),
-        cell(382, 285.8, "\u2014"),
+        cell(382, 281.8, "Date" if date else "Scale"),
+        cell(382, 285.8, date if date else "\u2014"),
     ]
     return lines
 
