@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+from collections.abc import Callable
 from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt, Signal
@@ -23,6 +25,14 @@ from PySide6.QtWidgets import (
 from tools.cnc_sender.gui.controls import SLIDER_STYLE, NumberField, SmoothSlider
 from tools.cnc_sender.gui.icons import svg_icon
 from tools.cnc_sender.gui.job_sources import list_boards, list_nc_files
+from tools.cnc_sender.gui.job_tools import (
+    GeneratedIsolation,
+    VBitOption,
+    default_tool_id,
+    generate_isolation_job,
+    isolation_side,
+    list_isolation_tools,
+)
 from tools.cnc_sender.job import (
     ENGRAVING_DEPTH_DEFAULT_PERCENT,
     ENGRAVING_DEPTH_MAX_PERCENT,
@@ -69,12 +79,14 @@ class JobPanel(QWidget):
     resume_requested = Signal()
     stop_requested = Signal()
     depth_percent_changed = Signal(int)
+    generation_finished = Signal(object)
 
     def __init__(
         self,
         parent: QWidget | None = None,
         *,
         repo_root: Path | None = None,
+        tool_generator: Callable[[Path, str, str], GeneratedIsolation] | None = None,
     ) -> None:
         super().__init__(parent)
         self.repo_root = find_repo_root() if repo_root is None else repo_root
@@ -88,9 +100,23 @@ class JobPanel(QWidget):
         self._syncing_sources = False
         self._board_count = 0
         self._file_count = 0
+        self._tool_count = 0
+        self._tool_syncing = False
+        self._tool_id = ""
+        self._default_tool_id: str | None = None
+        self._previous_tool_id = ""
+        self._tools_by_id: dict[str, VBitOption] = {}
+        self._generating = False
+        self._generation_token = 0
+        self._pending_generation: tuple[str, str, str] | None = None
+        self._generated: dict[tuple[str, str], GeneratedIsolation] = {}
+        self._tool_generator = generate_isolation_job if tool_generator is None else tool_generator
         self._status = "idle"
         self.board_combo = _JobComboBox()
         self.file_combo = _JobComboBox()
+        self.file_combo.setPlaceholderText("—")
+        self.tool_combo = _JobComboBox()
+        self.tool_combo.setToolTip("V-фреза из реестра станка")
         self.refresh_button = QPushButton("Обновить")
         self.lines_label = QLabel("")
         self.lines_label.setVisible(False)
@@ -132,8 +158,11 @@ class JobPanel(QWidget):
         self.alerts.setMaximumHeight(110)
         self.board_combo.currentIndexChanged.connect(self._on_board_changed)
         self.file_combo.currentIndexChanged.connect(self._on_file_changed)
+        self.tool_combo.currentIndexChanged.connect(self._on_tool_changed)
         self.board_combo.popup_opening.connect(self.refresh_sources)
         self.file_combo.popup_opening.connect(self.refresh_sources)
+        self.tool_combo.popup_opening.connect(self.refresh_sources)
+        self.generation_finished.connect(self._on_generation_finished)
         self.refresh_button.clicked.connect(self.refresh_sources)
         self.run_button.clicked.connect(self._on_run_clicked)
         self.pause_button.clicked.connect(self._on_pause_clicked)
@@ -143,7 +172,9 @@ class JobPanel(QWidget):
         forms.addWidget(self.refresh_button, 0, 2)
         forms.addWidget(QLabel("NC-файл"), 1, 0)
         forms.addWidget(self.file_combo, 1, 1, 1, 2)
-        forms.addWidget(self.lines_label, 2, 0, 1, 3)
+        forms.addWidget(QLabel("V-фреза"), 2, 0)
+        forms.addWidget(self.tool_combo, 2, 1, 1, 2)
+        forms.addWidget(self.lines_label, 3, 0, 1, 3)
         buttons = QHBoxLayout()
         buttons.addWidget(self.run_button)
         buttons.addWidget(self.pause_button)
@@ -173,6 +204,7 @@ class JobPanel(QWidget):
         """Rescan boards and NC files while preserving the current selection."""
         preferred_board = self.board_combo.currentData()
         preferred_file = self.file_combo.currentData()
+        preferred_tool = self.tool_combo.currentData()
         boards = list_boards(self.repo_root)
         self._board_count = len(boards)
         self._syncing_sources = True
@@ -190,6 +222,7 @@ class JobPanel(QWidget):
             else:
                 self.board_combo.addItem("Платы не найдены", "")
                 self.board_combo.setCurrentIndex(0)
+            self._fill_tools(preferred_tool if isinstance(preferred_tool, str) else None)
             self._fill_files(preferred_file if isinstance(preferred_file, str) else "")
         finally:
             self._syncing_sources = False
@@ -219,6 +252,7 @@ class JobPanel(QWidget):
 
     def reset(self) -> None:
         """Clear loaded job, map availability and use_map after a disconnect/loss."""
+        self._cancel_generation()
         self._loaded = False
         self._map_available = False
         self._engraving_depth = False
@@ -261,6 +295,7 @@ class JobPanel(QWidget):
             return
         self._syncing_sources = True
         try:
+            self._fill_tools(None)
             self._fill_files("")
         finally:
             self._syncing_sources = False
@@ -269,9 +304,176 @@ class JobPanel(QWidget):
     def _on_file_changed(self, _index: int) -> None:
         if self._syncing_sources:
             return
-        path = self.file_combo.currentData()
-        if isinstance(path, str) and path:
-            self.load_requested.emit(path)
+        self._request_selection_load()
+
+    def _on_tool_changed(self, _index: int) -> None:
+        if self._tool_syncing:
+            return
+        tool_id = self.tool_combo.currentData()
+        if not isinstance(tool_id, str) or not tool_id or tool_id == self._tool_id:
+            return
+        self._previous_tool_id = self._tool_id
+        self._tool_id = tool_id
+        self._request_selection_load()
+
+    def _fill_tools(self, preferred_tool: str | None) -> None:
+        board_id = self.board_combo.currentData()
+        tools = (
+            list_isolation_tools(self.repo_root, board_id)
+            if isinstance(board_id, str) and board_id
+            else ()
+        )
+        self._tools_by_id = {tool.id: tool for tool in tools}
+        self._tool_count = len(tools)
+        self._default_tool_id = default_tool_id(tools)
+        self._tool_syncing = True
+        self.tool_combo.blockSignals(True)
+        try:
+            self.tool_combo.clear()
+            if not tools:
+                self.tool_combo.addItem("Нет V-фрез", "")
+                self.tool_combo.setCurrentIndex(0)
+                self._tool_id = ""
+            else:
+                for tool in tools:
+                    self.tool_combo.addItem(tool.label, tool.id)
+                target = preferred_tool if preferred_tool in self._tools_by_id else None
+                if target is None:
+                    target = self._default_tool_id or tools[0].id
+                self.tool_combo.setCurrentIndex(self.tool_combo.findData(target))
+                self._tool_id = target
+            self._previous_tool_id = self._tool_id
+        finally:
+            self.tool_combo.blockSignals(False)
+            self._tool_syncing = False
+
+    def _selected_isolation_side(self) -> str | None:
+        current = self.file_combo.currentData()
+        if not isinstance(current, str) or not current:
+            return None
+        return isolation_side(Path(current))
+
+    def _uses_generated_nc(self) -> bool:
+        return (
+            self._selected_isolation_side() is not None
+            and bool(self._tool_id)
+            and self._tool_id != self._default_tool_id
+        )
+
+    def _request_selection_load(self) -> None:
+        if self._generating:
+            return
+        current = self.file_combo.currentData()
+        if not isinstance(current, str) or not current:
+            return
+        path = Path(current)
+        side = isolation_side(path)
+        if side is not None and self._uses_generated_nc():
+            board_id = self.board_combo.currentData()
+            if not isinstance(board_id, str) or not board_id or not self._tool_id:
+                return
+            cached = self._generated.get((board_id, self._tool_id))
+            target = None
+            if cached is not None:
+                target = cached.top_path if side == "top" else cached.back_path
+            if target is not None and target.is_file():
+                self._emit_load(target)
+                return
+            self._start_generation(board_id, self._tool_id, side)
+            return
+        self._emit_load(path)
+
+    def _emit_load(self, path: Path) -> None:
+        self._loaded = False
+        self._engraving_depth = False
+        self._reset_depth()
+        self._apply_state()
+        self.load_requested.emit(str(path))
+
+    def _start_generation(self, board_id: str, tool_id: str, side: str) -> None:
+        self._generation_token += 1
+        token = self._generation_token
+        self._generating = True
+        self._pending_generation = (board_id, tool_id, side)
+        self._loaded = False
+        self.lines_label.setText("Генерация NC…")
+        self.lines_label.setVisible(True)
+        self._apply_state()
+
+        def work() -> None:
+            try:
+                result = self._tool_generator(self.repo_root, board_id, tool_id)
+            except Exception as exc:
+                detail = str(exc).strip() or exc.__class__.__name__
+                self.generation_finished.emit((token, None, detail))
+                return
+            self.generation_finished.emit((token, result, None))
+
+        threading.Thread(target=work, name="job-nc-generate", daemon=True).start()
+
+    def _on_generation_finished(self, payload: object) -> None:
+        if not isinstance(payload, tuple) or len(payload) != 3:
+            return
+        token, result, error = payload
+        if token != self._generation_token:
+            return
+        self._generating = False
+        pending = self._pending_generation
+        self._pending_generation = None
+        if error is not None:
+            self._generation_failed(str(error))
+            return
+        if not isinstance(result, GeneratedIsolation):
+            self._generation_failed("генератор вернул неожиданный результат")
+            return
+        self._generated[(result.board_id, result.tool_id)] = result
+        if pending is None:
+            self._apply_state()
+            return
+        board_id, tool_id, side = pending
+        current = self.file_combo.currentData()
+        if (
+            self.board_combo.currentData() != board_id
+            or self._tool_id != tool_id
+            or not isinstance(current, str)
+            or not current
+            or isolation_side(Path(current)) != side
+        ):
+            self._apply_state()
+            return
+        target = result.top_path if side == "top" else result.back_path
+        if target is None or not target.is_file():
+            self._generation_failed(f"нет isolation NC для стороны {side}")
+            return
+        self.lines_label.setVisible(False)
+        self._emit_load(target)
+
+    def _generation_failed(self, detail: str) -> None:
+        self.lines_label.setText("")
+        self.lines_label.setVisible(False)
+        self.add_alert(f"ошибка генерации NC: {detail}")
+        fallback = self._default_tool_id
+        if fallback is None and self._previous_tool_id in self._tools_by_id:
+            fallback = self._previous_tool_id
+        if fallback is not None and fallback in self._tools_by_id:
+            self._tool_syncing = True
+            self.tool_combo.blockSignals(True)
+            try:
+                self.tool_combo.setCurrentIndex(self.tool_combo.findData(fallback))
+                self._tool_id = fallback
+                self._previous_tool_id = fallback
+            finally:
+                self.tool_combo.blockSignals(False)
+                self._tool_syncing = False
+            self._request_selection_load()
+            return
+        self._loaded = False
+        self._apply_state()
+
+    def _cancel_generation(self) -> None:
+        self._generation_token += 1
+        self._generating = False
+        self._pending_generation = None
 
     def _fill_files(self, preferred_file: str) -> None:
         board_id = self.board_combo.currentData()
@@ -286,11 +488,10 @@ class JobPanel(QWidget):
             self.file_combo.addItem("Нет NC-файлов", "")
             self.file_combo.setCurrentIndex(0)
             return
-        self.file_combo.addItem("Выберите NC-файл", "")
         for path in files:
             self.file_combo.addItem(path.name, str(path))
         file_index = self.file_combo.findData(preferred_file) if preferred_file else -1
-        self.file_combo.setCurrentIndex(max(file_index, 0))
+        self.file_combo.setCurrentIndex(file_index)
 
     def _select_loaded_file(self, path: Path) -> None:
         target = path.resolve()
@@ -329,10 +530,15 @@ class JobPanel(QWidget):
         base = self._connected and not self._busy
         running = self._status in {"running", "paused"} or self._busy
         job_running = self._status in {"running", "paused"}
-        self.board_combo.setEnabled(base and not running and self._board_count > 0)
-        self.file_combo.setEnabled(base and not running and self._file_count > 0)
-        self.refresh_button.setEnabled(base and not running)
-        start_allowed = base and self._ready and self._loaded and not running
+        controls = base and not running and not self._generating
+        self.board_combo.setEnabled(controls and self._board_count > 0)
+        self.file_combo.setEnabled(controls and self._file_count > 0)
+        self.refresh_button.setEnabled(controls)
+        tool_enabled = (
+            controls and self._tool_count > 0 and self._selected_isolation_side() is not None
+        )
+        self.tool_combo.setEnabled(tool_enabled)
+        start_allowed = controls and self._ready and self._loaded
         stop_allowed = self._connected and job_running
         self.run_button.setEnabled(start_allowed or stop_allowed)
         self.run_button.setIcon(self._stop_icon if job_running else self._play_icon)
@@ -341,11 +547,11 @@ class JobPanel(QWidget):
         self.pause_button.setEnabled(self._connected and job_running)
         self.pause_button.setIcon(self._play_icon if paused else self._pause_icon)
         self.pause_button.setToolTip("Продолжить" if paused else "Пауза")
-        use_map = base and self._ready and not running and self._map_available
+        use_map = controls and self._ready and self._map_available
         self.use_map.setEnabled(use_map)
         if not use_map:
             self.use_map.setChecked(False)
-        depth_enabled = self._connected and self._engraving_depth
+        depth_enabled = self._connected and self._engraving_depth and not self._generating
         self.depth_slider.setEnabled(depth_enabled)
         self.depth_field.setEnabled(depth_enabled)
 

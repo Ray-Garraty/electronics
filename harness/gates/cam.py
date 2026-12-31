@@ -27,6 +27,7 @@ from harness.gates.gcode import (
 from harness.gates.machine import (
     MACHINE_DIR,
     Limits,
+    MachineConstraints,
     MachineError,
     board_fits_stock,
     load_limits,
@@ -131,7 +132,7 @@ def _limit(name: str, value: object) -> float:
     return float(value)
 
 
-def _override_document(path: Path) -> dict[str, object]:
+def load_cam_overrides(path: Path) -> dict[str, object]:
     if not path.is_file():
         return {}
     try:
@@ -186,7 +187,9 @@ def _within(name: str, value: float, maximum: float) -> None:
         raise CamError(f"{GATE}: cam override '{name}'={value:g} is outside (0, {maximum:g}]")
 
 
-def _load_g6(board_root: Path, board_sha: str, constraints_sha: str) -> G6Source:
+def load_g6_source(
+    board_root: Path, board_sha: str, constraints_sha: str | None = None
+) -> G6Source:
     path = board_root / MANIFEST_PATH
     if not path.is_file():
         raise CamError(
@@ -209,7 +212,7 @@ def _load_g6(board_root: Path, board_sha: str, constraints_sha: str) -> G6Source
         raise CamError(
             f"{GATE}: fabrication outputs belong to a different board than the G5-approved design"
         )
-    if document.get("constraints_sha256") != constraints_sha:
+    if constraints_sha is not None and document.get("constraints_sha256") != constraints_sha:
         raise CamError(
             f"{GATE}: fabrication outputs use different machine constraints than G5; "
             "re-run pcb gerbers"
@@ -301,15 +304,14 @@ def _require_g5(board_root: Path, board_sha: str, constraints_sha: str) -> Decis
         raise CamError(str(exc)) from exc
 
 
-def _render_millproject(
+def render_millproject_text(
     repo_root: Path,
     machine: str,
-    board_root: Path,
-    constraints: LoadedConstraints,
+    constraints: LoadedConstraints | MachineConstraints,
     limits: Limits,
     settings: CamSettings,
     mirror_axis_mm: float,
-) -> Path:
+) -> str:
     template = repo_root / MACHINE_DIR / machine / TEMPLATE_FILENAME
     if not template.is_file():
         raise CamError(f"{GATE}: machine profile template '{template}' is missing")
@@ -336,16 +338,31 @@ def _render_millproject(
         "MIRROR_AXIS": format_number(mirror_axis_mm),
     }
     try:
-        rendered = render_millproject(text, values)
+        return render_millproject(text, values)
     except MillprojectError as exc:
         raise CamError(f"{GATE}: {exc}") from exc
-    path = board_root / MILLPROJECT_PATH
-    path.parent.mkdir(parents=True, exist_ok=True)
+
+
+def _render_millproject(
+    repo_root: Path,
+    machine: str,
+    board_root: Path,
+    constraints: LoadedConstraints | MachineConstraints,
+    limits: Limits,
+    settings: CamSettings,
+    mirror_axis_mm: float,
+    path: Path | None = None,
+) -> Path:
+    rendered = render_millproject_text(
+        repo_root, machine, constraints, limits, settings, mirror_axis_mm
+    )
+    target = board_root / MILLPROJECT_PATH if path is None else path
+    target.parent.mkdir(parents=True, exist_ok=True)
     try:
-        path.write_text(rendered, encoding="utf-8")
+        target.write_text(rendered, encoding="utf-8")
     except OSError as exc:
-        raise CamError(f"{GATE}: cannot write '{path}': {exc}") from exc
-    return path
+        raise CamError(f"{GATE}: cannot write '{target}': {exc}") from exc
+    return target
 
 
 def _pcb2gcode_command(
@@ -398,14 +415,15 @@ def _pcb2gcode_version() -> str:
     return version[0] if version else "unknown"
 
 
-def _run_pcb2gcode(board_root: Path, millproject: Path, source: G6Source, dialect: Dialect) -> None:
-    directory = board_root / GCODE_DIR
-    directory.mkdir(parents=True, exist_ok=True)
-    staging = directory / ".pcb2gcode"
-    if staging.exists():
-        shutil.rmtree(staging)
-    staging.mkdir()
-    command = _pcb2gcode_command(board_root, millproject, source, staging, dialect)
+def run_pcb2gcode(
+    board_root: Path,
+    millproject: Path,
+    source: G6Source,
+    dialect: Dialect,
+    output_dir: Path,
+) -> None:
+    output_dir.mkdir(parents=True, exist_ok=True)
+    command = _pcb2gcode_command(board_root, millproject, source, output_dir, dialect)
     try:
         result = subprocess.run(  # noqa: S603  # G7: explicit argv, trusted pcb2gcode binary
             command,
@@ -416,12 +434,27 @@ def _run_pcb2gcode(board_root: Path, millproject: Path, source: G6Source, dialec
             timeout=TIMEOUT_SECONDS,
         )
     except subprocess.TimeoutExpired as exc:
-        shutil.rmtree(staging, ignore_errors=True)
         raise CamError(f"{GATE}: pcb2gcode exceeded the {TIMEOUT_SECONDS} s limit") from exc
+    if result.returncode != 0:
+        detail = result.stderr.strip() or result.stdout.strip() or "unknown error"
+        raise CamError(f"{GATE}: pcb2gcode failed: {detail}")
+    expected = ["isolation_top.nc", "drill.nc", "outline.nc"]
+    if source.copper_back is not None:
+        expected.insert(1, "isolation_back.nc")
+    for name in expected:
+        if not (output_dir / name).is_file():
+            raise CamError(f"{GATE}: pcb2gcode did not produce {name}")
+
+
+def _run_pcb2gcode(board_root: Path, millproject: Path, source: G6Source, dialect: Dialect) -> None:
+    directory = board_root / GCODE_DIR
+    directory.mkdir(parents=True, exist_ok=True)
+    staging = directory / ".pcb2gcode"
+    if staging.exists():
+        shutil.rmtree(staging)
+    staging.mkdir()
     try:
-        if result.returncode != 0:
-            detail = result.stderr.strip() or result.stdout.strip() or "unknown error"
-            raise CamError(f"{GATE}: pcb2gcode failed: {detail}")
+        run_pcb2gcode(board_root, millproject, source, dialect, staging)
         expected = [
             ("isolation_top.nc", ISOLATION_PATH),
             ("drill.nc", DRILL_PATH),
@@ -430,10 +463,7 @@ def _run_pcb2gcode(board_root: Path, millproject: Path, source: G6Source, dialec
         if source.copper_back is not None:
             expected.insert(1, ("isolation_back.nc", ISOLATION_BACK_PATH))
         for name, target in expected:
-            produced = staging / name
-            if not produced.is_file():
-                raise CamError(f"{GATE}: pcb2gcode did not produce {name}")
-            produced.replace(board_root / target)
+            (staging / name).replace(board_root / target)
     finally:
         shutil.rmtree(staging, ignore_errors=True)
 
@@ -444,21 +474,36 @@ _TOOL_CHANGE_MSG = re.compile(
 )
 
 
+def rewrite_isolation_tool_banner(
+    text: str, tip_mm: float, angle_deg: float, effective_diameter_mm: float
+) -> str:
+    tip = format_number(tip_mm)
+    angle = format_number(angle_deg)
+    width = format_number(effective_diameter_mm)
+    banner = (
+        f"(MSG, Change tool bit to V-bit {tip} мм, {angle}°)\n( isolation cut width {width} mm )"
+    )
+    replaced, count = _TOOL_CHANGE_MSG.subn(banner, text, count=1)
+    if count != 1:
+        raise CamError(f"{GATE}: isolation tool-change message not found")
+    return replaced
+
+
 def _rewrite_isolation_tool(board_root: Path, path: Path, constraints: LoadedConstraints) -> None:
     target = board_root / path
     try:
         text = target.read_text(encoding="utf-8")
     except OSError as exc:
         raise CamError(f"{GATE}: cannot read '{path}': {exc}") from exc
-    tip = format_number(constraints.isolation_tip_mm)
-    angle = format_number(constraints.isolation_angle_deg)
-    width = format_number(constraints.isolation_effective_diameter_mm)
-    banner = (
-        f"(MSG, Change tool bit to V-bit {tip} мм, {angle}°)\n( isolation cut width {width} mm )"
-    )
-    replaced, count = _TOOL_CHANGE_MSG.subn(banner, text, count=1)
-    if count != 1:
-        raise CamError(f"{GATE}: isolation tool-change message not found in '{path}'")
+    try:
+        replaced = rewrite_isolation_tool_banner(
+            text,
+            constraints.isolation_tip_mm,
+            constraints.isolation_angle_deg,
+            constraints.isolation_effective_diameter_mm,
+        )
+    except CamError as exc:
+        raise CamError(f"{exc} in '{path}'") from exc
     try:
         target.write_text(replaced, encoding="utf-8")
     except OSError as exc:
@@ -767,8 +812,8 @@ def check_g7(repo_root: Path, board_root: Path, board_id: str, machine: str) -> 
         dialect = load_dialect(repo_root, limits.gcode_dialect)
     except GcodeError as exc:
         raise CamError(str(exc)) from exc
-    source = _load_g6(board_root, board_sha, constraints.constraints_sha256)
-    overrides = _override_document(board_root / OVERRIDES_PATH)
+    source = load_g6_source(board_root, board_sha, constraints.constraints_sha256)
+    overrides = load_cam_overrides(board_root / OVERRIDES_PATH)
     settings = load_cam_settings(overrides, limits)
     registration_diameters = _registration_diameters(overrides)
     registration_depth = (

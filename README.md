@@ -380,7 +380,7 @@ groups and generator flags, so the generator cannot emit what the linter rejects
 `pcb <command> [--board ID]`:
 
 ```
-status · erc · drc · sim · gerbers · gcode · handoff · new-board · regenerate
+status · erc · drc · sim · gerbers · gcode · job-nc · handoff · new-board · regenerate
 check-deps · check-gitignore · lib report · parity · machine check · machine derive
 invariants render · invariants check · bom check · datasheet check · spec parse
 ```

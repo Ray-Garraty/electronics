@@ -131,6 +131,7 @@ from harness.stages.fabrication import check_board as check_fabrication_board
 from harness.stages.handoff import check_board as check_handoff_board
 from harness.stages.invariants import check_board as check_invariants_board
 from harness.stages.invariants import render_board
+from harness.stages.job_nc import JobNcError, generate_isolation_job
 from harness.stages.layout import check_board as check_layout_board
 from harness.stages.machine import derive_board
 from harness.stages.parity import check_board as check_parity_board
@@ -806,6 +807,12 @@ def _build_parser() -> argparse.ArgumentParser:
     gcode = commands.add_parser("gcode", help="render CAM, export G-code and run G7")
     _add_board_option(gcode)
     _add_reason_option(gcode)
+
+    job_nc = commands.add_parser(
+        "job-nc", help="generate operator-selected isolation NC under output/jobs/"
+    )
+    _add_board_option(job_nc)
+    job_nc.add_argument("--tool", required=True, metavar="TOOL_ID", help="isolation V-bit id")
 
     handoff = commands.add_parser("handoff", help="generate the runbook")
     _add_board_option(handoff)
@@ -2329,6 +2336,21 @@ def _layout(args: argparse.Namespace) -> int:
     return handlers[cast(str, args.layout_command)](args)
 
 
+def _job_nc(args: argparse.Namespace) -> int:
+    try:
+        root = _root()
+    except RepoError as exc:
+        return _fail(str(exc))
+    try:
+        context = resolve_context(root, board=cast(str | None, args.board))
+        result = generate_isolation_job(root, context.board_id, cast(str, args.tool))
+        payload = result.document(root)
+    except (JobNcError, ResolveError) as exc:
+        return _fail(str(exc))
+    print(json.dumps(payload, sort_keys=True))
+    return 0
+
+
 def _gerbers_lines(root: Path, result: Any) -> tuple[str, ...]:
     return (
         f"PASS: G6 process={result.process.id} layers={len(result.layers)} "
@@ -2444,6 +2466,7 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "layout": _layout,
     "gerbers": _gerbers,
     "gcode": _gcode,
+    "job-nc": _job_nc,
     "handoff": _handoff,
     "check-deps": _check_deps,
     "check-gitignore": _check_gitignore,

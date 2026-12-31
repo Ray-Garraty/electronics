@@ -362,7 +362,33 @@ def _select_tool(inventory: Inventory, use: str, expected_kind: str) -> MillTool
     return tool
 
 
-def _resolve_z_work(
+def select_inventory_mill(inventory: Inventory, tool_id: str) -> MillTool:
+    for tool in inventory.mills:
+        if tool.id == tool_id:
+            return tool
+    raise MachineError(f"{GATE}: inventory has no mill with id '{tool_id}'")
+
+
+def select_isolation_mill(inventory: Inventory, tool_id: str) -> MillTool:
+    tool = select_inventory_mill(inventory, tool_id)
+    if tool.use != "isolation":
+        raise MachineError(f"{GATE}: mill '{tool.id}' has use '{tool.use}', not 'isolation'")
+    if tool.kind != "V-bit":
+        raise MachineError(f"{GATE}: isolation mill '{tool.id}' must be a V-bit, got {tool.kind}")
+    if tool.angle_deg is None or tool.tip_mm is None:
+        raise MachineError(f"{GATE}: isolation mill '{tool.id}' has no angle or tip")
+    return tool
+
+
+def isolation_mill_diameter_mm(tool: MillTool, z_work_mm: float) -> float:
+    if tool.use != "isolation" or tool.kind != "V-bit":
+        raise MachineError(f"{GATE}: mill '{tool.id}' is not an isolation V-bit")
+    if tool.angle_deg is None or tool.tip_mm is None:
+        raise MachineError(f"{GATE}: isolation mill '{tool.id}' has no angle or tip")
+    return _quantize(vbit_effective_diameter_mm(tool.tip_mm, tool.angle_deg, z_work_mm))
+
+
+def resolve_z_work(
     limits: Limits,
     cam_overrides: Mapping[str, float],
 ) -> float:
@@ -474,7 +500,7 @@ def _derive(
     inventory = load_inventory(inventory_path)
     limits = load_limits(limits_path)
     _check_limits(limits)
-    z_work = _resolve_z_work(limits, cam_overrides)
+    z_work = resolve_z_work(limits, cam_overrides)
     if material is not None:
         _check_material(material, limits, z_work)
     isolation = _select_tool(inventory, "isolation", "V-bit")
@@ -483,9 +509,7 @@ def _derive(
         raise MachineError(f"{GATE}: isolation tool '{isolation.id}' has no angle or tip")
     if outline.diameter_mm is None:
         raise MachineError(f"{GATE}: outline tool '{outline.id}' has no diameter")
-    isolation_diameter = _quantize(
-        vbit_effective_diameter_mm(isolation.tip_mm, isolation.angle_deg, z_work)
-    )
+    isolation_diameter = isolation_mill_diameter_mm(isolation, z_work)
     outline_diameter = _quantize(endmill_effective_diameter_mm(outline.diameter_mm))
     _check_cached(isolation, isolation_diameter)
     _check_cached(outline, outline_diameter)

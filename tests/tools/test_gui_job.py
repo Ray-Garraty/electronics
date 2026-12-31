@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -59,6 +59,19 @@ def test_loading_emits_the_selected_path(app: QApplication, tmp_path: Path) -> N
     nc = gcode / "01_drill.nc"
     panel.file_combo.setCurrentIndex(panel.file_combo.findData(str(nc)))
     assert emitted == [str(nc)]
+
+
+def test_initial_file_combo_shows_dash_without_placeholder_option(
+    app: QApplication, tmp_path: Path
+) -> None:
+    _tool_repo(tmp_path)
+    panel = _panel(tmp_path)
+    assert panel.file_combo.currentIndex() == -1
+    assert panel.file_combo.placeholderText() == "—"
+    texts = [panel.file_combo.itemText(index) for index in range(panel.file_combo.count())]
+    assert "Выберите NC-файл" not in texts
+    assert "01_drill.nc" in texts
+    assert panel.file_combo.isEnabled()
 
 
 def test_board_without_nc_shows_empty_state(app: QApplication, tmp_path: Path) -> None:
@@ -186,3 +199,217 @@ def test_reset_clears_loaded_job_map_and_use_map(app: QApplication) -> None:
     assert panel.lines_label.isHidden()
     assert panel.progress.value() == 0
     assert panel.progress.isHidden()
+
+
+def _wait_until(predicate: Callable[[], bool], timeout: float = 3.0) -> None:
+    import time
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return
+        QApplication.processEvents()
+        time.sleep(0.005)
+    raise AssertionError("condition was not reached before the timeout")
+
+
+def _tool_repo(tmp_path: Path) -> Path:
+    board = tmp_path / "boards" / "alpha"
+    gcode = board / "gcode"
+    gcode.mkdir(parents=True)
+    (board / "board.yaml").write_text("machine: test\n", encoding="utf-8")
+    for name in ("01_drill.nc", "02_isolation_top.nc", "03_isolation_back.nc"):
+        (gcode / name).write_text("G0 X0\n", encoding="utf-8")
+    inventory = tmp_path / "lib" / "machine" / "test" / "inventory.yaml"
+    inventory.parent.mkdir(parents=True)
+    inventory.write_text(
+        "mills:\n"
+        "  - id: vbit_default\n"
+        "    type: V-bit\n"
+        "    angle_deg: 60\n"
+        "    tip_mm: 0.1\n"
+        "    use: isolation\n"
+        "    default: true\n"
+        "  - id: vbit_alt\n"
+        "    type: V-bit\n"
+        "    angle_deg: 30\n"
+        "    tip_mm: 0.1\n"
+        "    use: isolation\n"
+        "drills:\n"
+        "  - diameter_mm: 0.8\n",
+        encoding="utf-8",
+    )
+    return gcode
+
+
+def test_tool_combo_lists_isolation_vbits_and_only_enables_for_isolation_nc(
+    app: QApplication, tmp_path: Path
+) -> None:
+    gcode = _tool_repo(tmp_path)
+    panel = _panel(tmp_path)
+    emitted: list[str] = []
+    panel.load_requested.connect(emitted.append)
+    assert panel.tool_combo.count() == 2
+    assert panel.tool_combo.currentData() == "vbit_default"
+    assert not panel.tool_combo.isEnabled()
+    panel.file_combo.setCurrentIndex(panel.file_combo.findData(str(gcode / "01_drill.nc")))
+    assert emitted == [str(gcode / "01_drill.nc")]
+    assert not panel.tool_combo.isEnabled()
+    panel.file_combo.setCurrentIndex(panel.file_combo.findData(str(gcode / "02_isolation_top.nc")))
+    assert emitted[-1] == str(gcode / "02_isolation_top.nc")
+    assert panel.tool_combo.isEnabled()
+
+
+def test_default_tool_uses_standard_nc_and_alt_tool_generates_and_caches(
+    app: QApplication, tmp_path: Path
+) -> None:
+    from tools.cnc_sender.gui.job_tools import GeneratedIsolation
+
+    gcode = _tool_repo(tmp_path)
+    calls: list[tuple[Path, str, str]] = []
+    generated_top = tmp_path / "out" / "isolation_top.nc"
+    generated_back = tmp_path / "out" / "isolation_back.nc"
+
+    def fake_generator(repo_root: Path, board_id: str, tool_id: str) -> GeneratedIsolation:
+        calls.append((repo_root, board_id, tool_id))
+        generated_top.parent.mkdir(parents=True, exist_ok=True)
+        generated_top.write_text("G0 X0\n", encoding="utf-8")
+        generated_back.write_text("G0 X0\n", encoding="utf-8")
+        return GeneratedIsolation(board_id, tool_id, 0.1643, generated_top, generated_back)
+
+    panel = JobPanel(repo_root=tmp_path, tool_generator=fake_generator)
+    panel.set_connected(True)
+    panel.set_ready(True)
+    emitted: list[str] = []
+    panel.load_requested.connect(emitted.append)
+    panel.file_combo.setCurrentIndex(panel.file_combo.findData(str(gcode / "02_isolation_top.nc")))
+    assert emitted[-1] == str(gcode / "02_isolation_top.nc")
+    panel.tool_combo.setCurrentIndex(panel.tool_combo.findData("vbit_alt"))
+    _wait_until(lambda: emitted[-1] == str(generated_top))
+    assert calls == [(tmp_path, "alpha", "vbit_alt")]
+    assert panel.alerts.count() == 0
+    assert panel.tool_combo.isEnabled()
+
+    panel.file_combo.setCurrentIndex(panel.file_combo.findData(str(gcode / "03_isolation_back.nc")))
+    assert emitted[-1] == str(generated_back)
+    assert calls == [(tmp_path, "alpha", "vbit_alt")]
+
+
+def test_switching_back_to_default_uses_standard_nc(app: QApplication, tmp_path: Path) -> None:
+    from tools.cnc_sender.gui.job_tools import GeneratedIsolation
+
+    gcode = _tool_repo(tmp_path)
+    generated = tmp_path / "out" / "isolation_top.nc"
+
+    def fake_generator(repo_root: Path, board_id: str, tool_id: str) -> GeneratedIsolation:
+        generated.parent.mkdir(parents=True, exist_ok=True)
+        generated.write_text("G0 X0\n", encoding="utf-8")
+        return GeneratedIsolation(board_id, tool_id, 0.1643, generated, None)
+
+    panel = JobPanel(repo_root=tmp_path, tool_generator=fake_generator)
+    panel.set_connected(True)
+    panel.set_ready(True)
+    emitted: list[str] = []
+    panel.load_requested.connect(emitted.append)
+    panel.file_combo.setCurrentIndex(panel.file_combo.findData(str(gcode / "02_isolation_top.nc")))
+    panel.tool_combo.setCurrentIndex(panel.tool_combo.findData("vbit_alt"))
+    _wait_until(lambda: emitted[-1] == str(generated))
+    panel.tool_combo.setCurrentIndex(panel.tool_combo.findData("vbit_default"))
+    assert emitted[-1] == str(gcode / "02_isolation_top.nc")
+
+
+def test_generation_failure_alerts_and_reverts_to_default(
+    app: QApplication, tmp_path: Path
+) -> None:
+    from tools.cnc_sender.gui.job_tools import JobToolError
+
+    gcode = _tool_repo(tmp_path)
+
+    def fake_generator(repo_root: Path, board_id: str, tool_id: str) -> object:
+        raise JobToolError("pcb2gcode упал")
+
+    panel = JobPanel(repo_root=tmp_path, tool_generator=fake_generator)  # type: ignore[arg-type]
+    panel.set_connected(True)
+    panel.set_ready(True)
+    emitted: list[str] = []
+    panel.load_requested.connect(emitted.append)
+    panel.file_combo.setCurrentIndex(panel.file_combo.findData(str(gcode / "02_isolation_top.nc")))
+    panel.tool_combo.setCurrentIndex(panel.tool_combo.findData("vbit_alt"))
+    _wait_until(
+        lambda: panel.alerts.count() >= 1 and panel.tool_combo.currentData() == "vbit_default"
+    )
+    assert "pcb2gcode упал" in panel.alerts.item(panel.alerts.count() - 1).text()
+    assert emitted[-1] == str(gcode / "02_isolation_top.nc")
+    assert panel.tool_combo.isEnabled()
+
+
+def test_controls_are_disabled_while_generation_runs(app: QApplication, tmp_path: Path) -> None:
+    import threading
+
+    from tools.cnc_sender.gui.job_tools import GeneratedIsolation
+
+    gcode = _tool_repo(tmp_path)
+    generated = tmp_path / "out" / "isolation_top.nc"
+    started = threading.Event()
+    release = threading.Event()
+
+    def fake_generator(repo_root: Path, board_id: str, tool_id: str) -> GeneratedIsolation:
+        started.set()
+        release.wait(3.0)
+        generated.parent.mkdir(parents=True, exist_ok=True)
+        generated.write_text("G0 X0\n", encoding="utf-8")
+        return GeneratedIsolation(board_id, tool_id, 0.1643, generated, None)
+
+    panel = JobPanel(repo_root=tmp_path, tool_generator=fake_generator)
+    panel.set_connected(True)
+    panel.set_ready(True)
+    emitted: list[str] = []
+    panel.load_requested.connect(emitted.append)
+    panel.file_combo.setCurrentIndex(panel.file_combo.findData(str(gcode / "02_isolation_top.nc")))
+    panel.tool_combo.setCurrentIndex(panel.tool_combo.findData("vbit_alt"))
+    try:
+        assert started.wait(2.0)
+        assert panel.lines_label.text() == "Генерация NC…"
+        assert not panel.tool_combo.isEnabled()
+        assert not panel.file_combo.isEnabled()
+        assert not panel.board_combo.isEnabled()
+        assert not panel.refresh_button.isEnabled()
+        assert not panel.run_button.isEnabled()
+    finally:
+        release.set()
+    _wait_until(lambda: emitted[-1] == str(generated))
+    assert panel.tool_combo.isEnabled()
+
+
+def test_running_job_disables_tool_combo_and_board_change_resets_default(
+    app: QApplication, tmp_path: Path
+) -> None:
+    from tools.cnc_sender.gui.job_tools import GeneratedIsolation
+
+    gcode = _tool_repo(tmp_path)
+    alternate = tmp_path / "boards" / "beta"
+    (alternate / "gcode").mkdir(parents=True)
+    (alternate / "board.yaml").write_text("machine: test\n", encoding="utf-8")
+    (alternate / "gcode" / "01_isolation_top.nc").write_text("G0 X0\n", encoding="utf-8")
+    generated = tmp_path / "out" / "isolation_top.nc"
+
+    def fake_generator(repo_root: Path, board_id: str, tool_id: str) -> GeneratedIsolation:
+        generated.parent.mkdir(parents=True, exist_ok=True)
+        generated.write_text("G0 X0\n", encoding="utf-8")
+        return GeneratedIsolation(board_id, tool_id, 0.1643, generated, None)
+
+    panel = JobPanel(repo_root=tmp_path, tool_generator=fake_generator)
+    panel.set_connected(True)
+    panel.set_ready(True)
+    emitted: list[str] = []
+    panel.load_requested.connect(emitted.append)
+    panel.file_combo.setCurrentIndex(panel.file_combo.findData(str(gcode / "02_isolation_top.nc")))
+    panel.tool_combo.setCurrentIndex(panel.tool_combo.findData("vbit_alt"))
+    _wait_until(lambda: emitted[-1] == str(generated))
+    assert panel.tool_combo.isEnabled()
+    panel.update_job(JobState(status="running", line_count=10, lines_sent=1))
+    assert not panel.tool_combo.isEnabled()
+    panel.update_job(JobState(status="completed", line_count=10, lines_sent=10))
+    assert panel.tool_combo.isEnabled()
+    panel.board_combo.setCurrentIndex(panel.board_combo.findData("beta"))
+    assert panel.tool_combo.currentData() == "vbit_default"

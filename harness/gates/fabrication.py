@@ -81,6 +81,13 @@ class ExportedLayer:
 
 
 @dataclass(frozen=True)
+class ExportedProcess:
+    process: Process
+    layers: tuple[ExportedLayer, ...]
+    drill_path: Path
+
+
+@dataclass(frozen=True)
 class G6Result:
     process: Process
     board_sha256: str
@@ -143,7 +150,9 @@ def _claim_layer(directory: Path, layer: ProcessLayer) -> Path:
     return target
 
 
-def _export_gerbers(board_root: Path, process: Process) -> tuple[ExportedLayer, ...]:
+def _export_gerbers(
+    board_root: Path, process: Process, directory: Path | None = None
+) -> tuple[ExportedLayer, ...]:
     forbidden = set(process.forbidden_layers)
     selected = {layer.kicad_layer for layer in process.fabrication_layers()}
     overlap = sorted(selected & forbidden)
@@ -151,7 +160,7 @@ def _export_gerbers(board_root: Path, process: Process) -> tuple[ExportedLayer, 
         raise FabricationError(
             f"{GATE}: process '{process.id}' exports forbidden layer(s): {', '.join(overlap)}"
         )
-    directory = board_root / GERBER_DIR
+    directory = board_root / GERBER_DIR if directory is None else directory
     _clean_dir(directory)
     layer_names = [layer.kicad_layer for layer in process.fabrication_layers()]
     _run(
@@ -188,8 +197,8 @@ def _export_gerbers(board_root: Path, process: Process) -> tuple[ExportedLayer, 
     return exported
 
 
-def _export_drill(board_root: Path, process: Process) -> Path:
-    directory = board_root / DRILL_DIR
+def _export_drill(board_root: Path, process: Process, directory: Path | None = None) -> Path:
+    directory = board_root / DRILL_DIR if directory is None else directory
     _clean_dir(directory)
     _run(
         [
@@ -219,6 +228,16 @@ def _export_drill(board_root: Path, process: Process) -> Path:
     target = directory / process.drill_filename
     files[0].replace(target)
     return target
+
+
+def export_process_layers(board_root: Path, process_id: str, directory: Path) -> ExportedProcess:
+    try:
+        process = get_process(process_id)
+    except ProcessError as exc:
+        raise FabricationError(str(exc)) from exc
+    layers = _export_gerbers(board_root, process, directory / "gerbers")
+    drill_path = _export_drill(board_root, process, directory / "drill")
+    return ExportedProcess(process=process, layers=layers, drill_path=drill_path)
 
 
 def _parse_drill(path: Path) -> DrillFile:
@@ -560,8 +579,10 @@ __all__ = [
     "DrillHit",
     "DrillTool",
     "ExportedLayer",
+    "ExportedProcess",
     "FabricationError",
     "G6Result",
     "Outline",
     "check_g6",
+    "export_process_layers",
 ]

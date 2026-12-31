@@ -1,0 +1,209 @@
+"""Machine isolation V-bit options and runtime NC generation for the job panel."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import cast
+
+import yaml
+
+from harness.common.identifiers import ID_PATTERN, VARIANT_PATTERN
+from harness.schemas.manifest import INVENTORY_SCHEMA, ManifestError, validate_document
+
+
+class JobToolError(Exception):
+    """The GUI could not list tools or generate operator-selected isolation NC."""
+
+
+@dataclass(frozen=True)
+class VBitOption:
+    id: str
+    angle_deg: float
+    tip_mm: float
+    is_default: bool
+
+    @property
+    def label(self) -> str:
+        return f"{self.angle_deg:g}° · {self.tip_mm:g} мм"
+
+
+@dataclass(frozen=True)
+class GeneratedIsolation:
+    board_id: str
+    tool_id: str
+    effective_diameter_mm: float
+    top_path: Path
+    back_path: Path | None
+
+
+def _board_dir(repo_root: Path, board_id: str) -> Path | None:
+    if ID_PATTERN.fullmatch(board_id) is None:
+        return None
+    board = (repo_root / "boards" / board_id).resolve()
+    if board.parent != (repo_root / "boards").resolve() or not board.is_dir():
+        return None
+    return board
+
+
+def _board_machine(repo_root: Path, board_id: str) -> str | None:
+    board = _board_dir(repo_root, board_id)
+    if board is None:
+        return None
+    path = board / "board.yaml"
+    try:
+        raw = cast(object, yaml.safe_load(path.read_text(encoding="utf-8")))
+    except (OSError, yaml.YAMLError):
+        return None
+    if not isinstance(raw, dict):
+        return None
+    machine = cast(dict[str, object], raw).get("machine")
+    if not isinstance(machine, str) or ID_PATTERN.fullmatch(machine) is None:
+        return None
+    return machine
+
+
+def list_isolation_tools(repo_root: Path, board_id: str) -> tuple[VBitOption, ...]:
+    machine = _board_machine(repo_root, board_id)
+    if machine is None:
+        return ()
+    path = repo_root / "lib" / "machine" / machine / "inventory.yaml"
+    try:
+        raw = cast(object, yaml.safe_load(path.read_text(encoding="utf-8")))
+        validate_document(raw, INVENTORY_SCHEMA, str(path))
+    except (OSError, yaml.YAMLError, ManifestError):
+        return ()
+    if not isinstance(raw, dict):
+        return ()
+    mills = cast(dict[str, object], raw).get("mills")
+    if not isinstance(mills, list):
+        return ()
+    options: list[VBitOption] = []
+    for item in cast(list[object], mills):
+        if not isinstance(item, dict):
+            continue
+        record = cast(dict[str, object], item)
+        if record.get("use") != "isolation" or record.get("type") != "V-bit":
+            continue
+        tool_id = record.get("id")
+        angle = record.get("angle_deg")
+        tip = record.get("tip_mm")
+        is_default = record.get("default", False)
+        if (
+            not isinstance(tool_id, str)
+            or not isinstance(angle, int | float)
+            or isinstance(angle, bool)
+            or not isinstance(tip, int | float)
+            or isinstance(tip, bool)
+            or not isinstance(is_default, bool)
+        ):
+            continue
+        options.append(
+            VBitOption(
+                id=tool_id,
+                angle_deg=float(angle),
+                tip_mm=float(tip),
+                is_default=is_default,
+            )
+        )
+    return tuple(options)
+
+
+def default_tool_id(tools: tuple[VBitOption, ...]) -> str | None:
+    defaults = [tool for tool in tools if tool.is_default]
+    if len(defaults) == 1:
+        return defaults[0].id
+    if not defaults and len(tools) == 1:
+        return tools[0].id
+    return None
+
+
+def isolation_side(path: Path) -> str | None:
+    name = path.name.lower()
+    if "isolation" not in name:
+        return None
+    return "back" if "back" in name else "top"
+
+
+def _relative_path(repo_root: Path, value: object, label: str) -> Path:
+    if not isinstance(value, str) or not value:
+        raise JobToolError(f"harness job-nc не вернул путь {label}")
+    path = Path(value)
+    if not path.is_absolute():
+        path = repo_root / path
+    return path.resolve()
+
+
+def _parse_generated(root: Path, board_id: str, tool_id: str, stdout: str) -> GeneratedIsolation:
+    try:
+        payload = cast(object, json.loads(stdout))
+    except json.JSONDecodeError as exc:
+        raise JobToolError(f"harness job-nc вернул некорректный JSON: {exc}") from exc
+    if not isinstance(payload, dict):
+        raise JobToolError("harness job-nc вернул не объект JSON")
+    document = cast(dict[str, object], payload)
+    if document.get("board") != board_id or document.get("tool") != tool_id:
+        raise JobToolError("harness job-nc вернул ответ для другой платы или фрезы")
+    diameter = document.get("effective_diameter_mm")
+    if not isinstance(diameter, int | float) or isinstance(diameter, bool):
+        raise JobToolError("harness job-nc не вернул effective_diameter_mm")
+    top_path = _relative_path(root, document.get("isolation_top"), "isolation_top")
+    raw_back = document.get("isolation_back")
+    back_path = None if raw_back is None else _relative_path(root, raw_back, "isolation_back")
+    if not top_path.is_file():
+        raise JobToolError(f"сгенерированный файл не найден: {top_path.name}")
+    if back_path is not None and not back_path.is_file():
+        raise JobToolError(f"сгенерированный файл не найден: {back_path.name}")
+    return GeneratedIsolation(
+        board_id=board_id,
+        tool_id=tool_id,
+        effective_diameter_mm=float(diameter),
+        top_path=top_path,
+        back_path=back_path,
+    )
+
+
+def generate_isolation_job(repo_root: Path, board_id: str, tool_id: str) -> GeneratedIsolation:
+    if ID_PATTERN.fullmatch(board_id) is None:
+        raise JobToolError(f"некорректный id платы: {board_id}")
+    if VARIANT_PATTERN.fullmatch(tool_id) is None:
+        raise JobToolError(f"некорректный id фрезы: {tool_id}")
+    root = repo_root.resolve()
+    command = [
+        sys.executable,
+        "-m",
+        "harness.cli.main",
+        "job-nc",
+        "--board",
+        board_id,
+        "--tool",
+        tool_id,
+    ]
+    try:
+        result = subprocess.run(  # noqa: S603  # GUI: explicit argv, harness CLI generation
+            command,
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError as exc:
+        raise JobToolError(f"не удалось запустить генерацию NC: {exc}") from exc
+    if result.returncode != 0:
+        detail = result.stderr.strip() or result.stdout.strip() or f"код {result.returncode}"
+        raise JobToolError(detail)
+    return _parse_generated(root, board_id, tool_id, result.stdout)
+
+
+__all__ = [
+    "GeneratedIsolation",
+    "JobToolError",
+    "VBitOption",
+    "default_tool_id",
+    "generate_isolation_job",
+    "isolation_side",
+    "list_isolation_tools",
+]
