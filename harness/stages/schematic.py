@@ -105,11 +105,6 @@ def _check_supplied_netlist(netlist_path: Path, expected: Netlist) -> None:
         raise SchematicError("supplied netlist does not match the canonical circuit topology")
 
 
-def _strip_power_flag_glyph(kicad_text: str) -> str:
-    lines = [line for line in kicad_text.splitlines(keepends=True) if "xy -1.016 1.905" not in line]
-    return "".join(lines)
-
-
 def _render_semantic(
     kicad_text: str,
     metadata: SheetMetadata,
@@ -119,9 +114,7 @@ def _render_semantic(
         root = Path(tmp)
         design = root / "design"
         design.mkdir(parents=True, exist_ok=True)
-        (design / "schematic.kicad_sch").write_text(
-            _strip_power_flag_glyph(kicad_text), encoding="utf-8"
-        )
+        (design / "schematic.kicad_sch").write_text(kicad_text, encoding="utf-8")
         try:
             netlist_path = export_netlist_file(
                 design / "schematic.kicad_sch", root / "candidate.net", board_root

@@ -1,0 +1,5 @@
+Source: Texas Instruments SNOS631D (LMC6062), Rev. D, November 1994 revised March 2013.
+URL: https://static.chipdip.ru/lib/664/DOC046664462.pdf
+sha256(pdf): f1dd605c178f733cb3d38ceaa556c164c8cf52288cb645dd1d70bc8861b9775f
+Key: Ib 10 fA typ / 4 pA max (LMC6062AI, temperature extremes), Vos 100 uV typ / 350 uV max at 25 C / 900 uV max over temperature, RIN >10 Teraohm, GBW 100 kHz, slew rate 0.04 V/us, Avol 140 dB, supply 4.5-15 V, Iq 16 uA/amp, SOIC-8 (D), rail-to-rail output, pinout 1 OUTA / 2 INA- / 3 INA+ / 4 V- / 5 INB+ / 6 INB- / 7 OUTB / 8 V+.
+PDF not committed per operator decision; this text is the provenance record.

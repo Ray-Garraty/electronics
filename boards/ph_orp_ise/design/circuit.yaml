@@ -22,7 +22,7 @@ parts:
   R5: rc0603fr071kl
   R6: rc0603fr071kl
   R7: rc0603fr074k7l
-  U1: tlc4502cdr
+  U1: lmc6062aimx
   U2: ref3025aidbzr
   U3: ads1115idgsr
   C7:

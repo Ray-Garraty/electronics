@@ -121,6 +121,12 @@ decisions:
     topic: aindiff_filter
     decision: "Add C7 = 100 nF (cc0805krx7r9bb104, X7R 0805, on hand stock 1) between AIN0 and AIN1."
     rationale: "Operator approved a differential capacitor across the ADS1115 input pair. With R5/R6 = 1 kOhm it forms a differential low-pass filter (fc about 796 Hz, tau about 0.2 ms) that limits wideband input noise and provides a local charge reservoir during ADC sampling. C7 is X7R rather than the Y5V decoupling assortment so its value stays stable over temperature and bias. DC operating point and differential gain are unchanged; the 0.1-10 Hz noise check remains within the G4 budget."
+  - id: REQ-021
+    date: 2026-12-31
+    actor: operator+agent
+    topic: opamp_selection
+    decision: "Replace U1 TLC4502CDR with LMC6062AIMX/NOPB (LMC6062AI, SOIC-8); update TS §2.5 input-resistance requirement from 10^14 Ohm to 10^13 Ohm (10 Teraohm); record LMC6062AIMX as on-hand."
+    rationale: "Operator approved the replacement and the TS 2.5 relaxation via the runtime Question Tool. LMC6062 datasheet SNOS631D gives RIN >10 Teraohm, Ib 10 fA typ / 4 pA max (LMC6062AI, -40..+85 C), Vos 100 uV typ / 350 uV max at 25 C / 900 uV max over temperature, GBW 100 kHz, Avol 140 dB, supply 4.5-15 V, SOIC-8 with the same standard dual-opamp pinout. Input resistance dominates for source impedance up to 1 GOhm, and the typ 10 fA bias current improves high-Z accuracy over TLC4502. Worst-case 25 C Vos of two channels is 0.7 mV, inside the +/-1 mV SIM-002 band; the 1.8 mV over-temperature worst case is covered by two-point calibration and bench characterization. BOM records the part as on hand per operator answer."
 ```
 
 ## Datasheet verification (pre-G2)
@@ -153,6 +159,21 @@ Verified values:
 Corrections applied: TS §2.7 noise figure; TS §2.12 and REQ-010 TLC2652
 rationale. Open for Stage 2: exact orderable codes and the committed datasheet
 artifact. This note records verification only; it is not G-Param provenance.
+
+## Datasheet verification 2026-12-31: LMC6062
+
+Downloaded from the operator-provided ChipDip mirror, verified in /tmp, not
+committed:
+- LMC6062, TI SNOS631D (Rev. D, November 1994 revised March 2013), 10 pages,
+  sha256 `f1dd605c178f733cb3d38ceaa556c164c8cf52288cb645dd1d70bc8861b9775f`.
+- Verified values (LMC6062AI): Ib 10 fA typ / 4 pA max (boldface over
+  -40..+85 C), IOS 5 fA typ / 2 pA max, RIN >10 Teraohm, Vos 100 uV typ /
+  350 uV max at 25 C / 900 uV max over temperature, GBW 100 kHz, slew rate
+  0.04 V/us, Avol 140 dB, supply 4.5-15 V, Iq 16 uA/amp, rail-to-rail output,
+  SOIC-8 (D) pinout 1 OUTA / 2 INA- / 3 INA+ / 4 V- / 5 INB+ / 6 INB- /
+  7 OUTB / 8 V+.
+- Open: no 0.1-10 Hz noise curve is provided in SNOS631D; en is 83 nV/sqrt(Hz)
+  at 1 kHz, and the bench noise check remains the acceptance test.
 
 ## G1 approval
 
@@ -1044,4 +1065,38 @@ schematic_sha256: b2a2606e48b268a8584b5606e7d39f7df4f0215cbfb294ab9ecdc75ac582dd
 netlist_sha256: a2884ab20e412ee2801cc08da5ea6dd31386d98f2f1fef13bbc135a1e0c4b403
 svg_sha256: 5f53a50923ec2d466ccbcace864924f6b688f6914ba400db8dcc523c52894a26
 schematic_json_sha256: 6c44da01339f163d5d5a726434793e127897a619d06275714656eb1da081556a
+```
+
+## G2 approval 2026-12-31: LMC6062AIMX BOM
+
+Operator approved the LMC6062AIMX replacement and on-hand sourcing via the
+runtime Question Tool. Recorded at the operator's instruction; the agent did
+not self-approve.
+
+```yaml
+gate: G2
+approved: true
+date: 2026-12-31
+actor: operator
+rationale: "Operator approved the LMC6062AIMX op-amp replacement after TS §2.5 relaxation to >=10 TΩ and confirmed the part is on hand; selected/candidates CSVs updated."
+selected_sha256: ba2ac8f912138a3d6114d8667459cbe94a46aa068115966d74d6b75762525e99
+candidates_sha256: 4866445f724183e8282c22498f4b117ec39c5ab14a485cb637e098855b9f0335
+```
+
+## G3 approval 2026-12-31: LMC6062AIMX schematic
+
+Operator approved the regenerated schematic with U1 changed to
+LMC6062AIMX/NOPB via the runtime Question Tool. Recorded at the operator's
+instruction; the agent did not self-approve.
+
+```yaml
+gate: G3
+approved: true
+date: 2026-12-31
+actor: operator
+rationale: "Operator approved the LMC6062AIMX schematic replacement; deterministic ERC, geometry, drawing and G-Lib checks pass."
+schematic_sha256: 54f9102a8f4a2f60e239b265ec45991b49bc6f1914b3297450e7dfa7f27d25c3
+netlist_sha256: a2884ab20e412ee2801cc08da5ea6dd31386d98f2f1fef13bbc135a1e0c4b403
+svg_sha256: 224f2576dc58a4ffa09033f17623cbd9ad8dadd65decd3076da0bd21ce941872
+schematic_json_sha256: 04872eb00e63a8f705470597e4cb1b19fad2e9deabdefee807d9d14518dad7b7
 ```

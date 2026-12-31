@@ -1,5 +1,6 @@
 block,variant,vendor,sku,price_rub,stock,rationale
-opamp,tlc4502cdr,on-hand,on-hand,0,1,selected: lowest typ Ib stock part
+opamp,lmc6062aimx,on-hand,on-hand,0,1,"selected: highest-Z stock op-amp (Ib 10 fA typ, RIN >10 TΩ)"
+opamp,tlc4502cdr,on-hand,on-hand,0,1,alternative: previous stock part (Ib 1 pA typ)
 opamp,tlc2652aidr,not-purchased,n/a,0,0,alternative rejected by TS 2.12 (higher typ Ib)
 voltage_reference,ref3025aidbzr,on-hand,on-hand,0,1,selected: TS 2.12 stock part
 voltage_reference,ref3025eaidbzr,not-purchased,n/a,0,0,higher-accuracy alternative (0.1 %)

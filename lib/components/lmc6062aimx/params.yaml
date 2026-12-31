@@ -1,0 +1,39 @@
+- id: channels
+  raw: '2'
+  source: TI SNOS631D
+- id: ib_typ
+  raw: 10 fA
+  source: TI SNOS631D, Electrical Characteristics
+- id: ib_max
+  raw: 4 pA
+  source: TI SNOS631D, Electrical Characteristics (LMC6062AI, temperature extremes)
+- id: vos_typ
+  raw: 100 uV
+  source: TI SNOS631D, Electrical Characteristics
+- id: vos_max_25c
+  raw: 350 uV
+  source: TI SNOS631D, Electrical Characteristics (LMC6062AI, TJ = 25 C)
+- id: vos_max_over_temp
+  raw: 900 uV
+  source: TI SNOS631D, Electrical Characteristics (LMC6062AI, boldface limit)
+- id: rin
+  raw: '>10 Teraohm'
+  source: TI SNOS631D, Electrical Characteristics
+- id: gbw
+  raw: 100 kHz
+  source: TI SNOS631D
+- id: slew_rate
+  raw: 0.04 V/us
+  source: TI SNOS631D
+- id: avol
+  raw: 140 dB
+  source: TI SNOS631D, front page
+- id: supply
+  raw: 4.5 V to 15 V
+  source: TI SNOS631D
+- id: iq_per_amp
+  raw: 16 uA
+  source: TI SNOS631D, front page
+- id: package
+  raw: SOIC-8 (D)
+  source: TI SNOS631D

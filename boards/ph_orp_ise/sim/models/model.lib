@@ -1,14 +1,14 @@
 * ph_orp_ise Stage 4 SPICE models.
-* Sources: TI SLOS221B (TLC4502), TI SBVS032K (REF3025),
+* Sources: TI SNOS631D (LMC6062), TI SBVS032K (REF3025),
 * UMW BAT54 / Diodes Inc DS11005 (BAT54). Parameters are the datasheet
 * values used by the board; the op-amp is an idealised behavioural model.
 
-* TLC4502 channel: unity-gain-stable CMOS op-amp, Avol = 1e6.
+* LMC6062 channel: unity-gain-stable CMOS op-amp, Avol = 1e7 (140 dB).
 * Pins: + - out.  The supply pins are not modelled; the board rails are
-* within the datasheet 4-6 V range and the DC operating points stay inside it.
-.subckt TLC4502_OP inp inn out
-E1 out 0 inp inn 1e6
-.ends TLC4502_OP
+* within the datasheet 4.5-15 V range and the DC operating points stay inside it.
+.subckt LMC6062_OP inp inn out
+E1 out 0 inp inn 1e7
+.ends LMC6062_OP
 
 * REF3025 2.5 V series reference. Pins: IN OUT GND.
 .subckt REF3025 in out gnd

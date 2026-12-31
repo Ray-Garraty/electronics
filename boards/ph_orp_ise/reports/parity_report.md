@@ -1,7 +1,7 @@
 # Parity report
 
 - gate: G-Parity
-- schematic_sha256: b2a2606e48b268a8584b5606e7d39f7df4f0215cbfb294ab9ecdc75ac582dd7e
+- schematic_sha256: 54f9102a8f4a2f60e239b265ec45991b49bc6f1914b3297450e7dfa7f27d25c3
 - netlist_sha256: a2884ab20e412ee2801cc08da5ea6dd31386d98f2f1fef13bbc135a1e0c4b403
 - board_sha256: e0e9664528e9a8fd21a41d14f9dd76d96ea272a6231dcf3be324654f3de65480
 - refs: 21

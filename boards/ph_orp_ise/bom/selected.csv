@@ -1,5 +1,5 @@
 ref,variant,rationale
-U1,tlc4502cdr,TS 2.12 stock part; on hand
+U1,lmc6062aimx,TS 2.12 stock part; on hand
 U2,ref3025aidbzr,TS 2.12 stock part; on hand
 U3,ads1115idgsr,"ChipDip 200 RUB/unit, in stock Moscow"
 R1,rc0603fr0710kl,1 % 0603 kit; measured pair R1:R2 ratio <=0.1 % (REQ-014)
