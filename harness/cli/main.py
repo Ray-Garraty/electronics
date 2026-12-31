@@ -110,6 +110,7 @@ from harness.stages.circuit_edit import (
     parse_pin_pair,
     remove_ref,
     rename_net,
+    replace_ref,
     split_net,
     sync_board,
 )
@@ -117,6 +118,14 @@ from harness.stages.circuit_source import (
     CircuitGenerationError,
     promote_circuit,
     render_circuit,
+)
+from harness.stages.component_workflow import (
+    ComponentOutcome,
+    ComponentWorkflowError,
+    add_component,
+    check_component,
+    remove_component,
+    replace_component,
 )
 from harness.stages.fabrication import check_board as check_fabrication_board
 from harness.stages.handoff import check_board as check_handoff_board
@@ -312,6 +321,17 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     _add_board_option(ref_add)
 
+    ref_replace = ref_commands.add_parser(
+        "replace", help="replace a catalog part's declaration with a compatible variant"
+    )
+    ref_replace.add_argument("ref", metavar="REF")
+    ref_replace.add_argument("--variant", required=True, metavar="ID", help="catalog variant id")
+    ref_replace.add_argument("--value", metavar="V", help="explicit value override")
+    ref_replace.add_argument(
+        "--dry-run", action="store_true", help="validate and report without writing"
+    )
+    _add_board_option(ref_replace)
+
     circuit_net = circuit_commands.add_parser(
         "net", help="merge, split or rename nets on the canonical circuit source"
     )
@@ -338,6 +358,86 @@ def _build_parser() -> argparse.ArgumentParser:
         "--dry-run", action="store_true", help="validate and report without writing"
     )
     _add_board_option(net_rename)
+
+    component = commands.add_parser(
+        "component", help="edit one component and run the ordered G2/G3/G4 workflow"
+    )
+    component_commands = component.add_subparsers(dest="component_command", required=True)
+    component_add = component_commands.add_parser(
+        "add", help="add a part, then sync and run the ordered checks"
+    )
+    component_add.add_argument("ref", metavar="REF")
+    component_add.add_argument("--variant", metavar="ID", help="catalog variant id")
+    component_add.add_argument("--local", action="store_true", help="declare a board-local part")
+    component_add.add_argument("--value", metavar="V")
+    component_add.add_argument("--symbol", metavar="S")
+    component_add.add_argument("--footprint", metavar="F")
+    component_add.add_argument(
+        "--pin",
+        action="append",
+        default=[],
+        metavar="PIN=NET",
+        help="connect a pin to a net (repeatable)",
+    )
+    component_add.add_argument(
+        "--nc",
+        action="append",
+        default=[],
+        metavar="PIN",
+        help="mark a pin no-connect (repeatable)",
+    )
+    component_add.add_argument(
+        "--apply-sweep",
+        action="store_true",
+        help="apply mechanical refdes/BOM/local-part updates (default: report only)",
+    )
+    component_add.add_argument(
+        "--dry-run", action="store_true", help="validate and report without writing"
+    )
+    _add_board_option(component_add)
+
+    component_replace = component_commands.add_parser(
+        "replace", help="replace a compatible variant, then sync and run the ordered checks"
+    )
+    component_replace.add_argument("ref", metavar="REF")
+    component_replace.add_argument(
+        "--variant", required=True, metavar="ID", help="catalog variant id"
+    )
+    component_replace.add_argument("--value", metavar="V", help="explicit value override")
+    component_replace.add_argument(
+        "--apply-sweep",
+        action="store_true",
+        help="apply mechanical refdes/BOM/local-part updates (default: report only)",
+    )
+    component_replace.add_argument(
+        "--dry-run", action="store_true", help="validate and report without writing"
+    )
+    _add_board_option(component_replace)
+
+    component_remove = component_commands.add_parser(
+        "remove", help="remove a part, then sync and run the ordered checks"
+    )
+    component_remove.add_argument("ref", metavar="REF")
+    remove_selector = component_remove.add_mutually_exclusive_group()
+    remove_selector.add_argument(
+        "--merge", metavar="A=B", help="merge the two nets the part bridged, A into B"
+    )
+    remove_selector.add_argument("--keep-nets", action="store_true", help="leave the nets separate")
+    component_remove.add_argument(
+        "--apply-sweep",
+        action="store_true",
+        help="apply mechanical refdes/BOM/local-part updates (default: report only)",
+    )
+    component_remove.add_argument(
+        "--dry-run", action="store_true", help="validate and report without writing"
+    )
+    _add_board_option(component_remove)
+
+    component_check = component_commands.add_parser(
+        "check", help="rerun circuit check and the ordered G2/G3/G4 gates"
+    )
+    component_check.add_argument("ref", nargs="?", metavar="REF")
+    _add_board_option(component_check)
 
     sim = commands.add_parser("sim", help="run the Stage 4 ngspice G4 gate")
     _add_board_option(sim)
@@ -1203,7 +1303,8 @@ def _circuit_edit(args: argparse.Namespace, root: Path, context: Context) -> int
     try:
         command = cast(str, args.circuit_command)
         if command == "ref":
-            if cast(str, args.ref_command) == "remove":
+            ref_command = cast(str, args.ref_command)
+            if ref_command == "remove":
                 merge = parse_merge(cast(str, args.merge)) if args.merge else None
                 result = remove_ref(
                     root,
@@ -1213,7 +1314,7 @@ def _circuit_edit(args: argparse.Namespace, root: Path, context: Context) -> int
                     keep_nets=bool(args.keep_nets),
                     dry_run=bool(args.dry_run),
                 )
-            else:
+            elif ref_command == "add":
                 pins = dict(parse_pin_net(spec) for spec in cast(list[str], args.pin))
                 result = add_ref(
                     root,
@@ -1226,6 +1327,15 @@ def _circuit_edit(args: argparse.Namespace, root: Path, context: Context) -> int
                     footprint=cast(str | None, args.footprint),
                     pin_nets=pins,
                     no_connect=cast(list[str], args.nc),
+                    dry_run=bool(args.dry_run),
+                )
+            else:
+                result = replace_ref(
+                    root,
+                    context.root,
+                    cast(str, args.ref),
+                    variant=cast(str, args.variant),
+                    value=cast(str | None, args.value),
                     dry_run=bool(args.dry_run),
                 )
         elif cast(str, args.net_command) == "merge":
@@ -1315,6 +1425,98 @@ def _circuit(args: argparse.Namespace) -> int:
         f"components={promotion.components} nets={promotion.nets}"
     )
     return 0
+
+
+def _print_component_outcome(outcome: ComponentOutcome, root: Path, context: Context) -> int:
+    print(format_context(context, root))
+    edit = outcome.edit
+    sync = outcome.sync
+    if edit is not None:
+        if edit.dry_run:
+            for finding in edit.findings:
+                print(f"sweep: {finding.line()}")
+            print(
+                f"DRY-RUN: {outcome.action} {outcome.ref} "
+                f"components={edit.parts} nets={edit.nets} (no files written)"
+            )
+        else:
+            print(
+                f"circuit={edit.circuit_path.relative_to(root).as_posix()} "
+                f"components={edit.parts} nets={edit.nets}"
+            )
+    if sync is not None:
+        for path in sync.applied:
+            print(f"applied: {path}")
+        for finding in sync.findings:
+            print(f"sweep: {finding.line()}")
+        if sync.report_only:
+            print(f"sync: report-only findings={len(sync.findings)} (no files written)")
+        else:
+            print(f"sync: applied={len(sync.applied)} human_findings={len(sync.findings)}")
+    for gate in outcome.gates:
+        status = "PASS" if gate.ok else "FAIL"
+        detail = f": {gate.detail}" if gate.detail else ""
+        print(f"gate {gate.gate}: {status}{detail}")
+    for step in outcome.next_steps:
+        print(f"next: {step}")
+    outcome_json = json.dumps(outcome.to_dict(), sort_keys=True, separators=(",", ":"))
+    print(f"outcome: {outcome_json}")
+    return 0 if outcome.ok else 1
+
+
+def _component(args: argparse.Namespace) -> int:
+    try:
+        root = _root()
+    except RepoError as exc:
+        return _fail(str(exc))
+    try:
+        context = resolve_context(root, board=cast(str | None, args.board))
+    except ResolveError as exc:
+        return _fail(str(exc))
+    try:
+        command = cast(str, args.component_command)
+        if command == "add":
+            pins = dict(parse_pin_net(spec) for spec in cast(list[str], args.pin))
+            outcome = add_component(
+                root,
+                context,
+                cast(str, args.ref),
+                variant=cast(str | None, args.variant),
+                local=bool(args.local),
+                value=cast(str | None, args.value),
+                symbol=cast(str | None, args.symbol),
+                footprint=cast(str | None, args.footprint),
+                pin_nets=pins,
+                no_connect=cast(list[str], args.nc),
+                apply_sweep=bool(args.apply_sweep),
+                dry_run=bool(args.dry_run),
+            )
+        elif command == "replace":
+            outcome = replace_component(
+                root,
+                context,
+                cast(str, args.ref),
+                variant=cast(str, args.variant),
+                value=cast(str | None, args.value),
+                apply_sweep=bool(args.apply_sweep),
+                dry_run=bool(args.dry_run),
+            )
+        elif command == "remove":
+            merge = parse_merge(cast(str, args.merge)) if args.merge else None
+            outcome = remove_component(
+                root,
+                context,
+                cast(str, args.ref),
+                merge=merge,
+                keep_nets=bool(args.keep_nets),
+                apply_sweep=bool(args.apply_sweep),
+                dry_run=bool(args.dry_run),
+            )
+        else:
+            outcome = check_component(root, context, cast(str | None, args.ref))
+    except (ComponentWorkflowError, CircuitEditError) as exc:
+        return _fail(str(exc))
+    return _print_component_outcome(outcome, root, context)
 
 
 def _sim_lines(root: Path, result: Any) -> tuple[str, ...]:
@@ -2235,6 +2437,7 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "erc": _erc,
     "schematic": _schematic,
     "circuit": _circuit,
+    "component": _component,
     "sim": _sim,
     "parity": _parity,
     "drc": _drc,

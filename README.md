@@ -92,7 +92,7 @@ datasheet presence; human approval.
 
 ```
 topology (committed; the ONLY machine source of topology)
-  │ edits only via: ref add|remove · net merge|split|rename  [--dry-run]
+  │ edits only via: ref add|replace|remove · net merge|split|rename  [--dry-run]
   ▼ vendored engine: one resolved drawing per netlist, one run
   ├──► KiCad schematic  (generated but COMMITTED; flat sheet; symbols snapshotted)
   ├──► canonical netlist (generated)
@@ -108,7 +108,11 @@ that writes the mechanical updates (remove deleted refs, add a new ref only when
 exactly one sheet/group destination follows from circuit connectivity, BOM
 placeholders in the `ref,variant,rationale` format, `board.yaml:local_parts`).
 Invariants that mention a removed ref/net and ambiguous sheet/group destinations
-stay human-only findings. Edited YAML is validated against its schema before an
+stay human-only findings. `pcb component add|replace|remove` wraps the circuit edit,
+the mechanical sync (explicit `--apply-sweep`) and the ordered G2/G3/G4 checks, stops
+at the first failure, and reports next steps and approval needs; it never records
+human approvals or edits human-owned inputs. `pcb component check` resumes after
+approvals. Edited YAML is validated against its schema before an
 atomic write. Shared blocks are flattened into the single
 sheet; no child-sheet references. A separate placement pass for the image is
 forbidden. The agent MUST read image + sidecar in-stage, reconstruct every

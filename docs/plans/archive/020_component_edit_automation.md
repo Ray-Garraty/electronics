@@ -90,8 +90,8 @@ uncertainty: med
       (68.3 KiB), TASK-2 112,563 B (109.9 KiB), TASK-3 89,717 B (87.6 KiB), TASK-4 54,373 B
       (53.1 KiB), TASK-5 141,358 B (138.0 KiB after the added context/pipeline reads), TASK-6
       60,183 B (58.8 KiB), TASK-7 67,234 B (65.7 KiB), TASK-8 96,808 B (94.5 KiB); all <=150 KiB.
-- [ ] TASK-1 baseline commands, context-byte counts and per-operation step counts are not recorded yet;
-      TASK-1 must record them before implementation cards change behavior.
+- [x] TASK-1 baseline commands, context-byte counts and per-operation step counts
+      recorded in `/tmp/opencode/component_020_recon/RESULTS.md` before implementation.
 
 ## Adversarial probes
 
@@ -282,7 +282,7 @@ Closing TASK-8 runs each fault class RED-first on scratch copies under
         tests/checks/test_schematic_component_scripts.py -q`; wrapper invocation on the fixture.
       VALIDATES: AGENTS DRY and harness/ board-agnostic rules; skill context-budget promise.
 
-- [ ] TASK-5: Add the component workflow orchestrator and CLI commands
+- [x] TASK-5: Add the component workflow orchestrator and CLI commands
       DEPENDS ON: TASK-2, TASK-3, TASK-4
       PRECONDITIONS: TASK-2 adds `replace_ref`; TASK-3 makes standalone symbols fail-closed; TASK-4
         exposes the context builder; existing `add_ref`, `remove_ref`, `sync_board` and stage
@@ -338,7 +338,7 @@ Closing TASK-8 runs each fault class RED-first on scratch copies under
       VALIDATES: README §7 gate order and human approvals; README §3 topology commands; AGENTS
         fail-closed/no-silent-downgrade rules.
 
-- [ ] TASK-6: Amend README Stage 3 for replace and the component workflow
+- [x] TASK-6: Amend README Stage 3 for replace and the component workflow
       DEPENDS ON: TASK-5
       PRECONDITIONS: TASK-5 exposes the new CLI surface; D-1 records operator approval for the README
         §3 amendment; no gate definition or approval-hash rule changes in this card.
@@ -373,7 +373,7 @@ Closing TASK-8 runs each fault class RED-first on scratch copies under
       VERIFICATION: `make check`; targeted grep; `git diff --name-only`.
       VALIDATES: README §3 Stage 3 command contract; D-1 operator approval.
 
-- [ ] TASK-7: Rewrite the component skill around the automated workflow
+- [x] TASK-7: Rewrite the component skill around the automated workflow
       DEPENDS ON: TASK-5, TASK-6
       PRECONDITIONS: TASK-5 commands are documented and TASK-6 amends README §3; the skill remains the
         single operator-facing workflow guide and the context/approval helpers still work.
@@ -411,7 +411,7 @@ Closing TASK-8 runs each fault class RED-first on scratch copies under
       VERIFICATION: helper smoke commands; `make check`; targeted grep.
       VALIDATES: README Stage 2–4 workflow; AGENTS operator interaction rules.
 
-- [ ] TASK-8: Run the closing adversarial probes and record the context reduction
+- [x] TASK-8: Run the closing adversarial probes and record the context reduction
       DEPENDS ON: TASK-5, TASK-6, TASK-7
       PRECONDITIONS: all implementation cards are green; TASK-1 baseline results retained under
         `/tmp/opencode/component_020_recon/`; scratch copies may use fixture boards only.
@@ -474,6 +474,6 @@ Closing TASK-8 runs each fault class RED-first on scratch copies under
 
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same
 step as the work, and an unticked card is not done.
-status: pending
-current_task: TASK-5
+status: completed
+current_task: none
 last_updated: 2026-12-31
