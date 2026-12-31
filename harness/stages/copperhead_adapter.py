@@ -24,6 +24,11 @@ from harness.schemas.manifest import (
     ManifestError,
     validate_document,
 )
+from harness.stages.schematic_placement import (
+    SchematicPlacementError,
+    validate_placement_plan,
+)
+from harness.stages.symbol_units import SymbolMergeError, merge_power_units
 
 LAYOUT_PATH = Path("design") / "schematic_layout.yaml"
 INTENT_PATH = Path("design") / "schematic.intent.json"
@@ -213,11 +218,15 @@ def _symbol_cache(required: set[str], symbols: Mapping[str, str]) -> str:
             )
         names.append(short)
         blocks.append(block)
-    return (
+    cache = (
         '(kicad_symbol_lib\n\t(version 20241209)\n\t(generator "pcb-harness")\n'
         + "\n".join(blocks)
         + "\n)\n"
     )
+    try:
+        return merge_power_units(cache)
+    except SymbolMergeError as exc:
+        raise CopperheadInputError(str(exc)) from exc
 
 
 def _intent(
@@ -275,6 +284,10 @@ def build_intent(board_root: Path, work_dir: Path) -> Path:
     except CircuitError as exc:
         raise CopperheadInputError(str(exc)) from exc
     groups = _layout_groups(layout.get("sheets"), circuit.parts)
+    try:
+        validate_placement_plan(layout, groups, circuit)
+    except SchematicPlacementError as exc:
+        raise CopperheadInputError(str(exc)) from exc
     schematic_path = board / SCHEMATIC_PATH
     try:
         schematic_text = schematic_path.read_text(encoding="utf-8")

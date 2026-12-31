@@ -80,3 +80,24 @@ def test_merged_power_unit_drops_the_removed_unit_instance() -> None:
     placed = child_lists(root, "symbol")
     assert len(placed) == 1
     assert child_value(placed[0], "lib_id") == "local:OPAMP"
+
+
+def _cache_from_schematic(text: str) -> str:
+    start = text.index('    (symbol "local:OPAMP"')
+    end = text.index("\n  (symbol (lib_id", start)
+    inner = text[start:end]
+    assert inner.endswith(")")
+    symbol = inner[:-1].replace('"local:OPAMP"', '"OPAMP"', 1)
+    return f"(kicad_symbol_lib\n  (version 20241209)\n{symbol}\n)\n"
+
+
+def test_merge_power_units_accepts_kicad_symbol_lib_cache() -> None:
+    merged = merge_power_units(_cache_from_schematic(OPAMP))
+    root = parse(merged)
+    assert merged.startswith("(kicad_symbol_lib")
+    symbols = [symbol for symbol in child_lists(root, "symbol") if scalar(symbol, 1) == "OPAMP"]
+    assert len(symbols) == 1
+    assert [scalar(sub, 1) for sub in child_lists(symbols[0], "symbol")] == [
+        "OPAMP_1_1",
+        "OPAMP_2_1",
+    ]

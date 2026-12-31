@@ -272,8 +272,14 @@ labels touch neither lines nor each other. The schematic reads at 100 % zoom.
 
 These rules apply to every board and every schematic candidate. A board's layout file
 selects membership, reading order and titles, but MUST NOT relax the grouping rules.
-The partition is authored once in `design/schematic_layout.yaml` (`sheets` and block
-metadata) and is validated before placement (§7 BLOCK-01).
+The partition is authored once in `design/schematic_layout.yaml` (`sheets`, block
+titles in `block_titles`, row order in `placement.rows`, and split-unit assignment in
+`placement.units`) and is validated before placement (§7 BLOCK-01). `placement.rows`
+is an ordered list of rows, each listing block ids left to right; `block_titles`
+supplies the functional heading displayed on the frame; `placement.units` assigns a
+split-package unit such as `U1B` together with its directly attached local wiring to
+another block. The Stage 3 placement pass consumes these metadata deterministically
+after the copperhead draft and preserves the canonical netlist.
 
 Terms:
 - **Functional cascade (block)** — one complete signal stage from its source to its

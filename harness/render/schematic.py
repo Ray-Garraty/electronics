@@ -5,7 +5,7 @@ import itertools
 import json
 import math
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from functools import cache, lru_cache
 from typing import cast
 from xml.etree import ElementTree
@@ -173,7 +173,7 @@ def _note_list(notes: Iterable[str]) -> tuple[str, ...]:
     return tuple(note.strip() for note in notes if note.strip())
 
 
-def render_readable_svg(
+def render_readable_svg(  # noqa: C901
     raw: str,
     sidecar: Mapping[str, object],
     title: str,
@@ -184,6 +184,8 @@ def render_readable_svg(
     ports: Iterable[tuple[str, str, Point]] | None = None,
     value_map: Mapping[str, str] | None = None,
     hidden_texts: Iterable[str] | None = None,
+    headings: Iterable[str] | None = None,
+    wires: Iterable[tuple[Point, Point]] | None = None,
     date: str = "",
     notes: Iterable[str] = (),
     engine: str = "",
@@ -210,6 +212,8 @@ def render_readable_svg(
     if value_map is not None:
         visible = _apply_values(visible, sidecar, value_map)
     visible = _dedupe(visible)
+    if wires:
+        visible = _recolour_wires(visible, wires)
     visible = _layout_texts(
         visible,
         sidecar,
@@ -217,6 +221,7 @@ def render_readable_svg(
         body_boxes or (),
         ports or (),
         value_map,
+        headings=headings,
     )
     visible = _dedupe(visible)
     visible = _drop_zero_length(visible)
@@ -520,7 +525,7 @@ def _add_junctions(svg: str, junctions: Iterable[Point]) -> str:
             continue
         circles.append(
             f'<circle class="dot" cx="{point[0]:.4f}" cy="{point[1]:.4f}" '
-            'r="0.508" fill="#000000"/>'
+            f'r="0.508" fill="{_COLOUR_WIRE}"/>'
         )
     if not circles:
         return svg
@@ -627,7 +632,7 @@ _TIER_KEYS = {
     "head": "heading",
     "title": "title",
 }
-_POWER_NET_RE = re.compile(r"^(?:[+-]|(?:A|D)?GND$|V(?:CC|DD|EE|SS|REF|BUS))")
+_POWER_NET_RE = re.compile(r"^(?:[+-]|(?:A|D)?GND$|V(?:CC|DD|EE|SS|BUS))")
 
 
 def _text_tier_size(css: str) -> float:
@@ -665,7 +670,47 @@ def _nearest_point(
     return best
 
 
-def _classify_text(
+def _recolour_wires(svg: str, segments: Iterable[tuple[Point, Point]]) -> str:
+    expected: set[tuple[tuple[float, float], tuple[float, float]]] = set()
+    for start, end in segments:
+        expected.add((_point_unique(start), _point_unique(end)))
+        expected.add((_point_unique(end), _point_unique(start)))
+
+    def repl(match: re.Match[str]) -> str:
+        tag = match.group(0)
+        attrs = dict(_ATTR_RE.findall(tag))
+        points = _path_points(attrs.get("d") or "")
+        if not points or len(points) != 2:
+            return tag
+        pair = (_point_unique(points[0]), _point_unique(points[1]))
+        if pair not in expected:
+            return tag
+        tag = _set_element_attr(tag, "class", "wire")
+        style = attrs.get("style")
+        if style is not None:
+            style = re.sub(r"stroke:#[0-9a-fA-F]{3,8}", f"stroke:{_COLOUR_WIRE}", style)
+            if _COLOUR_WIRE not in style:
+                style += f";stroke:{_COLOUR_WIRE}"
+            tag = _set_element_attr(tag, "style", style)
+        else:
+            tag = _set_element_attr(tag, "style", f"fill:none;stroke:{_COLOUR_WIRE}")
+        return tag
+
+    return _PATH_TAG_RE.sub(repl, svg)
+
+
+def _set_element_attr(tag: str, name: str, value: str) -> str:
+    pattern = re.compile(rf'\b{re.escape(name)}="[^"]*"')
+    if pattern.search(tag):
+        return pattern.sub(f'{name}="{value}"', tag, count=1)
+    return tag[:-2].rstrip() + f' {name}="{value}" />'
+
+
+def _inside_point(box: Box, point: Point, pad: float = 1.6) -> bool:
+    return box[0] - pad <= point[0] <= box[2] + pad and box[1] - pad <= point[1] <= box[3] + pad
+
+
+def _classify_text(  # noqa: C901
     content: str,
     x: float,
     y: float,
@@ -674,7 +719,11 @@ def _classify_text(
     net_names: frozenset[str],
     pin_list: list[tuple[tuple[str, str], Point]],
     ports: list[tuple[str, str, Point]],
+    body_list: Sequence[Box] = (),
+    headings: frozenset[str] = frozenset(),
 ) -> tuple[str, str, tuple[str, str] | None]:
+    if content in headings:
+        return "head", "", None
     for ref in reference_list:
         if content == ref or _is_ref(content, ref):
             return "reference", "", None
@@ -686,21 +735,29 @@ def _classify_text(
         x, y, [(f"{net}\0{kind}", point) for net, kind, point in ports if net == content]
     )
     port_dist = port_hit[0] if port_hit is not None else None
+    inside = any(_inside_point(box, (x, y)) for box in body_list)
     if content in net_names:
         css = "power" if _is_power_net(content) else "net"
         if port_dist is not None and port_dist < 2.5:
             return css, "", None
-        if pin_hit is not None and pin_dist is not None and pin_dist < 14.0:
+        if inside and pin_hit is not None and pin_dist is not None and pin_dist < 14.0:
             key = cast(tuple[str, str], pin_hit[1])
-            passive = key[0][:1].upper() in {"C", "R", "L", "D", "F"}
-            if not (passive and css == "power"):
-                return "pin-name", "", key
+            return "pin-name", "", key
         return css, "", None
+    if re.fullmatch(r"[0-9]+", content):
+        number_hit = _nearest_point(
+            x,
+            y,
+            [(key, point) for key, point in pin_list if key[1] == content],
+        )
+        if number_hit is not None and number_hit[0] < 9.0:
+            return "pin-number", "", cast(tuple[str, str], number_hit[1])
     if pin_hit is not None and pin_dist is not None and pin_dist < 14.0:
         key = cast(tuple[str, str], pin_hit[1])
         if content == key[1] and pin_dist < 9.0:
             return "pin-number", "", key
-        return "pin-name", "", key
+        if inside and pin_dist < 9.0 and re.fullmatch(r"[A-Za-z0-9_+\-./]+", content):
+            return "pin-name", "", key
     return "value", "", None
 
 
@@ -771,8 +828,11 @@ def _layout_texts(  # noqa: C901
     body_boxes: Iterable[tuple[str, Box]],
     ports: Iterable[tuple[str, str, Point]],
     value_map: Mapping[str, str] | None,
+    *,
+    headings: Iterable[str] | None = None,
 ) -> str:
     references, values, net_names = _sidecar_sets(sidecar)
+    heading_set = frozenset(headings or ())
     value_set = set(values)
     if value_map:
         value_set.update(value_map.values())
@@ -807,12 +867,23 @@ def _layout_texts(  # noqa: C901
             continue
         anchor = attrs.get("text-anchor", "start")
         css, _, pin_key = _classify_text(
-            content, x, y, sorted(references), frozenset(value_set), net_names, pin_list, port_list
+            content,
+            x,
+            y,
+            sorted(references),
+            frozenset(value_set),
+            net_names,
+            pin_list,
+            port_list,
+            all_bodies,
+            heading_set,
         )
         size = _text_tier_size(css)
         fill = (
             _COLOUR_PIN
             if css == "pin-number"
+            else _COLOUR_HEAD
+            if css == "head"
             else _COLOUR_WIRE
             if css in {"net", "power"}
             else "#000000"
@@ -866,6 +937,7 @@ def _layout_texts(  # noqa: C901
                 "pin-name": 1,
                 "reference": 2,
                 "value": 3,
+                "head": 1,
                 "net": 4,
                 "power": 5,
             }.get(str(records[index].get("css", "value")), 6),

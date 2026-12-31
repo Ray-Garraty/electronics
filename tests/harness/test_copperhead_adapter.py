@@ -250,3 +250,40 @@ def test_malformed_standalone_symbol_fails_closed(tmp_path: Path) -> None:
     )
     with pytest.raises(CopperheadInputError, match=r"standalone symbol snapshot .* malformed"):
         build_intent(board_root, tmp_path / "work")
+
+
+def test_ph_cache_merges_split_power_unit(tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    build_intent(REPO / "boards" / "ph_orp_ise", work)
+    cache = (work / SYMBOL_CACHE_PATH).read_text(encoding="utf-8")
+    assert "LMC6062_3_1" not in cache
+    root = parse(cache)
+    symbols = [s for s in child_lists(root, "symbol") if scalar(s, 1) == "LMC6062"]
+    assert len(symbols) == 1
+    units = {scalar(sub, 1): sub for sub in child_lists(symbols[0], "symbol")}
+    assert sorted(units) == ["LMC6062_1_1", "LMC6062_2_1"]
+    pins = {child_value(pin, "number") for pin in child_lists(units["LMC6062_1_1"], "pin")}
+    assert {"4", "8"} <= pins
+
+
+@pytest.mark.parametrize(
+    ("case", "match"),
+    [
+        ("title", r"block_titles names unknown block 'bogus'"),
+        ("rows", r"placement\.rows omits blocks"),
+        ("units", r"placement\.units U1B targets unknown block 'bogus'"),
+    ],
+)
+def test_invalid_placement_plan_fails_closed(tmp_path: Path, case: str, match: str) -> None:
+    board_root = _copy_board(tmp_path)
+    layout_path = board_root / LAYOUT_PATH
+    layout = _layout(board_root)
+    if case == "title":
+        layout.setdefault("block_titles", {})["bogus"] = "Bogus"
+    elif case == "rows":
+        layout.setdefault("placement", {})["rows"] = [["input"]]
+    else:
+        layout.setdefault("placement", {}).setdefault("units", {})["U1B"] = "bogus"
+    layout_path.write_text(yaml.safe_dump(layout, sort_keys=False), encoding="utf-8")
+    with pytest.raises(CopperheadInputError, match=match):
+        build_intent(board_root, tmp_path / "work")

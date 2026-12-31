@@ -312,6 +312,8 @@ def export_svg(
     )
     junctions = _junction_points(schematic_text)
     root = _schematic_root(schematic_text)
+    headings = {name for node in child_lists(root, "text") if (name := scalar(node, 1)) is not None}
+    schematic_wires = wires(root)
     lib_symbols = first_child(root, "lib_symbols")
     pin_points: dict[tuple[str, str], tuple[float, float]] = {}
     body_boxes: list[tuple[str, tuple[float, float, float, float]]] = []
@@ -333,6 +335,8 @@ def export_svg(
             ports=_ports(root),
             value_map=_value_map(schematic_components(schematic_text)),
             hidden_texts=_hidden_texts(root),
+            headings=headings,
+            wires=schematic_wires,
             date=sheet.date,
             notes=sheet.notes,
             engine=sheet.engine,

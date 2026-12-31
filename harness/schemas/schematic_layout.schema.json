@@ -28,6 +28,14 @@
         }
       }
     },
+    "block_titles": {
+      "type": "object",
+      "description": "Functional display title per block id, rendered on the dashed frame.",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
     "symbol_substitutions": {
       "type": "object",
       "additionalProperties": {
@@ -67,6 +75,42 @@
           "additionalProperties": {
             "type": "string",
             "minLength": 1
+          }
+        },
+        "rows": {
+          "type": "array",
+          "minItems": 1,
+          "description": "Ordered block rows, each row listing block ids left to right.",
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "units": {
+          "type": "object",
+          "description": "Split-package unit assignments such as U1B to a block id.",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "left_of": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "gaps": {
+          "type": "object",
+          "description": "Per-part spacing in grid units for placement hints.",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 1
           }
         }
       }

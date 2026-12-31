@@ -32,7 +32,7 @@ from harness.render.schematic import sidecar_json
 from harness.resolve.context import Context
 from harness.stages.copperhead_adapter import CopperheadInputError, build_intent, load_layout
 from harness.stages.copperhead_cli import CopperheadCliError, run_draft
-from harness.stages.schematic_placement import apply_placement_hints
+from harness.stages.schematic_placement import SchematicPlacementError, apply_placement_hints
 
 CANDIDATE_DIR = Path("output") / "copperhead"
 _DRAFT_TITLE_BLOCK_RE = re.compile(r'(\(title_block\s*\(\s*title\s+)"(?:[^"\\]|\\.)*"', re.DOTALL)
@@ -156,7 +156,7 @@ def build_copperhead(board_root: Path, netlist_path: Path | None = None) -> Copp
             )
             kicad_text = apply_placement_hints(kicad_text, load_layout(board), circuit)
             report_text = (draft_dir / "copperhead_draft.log").read_text(encoding="utf-8")
-        except OSError as exc:
+        except (OSError, SchematicPlacementError) as exc:
             raise SchematicError(str(exc)) from exc
     _verify_round_trip(kicad_text, board, expected)
     svg, sidecar = _render_semantic(kicad_text, metadata, board)

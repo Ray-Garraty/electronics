@@ -26,6 +26,7 @@ sheets:
   - R3
   - R7
   - J1
+  - C7
   decoupling:
   - C1
   - C2
@@ -33,7 +34,31 @@ sheets:
   - C4
   - C5
   - C6
-  - C7
+block_titles:
+  input: 'A. Input buffer: J2 -> R4 -> U1A -> R5 -> AIN0'
+  reference: 'B. Reference buffer: REF3025 -> R1/R2 -> U1B -> VG'
+  adc_i2c: 'C. ADC / I2C: U3 ADS1115 -> J1'
+  decoupling: 'D. Decoupling and ADC filter'
+placement:
+  units:
+    U1B: reference
+  rows:
+  - - input
+    - adc_i2c
+  - - reference
+    - decoupling
+  right_of:
+    J3: R6
+    R3: U3
+    R7: R3
+    J1: R7
+  left_of:
+    J2: R4
+    C7: U3
+  gaps:
+    J3: 12
+    J1: 18
+    C7: 9
 symbol_substitutions:
   local:C: Device:C
   local:R: Device:R

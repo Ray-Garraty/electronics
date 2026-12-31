@@ -98,8 +98,10 @@ def _merge_library(lib_block: str) -> tuple[str, int | None]:
 
 
 def _remove_power_instances(text: str, power_units: dict[str, int]) -> str:
-    lib_symbols_start = text.find("(lib_symbols")
-    lib_end = _match_paren(text, lib_symbols_start)
+    container = re.search(r"\((?:lib_symbols|kicad_symbol_lib)\b", text)
+    if container is None:
+        return text
+    lib_end = _match_paren(text, container.start())
     out = [text[:lib_end]]
     tail = text[lib_end:]
     index = 0
@@ -127,9 +129,10 @@ def _remove_power_instances(text: str, power_units: dict[str, int]) -> str:
 
 def merge_power_units(text: str) -> str:
     """Move every power-only unit into unit 1 of the same embedded symbol."""
-    start = text.find("(lib_symbols")
-    if start < 0:
+    container = re.search(r"\((?:lib_symbols|kicad_symbol_lib)\b", text)
+    if container is None:
         return text
+    start = container.start()
     end = _match_paren(text, start)
     block = text[start:end]
     power_units: dict[str, int] = {}
