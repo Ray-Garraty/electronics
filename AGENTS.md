@@ -126,6 +126,10 @@ gaps; never mask a missing critical dependency.
   operator interview and brainstorming. Expensive-to-change decisions first, via
   the Question Tool; cheap-to-fix details second or skipped. NEVER load it to
   execute an approved TS (Stage 1+) or to rework a committed board.
+- `schematic-component-edit` (`.opencode/skills/schematic-component-edit/SKILL.md`):
+  load when adding, changing, or removing a schematic component (BOM, canonical
+  circuit, schematic, simulation). NEVER load it for PCB placement, routing, DRC,
+  or G5; those are a separate layout workflow.
 - `bug-reporting` (`.opencode/skills/bug-reporting/SKILL.md`): load when creating or
   editing a bug report under `docs/issues/`. SSOT for the issue format (frontmatter,
   the seven sections, status/accepted/plan_ref state machine); enforced by
