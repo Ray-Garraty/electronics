@@ -63,8 +63,36 @@ def test_start_gui_returns_existing_process_without_spawning(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(control, "find_gui_pids", lambda: (777,))
-    pid, existing = control.start_gui(tmp_path)
+    pid, existing = control.start_gui(tmp_path, pidfile=tmp_path / "gui.pid")
     assert (pid, existing) == (777, True)
+
+
+def test_launch_lock_rejects_a_second_launch_and_releases_afterward(tmp_path: Path) -> None:
+    pidfile = tmp_path / "gui.pid"
+    with (
+        control._gui_launch_lock(pidfile),
+        pytest.raises(RuntimeError, match="another GUI launch is already in progress"),
+    ):
+        assert pidfile.with_name("gui.pid.lock").read_text(encoding="utf-8").strip()
+        with control._gui_launch_lock(pidfile):
+            pass
+    with control._gui_launch_lock(pidfile):
+        pass
+
+
+def test_start_gui_refuses_when_another_launch_holds_the_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pidfile = tmp_path / "gui.pid"
+    spawned: list[object] = []
+    monkeypatch.setattr(control, "find_gui_pids", lambda: ())
+    monkeypatch.setattr(subprocess, "Popen", lambda *args, **kwargs: spawned.append(args))
+    with (
+        control._gui_launch_lock(pidfile),
+        pytest.raises(RuntimeError, match="another GUI launch is already in progress"),
+    ):
+        control.start_gui(tmp_path, pidfile=pidfile)
+    assert spawned == []
 
 
 def test_start_gui_spawns_detached_gui_and_writes_pidfile(
@@ -103,6 +131,27 @@ def test_start_gui_spawns_detached_gui_and_writes_pidfile(
     env = kwargs["env"]
     assert isinstance(env, dict)
     assert env["DISPLAY"] == ":7"
+
+
+def test_start_gui_returns_existing_gui_when_spawned_process_loses_race(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "repo"
+    python = root / ".venv" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.write_text("#!/bin/sh\n", encoding="utf-8")
+    python.chmod(0o755)
+
+    class _ExitedProc:
+        pid = 4323
+
+        def poll(self) -> int:
+            return 1
+
+    pids = iter([(), (888,)])
+    monkeypatch.setattr(control, "find_gui_pids", lambda: next(pids))
+    monkeypatch.setattr(subprocess, "Popen", lambda *args, **kwargs: _ExitedProc())
+    assert control.start_gui(root, timeout=1.0, pidfile=tmp_path / "gui.pid") == (888, True)
 
 
 def test_start_gui_reports_a_startup_crash_with_the_log_tail(

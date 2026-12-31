@@ -21,12 +21,13 @@ import sys
 import tempfile
 import time
 from collections import deque
-from collections.abc import Iterator, Sequence
+from collections.abc import Generator, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
 from tools.cnc_sender.events import EventError, read_events
+from tools.cnc_sender.gui.single_instance import single_instance_lock
 from tools.cnc_sender.runtime import default_journal_path
 from tools.cnc_sender.serial_io import resolve_port
 
@@ -286,6 +287,14 @@ def _tail(path: Path, lines: int = 40) -> str:
     return "\n".join(content.splitlines()[-lines:])
 
 
+@contextlib.contextmanager
+def _gui_launch_lock(pidfile: Path) -> Generator[None]:
+    """Serialize start/restart so concurrent launches cannot spawn two GUIs."""
+    lock_path = pidfile.with_name(f"{pidfile.name}.lock")
+    with single_instance_lock(lock_path, message="another GUI launch is already in progress"):
+        yield
+
+
 def start_gui(
     root: Path,
     *,
@@ -293,8 +302,23 @@ def start_gui(
     log: Path = DEFAULT_LOG,
     pidfile: Path = DEFAULT_PIDFILE,
     display: str = DEFAULT_DISPLAY,
+    _lock: bool = True,
 ) -> tuple[int, bool]:
     """Start one detached GUI instance; return (pid, already_running)."""
+    if not _lock:
+        return _start_gui_locked(root, timeout=timeout, log=log, pidfile=pidfile, display=display)
+    with _gui_launch_lock(pidfile):
+        return _start_gui_locked(root, timeout=timeout, log=log, pidfile=pidfile, display=display)
+
+
+def _start_gui_locked(
+    root: Path,
+    *,
+    timeout: float,
+    log: Path,
+    pidfile: Path,
+    display: str,
+) -> tuple[int, bool]:
     existing = find_gui_pids()
     if existing:
         return existing[0], True
@@ -322,6 +346,9 @@ def start_gui(
     while time.monotonic() < deadline:
         code = proc.poll()
         if code is not None:
+            existing = find_gui_pids()
+            if existing:
+                return existing[0], True
             detail = _tail(log)
             suffix = f"; log:\n{detail}" if detail else ""
             raise RuntimeError(f"GUI exited during startup (code {code}){suffix}")
@@ -756,23 +783,25 @@ def _run_start(args: argparse.Namespace, *, restart: bool) -> int:
     display = cast(str, args.display)
     root = _repo_root()
     old_pids: tuple[int, ...] = ()
-    if restart:
-        old_pids = _stop_for_restart(
+    with _gui_launch_lock(pidfile):
+        if restart:
+            old_pids = _stop_for_restart(
+                root,
+                timeout=timeout,
+                log=log,
+                pidfile=pidfile,
+                display=display,
+                journal=cast(Path, args.journal),
+                force=cast(bool, args.force),
+            )
+        pid, existing = start_gui(
             root,
             timeout=timeout,
             log=log,
             pidfile=pidfile,
             display=display,
-            journal=cast(Path, args.journal),
-            force=cast(bool, args.force),
+            _lock=False,
         )
-    pid, existing = start_gui(
-        root,
-        timeout=timeout,
-        log=log,
-        pidfile=pidfile,
-        display=display,
-    )
     if existing:
         if restart:
             raise RuntimeError(

@@ -16,6 +16,7 @@ Exit codes: 0 = ok / no differences, 1 = differences found, 2 = usage error.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import sys
@@ -118,40 +119,58 @@ def capture(
     tab: str = "",
 ) -> int:
     _prepare_env(live)
-    from PySide6.QtCore import QSettings, Qt
-    from PySide6.QtWidgets import QApplication, QGroupBox
+    from tools.cnc_sender.gui.single_instance import (
+        InstanceLockError,
+        instance_lock_path,
+        single_instance_lock,
+    )
 
-    from tools.cnc_sender.gui.appearance import scale_application_font
-    from tools.cnc_sender.gui.window import MainWindow
+    with contextlib.ExitStack() as lock_stack:
+        if live:
+            try:
+                lock_stack.enter_context(
+                    single_instance_lock(
+                        instance_lock_path(),
+                        message="another GUI instance is already running",
+                    )
+                )
+            except InstanceLockError as exc:
+                sys.stderr.write(f"snapshot blocked: {exc}\n")
+                return 2
+        from PySide6.QtCore import QSettings, Qt
+        from PySide6.QtWidgets import QApplication, QGroupBox
 
-    app = QApplication.instance()
-    application = app if isinstance(app, QApplication) else QApplication([])
-    scale_application_font(application)
-    with tempfile.TemporaryDirectory(prefix="gui-snapshot-") as temp_dir:
-        settings = QSettings(
-            str(Path(temp_dir) / "settings.ini"),
-            QSettings.Format.IniFormat,
-        )
-        window = MainWindow(_IdleController(), settings=settings)
-        window.resize(*size)
-        window.show()
-        for _ in range(8):
-            application.processEvents()
-        if tab:
-            bar = window.tabs._bar
-            for index in range(bar.count()):
-                if bar.tabText(index) == tab:
-                    bar.setCurrentIndex(index)
-                    break
-            for _ in range(4):
+        from tools.cnc_sender.gui.appearance import scale_application_font
+        from tools.cnc_sender.gui.window import MainWindow
+
+        app = QApplication.instance()
+        application = app if isinstance(app, QApplication) else QApplication([])
+        scale_application_font(application)
+        with tempfile.TemporaryDirectory(prefix="gui-snapshot-") as temp_dir:
+            settings = QSettings(
+                str(Path(temp_dir) / "settings.ini"),
+                QSettings.Format.IniFormat,
+            )
+            window = MainWindow(_IdleController(), settings=settings)
+            window.resize(*size)
+            window.show()
+            for _ in range(8):
                 application.processEvents()
-        png.parent.mkdir(parents=True, exist_ok=True)
-        window.grab().save(str(png))
-        data = _collect(window, Qt, QGroupBox)
-        json_path.write_text(
-            json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-        )
-        window.close()
+            if tab:
+                bar = window.tabs._bar
+                for index in range(bar.count()):
+                    if bar.tabText(index) == tab:
+                        bar.setCurrentIndex(index)
+                        break
+                for _ in range(4):
+                    application.processEvents()
+            png.parent.mkdir(parents=True, exist_ok=True)
+            window.grab().save(str(png))
+            data = _collect(window, Qt, QGroupBox)
+            json_path.write_text(
+                json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+            )
+            window.close()
     _say(f"snapshot: {png}")
     _say(f"parsed:   {json_path}")
     _say(_summary(data))

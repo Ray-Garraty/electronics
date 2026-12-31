@@ -320,7 +320,7 @@ def test_panels_update_from_the_controller_signals(app: QApplication, tmp_path: 
         plan = JobPlan.from_path(JOBS / "heightmap_linear.nc", repo_root=REPO_ROOT)
         window.job_loaded.emit(plan)
         app.processEvents()
-        assert plan.path.name in window.job_panel.file_label.text()
+        assert str(plan.line_count) in window.job_panel.lines_label.text()
         window.status_received.emit(MachineState(state="Idle"))
         app.processEvents()
         assert window.manual_panel.macro_buttons["home"].isEnabled()
@@ -905,7 +905,7 @@ def test_disconnect_clears_loaded_job_map_and_use_map_from_the_window(
         assert not job_panel.run_button.isEnabled()
         assert not job_panel.use_map.isEnabled()
         assert not job_panel.use_map.isChecked()
-        assert job_panel.file_label.text() == "файл не загружен"
+        assert job_panel.lines_label.isHidden()
         assert not window.heightmap_panel.probe_button.isEnabled()
 
         controller.connected = True

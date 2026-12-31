@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtGui import QPalette
+from PySide6.QtGui import QPalette, QShowEvent
 from PySide6.QtWidgets import (
     QCheckBox,
-    QFileDialog,
+    QComboBox,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 
 from tools.cnc_sender.gui.controls import SLIDER_STYLE, NumberField, SmoothSlider
 from tools.cnc_sender.gui.icons import svg_icon
+from tools.cnc_sender.gui.job_sources import list_boards, list_nc_files
 from tools.cnc_sender.job import (
     ENGRAVING_DEPTH_DEFAULT_PERCENT,
     ENGRAVING_DEPTH_MAX_PERCENT,
@@ -30,14 +31,8 @@ from tools.cnc_sender.job import (
     JobResult,
     engraving_base_z_mm,
 )
+from tools.cnc_sender.runtime import find_repo_root
 from tools.cnc_sender.state import JobState
-
-_FOLDER_SVG = """\
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"
- fill="none" stroke="{color}" stroke-width="2" stroke-linejoin="round"/>
-</svg>
-"""
 
 _PLAY_SVG = """\
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
@@ -59,6 +54,14 @@ _PAUSE_SVG = """\
 """
 
 
+class _JobComboBox(QComboBox):
+    popup_opening = Signal()
+
+    def showPopup(self) -> None:  # noqa: N802 - Qt override
+        self.popup_opening.emit()
+        super().showPopup()
+
+
 class JobPanel(QWidget):
     load_requested = Signal(str)
     start_requested = Signal(bool)
@@ -67,9 +70,14 @@ class JobPanel(QWidget):
     stop_requested = Signal()
     depth_percent_changed = Signal(int)
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        *,
+        repo_root: Path | None = None,
+    ) -> None:
         super().__init__(parent)
-        self.open_dialog: Callable[[], str | None] | None = None
+        self.repo_root = find_repo_root() if repo_root is None else repo_root
         self._connected = False
         self._busy = False
         self._ready = False
@@ -77,25 +85,26 @@ class JobPanel(QWidget):
         self._map_available = False
         self._engraving_depth = False
         self._syncing_depth = False
+        self._syncing_sources = False
+        self._board_count = 0
+        self._file_count = 0
         self._status = "idle"
-        self.file_label = QLabel("файл не загружен")
+        self.board_combo = _JobComboBox()
+        self.file_combo = _JobComboBox()
+        self.refresh_button = QPushButton("Обновить")
         self.lines_label = QLabel("")
         self.lines_label.setVisible(False)
         color = self.palette().color(QPalette.ColorRole.ButtonText).name()
-        folder_icon = svg_icon(_FOLDER_SVG, 20, color)
         self._play_icon = svg_icon(_PLAY_SVG, 20, color)
         self._stop_icon = svg_icon(_STOP_SVG, 20, color)
         self._pause_icon = svg_icon(_PAUSE_SVG, 20, color)
-        self.load_button = QPushButton()
-        self.load_button.setIcon(folder_icon)
-        self.load_button.setToolTip("Загрузить NC")
         self.run_button = QPushButton()
         self.run_button.setIcon(self._play_icon)
         self.run_button.setToolTip("Старт")
         self.pause_button = QPushButton()
         self.pause_button.setIcon(self._pause_icon)
         self.pause_button.setToolTip("Пауза")
-        for button in (self.load_button, self.run_button, self.pause_button):
+        for button in (self.run_button, self.pause_button):
             button.setFixedSize(36, 36)
             button.setIconSize(QSize(20, 20))
         self.depth_slider = SmoothSlider(Qt.Orientation.Horizontal)
@@ -121,15 +130,21 @@ class JobPanel(QWidget):
         self.progress.setVisible(False)
         self.alerts = QListWidget()
         self.alerts.setMaximumHeight(110)
-        self.load_button.clicked.connect(self._choose_file)
+        self.board_combo.currentIndexChanged.connect(self._on_board_changed)
+        self.file_combo.currentIndexChanged.connect(self._on_file_changed)
+        self.board_combo.popup_opening.connect(self.refresh_sources)
+        self.file_combo.popup_opening.connect(self.refresh_sources)
+        self.refresh_button.clicked.connect(self.refresh_sources)
         self.run_button.clicked.connect(self._on_run_clicked)
         self.pause_button.clicked.connect(self._on_pause_clicked)
         forms = QGridLayout()
-        forms.addWidget(QLabel("Файл"), 0, 0)
-        forms.addWidget(self.file_label, 0, 1, 1, 3)
-        forms.addWidget(self.lines_label, 1, 0, 1, 4)
+        forms.addWidget(QLabel("Плата"), 0, 0)
+        forms.addWidget(self.board_combo, 0, 1)
+        forms.addWidget(self.refresh_button, 0, 2)
+        forms.addWidget(QLabel("NC-файл"), 1, 0)
+        forms.addWidget(self.file_combo, 1, 1, 1, 2)
+        forms.addWidget(self.lines_label, 2, 0, 1, 3)
         buttons = QHBoxLayout()
-        buttons.addWidget(self.load_button)
         buttons.addWidget(self.run_button)
         buttons.addWidget(self.pause_button)
         buttons.addStretch(1)
@@ -147,6 +162,37 @@ class JobPanel(QWidget):
         layout.addWidget(self.progress)
         layout.addWidget(QLabel("Сообщения из файла"))
         layout.addWidget(self.alerts)
+        self.refresh_sources()
+        self._apply_state()
+
+    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 - Qt override
+        super().showEvent(event)
+        self.refresh_sources()
+
+    def refresh_sources(self) -> None:
+        """Rescan boards and NC files while preserving the current selection."""
+        preferred_board = self.board_combo.currentData()
+        preferred_file = self.file_combo.currentData()
+        boards = list_boards(self.repo_root)
+        self._board_count = len(boards)
+        self._syncing_sources = True
+        try:
+            self.board_combo.clear()
+            if boards:
+                for board_id in boards:
+                    self.board_combo.addItem(board_id, board_id)
+                board_index = (
+                    self.board_combo.findData(preferred_board)
+                    if isinstance(preferred_board, str)
+                    else -1
+                )
+                self.board_combo.setCurrentIndex(max(board_index, 0))
+            else:
+                self.board_combo.addItem("Платы не найдены", "")
+                self.board_combo.setCurrentIndex(0)
+            self._fill_files(preferred_file if isinstance(preferred_file, str) else "")
+        finally:
+            self._syncing_sources = False
         self._apply_state()
 
     def set_connected(self, connected: bool) -> None:
@@ -165,10 +211,10 @@ class JobPanel(QWidget):
         self._loaded = True
         self._engraving_depth = engraving_base_z_mm(plan) is not None
         self._reset_depth()
-        self.file_label.setText(str(plan.path))
         self.lines_label.setText(f"{plan.line_count} строк")
         self.lines_label.setVisible(True)
         self.progress.setVisible(True)
+        self._select_loaded_file(plan.path)
         self._apply_state()
 
     def reset(self) -> None:
@@ -179,7 +225,6 @@ class JobPanel(QWidget):
         self._reset_depth()
         self._status = "idle"
         self.use_map.setChecked(False)
-        self.file_label.setText("файл не загружен")
         self.lines_label.setText("")
         self.lines_label.setVisible(False)
         self.progress.setRange(0, 1)
@@ -211,19 +256,59 @@ class JobPanel(QWidget):
     def add_alert(self, text: str) -> None:
         self.alerts.addItem(text)
 
-    def _choose_file(self) -> None:
-        path = self.open_dialog() if self.open_dialog is not None else self._ask_path()
-        if path:
+    def _on_board_changed(self, _index: int) -> None:
+        if self._syncing_sources:
+            return
+        self._syncing_sources = True
+        try:
+            self._fill_files("")
+        finally:
+            self._syncing_sources = False
+        self._apply_state()
+
+    def _on_file_changed(self, _index: int) -> None:
+        if self._syncing_sources:
+            return
+        path = self.file_combo.currentData()
+        if isinstance(path, str) and path:
             self.load_requested.emit(path)
 
-    def _ask_path(self) -> str | None:
-        path, _selected = QFileDialog.getOpenFileName(
-            self,
-            "Выберите NC-файл",
-            "",
-            "G-code (*.nc *.gcode *.tap *.ngc);;Все файлы (*)",
+    def _fill_files(self, preferred_file: str) -> None:
+        board_id = self.board_combo.currentData()
+        files = (
+            list_nc_files(self.repo_root, board_id)
+            if isinstance(board_id, str) and board_id
+            else ()
         )
-        return path or None
+        self._file_count = len(files)
+        self.file_combo.clear()
+        if not files:
+            self.file_combo.addItem("Нет NC-файлов", "")
+            self.file_combo.setCurrentIndex(0)
+            return
+        self.file_combo.addItem("Выберите NC-файл", "")
+        for path in files:
+            self.file_combo.addItem(path.name, str(path))
+        file_index = self.file_combo.findData(preferred_file) if preferred_file else -1
+        self.file_combo.setCurrentIndex(max(file_index, 0))
+
+    def _select_loaded_file(self, path: Path) -> None:
+        target = path.resolve()
+        selected = -1
+        for index in range(self.file_combo.count()):
+            data = self.file_combo.itemData(index)
+            if not isinstance(data, str) or not data:
+                continue
+            if Path(data).resolve() == target:
+                selected = index
+                break
+        if selected < 0:
+            return
+        self._syncing_sources = True
+        try:
+            self.file_combo.setCurrentIndex(selected)
+        finally:
+            self._syncing_sources = False
 
     def _emit_start(self) -> None:
         self.start_requested.emit(self.use_map.isChecked())
@@ -244,7 +329,9 @@ class JobPanel(QWidget):
         base = self._connected and not self._busy
         running = self._status in {"running", "paused"} or self._busy
         job_running = self._status in {"running", "paused"}
-        self.load_button.setEnabled(base and not running)
+        self.board_combo.setEnabled(base and not running and self._board_count > 0)
+        self.file_combo.setEnabled(base and not running and self._file_count > 0)
+        self.refresh_button.setEnabled(base and not running)
         start_allowed = base and self._ready and self._loaded and not running
         stop_allowed = self._connected and job_running
         self.run_button.setEnabled(start_allowed or stop_allowed)

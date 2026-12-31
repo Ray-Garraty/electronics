@@ -238,9 +238,13 @@ def test_job_load_start_and_run_controls_call_the_controller(gui: Gui, tmp_path:
     controller, window = gui
     _activate(controller, window)
     panel = window.job_panel
-    nc = JOBS / "runner.nc"
-    panel.open_dialog = lambda: str(nc)
-    panel.load_button.click()
+    nc = tmp_path / "boards" / "demo" / "gcode" / "runner.nc"
+    nc.parent.mkdir(parents=True)
+    (nc.parents[1] / "board.yaml").write_text("machine: test\n", encoding="utf-8")
+    nc.write_bytes((JOBS / "runner.nc").read_bytes())
+    panel.repo_root = tmp_path
+    panel.refresh_sources()
+    panel.file_combo.setCurrentIndex(panel.file_combo.findData(str(nc)))
     assert controller.load_job.call_args == call(nc)
 
     plan = JobPlan.from_path(nc, repo_root=REPO_ROOT)
