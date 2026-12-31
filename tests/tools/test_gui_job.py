@@ -99,7 +99,7 @@ def test_a_loaded_plan_enables_start_and_shows_its_facts(app: QApplication) -> N
     panel = _panel()
     plan = _plan()
     panel.set_loaded(plan)
-    assert str(plan.line_count) in panel.lines_label.text()
+    assert panel.lines_label.text() == f"0 / {plan.line_count}"
     assert panel.run_button.isEnabled()
 
 
@@ -122,6 +122,7 @@ def test_job_status_drives_the_buttons(app: QApplication) -> None:
     panel.set_loaded(_plan())
     assert panel.run_button.toolTip() == "Старт"
     panel.update_job(JobState(status="running", line_count=10, lines_sent=3))
+    assert panel.lines_label.text() == "3 / 10"
     assert panel.run_button.isEnabled()
     assert panel.run_button.toolTip() == "Стоп"
     assert panel.pause_button.isEnabled()
@@ -132,6 +133,7 @@ def test_job_status_drives_the_buttons(app: QApplication) -> None:
     assert panel.pause_button.toolTip() == "Продолжить"
     panel.set_busy(False)
     panel.update_job(JobState(status="completed", line_count=10, lines_sent=10))
+    assert panel.lines_label.text() == "10 / 10"
     assert panel.run_button.isEnabled()
     assert panel.run_button.toolTip() == "Старт"
     assert not panel.pause_button.isEnabled()

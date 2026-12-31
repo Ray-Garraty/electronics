@@ -93,6 +93,7 @@ class JobPanel(QWidget):
         self._busy = False
         self._ready = False
         self._loaded = False
+        self._loaded_sha256 = None
         self._map_available = False
         self._engraving_depth = False
         self._syncing_depth = False
@@ -111,6 +112,7 @@ class JobPanel(QWidget):
         self._generated: dict[tuple[str, str], GeneratedIsolation] = {}
         self._tool_generator = generate_isolation_job if tool_generator is None else tool_generator
         self._status = "idle"
+        self._loaded_sha256: str | None = None
         self.board_combo = _JobComboBox()
         self.file_combo = _JobComboBox()
         self.file_combo.setPlaceholderText("—")
@@ -171,7 +173,6 @@ class JobPanel(QWidget):
         forms.addWidget(self.file_combo, 1, 1, 1, 2)
         forms.addWidget(QLabel("V-фреза"), 2, 0)
         forms.addWidget(self.tool_combo, 2, 1, 1, 2)
-        forms.addWidget(self.lines_label, 3, 0, 1, 3)
         forms.setColumnStretch(0, 0)
         forms.setColumnStretch(1, 1)
         forms.setColumnStretch(2, 0)
@@ -185,11 +186,19 @@ class JobPanel(QWidget):
         depth_row.addWidget(depth_title)
         depth_row.addWidget(self.depth_slider, 1)
         depth_row.addWidget(self.depth_field)
+        map_row = QHBoxLayout()
+        map_row.addWidget(self.use_map)
+        map_row.addStretch(1)
+        map_row.addWidget(
+            self.lines_label,
+            0,
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+        )
         layout = QVBoxLayout(self)
         layout.addLayout(forms)
         layout.addLayout(buttons)
         layout.addLayout(depth_row)
-        layout.addWidget(self.use_map)
+        layout.addLayout(map_row)
         layout.addWidget(self.progress)
         layout.addStretch(1)
         self.refresh_sources()
@@ -241,9 +250,10 @@ class JobPanel(QWidget):
 
     def set_loaded(self, plan: JobPlan) -> None:
         self._loaded = True
+        self._loaded_sha256 = plan.sha256
         self._engraving_depth = engraving_base_z_mm(plan) is not None
         self._reset_depth()
-        self.lines_label.setText(f"{plan.line_count} строк")
+        self.lines_label.setText(f"0 / {plan.line_count}")
         self.lines_label.setVisible(True)
         self.progress.setVisible(True)
         self._select_loaded_file(plan.path)
@@ -253,6 +263,7 @@ class JobPanel(QWidget):
         """Clear loaded job, map availability and use_map after a disconnect/loss."""
         self._cancel_generation()
         self._loaded = False
+        self._loaded_sha256 = None
         self._map_available = False
         self._engraving_depth = False
         self._reset_depth()
@@ -275,6 +286,13 @@ class JobPanel(QWidget):
         self._status = job.status
         self.progress.setRange(0, max(job.line_count, 1))
         self.progress.setValue(min(job.lines_sent, max(job.line_count, 1)))
+        same_job = (
+            job.file_sha256 is None
+            or self._loaded_sha256 is None
+            or job.file_sha256 == self._loaded_sha256
+        )
+        if job.line_count > 0 and same_job and not self._generating:
+            self.lines_label.setText(f"{job.lines_sent} / {job.line_count}")
         self._apply_state()
 
     def set_progress(self, done: int, total: int) -> None:
