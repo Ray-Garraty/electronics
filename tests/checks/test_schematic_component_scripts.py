@@ -82,6 +82,21 @@ def test_component_context_present_ref(
     assert "placement: groups=['passive'] orientation=180" in out
 
 
+def test_component_context_prints_variant_param_delta(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _workspace(tmp_path, monkeypatch)
+    assert (
+        component_context.main(["U1", "--board", "synth_board", "--variant", "synth_opamp_alt"])
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert "variant_change=synth_opamp -> synth_opamp_alt" in out
+    assert "params_diff: offset_voltage: 1 -> 2" in out
+
+
 def test_component_context_absent_and_variant(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

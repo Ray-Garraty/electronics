@@ -31,6 +31,8 @@ Run from the repository root:
 ```bash
 # Compact single-component context: circuit pins, catalog, BOM, layout intent,
 # placement, testbench and doc mentions. Works for an absent new ref too.
+# With --variant on an existing ref it prints variant_change and params_diff
+# (old -> new) to seed the mandatory compatibility delta below.
 .venv/bin/python .opencode/skills/schematic-component-edit/scripts/component_context.py \
   R8 --board <id> [--variant <variant>]
 
@@ -73,6 +75,17 @@ Choose the next free refdes and a catalog variant already in `lib/components/`.
 Do not invent a value, pin map, vendor, SKU, price, stock, or invariant. If the
 request leaves a material choice open (value/variant, pin swap, merge-vs-split,
 or new sourcing), ask once via the Question Tool with concrete options.
+
+**Compatibility delta (mandatory before editing a replacement).** Run
+`component_context.py REF --board <id> --variant <new>` and diff old/new
+catalog params. Compare the new datasheet/candidate against every affected
+`spec/ts.md` clause, `spec/invariants.yaml` entry, `spec/decisions.md` decision,
+and `sim/testbench.sp`/`sim/verdict.md` budget for at least: `Rin`, `Ib`, `Vos`
+(drift/over-temperature), `noise`, `CMVR`, `GBW`, supply range, quiescent
+current, leakage, package and pinout. Treat any relaxation, new limit, or
+pin/package deviation as an operator decision: present the concrete delta and
+consequences via the Question Tool, then update the TS/invariants/budgets and
+record the decision. Missing or unverified datasheet facts are not defaults.
 
 ### 1. Edit the canonical circuit
 
@@ -120,6 +133,17 @@ If the pin map or net membership changes, treat it as topology: use
 `ref remove`/`ref add` and `circuit net merge|split|rename`; never hand-edit the
 `nets:` section. Net commands support `--dry-run`.
 
+**Replacement symbol/pinout check (mandatory for a different part/IC).** Before
+promoting, verify against the datasheet that the candidate's pin numbers, pin
+names, unit/sub-symbol layout, power-pin units, pin directions and `pin_map`
+match the old part or the intentionally edited topology. Inspect the candidate
+symbol snapshot under `lib/components/<variant>/` and its embedded/board-local
+snapshot under `boards/<id>/design/` (for a board-local or changed symbol, the
+`design/<PART>.kicad_sym` file and the schematic's `lib_symbols` must carry the
+same symbol name, units and pins). A pinout mismatch is topology work, not a
+variant edit: use `ref remove`/`ref add` and record the mapping. Do not rename or
+copy a symbol snapshot without checking its pin names, units and power pins.
+
 ### 2. Sweep the mechanical references
 
 ```bash
@@ -155,15 +179,32 @@ entry by editing `schematic_layout.yaml`, not the SVG.
 ### 4. Run gates and collect approvals
 
 ```bash
+./pcb circuit check   # confirms schematic/netlist/SVG/sidecar agree with circuit.yaml
 ./pcb bom check       # G2; may fail only with stale approval hashes
 ./pcb erc             # G3; ERC/geometry/drawing/netlist checks, then approval
+./pcb circuit check   # must still pass with the G3-approved SVG hash
 ./pcb sim             # G4; only after G3 approval
-./pcb circuit check   # confirms no drift
 ```
+
+**Pipeline integrity.** `design/schematic.svg`, `design/schematic.json` and
+`design/netlist.net` are git-ignored generated artifacts; `pcb circuit promote`
+and `pcb erc` must produce the same SVG hash. If `circuit check` fails after
+`erc`, or promotes/ERC alternate between two hashes, stop and report a harness
+or generator defect — do not hand-edit the SVG, patch a gate, or alternate the
+commands to hide the drift. Staging any `lib/components/**` file makes the commit
+gate run `CIRCUIT-001` for every board; a stale ignored `design/schematic.svg`
+on another board can therefore surface as local drift. Regenerate that ignored
+artifact from its canonical circuit (or report it) without hand-editing it. A
+component replacement can also invalidate baseline snapshot tests that name the
+ref/part (for example `tests/harness/test_visual_audit.py`); if a targeted or
+commit-gate test names the affected baseline, update the pinned expectation to
+the approved new baseline or stop and report it as a separate test change.
 
 On a stale G2/G3 approval, present the current hashes to the operator via the
 Question Tool; record their answer as a fenced YAML approval block in
 `spec/decisions.md`; rerun the gate. Never self-approve or edit an old approval.
+Expected stale-approval failures are different from render/promote drift or
+unrelated-board `CIRCUIT-001`: diagnose the message before touching artifacts.
 
 Get the exact current hashes and approval status with the helper script:
 
@@ -204,12 +245,14 @@ are untouched and need the layout routing skill. Do not commit unless asked.
 - Do not invent datasheet parameters, pin functions, vendor/SKU/price/stock, or
   component geometry. Missing/ambiguous data -> Question Tool, not a default.
 - Do not skip, weaken, or fake G1/G2/G3/G4 approvals; do not lower constraints or
-  patch harness/gates to make a failure pass.
+  patch harness/gates to make a failure pass. Do not hide `circuit check` SVG
+  drift by alternating `promote` and `erc`; diagnose pipeline defects instead.
 - Do not remove a bridging part without an explicit `--merge`/`--keep-nets`
   decision.
 - Do not run `scripts/checks/run.sh --all` or a broad pytest suite for a normal
   component edit; use the targeted gates above. No tests/library edits unless the
-  user explicitly asks for harness work.
+  user explicitly asks for harness work, except updating a pinned component/board
+  snapshot explicitly named by a targeted test or commit-gate failure.
 - Do not create plans, reports, docs, branches, or commits unless asked.
 
 ## Do NOT read (save context/time)

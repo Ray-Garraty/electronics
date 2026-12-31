@@ -27,7 +27,7 @@
 		}
 	},
 	"compaction": {
-		"auto": false
+		"auto": true
 	},
 	"experimental": {
 		"continue_loop_on_deny": true

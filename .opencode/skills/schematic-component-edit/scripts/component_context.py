@@ -78,14 +78,14 @@ def _find_text(path: Path, pattern: str, limit: int = 6) -> list[str]:
     return hits
 
 
-def _params(repo_root: Path, variant: str) -> list[str]:
+def _params_map(repo_root: Path, variant: str) -> dict[str, str]:
     path = repo_root / "lib" / "components" / variant / "params.yaml"
     if not path.is_file():
-        return []
+        return {}
     raw = cast(object, yaml.safe_load(path.read_text(encoding="utf-8")))
     if not isinstance(raw, list):
-        return []
-    result: list[str] = []
+        return {}
+    result: dict[str, str] = {}
     for item in cast(list[object], raw):
         if not isinstance(item, dict):
             continue
@@ -93,8 +93,25 @@ def _params(repo_root: Path, variant: str) -> list[str]:
         key = record.get("id")
         value = record.get("raw")
         if isinstance(key, str) and isinstance(value, str):
-            result.append(f"{key}={value}")
+            result[key] = value
     return result
+
+
+def _params(repo_root: Path, variant: str) -> list[str]:
+    return [f"{key}={value}" for key, value in _params_map(repo_root, variant).items()]
+
+
+def _param_diff(repo_root: Path, old: str, new: str) -> str:
+    old_params = _params_map(repo_root, old)
+    new_params = _params_map(repo_root, new)
+    changes: list[str] = []
+    for key in sorted(set(old_params) | set(new_params)):
+        before = old_params.get(key)
+        after = new_params.get(key)
+        if before == after:
+            continue
+        changes.append(f"{key}: {before or '(missing)'} -> {after or '(missing)'}")
+    return "; ".join(changes) if changes else "none"
 
 
 def _variant_lines(repo_root: Path, variant_id: str) -> list[str]:
@@ -235,6 +252,13 @@ def _print_present(
     _say(f"ref={ref} state=present local={part.variant_id is None} value={part.value!r}")
     _say(f"symbol={part.symbol} footprint={part.footprint}")
     variant_id = variant_override or part.variant_id
+    if (
+        variant_override is not None
+        and part.variant_id is not None
+        and variant_override != part.variant_id
+    ):
+        _say(f"variant_change={part.variant_id} -> {variant_override}")
+        _say(f"params_diff: {_param_diff(repo_root, part.variant_id, variant_override)}")
     if variant_id is not None:
         for line in _variant_lines(repo_root, variant_id):
             _say(line)
