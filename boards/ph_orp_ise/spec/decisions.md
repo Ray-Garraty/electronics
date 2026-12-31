@@ -115,6 +115,12 @@ decisions:
     decision: "remove D1/D3/D4; keep only D2 as the AIN0 upper clamp, oriented anode-on-AIN0 / cathode-on-+3V3"
     rationale: "D1/D3 (GND clamps) cannot conduct: U1 is single-supply and its output never goes below AGND, so they protect nothing. D4 (AIN1 upper clamp) only matters under a U1B fault; VG is a defined 1.25 V buffer in normal operation. D2 protects the routine long-duration case: with the electrode disconnected, U1A output sits near 5 V for hours and would drive AIN0 above the ADS1115 VDD+0.3 limit; R5 alone limits the current into the internal ESD diode but does not bound the voltage, so D2 holds AIN0 near 3.6 V and moves the current into a robust Schottky. This relaxes TS 2.10 for AIN1: under a single U1B fault AIN1 may exceed VDD+0.3 but stays current-limited by R6 within the ADS1115 +/-10 mA abs-max input current. Correcting the orientation also changes the bat54_umw pin_map to {1:3, 2:1} (symbol K -> pad 3 cathode, symbol A -> pad 1 anode) so the copper keeps the anode on AIN0 while the schematic pinfunctions now match the physical part."
     supersedes: [REQ-015]
+  - id: REQ-020
+    date: 2026-12-31
+    actor: operator+agent
+    topic: aindiff_filter
+    decision: "Add C7 = 100 nF (cc0805krx7r9bb104, X7R 0805, on hand stock 1) between AIN0 and AIN1."
+    rationale: "Operator approved a differential capacitor across the ADS1115 input pair. With R5/R6 = 1 kOhm it forms a differential low-pass filter (fc about 796 Hz, tau about 0.2 ms) that limits wideband input noise and provides a local charge reservoir during ADC sampling. C7 is X7R rather than the Y5V decoupling assortment so its value stays stable over temperature and bias. DC operating point and differential gain are unchanged; the 0.1-10 Hz noise check remains within the G4 budget."
 ```
 
 ## Datasheet verification (pre-G2)
@@ -970,3 +976,72 @@ svg_sha256: 39cdbf0d29e97c09f4b521f07bec26c60a0374bdfc60fe66fffd4f28cb2c6364
 constraints_sha256: eee037c02067485d8bc20b3e7865f6bf65d09149202f2cca35bc0e925645a670
 ```
 
+## G3 approval 2026-12-31: copperhead schematic
+
+Operator approved the current copperhead-generated schematic via the Question
+Tool; recorded at the operator's instruction, the agent did not self-approve.
+
+```yaml
+gate: G3
+approved: true
+date: 2026-12-31
+actor: operator
+rationale: "Operator approved the copperhead-migrated schematic and its generated netlist, SVG and sidecar after G3 deterministic checks passed; approvals were required before regenerating the board G-code."
+schematic_sha256: 350160a493140b6f1e71f79747b276013852e32b1ba0d12c5b2ed8249dfa4baa
+netlist_sha256: a5dbd896027eac90e5a464a8778ef64b7150e277c603d03839d7d689581f6414
+svg_sha256: 0bb77e6118ab3b1ed148db99aa33ced7148fc32b347e090aa8c2386e2b9e7a30
+schematic_json_sha256: e1dc2974d1e2c1692a01f24d2aafe5c829b530dee391bbd6a8e3eebf5b30821a
+```
+
+## G5 approval 2026-12-31: current derived constraints
+
+Operator approved re-recording G5 for the unchanged G5-approved board layout
+under the current derived-constraints hash via the Question Tool; recorded at
+the operator's instruction, the agent did not self-approve.
+
+```yaml
+gate: G5
+approved: true
+date: 2026-12-31
+actor: operator
+rationale: "Operator approved the current G5 artifact set: design/board.kicad_pcb is unchanged at the previously approved hash and the derived constraints differ only because the harness now emits effective minima fields (min_track_width_override_mm, effective_*), regenerating the constraints hash."
+board_sha256: f40525abf766fa18a086901670829d7eaccf714b29ad139483dca7f12a549b79
+svg_sha256: 39cdbf0d29e97c09f4b521f07bec26c60a0374bdfc60fe66fffd4f28cb2c6364
+constraints_sha256: 06a74ccf57cf37fddcc63ad18bf261e6cce445266892cec7d930815cd0ed540c
+```
+
+
+
+## G2 approval 2026-12-31: C7 X7R BOM
+
+Operator approved the C7 BOM change via the Question Tool: C7 uses on-hand
+X7R 0805 `cc0805krx7r9bb104` with committed datasheet and extracted parameters.
+Recorded at the operator's instruction; the agent did not self-approve.
+
+```yaml
+gate: G2
+approved: true
+date: 2026-12-31
+actor: operator
+rationale: "Operator approved the BOM after adding C7 = 100 nF X7R 0805 (cc0805krx7r9bb104, on hand stock 1); selected.csv and candidates.csv updated with datasheet/params provenance."
+selected_sha256: dd4872787d93892f94034e9e8d157935ca73ef6c1b768dda42be330c0d420f8d
+candidates_sha256: 08a39b0392daf7e03c65ed3d3535bc98b5d399e2fd1ea37c4d15e04b1ad2ad9b
+```
+
+## G3 approval 2026-12-31: C7 AIN0-AIN1 filter
+
+Operator approved the regenerated schematic with C7 between AIN0 and AIN1 via
+the Question Tool; recorded at the operator's instruction, the agent did not
+self-approve.
+
+```yaml
+gate: G3
+approved: true
+date: 2026-12-31
+actor: operator
+rationale: "Operator approved the schematic after adding C7 100 nF between AIN0 and AIN1; deterministic ERC, geometry and drawing checks pass."
+schematic_sha256: b2a2606e48b268a8584b5606e7d39f7df4f0215cbfb294ab9ecdc75ac582dd7e
+netlist_sha256: a2884ab20e412ee2801cc08da5ea6dd31386d98f2f1fef13bbc135a1e0c4b403
+svg_sha256: 5f53a50923ec2d466ccbcace864924f6b688f6914ba400db8dcc523c52894a26
+schematic_json_sha256: 6c44da01339f163d5d5a726434793e127897a619d06275714656eb1da081556a
+```

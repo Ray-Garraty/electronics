@@ -6,7 +6,14 @@ from pathlib import Path
 
 import pytest
 
-from harness.layout.board import apply_placement, parse_tracks, strip_routing, write_tracks
+from harness.gates.circuit import load_circuit_document
+from harness.layout.board import (
+    add_missing_footprints,
+    apply_placement,
+    parse_tracks,
+    strip_routing,
+    write_tracks,
+)
 from harness.layout.route import run_freerouting
 from harness.layout.search import load_candidates
 from harness.layout.tools import LayoutToolError, pcbnew
@@ -44,6 +51,99 @@ def test_apply_placement_rejects_unknown_reference(tmp_path: Path) -> None:
         apply_placement(root / BOARD, {"R999": (1.0, 2.0, 0.0)}, tmp_path / "out.kicad_pcb")
 
 
+def _addition_circuit(root: Path, document: dict[str, object]):
+    return load_circuit_document(root, root / "boards" / "synth_board", document)
+
+
+def test_add_missing_footprints_copies_embedded_snapshot(tmp_path: Path) -> None:
+    root = _workspace(tmp_path)
+    board_root = root / "boards" / "synth_board"
+    circuit = _addition_circuit(
+        root,
+        {
+            "schema_version": 1,
+            "title": "Add R3",
+            "parts": {"R3": {"variant": "synth_resistor", "value": "10k"}},
+            "nets": {
+                "MID": [{"ref": "R3", "pin": "1"}],
+                "OUT": [{"ref": "R3", "pin": "2"}],
+            },
+        },
+    )
+    output = tmp_path / "added.kicad_pcb"
+    added = add_missing_footprints(
+        board_root / "design" / "board.kicad_pcb",
+        circuit,
+        {"R3": (10.0, 12.0, 90.0)},
+        output,
+    )
+    assert added == ("R3",)
+    original = pcbnew().LoadBoard(str(board_root / "design" / "board.kicad_pcb"))
+    assert original.FindFootprintByReference("R3") is None
+    board = pcbnew().LoadBoard(str(output))
+    footprint = board.FindFootprintByReference("R3")
+    assert footprint is not None
+    assert footprint.GetFPIDAsString() == "local:R-0402"
+    assert footprint.GetValue() == "10k"
+    module = pcbnew()
+    assert round(module.ToMM(footprint.GetPosition().x), 3) == 10.0
+    assert round(module.ToMM(footprint.GetPosition().y), 3) == 12.0
+    assert footprint.GetOrientationDegrees() == 90.0
+    assert {pad.GetNumber(): pad.GetNetname() for pad in footprint.Pads()} == {
+        "1": "MID",
+        "2": "OUT",
+    }
+
+
+def test_add_missing_footprints_requires_move_for_new_ref(tmp_path: Path) -> None:
+    root = _workspace(tmp_path)
+    circuit = _addition_circuit(
+        root,
+        {
+            "schema_version": 1,
+            "title": "Add R3",
+            "parts": {"R3": "synth_resistor"},
+            "nets": {
+                "MID": [{"ref": "R3", "pin": "1"}],
+                "OUT": [{"ref": "R3", "pin": "2"}],
+            },
+        },
+    )
+    with pytest.raises(LayoutToolError, match="R3"):
+        add_missing_footprints(
+            root / "boards" / "synth_board" / "design" / "board.kicad_pcb",
+            circuit,
+            {},
+            tmp_path / "out.kicad_pcb",
+        )
+
+
+def test_add_missing_footprints_fails_closed_without_template(tmp_path: Path) -> None:
+    root = _workspace(tmp_path)
+    circuit = _addition_circuit(
+        root,
+        {
+            "schema_version": 1,
+            "title": "Add J2",
+            "parts": {"J2": "synth_header_alt"},
+            "nets": {
+                "VIN": [{"ref": "J2", "pin": "1"}],
+                "MID": [{"ref": "J2", "pin": "2"}],
+                "OUT": [{"ref": "J2", "pin": "3"}],
+                "+5V": [{"ref": "J2", "pin": "4"}],
+                "GND": [{"ref": "J2", "pin": "5"}],
+            },
+        },
+    )
+    with pytest.raises(LayoutToolError, match=r"local:PIN-2\.54-ALT"):
+        add_missing_footprints(
+            root / "boards" / "synth_board" / "design" / "board.kicad_pcb",
+            circuit,
+            {"J2": (10.0, 12.0, 0.0)},
+            tmp_path / "out.kicad_pcb",
+        )
+
+
 def test_strip_routing_removes_tracks(tmp_path: Path) -> None:
     root = _workspace(tmp_path)
     source = root / BOARD
@@ -75,6 +175,19 @@ def test_write_tracks_adds_segments(tmp_path: Path) -> None:
     board = pcbnew().LoadBoard(str(output))
     assert len(list(board.GetTracks())) == before + 1
     assert any(track.GetNetname() == "AIN0" for track in board.GetTracks())
+
+
+def test_write_tracks_adds_vias(tmp_path: Path) -> None:
+    root = _workspace(tmp_path)
+    source = root / BOARD
+    output = tmp_path / "vias.kicad_pcb"
+    before = _tracks(source)
+    document = [{"net": "GND", "via": True, "at": [5, 6], "diameter_mm": 1.2, "drill_mm": 0.4}]
+    assert write_tracks(source, document, output) == 1
+    board = pcbnew().LoadBoard(str(output))
+    assert len(list(board.GetTracks())) == before + 1
+    vias = [track for track in board.GetTracks() if track.GetClass() == "PCB_VIA"]
+    assert any(via.GetNetname() == "GND" for via in vias)
 
 
 def test_load_candidates_rejects_bad_entry(tmp_path: Path) -> None:

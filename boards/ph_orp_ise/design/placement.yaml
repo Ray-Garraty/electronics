@@ -57,7 +57,7 @@ groups:
     refs: [U1, U2, R1, R2, R4, R6, C1, C2, C3, C4]
   digital:
     zone: digital
-    refs: [U3, D2, R3, R5, R7, C5, C6]
+    refs: [U3, C7, D2, R3, R5, R7, C5, C6]
 
 # Accepted orientation for symmetric two-pin passives (produced by
 # `pcb layout orient`). 180 deg is electrically neutral; it only changes which
@@ -69,6 +69,7 @@ orientations:
   C4: 0
   C5: 0
   C6: 0
+  C7: 0
   R1: 90
   R2: 180
   R3: 270

@@ -25,6 +25,9 @@ parts:
   U1: tlc4502cdr
   U2: ref3025aidbzr
   U3: ads1115idgsr
+  C7:
+    variant: cc0805krx7r9bb104
+    value: 100 nF
 nets:
   +3V3:
   - ref: C5
@@ -63,11 +66,15 @@ nets:
     pin: '2'
   - ref: U3
     pin: '4'
+  - ref: C7
+    pin: '1'
   AIN1:
   - ref: R6
     pin: '2'
   - ref: U3
     pin: '5'
+  - ref: C7
+    pin: '2'
   SCL:
   - ref: J1
     pin: '5'

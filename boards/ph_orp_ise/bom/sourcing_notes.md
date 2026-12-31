@@ -23,12 +23,14 @@ Stage 2 selection for ph_orp_ise.
   low-impedance side, so the leakage error stays well below the 1 mV
   accuracy target. BAT54's lower Vf also clamps closer to the ADC abs-max.
   The operator chose to keep the on-hand BAT54 rather than buy BAV199.
-- Decoupling capacitors are the operator's on-hand 0805 Y5V assortment
+- Decoupling capacitors C1-C6 are the operator's on-hand 0805 Y5V assortment
   (E12 0.01-1 uF). Y5V has a strong temperature coefficient (+22/-82 % over
   -30..+85 C) and DC-bias derating, so effective capacitance at 5 V/3.3 V is
-  lower than nominal. They are used only for supply decoupling, not in the
-  signal path; X7R variants are recorded as alternatives. The operator
+  lower than nominal. They are used only for supply decoupling. The operator
   confirmed the on-hand parts are rated >= 10 V.
+- C7 is a 100 nF X7R 0805 (`cc0805krx7r9bb104`, on hand, stock 1) across
+  AIN0-AIN1 near U3 for the differential input filter, not supply decoupling.
+  The X7R dielectric keeps its value over temperature and bias.
 - The alternative candidate in every block was not purchased. It is recorded
   with `vendor=not-purchased`, `sku=n/a`, `price_rub=0`, `stock=0` so G2 can
   check that at least two catalog variants exist per block.

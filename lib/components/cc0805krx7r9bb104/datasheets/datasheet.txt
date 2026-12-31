@@ -1,0 +1,4 @@
+Source: Yageo CC series (CC0805KRX7R9BB104), 0805 X7R MLCC; operator on-hand stock.
+Key: 100 nF, +/-10 %, 50 V, X7R, 0805.
+X7R dielectric has bounded temperature and DC-bias variation compared with Y5V.
+Text provenance only; PDF not committed per operator decision.

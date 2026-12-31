@@ -18,7 +18,7 @@ resistor_1m,rc0805fr071ml,not-purchased,n/a,0,0,0805 alternative
 resistor_1k,rc0603fr071kl,on-hand,on-hand,0,1,selected: 1 % thick film
 resistor_1k,rc0805fr071kl,not-purchased,n/a,0,0,0805 alternative
 cap_100n,y5v_0805_100n,on-hand,on-hand,0,1,selected: 0805 Y5V on-hand assortment
-cap_100n,cc0805krx7r9bb104,not-purchased,n/a,0,0,X7R 0805 alternative (better stability)
+cap_100n,cc0805krx7r9bb104,on-hand,on-hand,0,1,selected: C7 AIN0-AIN1 differential filter; X7R 0805 on hand
 cap_100n,cc0603krx7r9bb104,not-purchased,n/a,0,0,X7R 0603 alternative
 cap_1u,y5v_0805_1u,on-hand,on-hand,0,1,selected: 0805 Y5V on-hand assortment
 cap_1u,cc0805krx7r7bb105,not-purchased,n/a,0,0,X7R 0805 alternative (better stability)

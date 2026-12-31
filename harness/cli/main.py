@@ -15,6 +15,7 @@ from typing import Any, cast
 from harness.common.paths import BOARD_PATH
 from harness.gates.bom import BomError
 from harness.gates.cam import CamError
+from harness.gates.circuit import CircuitError, load_circuit
 from harness.gates.constraints import ConstraintsError
 from harness.gates.datasheet import (
     RULE as DATASHEET_RULE,
@@ -35,7 +36,12 @@ from harness.gates.parity import ParityError
 from harness.gates.pcb import PcbError, parse_pcb
 from harness.gates.schematic import SchematicError
 from harness.gates.simulation import SimulationError
-from harness.layout.board import apply_placement, strip_routing, write_tracks
+from harness.layout.board import (
+    add_missing_footprints,
+    apply_placement,
+    strip_routing,
+    write_tracks,
+)
 from harness.layout.freespace import (
     FreeSpaceError,
     board_free_spaces,
@@ -383,6 +389,11 @@ def _build_parser() -> argparse.ArgumentParser:
         default=[],
         metavar="REF:X,Y[,ROT]",
         help="move footprint REF to X,Y in mm with optional rotation",
+    )
+    layout_place.add_argument(
+        "--add-missing",
+        action="store_true",
+        help="add circuit parts absent from the board by copying an embedded footprint snapshot",
     )
     layout_place.add_argument(
         "--strip-routing", action="store_true", help="remove all tracks and vias from the output"
@@ -1483,8 +1494,8 @@ def _layout_place(args: argparse.Namespace) -> int:
         moves = dict(_parse_move(text) for text in args.move)
     except ValueError as exc:
         return _fail(str(exc))
-    if not moves and not args.strip_routing:
-        return _fail("nothing to do; pass --move and/or --strip-routing")
+    if not moves and not args.strip_routing and not args.add_missing:
+        return _fail("nothing to do; pass --move, --strip-routing and/or --add-missing")
     board = _layout_board(root, context)
     output = Path(args.output).resolve() if args.output else board
     try:
@@ -1492,10 +1503,17 @@ def _layout_place(args: argparse.Namespace) -> int:
             strip_routing(board, output)
         elif output != board:
             shutil.copy2(board, output)
-        moved = apply_placement(output, moves, output) if moves else 0
-    except LayoutToolError as exc:
+        added: tuple[str, ...] = ()
+        if args.add_missing:
+            circuit = load_circuit(root, context.root)
+            added = add_missing_footprints(output, circuit, moves, output)
+        remaining = {ref: position for ref, position in moves.items() if ref not in added}
+        moved = apply_placement(output, remaining, output) if remaining else 0
+    except (LayoutToolError, CircuitError) as exc:
         return _fail(str(exc))
-    print(f"PASS: moved={moved} strip_routing={args.strip_routing} board={output}")
+    print(
+        f"PASS: added={len(added)} moved={moved} strip_routing={args.strip_routing} board={output}"
+    )
     return 0
 
 

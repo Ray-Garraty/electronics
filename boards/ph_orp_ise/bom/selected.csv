@@ -15,6 +15,7 @@ C3,y5v_0805_100n,U2 decoupling; 0805 Y5V on hand
 C4,y5v_0805_1u,U2 decoupling; 0805 Y5V on hand
 C5,y5v_0805_100n,U3 decoupling; 0805 Y5V on hand
 C6,y5v_0805_1u,U3 decoupling; 0805 Y5V on hand
+C7,cc0805krx7r9bb104,AIN0-AIN1 differential filter; 100 nF X7R 0805 on hand
 D2,bat54_umw,upper clamp AIN0 to +3V3 (anode AIN0); on hand
 J1,connfly_ds1023_1x05,5-pin interface header; on hand
 J2,hoyutec_hyr_0142ar,"BNC electrode input; HYR-0142AR right-angle PCB jack, in stock Moscow"

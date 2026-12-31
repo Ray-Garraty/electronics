@@ -1,0 +1,15 @@
+- id: value
+  raw: 100 nF
+  source: Yageo CC0805KRX7R9BB104 part number
+- id: dielectric
+  raw: X7R
+  source: Yageo CC0805KRX7R9BB104 part number
+- id: package
+  raw: 0805
+  source: Yageo CC series
+- id: tolerance
+  raw: '+/-10 %'
+  source: Yageo CC series
+- id: voltage_rating
+  raw: '50 V'
+  source: Yageo CC0805KRX7R9BB104

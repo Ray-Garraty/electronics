@@ -1,75 +1,84 @@
-# Deterministic date metadata recorded in the generated schematic.
-date: "2026-12-26"
-
-# Factual sheet notes rendered in the lower-right annotation block.
+date: '2026-12-26'
 notes:
-  - "A. Input: J2 BNC -> R4 -> U1A buffer -> R5 -> AIN0; D2 clamps AIN0 to +3V3; BNC screen and J3 tie to VG."
-  - "B. Reference: REF3025 2.5 V -> R1/R2 divider 1.25 V (VG_REF) -> U1B buffer -> VG; R6 feeds AIN1."
-  - "C. ADC/I2C: U3 ADS1115 digitises AIN0/AIN1; R3/R7 pull SDA/SCL to +3V3; J1 carries +5V, +3V3, GND, SDA, SCL."
-  - "D. Decoupling: 100 nF + 1 uF per rail; C1-C4 on +5V (U1/U2), C5-C6 on +3V3 (U3)."
-
-# Functional cascade partition (schematic_generation.md §6.1). Each block is
-# one complete cascade; rail-only decoupling is its own block.
+- 'A. Input: J2 BNC -> R4 -> U1A buffer -> R5 -> AIN0; D2 clamps AIN0 to +3V3; BNC
+  screen and J3 tie to VG.'
+- 'B. Reference: REF3025 2.5 V -> R1/R2 divider 1.25 V (VG_REF) -> U1B buffer -> VG;
+  R6 feeds AIN1.'
+- 'C. ADC/I2C: U3 ADS1115 digitises AIN0/AIN1; R3/R7 pull SDA/SCL to +3V3; J1 carries
+  +5V, +3V3, GND, SDA, SCL.'
+- 'D. Decoupling and ADC filter: 100 nF + 1 uF per rail; C1-C4 on +5V (U1/U2), C5-C6
+  on +3V3 (U3); C7 across AIN0/AIN1.'
 sheets:
-  input: [J2, R4, U1, R5, D2]
-  reference: [U2, R1, R2, R6, J3]
-  adc_i2c: [U3, R3, R7, J1]
-  decoupling: [C1, C2, C3, C4, C5, C6]
-
+  input:
+  - J2
+  - R4
+  - U1
+  - R5
+  - D2
+  reference:
+  - U2
+  - R1
+  - R2
+  - R6
+  - J3
+  adc_i2c:
+  - U3
+  - R3
+  - R7
+  - J1
+  decoupling:
+  - C1
+  - C2
+  - C3
+  - C4
+  - C5
+  - C6
+  - C7
 diagen:
-  # Reading order A, B, C, D. The main signal chain (input -> ADC/I2C) is the
-  # top row; reference sits under input and decoupling under ADC, as in the
-  # golden reference.
-  regions: [input, reference, adc_i2c, decoupling]
-  region_layout: "input:0,adc_i2c:0,reference:1,decoupling:1"
+  regions:
+  - input
+  - reference
+  - adc_i2c
+  - decoupling
+  region_layout: input:0,adc_i2c:0,reference:1,decoupling:1
   region_titles:
-    input: "A. Вход: J2 BNC → R4 → U1A → R5 → AIN0"
-    reference: "B. Опора: U2→U1B→AIN1"
-    adc_i2c: "C. АЦП/I²C: AIN0/AIN1 → U3 → SDA/SCL → J1"
-    decoupling: "D. Развязка: C1–C4 +5V (U1/U2), C5–C6 +3V3 (U3)"
-  # Compact inter-block spacing: the blocks form one cluster inside A3.
+    input: 'A. Вход: J2 BNC → R4 → U1A → R5 → AIN0'
+    reference: 'B. Опора: U2→U1B→AIN1'
+    adc_i2c: 'C. АЦП/I²C: AIN0/AIN1 → U3 → SDA/SCL → J1; C7 across AIN0/AIN1'
+    decoupling: 'D. Развязка/фильтр: C1–C4 +5V, C5–C6 +3V3, C7 AIN0–AIN1'
   region_gap: 22
   region_row_gap: 26
   node_gap: 6
   column_gap: 6
   align_rows: true
-  # Clamp D2 and I2C pull-ups R3/R7 tap their signal wires beside the source or
-  # receiver instead of forming upstream anchor columns (schematic_generation.md §4).
   pullup_taps: true
-  bus_nets: [VG]
-  # The dual op-amp package is split by unit: unit 1 (U1A) is the input
-  # buffer; unit 2 (U1B) belongs to the reference cascade with U2/R1/R2/R6.
+  bus_nets:
+  - VG
   unit_regions:
-    U1: {2: reference}
+    U1:
+      2: reference
   rails:
-    "+5V": pos
-    "+3V3": pos
+    +5V: pos
+    +3V3: pos
     GND: gnd
-  # J2 is mirrored so its centre pin faces right, onto the R4 row.
-  hflip: [J2]
-  # Input-side order: J2 is the source, R4 its series element, R5 the output
-  # series element; R6 is the reference output series element.
+  hflip:
+  - J2
   rank:
     J2: 0
     R4: 1
-    # U1A takes its own column so the series-row alignment does not settle
-    # inside the R4 column and route VIN_ELEC through J2's body.
     U1: 2
     R5: 2
     R6: 2
-    # J1 sits after the I2C pull-ups in the ADC/I2C cascade.
     J1: 4
-    # Spread the decoupling capacitors along one row inside block D.
     C1: 0
     C2: 1
     C3: 2
     C4: 3
     C5: 4
     C6: 5
-  # Intentionally unused pins, in addition to the netlist's unconnected nets.
   nc:
-    - [U3, "2"]
-
+  - - U3
+    - '2'
 symbol_substitutions:
   local:C: Device:C
   local:R: Device:R
@@ -79,16 +88,8 @@ symbol_substitutions:
   local:ADS1115: Analog_ADC:ADS1115IDGS
   local:REF3025: Reference_Voltage:REF3025
   local:CONN_1X05: local:CONN_1X05_J1
-
-# L6 drawing-quality gates (G3). BEND-01 default is 2 bends per signal net. The
-# two feedback nets carry a recorded limit instead: an op-amp output and its
-# inverting input sit on opposite body faces, so any wire wraps the body with at
-# least four corners. `VG` also merges three source rows; 7 equals the golden
-# example. Operator relaxed the strict 2 within reason (decision LR-008).
 quality:
   bend_max: 2
-  # Copperhead labels SDA across the I2C group, so the R3-to-J1 lead carries one
-  # pin-lead offset; VG merges three source rows and VOUT_A wraps the op-amp body.
   bend_exceptions:
     SDA: 3
     VG: 7
