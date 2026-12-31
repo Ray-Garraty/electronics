@@ -113,7 +113,7 @@ Closing TASK-8 runs each fault class RED-first on scratch copies under
 
 ## Tasks
 
-- [ ] TASK-1: Record the component workflow baseline on a scratch copy
+- [x] TASK-1: Record the component workflow baseline on a scratch copy
       DEPENDS ON: none
       PRECONDITIONS: `tests/fixtures/workspace` and
         `.venv/bin/python .opencode/skills/schematic-component-edit/scripts/component_context.py`
@@ -152,7 +152,7 @@ Closing TASK-8 runs each fault class RED-first on scratch copies under
         the entry status.
       VALIDATES: README §3 Stage 2–4 workflow; AGENTS work-order evidence rule.
 
-- [ ] TASK-2: Add the replace_ref circuit edit primitive and tests
+- [x] TASK-2: Add the replace_ref circuit edit primitive and tests
       DEPENDS ON: TASK-1
       PRECONDITIONS: TASK-1 records GO and fixture variants `synth_opamp`/`synth_opamp_alt`; current
         `harness/stages/circuit_edit.py` is green and exposes `_finalize`.
@@ -193,7 +193,7 @@ Closing TASK-8 runs each fault class RED-first on scratch copies under
         check on the changed files.
       VALIDATES: README §6.8 duplicate identity/pin-note rules; README §3 topology edit ownership.
 
-- [ ] TASK-3: Prefer standalone symbol snapshots in the copperhead adapter
+- [x] TASK-3: Prefer standalone symbol snapshots in the copperhead adapter
       DEPENDS ON: TASK-1
       PRECONDITIONS: `copperhead_adapter.py` (`build_intent`) currently uses stale embedded
         symbols when a standalone `design/<PART>.kicad_sym` is updated; `circuit_source.py` documents
@@ -237,7 +237,7 @@ Closing TASK-8 runs each fault class RED-first on scratch copies under
         tests/harness/test_copperhead_stage.py -q` if present.
       VALIDATES: README §4.2 committed snapshots are source; README §6.8.1 symbol snapshot rules.
 
-- [ ] TASK-4: Promote the component context builder into harness
+- [x] TASK-4: Promote the component context builder into harness
       DEPENDS ON: TASK-1
       PRECONDITIONS: TASK-1 records current context output and the skill script's `--variant` delta
         output; `component_context.py` remains a CLI wrapper over repository/harness helpers.
@@ -475,5 +475,5 @@ Closing TASK-8 runs each fault class RED-first on scratch copies under
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in the same
 step as the work, and an unticked card is not done.
 status: pending
-current_task: TASK-1
+current_task: TASK-5
 last_updated: 2026-12-31

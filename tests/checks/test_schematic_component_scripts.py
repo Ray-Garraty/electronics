@@ -112,6 +112,25 @@ def test_component_context_absent_and_variant(
     assert "variant=synth_resistor" in out
 
 
+def test_component_context_malformed_circuit_exit_and_stdout(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = _workspace(tmp_path, monkeypatch)
+    board = root / "boards" / "synth_board"
+    (board / "board.yaml").write_text(
+        (board / "board.yaml")
+        .read_text(encoding="utf-8")
+        .replace("local_parts: [J9]", "local_parts: []"),
+        encoding="utf-8",
+    )
+    assert component_context.main(["U1", "--board", "synth_board"]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == "board=synth_board root=boards/synth_board stage=0\n"
+    assert "FAIL: circuit: local part 'J9'" in captured.err
+
+
 def test_approval_hashes_prints_template_without_writing(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

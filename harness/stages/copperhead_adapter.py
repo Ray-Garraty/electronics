@@ -138,11 +138,67 @@ def _embedded_symbols(schematic_text: str) -> dict[str, str]:
         raise CopperheadInputError(f"stage3: {exc}") from exc
 
 
-def _symbol_cache(required: set[str], embedded: Mapping[str, str]) -> str:
+def _standalone_symbol(board_root: Path, symbol: str) -> str | None:
+    from harness.stages.circuit_source import (
+        CircuitGenerationError,
+        container_bounds,
+        direct_symbol_blocks,
+    )
+
+    short = symbol.rsplit(":", 1)[-1] if ":" in symbol else symbol
+    path = board_root / "design" / f"{short}.kicad_sym"
+    if not path.is_file():
+        return None
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise CopperheadInputError(
+            f"stage3: standalone symbol snapshot '{path}' cannot be read: {exc}"
+        ) from exc
+    try:
+        start, end = container_bounds(text, "kicad_symbol_lib")
+        if start < 0:
+            raise CopperheadInputError(
+                f"stage3: standalone symbol snapshot '{path}' has no kicad_symbol_lib block"
+            )
+        blocks = dict(direct_symbol_blocks(text[start:end]))
+    except CircuitGenerationError as exc:
+        raise CopperheadInputError(
+            f"stage3: standalone symbol snapshot '{path}' is malformed: {exc}"
+        ) from exc
+    block = blocks.get(symbol)
+    if block is None:
+        block = blocks.get(short)
+    if block is None:
+        raise CopperheadInputError(
+            f"stage3: standalone symbol snapshot '{path}' has no symbol '{symbol}'"
+        )
+    return block
+
+
+def _resolved_symbols(
+    board_root: Path,
+    required: set[str],
+    embedded: Mapping[str, str],
+) -> dict[str, str]:
+    resolved: dict[str, str] = {}
+    for symbol in sorted(required):
+        standalone = _standalone_symbol(board_root, symbol)
+        if standalone is not None:
+            resolved[symbol] = standalone
+            continue
+        block = embedded.get(symbol)
+        if block is None:
+            raise CopperheadInputError(f"stage3: schematic has no embedded symbol '{symbol}'")
+        resolved[symbol] = block
+    return resolved
+
+
+def _symbol_cache(required: set[str], symbols: Mapping[str, str]) -> str:
     blocks: list[str] = []
     names: list[str] = []
     for symbol in sorted(required):
-        block = embedded.get(symbol)
+        block = symbols.get(symbol)
         if block is None:
             raise CopperheadInputError(f"stage3: schematic has no embedded symbol '{symbol}'")
         short = symbol.rsplit(":", 1)[-1] if ":" in symbol else symbol
@@ -150,9 +206,7 @@ def _symbol_cache(required: set[str], embedded: Mapping[str, str]) -> str:
         if block.startswith(old):
             block = block.replace(old, f'(symbol "{short}"', 1)
         elif not block.startswith(f'(symbol "{short}"'):
-            raise CopperheadInputError(
-                f"stage3: embedded symbol block '{symbol}' has an unexpected header"
-            )
+            raise CopperheadInputError(f"stage3: symbol block '{symbol}' has an unexpected header")
         if short in names:
             raise CopperheadInputError(
                 f"stage3: duplicate symbol cache name '{short}' for '{symbol}'"
@@ -230,7 +284,8 @@ def build_intent(board_root: Path, work_dir: Path) -> Path:
         ) from exc
     required = {part.symbol for part in circuit.parts.values()}
     embedded = _embedded_symbols(schematic_text)
-    cache_text = _symbol_cache(required, embedded)
+    resolved = _resolved_symbols(board, required, embedded)
+    cache_text = _symbol_cache(required, resolved)
     intent_text = json.dumps(_intent(circuit, groups, date_text), indent=2) + "\n"
     work = work_dir.resolve()
     _write(work / INTENT_PATH, intent_text)

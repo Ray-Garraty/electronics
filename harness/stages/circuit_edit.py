@@ -24,6 +24,7 @@ from typing import cast
 import yaml
 
 from harness.gates.bom import SELECTED_PATH, BomError, load_selected
+from harness.gates.catalog import CatalogError, load_variant
 from harness.gates.circuit import CIRCUIT_RELPATH, CircuitError, load_circuit_document
 from harness.schemas.manifest import (
     BOARD_SCHEMA,
@@ -665,6 +666,57 @@ def add_ref(
     )
 
 
+def replace_ref(
+    repo_root: Path,
+    board_root: Path,
+    ref: str,
+    *,
+    variant: str,
+    value: str | None = None,
+    dry_run: bool = False,
+) -> EditResult:
+    document = _load_document(board_root)
+    parts = _parts(document)
+    if ref not in parts:
+        raise CircuitEditError(f"ref replace: '{ref}' is not in the circuit")
+    existing = parts[ref]
+    if _declared_local(existing):
+        raise CircuitEditError(
+            f"ref replace: '{ref}' is a local part; use ref remove and ref add to change topology"
+        )
+    source = str(board_root / CIRCUIT_RELPATH)
+    try:
+        circuit = load_circuit_document(repo_root, board_root, document, source=source)
+    except CircuitError as exc:
+        raise CircuitEditError(str(exc)) from exc
+    current = circuit.parts[ref]
+    try:
+        candidate = load_variant(repo_root, variant)
+    except CatalogError as exc:
+        raise CircuitEditError(f"ref replace: variant '{variant}': {exc}") from exc
+    if dict(candidate.pin_map) != dict(current.pin_map):
+        raise CircuitEditError(f"ref replace: '{ref}' variant '{variant}' has a different pin_map")
+    if candidate.footprint != current.footprint:
+        raise CircuitEditError(
+            f"ref replace: '{ref}' variant '{variant}' has a different footprint"
+        )
+    override: str | None = None
+    if isinstance(existing, dict):
+        declared_value = cast(dict[str, object], existing).get("value")
+        if isinstance(declared_value, str) and declared_value:
+            override = declared_value
+    if value is not None:
+        override = value
+    parts[ref] = _part_declaration(
+        variant=variant,
+        local=False,
+        value=override,
+        symbol=None,
+        footprint=None,
+    )
+    return _finalize(repo_root, board_root, document, dry_run=dry_run)
+
+
 def merge_nets(
     repo_root: Path,
     board_root: Path,
@@ -1074,6 +1126,7 @@ __all__ = [
     "parse_pin_pair",
     "remove_ref",
     "rename_net",
+    "replace_ref",
     "split_net",
     "sync_board",
 ]

@@ -16,6 +16,7 @@ from harness.stages.circuit_edit import (
     merge_nets,
     remove_ref,
     rename_net,
+    replace_ref,
     split_net,
 )
 
@@ -342,6 +343,123 @@ def test_circuit_sync_adds_a_unique_sheet_and_group_destination(
     assert "R3,synth_resistor,TBD: select and approve" in (
         board / "bom" / "selected.csv"
     ).read_text(encoding="utf-8")
+
+
+def _temp_variant(
+    root: Path,
+    base_id: str,
+    variant_id: str,
+    **overrides: object,
+) -> None:
+    base_path = root / "lib" / "components" / base_id / f"{base_id}.yaml"
+    document = cast(dict[str, object], yaml.safe_load(base_path.read_text(encoding="utf-8")))
+    document["id"] = variant_id
+    document.update(overrides)
+    _write(
+        root / "lib" / "components" / variant_id / f"{variant_id}.yaml",
+        yaml.safe_dump(document, sort_keys=False),
+    )
+
+
+def test_replace_ref_updates_only_the_declaration(tmp_path: Path) -> None:
+    root, board = _workspace(tmp_path)
+    _temp_variant(root, "synth_opamp", "synth_opamp_compat")
+    (board / "bom" / "selected.csv").write_text(
+        "ref,variant,rationale\n"
+        "U1,synth_opamp_compat,compatible replacement\n"
+        "R1,synth_resistor,precision\n"
+        "R2,synth_resistor,precision\n",
+        encoding="utf-8",
+    )
+    candidates = board / "bom" / "candidates.csv"
+    candidates.write_text(
+        candidates.read_text(encoding="utf-8")
+        + "amp,synth_opamp_compat,chipdip,SKU7,120,5,compatible replacement\n",
+        encoding="utf-8",
+    )
+    before = _document(board)
+    result = replace_ref(root, board, "U1", variant="synth_opamp_compat")
+    after = _document(board)
+    parts_before = cast(dict[str, object], before["parts"])
+    parts_after = cast(dict[str, object], after["parts"])
+    assert parts_after["U1"] == "synth_opamp_compat"
+    assert {key: value for key, value in parts_after.items() if key != "U1"} == {
+        key: value for key, value in parts_before.items() if key != "U1"
+    }
+    assert after["nets"] == before["nets"]
+    assert after["no_connect"] == before["no_connect"]
+    assert after["rails"] == before["rails"]
+    assert result.check_error is None
+    assert result.dry_run is False
+
+
+def test_replace_ref_preserves_explicit_value_override(tmp_path: Path) -> None:
+    root, board = _workspace(tmp_path)
+    _temp_variant(root, "synth_resistor", "synth_resistor_compat")
+    result = replace_ref(root, board, "R2", variant="synth_resistor_compat", dry_run=True)
+    assert result.dry_run is True
+    document = _document(board)
+    parts = cast(dict[str, object], document["parts"])
+    assert parts["R2"] == {"variant": "synth_resistor", "value": "20k"}
+    replace_ref(root, board, "R2", variant="synth_resistor_compat")
+    parts = cast(dict[str, object], _document(board)["parts"])
+    assert parts["R2"] == {"variant": "synth_resistor_compat", "value": "20k"}
+
+
+def test_replace_ref_dry_run_writes_nothing(tmp_path: Path) -> None:
+    root, board = _workspace(tmp_path)
+    _temp_variant(root, "synth_opamp", "synth_opamp_compat")
+    circuit_before = _sha(board / CIRCUIT)
+    schematic_before = _sha(board / "design" / "schematic.kicad_sch")
+    result = replace_ref(root, board, "U1", variant="synth_opamp_compat", dry_run=True)
+    assert result.dry_run is True
+    assert _sha(board / CIRCUIT) == circuit_before
+    assert _sha(board / "design" / "schematic.kicad_sch") == schematic_before
+    assert not (board / "output").exists()
+
+
+def test_replace_ref_rejects_unknown_ref_local_ref_and_variant(tmp_path: Path) -> None:
+    root, board = _workspace(tmp_path)
+    circuit_before = _sha(board / CIRCUIT)
+    with pytest.raises(CircuitEditError, match=r"^ref replace: 'R99' is not in the circuit$"):
+        replace_ref(root, board, "R99", variant="synth_opamp")
+    with pytest.raises(
+        CircuitEditError,
+        match=r"^ref replace: 'J9' is a local part; use ref remove and ref add to change topology$",
+    ):
+        replace_ref(root, board, "J9", variant="synth_header")
+    with pytest.raises(
+        CircuitEditError,
+        match=r"^ref replace: variant 'no_such_variant': catalog variant file .* is missing",
+    ):
+        replace_ref(root, board, "U1", variant="no_such_variant")
+    assert _sha(board / CIRCUIT) == circuit_before
+
+
+@pytest.mark.parametrize(
+    ("variant_id", "overrides", "message"),
+    [
+        (
+            "synth_resistor_bad_pins",
+            {"pin_map": {"1": 1, "2": 3}},
+            r"^ref replace: 'R2' variant 'synth_resistor_bad_pins' has a different pin_map$",
+        ),
+        (
+            "synth_resistor_bad_footprint",
+            {"footprint": "local:R-0603"},
+            r"^ref replace: 'R2' variant 'synth_resistor_bad_footprint' has a different footprint$",
+        ),
+    ],
+)
+def test_replace_ref_rejects_pin_map_or_footprint_mismatch(
+    tmp_path: Path, variant_id: str, overrides: dict[str, object], message: str
+) -> None:
+    root, board = _workspace(tmp_path)
+    _temp_variant(root, "synth_resistor", variant_id, **overrides)
+    circuit_before = _sha(board / CIRCUIT)
+    with pytest.raises(CircuitEditError, match=message):
+        replace_ref(root, board, "R2", variant=variant_id)
+    assert _sha(board / CIRCUIT) == circuit_before
 
 
 def test_circuit_sync_fails_closed_on_invalid_placement(

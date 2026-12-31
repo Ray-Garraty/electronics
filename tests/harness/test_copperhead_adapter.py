@@ -180,7 +180,73 @@ def test_malformed_date_fails_closed(tmp_path: Path, value: str) -> None:
 def test_part_without_sheet_group_fails_closed(tmp_path: Path) -> None:
     board_root = _copy_board(tmp_path)
     layout = board_root / LAYOUT_PATH
-    text = layout.read_text(encoding="utf-8").replace("J2, ", "", 1)
+    text = layout.read_text(encoding="utf-8").replace("  - J2\n", "", 1)
     layout.write_text(text, encoding="utf-8")
     with pytest.raises(CopperheadInputError, match="no sheet group"):
+        build_intent(board_root, tmp_path / "work")
+
+
+def test_standalone_symbol_wins_over_embedded(tmp_path: Path) -> None:
+    board_root = _copy_board(tmp_path)
+    standalone = board_root / "design" / "LMC6062.kicad_sym"
+    standalone.write_text(
+        standalone.read_text(encoding="utf-8").replace(
+            '(property "Value" "LMC6062"', '(property "Value" "STANDALONE_MARKER"', 1
+        ),
+        encoding="utf-8",
+    )
+    schematic = board_root / "design" / "schematic.kicad_sch"
+    schematic.write_text(
+        schematic.read_text(encoding="utf-8").replace(
+            '(property "Value" "LMC6062"', '(property "Value" "EMBEDDED_MARKER"', 1
+        ),
+        encoding="utf-8",
+    )
+    work = tmp_path / "work"
+    build_intent(board_root, work)
+    cache = (work / SYMBOL_CACHE_PATH).read_text(encoding="utf-8")
+    assert "STANDALONE_MARKER" in cache
+    assert "EMBEDDED_MARKER" not in cache
+
+
+def test_standalone_missing_required_symbol_fails_closed(tmp_path: Path) -> None:
+    board_root = _copy_board(tmp_path)
+    standalone = board_root / "design" / "LMC6062.kicad_sym"
+    standalone.write_text(
+        standalone.read_text(encoding="utf-8").replace(
+            '(symbol "local:LMC6062"', '(symbol "local:OTHER"', 1
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(
+        CopperheadInputError,
+        match=r"standalone symbol snapshot .* has no symbol 'local:LMC6062'",
+    ):
+        build_intent(board_root, tmp_path / "work")
+
+
+def test_absent_standalone_falls_back_to_embedded(tmp_path: Path) -> None:
+    board_root = _copy_board(tmp_path)
+    schematic = board_root / "design" / "schematic.kicad_sch"
+    schematic.write_text(
+        schematic.read_text(encoding="utf-8").replace(
+            '(property "Value" "LMC6062"', '(property "Value" "EMBEDDED_MARKER"', 1
+        ),
+        encoding="utf-8",
+    )
+    (board_root / "design" / "LMC6062.kicad_sym").unlink()
+    work = tmp_path / "work"
+    build_intent(board_root, work)
+    cache = (work / SYMBOL_CACHE_PATH).read_text(encoding="utf-8")
+    assert "EMBEDDED_MARKER" in cache
+    assert "LMC6062" in _symbol_pins(cache)
+
+
+def test_malformed_standalone_symbol_fails_closed(tmp_path: Path) -> None:
+    board_root = _copy_board(tmp_path)
+    (board_root / "design" / "LMC6062.kicad_sym").write_text(
+        '(kicad_symbol_lib\n\t(symbol "local:LMC6062"\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(CopperheadInputError, match=r"standalone symbol snapshot .* malformed"):
         build_intent(board_root, tmp_path / "work")
