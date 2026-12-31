@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import tempfile
+from collections import deque
 from collections.abc import Callable
 from pathlib import Path
 from uuid import uuid4
@@ -124,6 +125,10 @@ class MainWindow(QMainWindow):
         self._suppress_connection_lost_ack = False
         self._limit_hits_seen: int | None = None
         self._last_firmware_alert_seq = 0
+        self.alert_prompt: Callable[[str], None] | None = None
+        self.alert_dialog: MessageDialog | None = None
+        self.alert_modal_count = 0
+        self._alert_queue: deque[tuple[str, str]] = deque()
         self._active_operation: str | None = None
         self._skip_close_confirmation = False
         self.setWindowTitle("pcb-sender — CNC control panel")
@@ -188,14 +193,15 @@ class MainWindow(QMainWindow):
         self.status_received.connect(self._apply_status)
         self.progress_received.connect(self._apply_progress)
         self.alert_received.connect(lambda text: self.log_panel.append(f"ALERT: {text}"))
-        self.alert_received.connect(self.job_panel.add_alert)
+        self.alert_received.connect(self._show_alert)
+        self.job_panel.alert_requested.connect(self._post_alert)
         self.connection_lost_received.connect(self._show_connection_lost)
         self.machine_reset_received.connect(self._show_machine_reset)
         self.connected_received.connect(self._on_connected)
         self.log_received.connect(self.log_panel.append)
         self.error_received.connect(self._on_error)
         self.job_loaded.connect(self._apply_job_loaded)
-        self.job_finished.connect(self.job_panel.update_result)
+        self.job_finished.connect(self._show_job_result)
         self.map_ready.connect(self._apply_map_ready)
         self.map_start_received.connect(self._apply_map_start)
         self.map_point_received.connect(self._apply_map_point)
@@ -229,6 +235,38 @@ class MainWindow(QMainWindow):
     def _refresh_status(self) -> None:
         if self.controller.connected:
             self.controller.refresh()
+
+    def _show_alert(self, text: str) -> None:
+        self._show_message("Сообщение", text)
+
+    def _show_job_result(self, result: JobResult) -> None:
+        text = f"задание: {result.outcome} {result.reason}".strip()
+        self._show_message("Задание", text)
+
+    def _show_message(self, title: str, text: str) -> None:
+        self.alert_modal_count += 1
+        if self.alert_prompt is not None:
+            self.alert_prompt(text)
+            return
+        self._alert_queue.append((title, text))
+        self._open_next_alert()
+
+    def _open_next_alert(self) -> None:
+        if self.alert_dialog is not None or not self._alert_queue:
+            return
+        title, text = self._alert_queue.popleft()
+        dialog = notice_dialog(self, title, text)
+        dialog.setModal(True)
+        dialog.finished.connect(self._on_alert_dialog_finished)
+        self.alert_dialog = dialog
+        dialog.open()
+
+    def _on_alert_dialog_finished(self, _result: int) -> None:
+        dialog = self.alert_dialog
+        self.alert_dialog = None
+        if dialog is not None:
+            dialog.deleteLater()
+        self._open_next_alert()
 
     def _on_error(self, text: str) -> None:
         self.log_panel.append(f"ОШИБКА: {text}")
@@ -702,6 +740,12 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         self._timer.stop()
+        self._alert_queue.clear()
+        if self.alert_dialog is not None:
+            dialog = self.alert_dialog
+            self.alert_dialog = None
+            dialog.close()
+            dialog.deleteLater()
         self._discard_staged_heightmap()
         self._save_settings()
         self.controller.shutdown()

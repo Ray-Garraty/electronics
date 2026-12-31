@@ -1,4 +1,4 @@
-"""NC job panel: load a file, run it, watch progress and read alerts."""
+"""NC job panel: load a file, run it, and watch progress."""
 
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
-    QListWidget,
     QProgressBar,
     QPushButton,
     QSlider,
@@ -38,7 +37,6 @@ from tools.cnc_sender.job import (
     ENGRAVING_DEPTH_MAX_PERCENT,
     ENGRAVING_DEPTH_MIN_PERCENT,
     JobPlan,
-    JobResult,
     engraving_base_z_mm,
 )
 from tools.cnc_sender.runtime import find_repo_root
@@ -80,6 +78,7 @@ class JobPanel(QWidget):
     stop_requested = Signal()
     depth_percent_changed = Signal(int)
     generation_finished = Signal(object)
+    alert_requested = Signal(str)
 
     def __init__(
         self,
@@ -154,8 +153,6 @@ class JobPanel(QWidget):
         self.progress.setRange(0, 1)
         self.progress.setValue(0)
         self.progress.setVisible(False)
-        self.alerts = QListWidget()
-        self.alerts.setMaximumHeight(110)
         self.board_combo.currentIndexChanged.connect(self._on_board_changed)
         self.file_combo.currentIndexChanged.connect(self._on_file_changed)
         self.tool_combo.currentIndexChanged.connect(self._on_tool_changed)
@@ -175,6 +172,9 @@ class JobPanel(QWidget):
         forms.addWidget(QLabel("V-фреза"), 2, 0)
         forms.addWidget(self.tool_combo, 2, 1, 1, 2)
         forms.addWidget(self.lines_label, 3, 0, 1, 3)
+        forms.setColumnStretch(0, 0)
+        forms.setColumnStretch(1, 1)
+        forms.setColumnStretch(2, 0)
         buttons = QHBoxLayout()
         buttons.addWidget(self.run_button)
         buttons.addWidget(self.pause_button)
@@ -191,8 +191,7 @@ class JobPanel(QWidget):
         layout.addLayout(depth_row)
         layout.addWidget(self.use_map)
         layout.addWidget(self.progress)
-        layout.addWidget(QLabel("Сообщения из файла"))
-        layout.addWidget(self.alerts)
+        layout.addStretch(1)
         self.refresh_sources()
         self._apply_state()
 
@@ -282,13 +281,6 @@ class JobPanel(QWidget):
         maximum = max(total, 1)
         self.progress.setRange(0, maximum)
         self.progress.setValue(min(done, maximum))
-
-    def update_result(self, result: JobResult) -> None:
-        outcome = result.outcome
-        self.alerts.addItem(f"задание: {outcome} {result.reason}".strip())
-
-    def add_alert(self, text: str) -> None:
-        self.alerts.addItem(text)
 
     def _on_board_changed(self, _index: int) -> None:
         if self._syncing_sources:
@@ -451,7 +443,7 @@ class JobPanel(QWidget):
     def _generation_failed(self, detail: str) -> None:
         self.lines_label.setText("")
         self.lines_label.setVisible(False)
-        self.add_alert(f"ошибка генерации NC: {detail}")
+        self.alert_requested.emit(f"ошибка генерации NC: {detail}")
         fallback = self._default_tool_id
         if fallback is None and self._previous_tool_id in self._tools_by_id:
             fallback = self._previous_tool_id

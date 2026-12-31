@@ -25,7 +25,7 @@ from tools.cnc_sender.gui.controller import (
     SenderController,
 )
 from tools.cnc_sender.gui.window import MainWindow
-from tools.cnc_sender.job import JobPlan
+from tools.cnc_sender.job import JobPlan, JobResult
 from tools.cnc_sender.mapfile import load_map
 from tools.cnc_sender.probe import Border
 from tools.cnc_sender.protocol import GrblSettings
@@ -413,6 +413,8 @@ def _limit_state(seq: int = 5, hits: int = 1) -> MachineState:
 
 def test_limit_hit_opens_one_modal_and_shows_the_alert(app: QApplication, tmp_path: Path) -> None:
     window = MainWindow(FakeController(), settings=_settings(tmp_path))
+    messages: list[str] = []
+    window.alert_prompt = messages.append
     try:
         window.status_received.emit(MachineState(state="Idle"))
         app.processEvents()
@@ -421,24 +423,22 @@ def test_limit_hit_opens_one_modal_and_shows_the_alert(app: QApplication, tmp_pa
         assert window.limit_modal_count == 1
         assert window.limit_dialog is not None
         assert window.limit_dialog.isVisible()
+        assert window.alert_modal_count == 1
+        assert messages == ["LIMIT_EVENT axis=X dir=+1 state=cancelled"]
         assert "LIMIT_EVENT axis=X dir=+1 state=cancelled" in window.log_panel.text()
-        job_alerts = [
-            window.job_panel.alerts.item(index).text()
-            for index in range(window.job_panel.alerts.count())
-        ]
-        assert "LIMIT_EVENT axis=X dir=+1 state=cancelled" in job_alerts
         first = window.limit_dialog
         window.status_received.emit(_limit_state(seq=6))
         app.processEvents()
         assert window.limit_modal_count == 1
         assert window.limit_dialog is first
+        assert window.alert_modal_count == 2
     finally:
         if window.limit_dialog is not None:
             window.limit_dialog.close()
         window.close()
 
 
-def test_a_non_limit_alert_does_not_open_the_modal(app: QApplication, tmp_path: Path) -> None:
+def test_a_non_limit_alert_opens_its_own_modal(app: QApplication, tmp_path: Path) -> None:
     window = MainWindow(FakeController(), settings=_settings(tmp_path))
     try:
         window.status_received.emit(MachineState(state="Idle"))
@@ -447,6 +447,60 @@ def test_a_non_limit_alert_does_not_open_the_modal(app: QApplication, tmp_path: 
         app.processEvents()
         assert window.limit_modal_count == 0
         assert "ALERT: hello" in window.log_panel.text()
+        assert window.alert_modal_count == 1
+        dialog = window.alert_dialog
+        assert dialog is not None
+        assert dialog.isVisible()
+        assert dialog.isModal()
+        assert dialog.text() == "hello"
+        dialog.accept()
+        app.processEvents()
+        assert window.alert_dialog is None
+    finally:
+        window.close()
+
+
+def test_alert_messages_are_queued_in_modal_dialogs(app: QApplication, tmp_path: Path) -> None:
+    window = MainWindow(FakeController(), settings=_settings(tmp_path))
+    try:
+        window.alert_received.emit("first")
+        window.alert_received.emit("second")
+        app.processEvents()
+        assert window.alert_modal_count == 2
+        first = window.alert_dialog
+        assert first is not None
+        assert first.isVisible()
+        assert first.isModal()
+        assert first.text() == "first"
+        first.accept()
+        app.processEvents()
+        second = window.alert_dialog
+        assert second is not None
+        assert second.isVisible()
+        assert second.isModal()
+        assert second.text() == "second"
+        second.accept()
+        app.processEvents()
+        assert window.alert_dialog is None
+    finally:
+        window.close()
+
+
+def test_job_finished_is_shown_in_a_modal(app: QApplication, tmp_path: Path) -> None:
+    window = MainWindow(FakeController(), settings=_settings(tmp_path))
+    try:
+        result = JobResult("completed", "", "sha", 10, 10, 0, 10, False)
+        window.job_finished.emit(result)
+        app.processEvents()
+        assert window.alert_modal_count == 1
+        dialog = window.alert_dialog
+        assert dialog is not None
+        assert dialog.isVisible()
+        assert dialog.isModal()
+        assert dialog.text() == "задание: completed"
+        dialog.accept()
+        app.processEvents()
+        assert window.alert_dialog is None
     finally:
         window.close()
 
@@ -838,23 +892,19 @@ def test_first_status_firmware_alert_is_shown_once(app: QApplication, tmp_path: 
         line_no=None,
         seq=1,
     )
+    messages: list[str] = []
+    window.alert_prompt = messages.append
     try:
         state = MachineState(state="Idle", alerts=(alert,))
         window.status_received.emit(state)
         app.processEvents()
         assert f"ALERT: {alert.text}" in window.log_panel.text()
-        alerts = [
-            window.job_panel.alerts.item(index).text()
-            for index in range(window.job_panel.alerts.count())
-        ]
-        assert alert.text in alerts
+        assert window.alert_modal_count == 1
+        assert messages == [alert.text]
         window.status_received.emit(state)
         app.processEvents()
-        alerts = [
-            window.job_panel.alerts.item(index).text()
-            for index in range(window.job_panel.alerts.count())
-        ]
-        assert alerts.count(alert.text) == 1
+        assert window.alert_modal_count == 1
+        assert messages.count(alert.text) == 1
     finally:
         window.close()
 

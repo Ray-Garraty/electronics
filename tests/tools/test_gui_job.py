@@ -13,7 +13,7 @@ pytest.importorskip("PySide6")
 from PySide6.QtWidgets import QApplication
 
 from tools.cnc_sender.gui.job_panel import JobPanel
-from tools.cnc_sender.job import JobPlan, JobResult
+from tools.cnc_sender.job import JobPlan
 from tools.cnc_sender.state import JobState
 
 REPO_ROOT = Path(__file__).parents[2]
@@ -173,14 +173,11 @@ def test_job_controls_require_ready_and_keep_stop_available(app: QApplication) -
     assert pauses == ["pause", "resume"]
 
 
-def test_progress_and_alerts_update_the_panel(app: QApplication) -> None:
+def test_progress_updates_the_panel_without_a_message_list(app: QApplication) -> None:
     panel = _panel()
     panel.set_progress(4, 10)
     assert panel.progress.value() == 4
-    panel.add_alert("смените инструмент")
-    assert panel.alerts.count() == 1
-    panel.update_result(JobResult("completed", "", "sha", 10, 10, 0, 10, False))
-    assert panel.alerts.count() == 2
+    assert not hasattr(panel, "alerts")
 
 
 def test_reset_clears_loaded_job_map_and_use_map(app: QApplication) -> None:
@@ -281,13 +278,15 @@ def test_default_tool_uses_standard_nc_and_alt_tool_generates_and_caches(
     panel.set_connected(True)
     panel.set_ready(True)
     emitted: list[str] = []
+    messages: list[str] = []
     panel.load_requested.connect(emitted.append)
+    panel.alert_requested.connect(messages.append)
     panel.file_combo.setCurrentIndex(panel.file_combo.findData(str(gcode / "02_isolation_top.nc")))
     assert emitted[-1] == str(gcode / "02_isolation_top.nc")
     panel.tool_combo.setCurrentIndex(panel.tool_combo.findData("vbit_alt"))
     _wait_until(lambda: emitted[-1] == str(generated_top))
     assert calls == [(tmp_path, "alpha", "vbit_alt")]
-    assert panel.alerts.count() == 0
+    assert messages == []
     assert panel.tool_combo.isEnabled()
 
     panel.file_combo.setCurrentIndex(panel.file_combo.findData(str(gcode / "03_isolation_back.nc")))
@@ -332,13 +331,13 @@ def test_generation_failure_alerts_and_reverts_to_default(
     panel.set_connected(True)
     panel.set_ready(True)
     emitted: list[str] = []
+    messages: list[str] = []
     panel.load_requested.connect(emitted.append)
+    panel.alert_requested.connect(messages.append)
     panel.file_combo.setCurrentIndex(panel.file_combo.findData(str(gcode / "02_isolation_top.nc")))
     panel.tool_combo.setCurrentIndex(panel.tool_combo.findData("vbit_alt"))
-    _wait_until(
-        lambda: panel.alerts.count() >= 1 and panel.tool_combo.currentData() == "vbit_default"
-    )
-    assert "pcb2gcode упал" in panel.alerts.item(panel.alerts.count() - 1).text()
+    _wait_until(lambda: bool(messages) and panel.tool_combo.currentData() == "vbit_default")
+    assert "pcb2gcode упал" in messages[-1]
     assert emitted[-1] == str(gcode / "02_isolation_top.nc")
     assert panel.tool_combo.isEnabled()
 
