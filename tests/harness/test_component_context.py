@@ -48,7 +48,7 @@ def test_present_ref_context(tmp_path: Path) -> None:
     assert "1 -> MID" in text and "5 -> NC" in text
     assert "bom_selected=[{'ref': 'U1'" in text
     assert "bom_candidates=[{'block': 'amp', 'variant': 'synth_opamp'" in text
-    assert "schematic_layout: sheets=['amp'] rank=None hflip=no" in text
+    assert "schematic_layout: sheets=['amp']" in text
     assert "placement: groups=[] orientation=None fixed=None anchor=None" in text
     assert "testbench=no references" in text
     assert "spec/ts.md: 25:" in text
@@ -75,8 +75,7 @@ def test_layout_placement_and_doc_mentions(tmp_path: Path) -> None:
     root = _workspace(tmp_path)
     board = root / "boards" / "synth_board"
     (board / "design" / "schematic_layout.yaml").write_text(
-        "date: '2026-12-31'\nsheets:\n  amp: [U1]\n  passive: [R1, R2]\n  io: [J9]\n"
-        "diagen:\n  rank:\n    R1: 2\n  hflip: [R1]\n",
+        "date: '2026-12-31'\nsheets:\n  amp: [U1]\n  passive: [R1, R2]\n  io: [J9]\n",
         encoding="utf-8",
     )
     (board / "spec" / "decisions.md").write_text(
@@ -84,7 +83,7 @@ def test_layout_placement_and_doc_mentions(tmp_path: Path) -> None:
     )
     text = _render(root, "R1")
     assert "bom_selected=[{'ref': 'R1', 'variant': 'synth_resistor'" in text
-    assert "schematic_layout: sheets=['passive'] rank=2 hflip=yes" in text
+    assert "schematic_layout: sheets=['passive']" in text
     assert "placement: groups=['passive'] orientation=180" in text
     assert "spec/decisions.md: 1: - 2026-12-31: R1 selected" in text
 

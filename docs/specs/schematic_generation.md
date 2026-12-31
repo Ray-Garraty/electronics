@@ -2,7 +2,7 @@
 
 Document type: normative engineering specification
 Status: active
-Last updated: 2026-12-27
+Last updated: 2026-12-31
 Precedence: `README.md` defines the workflow stages and gates; exact artifact paths
 are owned by the machine-readable artifact classification. This document owns the
 drawing, layout, generation and self-check rules delegated by Stage 3 and §6.8.1. On
@@ -25,12 +25,13 @@ never typed coordinate by coordinate.
    AFE, ADC, reference, I/O) on one flat sheet according to the mandatory partition
    strategy in §6.1. Signal flow is left to right, power at the top, ground at the
    bottom.
-3. **Generation.** A deterministic harness placement builder
-   (`harness/stages/schematic_layout.py`, ADR 0008) positions symbols from the netlist,
-   the embedded KiCad symbol definitions and the board's layout hints in one pass; the
-   vendored diagen router/geometry layer routes wires and resolves one `Drawing` per
-   netlist. The KiCad exporter and the SVG renderer both consume that same `Drawing` in
-   the same run, so the approved image cannot diverge from the manufactured schematic.
+3. **Generation.** A deterministic input adapter
+   (`harness/stages/copperhead_adapter.py`) converts the canonical circuit, embedded
+   KiCad symbol definitions and board layout hints into a copperhead intent, and the
+   pinned copperhead CLI (`harness/stages/copperhead_cli.py`) runs the deterministic
+   draft. The harness normalizes the title and placement hints, verifies the exported
+   netlist round-trip and renders the semantic SVG/sidecar from the same generated
+   schematic, so the approved image cannot diverge from the manufactured schematic.
    Pin coordinates are computed by code. The schematic path uses no trial layout
    search, no random source and no wall-clock cutoff.
 4. **Automatic verification.** The generated schematic is compared with the netlist;
@@ -47,9 +48,9 @@ connection with the netlist before showing the drawing to the user.
 ## 2. Canvas, Grid and Style
 
 The authored schematic uses KiCad millimetres and the 1.27 mm (50 mil) schematic
-grid; the generated SVG uses the same coordinate system in its `viewBox`. One diagen
-grid unit maps to 1.27 mm, so the resolved `Drawing`, the KiCad export and the SVG share
-one scale. Every pin, wire endpoint and junction lies on the grid.
+grid; the generated SVG uses the same coordinate system in its `viewBox`. One drawing
+grid unit maps to 1.27 mm, so the measured geometry, the KiCad schematic and the SVG
+share one scale. Every pin, wire endpoint and junction lies on the grid.
 
 The drawing is composed at page scale. The renderer maps drawing coordinates at
 exactly 1.27 mm per grid unit from a grid-aligned frame origin and never applies a
@@ -59,7 +60,7 @@ that does not fit inside the inner frame is an error, not a reason to shrink it.
 | Parameter | Value |
 | --- | --- |
 | Sheet | fixed A3 landscape (`420 x 297` mm) with a double drawing border, a 20 mm content margin, white background, zone markers and a lower-right title block (D-V7, operator: A4 cannot hold the 28-part design) |
-| Grid | 1.27 mm for pins, wire endpoints and junctions; one diagen grid unit maps to 1.27 mm (50 mil) |
+| Grid | 1.27 mm for pins, wire endpoints and junctions; one drawing grid unit maps to 1.27 mm (50 mil) |
 | Stroke | one equal width for wires and symbols; `round` caps and joins; `fill` `none` for wires |
 | Junction | filled dot at every connected node of degree >= 3 and at every wire endpoint on another wire's interior |
 | Text | `sans-serif`, real `<text>` elements; tiered sizes (title > body > pin numbers), never below 1.0 mm equivalent; explicit baseline and anchor |
@@ -160,10 +161,9 @@ Symbol rules:
   (for example an SCR whose physical TO-92 pinout is fixed by the board footprint),
   the project-local snapshot keeps the canonical pin numbers and takes only the
   official glyph geometry; the pin-map reason is recorded in the decision log.
-- The diagen adapter imports the embedded `lib_symbols` snapshots as its symbol source;
-  it does not maintain a second hand-written symbol library for the same parts. A
-  hand-written diagen symbol is allowed only for a graphic that has no KiCad source and
-  must be recorded as a vendored patch with a reason.
+- The copperhead input adapter takes the embedded `lib_symbols` snapshots (or a
+  board-local standalone symbol snapshot) as its symbol source; it does not maintain a
+  second hand-written symbol library for the same parts.
 
 ## 4. Wires and Connections
 
@@ -210,10 +210,9 @@ Two crossing wires without a dot are not connected.
   `schematic_layout.yaml` groups when the engine labels a long run; a lone label is a
   valid annotation only on a wire-connected net, and an unmatched label that is a
   pin's only connection is an error (README.md §7 G3 owns the connectivity rule).
-- A bias net that spans functional regions may be declared by the board as a
-  `bus_nets` entry. It is then routed as one trunk with orthogonal taps, never as
-  a staircase of point-to-point jogs, and the trunk is kept only when the whole
-  net routes and it adds no crossings.
+- A bias net that spans functional regions is routed as one trunk with orthogonal
+  taps, never as a staircase of point-to-point jogs, and the trunk is kept only when
+  the whole net routes and it adds no crossings.
 - A signal net is carried by a continuous wire or a matched net-label pair; pairs are
   accepted within or across schematic groups, and wires remain preferred where the
   generator routes them. Power/ground rails keep wire and power-symbol semantics; a
@@ -273,15 +272,14 @@ labels touch neither lines nor each other. The schematic reads at 100 % zoom.
 
 These rules apply to every board and every schematic candidate. A board's layout file
 selects membership, reading order and titles, but MUST NOT relax the grouping rules.
-The partition is authored once in `design/schematic_layout.yaml` (`sheets`,
-`diagen.unit_regions`, `diagen.regions`, `diagen.region_layout`, block titles) and is
-validated before placement (§7 BLOCK-01).
+The partition is authored once in `design/schematic_layout.yaml` (`sheets` and block
+metadata) and is validated before placement (§7 BLOCK-01).
 
 Terms:
 - **Functional cascade (block)** — one complete signal stage from its source to its
   sink, or one dedicated support function of the board. A cascade is defined by
   function and signal flow, never by component type, value, package or refdes order.
-- **Signal net** — every net not declared as a rail under `diagen.rails`. Reference
+- **Signal net** — every net not declared as a rail in `design/circuit.yaml`. Reference
   and bias distribution nets are signal nets even when they fan out to several blocks
   as a declared bus.
 
@@ -309,8 +307,8 @@ Rules:
 3. **Reference and bias generation is one cascade.** Each independent reference/bias
    domain — its source, divider, filter, buffer and buffered output series element —
    is ONE block, placed adjacent to its loads. If the net is distributed to several
-   blocks it is declared in `diagen.bus_nets` and routed as a bus/trunk; it is never
-   fragmented into separate source, divider and buffer blocks.
+   blocks it is routed as a bus/trunk; it is never fragmented into separate source,
+   divider and buffer blocks.
 4. **Decoupling and rail-only support is one dedicated block.** All supply-rail
    bypass/bulk capacitors and other parts connected only to rails and ground form one
    dedicated `decoupling` (or `power`) block outside the signal-chain blocks, placed
@@ -324,8 +322,8 @@ Rules:
    and sink); a unit MUST NOT be isolated in a block without the parts its signal
    depends on. Package power/ground pins are shown on the primary unit.
 6. **Total, disjoint, non-empty coverage.** Every placed component reference and every
-   placed unit belongs to exactly one block (`sheets` for references,
-   `diagen.unit_regions` only for a split package's units). No part or unit may be
+   placed unit belongs to exactly one block (`sheets` for references; split-package
+   units follow the block assignment of their local sub-circuit). No part or unit may be
    unassigned or duplicated, and every declared block MUST be non-empty after unit
    assignment. Empty placeholder regions are forbidden.
 7. **Internal connectivity and minimal cuts.** Each signal block MUST be connected
@@ -341,9 +339,8 @@ Rules:
    cascade after another, with no cascade split between non-adjacent rows. The
    reference/bias block sits on the parallel row beside the cascade(s) it feeds; the
    interface/edge connector block sits next to its cascade; the decoupling block is
-   last (bottom/right). `diagen.regions` and `diagen.region_layout` MUST implement
-   this order; only declared bias buses or explicit source→sink cascade interfaces
-   may cross the row gap. Block gaps are the smallest values that clear labels and
+   last (bottom/right). The block order and rows MUST implement this order; only
+   declared bias buses or explicit source→sink cascade interfaces may cross the row gap. Block gaps are the smallest values that clear labels and
    frames — blocks form one compact cluster inside the frame, not isolated islands;
    oversized empty gaps and empty sheet quadrants are layout defects.
 9. **Functional titles.** Each block carries a human-readable displayed title
@@ -417,15 +414,15 @@ Rules:
 The generated schematic is verified before review. Verification is PASS/FAIL with no
 tolerance and no prose override.
 
-1. Build the candidate from the committed schematic and canonical netlist with the
-   deterministic placement builder in `harness/stages/schematic_layout.py` and the
-   diagen adapter/router in `harness/stages/diagen_adapter.py`, producing one resolved
-   `Drawing` (ADR 0008).
-2. Require the diagen report to be `OK`: no unrouted net and no warning that is not
-   justified in the stage evidence.
-3. Export the resolved `Drawing` to KiCad with `harness/stages/diagen_kicad.py`, let
-   `kicad-cli sch export netlist` read it back, and require the exported netlist to
-   equal the canonical netlist exactly.
+1. Build the candidate from the committed circuit and layout inputs with
+   `harness/stages/copperhead_adapter.py` and the pinned copperhead CLI via
+   `harness/stages/copperhead_cli.py`, then normalize the draft title and apply
+   placement hints, producing one generated `.kicad_sch` (plan 019).
+2. Require the copperhead draft run to exit zero and leave no unjustified diagnostic;
+   a missing CLI, non-zero exit or missing generated schematic is a hard error.
+3. Let `kicad-cli sch export netlist` read the generated `.kicad_sch` back and
+   require the exported netlist to equal the canonical netlist exactly; render the
+   semantic SVG/sidecar from that same schematic with `harness/render/schematic.py`.
 4. Run `kicad-cli sch erc --severity-all`. Zero errors are required. Every remaining
    warning type is either eliminated or justified on its own
    `- <erc_type>: <reason>` line in `reports/erc_report.md`.
@@ -444,8 +441,8 @@ tolerance and no prose override.
    netlist, the layout or the renderer and regenerate. A check that cannot run is
    `SKIPPED_WITH_RISK` only with an explicit human override in the decision log.
 
-Drawing gates (L6). The resolved `Drawing` - the same object the KiCad exporter
-and SVG renderer consume - is measured and must satisfy all of:
+Drawing gates (L6). The generated schematic geometry measured from its committed
+wires and pins by `harness/gates/schematic_drawing.py` must satisfy all of:
 
 - BEND-01: every signal net has at most `quality.bend_max` bends (board-declared,
   default 2); a board may record a named, geometry-justified limit above the
@@ -487,13 +484,13 @@ wall-clock budget owned by §12; the timer does not replace or waive any check a
   candidate evidence and not approved artifacts.
 - Generation is deterministic: the same canonical netlist, the same board layout file
   (`design/schematic_layout.yaml`) and the same tool version produce byte-identical
-  placement, `Drawing`, `.kicad_sch` and SVG, with the generated timestamp title
+  placement, `.kicad_sch`, netlist and SVG, with the generated timestamp title
   excluded. Placement uses one deterministic pass with no random source, trial search
   or wall-clock cutoff; the SVG-only timing budget is owned by §12.
 - The `<metadata>` element embeds the structured component and net data; the same
   data is written to the sidecar JSON.
-- Candidate layouts and the diagen report are written under `output/diagen/` as
-  git-ignored review evidence. They are never a substitute for the committed
+- Candidate layouts and the copperhead report are written under `output/copperhead/`
+  as git-ignored review evidence. They are never a substitute for the committed
   schematic and never an approved artifact.
 - The rendered SVG uses a fixed A3 landscape canvas (`420 x 297` mm), a white
   background, a double drawing border with zone markers (columns `1`-`8`, rows
@@ -509,9 +506,9 @@ wall-clock budget owned by §12; the timer does not replace or waive any check a
   their inputs.
 - One generator run emits each element once; re-running produces the same file, not
   a doubled drawing.
-- The vendored fork is a tool dependency, not an artifact owner. Board ids, net names
-  and refdes never enter `vendor/` or `harness/`; board-specific layout intent stays in
-  `boards/<id>/design/`, and shared symbol rules stay in `lib/components/`.
+- The pinned copperhead npm package is a tool dependency, not an artifact owner.
+  Board ids, net names and refdes never enter `harness/`; board-specific layout intent
+  stays in `boards/<id>/design/`, and shared symbol rules stay in `lib/components/`.
 
 ## 9. Failure Handling
 
@@ -564,11 +561,11 @@ This section maps the rules above to the code and data that enforce them.
 | Clause | Enforced by | Evidence |
 | --- | --- | --- |
 | Netlist source of truth | `harness/gates/schematic.py`, `harness/gates/netlist.py` | G3 netlist and invariant results |
-| Netlist and symbol import | `harness/stages/diagen_adapter.py` | unit tests, diagen report |
-| Deterministic placement and connectivity floorplan | `harness/stages/schematic_layout.py` (ADR 0008) | placement unit tests, one resolved `Drawing` |
-| Routing and `Drawing` assembly | vendored diagen router/geometry under `vendor/diagen/` | one resolved `Drawing` |
-| KiCad export | `harness/stages/diagen_kicad.py` | generated `.kicad_sch`, netlist equality |
-| Functional cascade partition strategy (§6.1) | `design/schematic_layout.yaml` (`sheets`, `unit_regions`, `regions`, `region_layout`, titles) + `BLOCK-01` gate + G3 layout review | G3 partition evidence and `BLOCK-01` result |
+| Netlist and symbol import | `harness/stages/copperhead_adapter.py` | unit tests, intent parity |
+| Deterministic placement and connectivity floorplan | `harness/stages/schematic_placement.py` | placement unit tests |
+| Routing and schematic draft | `harness/stages/copperhead_cli.py` (pinned copperhead package) | generated `.kicad_sch`, deterministic hashes |
+| KiCad export | `harness/stages/copperhead_cli.py`, `harness/stages/schematic.py` | generated `.kicad_sch`, netlist equality |
+| Functional cascade partition strategy (§6.1) | `design/schematic_layout.yaml` (`sheets`) + `BLOCK-01` gate + G3 layout review | G3 partition evidence and `BLOCK-01` result |
 | Official symbol geometry | `design/schematic_layout.yaml: symbol_substitutions` | embedded `lib_symbols` |
 | Symbol conventions | `harness/gates/symbol_style.py` | `DSG-001`, `tests/harness/test_symbol_style.py` |
 | Wire connectivity | `harness/gates/connectivity.py` | G3, `tests/harness/test_connectivity.py` |
@@ -579,9 +576,9 @@ This section maps the rules above to the code and data that enforce them.
 | Semantic SVG layer | `harness/render/schematic.py` | semantic round-trip check |
 | Junction and crossing policy | `harness/gates/schematic_geometry.py`, `harness/render/schematic.py` | V3/V5 fixtures and G3 |
 | Fixed A3 canvas | `harness/render/schematic.py` | canvas and frame tests |
-| Geometry and readability | `harness/gates/schematic_geometry.py`, `harness/gates/schematic.py`, `harness/stages/diagen_kicad.py` | G3, candidate gate, `tests/harness/test_schematic_geometry.py` |
+| Geometry and readability | `harness/gates/schematic_geometry.py`, `harness/gates/schematic.py`, `harness/gates/schematic_drawing.py` | G3, candidate gate, `tests/harness/test_schematic_geometry.py` |
 | Performance budget and reference-fidelity metrics | §12; `harness/render/schematic_metrics.py`, `tests/support/schematic_quality.py` | per-board timing and metric evidence |
-| Candidate layout | `pcb schematic relayout` | `boards/<id>/output/diagen/` |
+| Candidate layout | `pcb schematic relayout` | `boards/<id>/output/copperhead/` |
 
 The candidate layout is review evidence, not a committed schematic. Replacing the
 committed `design/schematic.kicad_sch` requires the normal Stage 3 gates and the G3
@@ -599,13 +596,13 @@ thresholds.
 ### 12.1 SVG-only performance budget
 
 The SVG generation path of one board from clean inputs - input load, deterministic
-placement, one routing pass and `Drawing` assembly, semantics/sidecar and SVG render -
+draft generation, netlist round-trip, semantics/sidecar and SVG render -
 MUST complete within 600 seconds wall-clock per board, measured with `perf_counter`
 around that path. KiCad export, `kicad-cli` and the canonical-netlist round-trip are
 outside the timing measurement, but they remain mandatory PASS checks (§7).
 
-The path MUST use one deterministic placement pass and one resolved `Drawing` (§1,
-ADR 0008). It MUST NOT use a trial layout search, a random source or a wall-clock
+The path MUST use one deterministic draft generation and one generated schematic
+(§1, ADR 0012). It MUST NOT use a trial layout search, a random source or a wall-clock
 cutoff; two clean runs MUST be byte-identical (§8). Measured anchors (2026-12-19,
 TASK-1/TASK-2 evidence): the baseline SVG-only path took 12.55 s / 154.97 s (41 / 53
 trial routes); deterministic single placement plus single route took 0.45 s / 3.32 s.
@@ -613,7 +610,7 @@ Both anchors are under the cap; the binding contract is the 600 s cap per board.
 
 ### 12.2 Objective reference-fidelity metrics and thresholds
 
-Every generated candidate SVG and its `Drawing` are measured and MUST satisfy every
+Every generated candidate SVG and its schematic geometry are measured and MUST satisfy every
 threshold below. Collision, hygiene, artifact and drawing-gate thresholds are zero and
 are never waived because a golden reference has a glyph-model graze or overlap.
 Routing readability metrics MUST NOT regress versus the TASK-1 measured baseline for
@@ -632,8 +629,8 @@ in millimetres divided by the A3 sheet width (420 mm).
 | Block | overlapping block frames, frames outside the inner frame, block headings outside their frame | `0` each |
 | Metadata | `<title>`, `<desc>`, `<metadata>`, semantic classes `body|pin|port|dot|wire|sym` and `data-ref`/`data-pin`/`data-net`/`data-kind` | present for every applicable object; semantic reconstruction equals the canonical netlist (§7) |
 | Drawing gates | §7 BEND-01, SEG-01, JOG-01, COLLIN-01, ALIGN-01, ROUTE-01 | `0` violations |
-| Wire crossings | unique strict-interior crossings in the SVG/Drawing geometry | less than or equal to the board TASK-1 baseline |
-| Wire bends | wire bends in the SVG/Drawing geometry | less than or equal to the board TASK-1 baseline |
+| Wire crossings | unique strict-interior crossings in the SVG/schematic geometry | less than or equal to the board TASK-1 baseline |
+| Wire bends | wire bends in the SVG/schematic geometry | less than or equal to the board TASK-1 baseline |
 | Normalized wire length | wire length mm / 420 mm | less than or equal to the board TASK-1 baseline |
 | Straight ratio | straight wired nets / wired nets | greater than or equal to the board TASK-1 baseline |
 | Sheet utilisation | drawing content area / sheet area | greater than or equal to the board TASK-1 baseline |

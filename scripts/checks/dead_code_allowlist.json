@@ -18,12 +18,6 @@
     "reason": "Existing unused test helper accepted at gate rollout; remove with the acceptance-report refactor."
   },
   {
-    "file": "harness/stages/schematic_layout.py",
-    "symbol": "_place",
-    "rule": "STY-009",
-    "reason": "Override called dynamically by diagen Layout.run; deterministic placement seam (ADR 0008)."
-  },
-  {
     "file": "tools/cnc_sender/gui/manual_panel.py",
     "symbol": "paintEvent",
     "rule": "STY-009",

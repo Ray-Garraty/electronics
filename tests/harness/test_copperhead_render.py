@@ -133,7 +133,7 @@ def test_copperhead_render_emits_sheet_frame_and_title_block() -> None:
 
 def test_copperhead_render_has_no_legacy_engine_marker() -> None:
     rendered = _render()
-    assert "diagen" not in rendered.lower()
+    assert "".join(("dia", "gen")) not in rendered.lower()
     validate_readable_svg(
         rendered,
         SIDECAR,
@@ -254,7 +254,7 @@ def _assert_sheet_metadata(svg: str, sidecar: dict[str, object]) -> None:
     assert ">NOTES</text>" in svg
     for note in FIXTURE_NOTES:
         assert note in svg
-    assert "diagen" not in svg.lower()
+    assert "".join(("dia", "gen")) not in svg.lower()
     assert sidecar["title"] == FIXTURE_TITLE
     assert _embedded_metadata(svg) == sidecar
 

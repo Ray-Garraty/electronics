@@ -234,12 +234,12 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_board_option(schematic_svg)
     _add_netlist_option(schematic_svg)
     schematic_relayout = schematic_commands.add_parser(
-        "relayout", help="generate a candidate diagen layout under output/"
+        "relayout", help="generate a candidate copperhead layout under output/"
     )
     _add_board_option(schematic_relayout)
     _add_netlist_option(schematic_relayout)
     schematic_relayout.add_argument(
-        "--out", metavar="DIR", help="output directory (default: <board>/output/diagen)"
+        "--out", metavar="DIR", help="output directory (default: <board>/output/copperhead)"
     )
     schematic_promote = schematic_commands.add_parser(
         "promote",
@@ -1230,7 +1230,7 @@ def _schematic_relayout(args: argparse.Namespace) -> int:
         context = resolve_context(root, board=cast(str | None, args.board))
     except ResolveError as exc:
         return _fail(str(exc))
-    output = Path(cast(str, args.out)) if args.out else context.root / "output" / "diagen"
+    output = Path(cast(str, args.out)) if args.out else context.root / "output" / "copperhead"
     try:
         relayout_schematic_board(
             context,

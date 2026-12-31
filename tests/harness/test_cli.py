@@ -422,7 +422,7 @@ def test_erc_requires_g3_approval_and_passes(
     assert f"schematic_sha256={hashes['schematic_sha256']}" in out
 
 
-def test_schematic_relayout_writes_diagen_candidate_evidence(
+def test_schematic_relayout_writes_copperhead_candidate_evidence(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -431,14 +431,14 @@ def test_schematic_relayout_writes_diagen_candidate_evidence(
     _declare_local_j9(root)
     assert main(["schematic", "relayout"]) == 0
     assert "board=synth_board" in capsys.readouterr().out
-    candidate = root / "boards" / "synth_board" / "output" / "diagen"
-    assert (candidate / "kicad" / "diagen.kicad_sch").is_file()
-    assert (candidate / "svg" / "diagen.svg").is_file()
+    candidate = root / "boards" / "synth_board" / "output" / "copperhead"
+    assert (candidate / "kicad" / "copperhead.kicad_sch").is_file()
+    assert (candidate / "svg" / "copperhead.svg").is_file()
     assert "drafted:" in (candidate / "copperhead_report.md").read_text(encoding="utf-8")
     assert (candidate / "hashes.json").is_file()
 
 
-def test_schematic_promote_replaces_schematic_with_a_diagen_export(
+def test_schematic_promote_replaces_schematic_with_a_copperhead_export(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],

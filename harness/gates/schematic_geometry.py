@@ -458,16 +458,6 @@ def _geometry_findings(
     return findings
 
 
-def junction_points(text: str) -> list[Point]:
-    """Connected nodes of degree >= 3, as required by the §4 junction rule."""
-    root = _parse(text)
-    lib_symbols = first_child(root, "lib_symbols")
-    if lib_symbols is None:
-        return []
-    pins = _placed_pins(root, _lib_pins(lib_symbols))
-    return _junction_nodes(_wires(root), pins)
-
-
 def _label_findings(
     labels: list[_Label],
     bodies: list[Box],

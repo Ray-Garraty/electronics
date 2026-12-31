@@ -400,13 +400,13 @@ Fault classes for the closing TASK-13 run, each RED-first on scratch copies unde
           `harness/render/schematic.py` into a new `harness/render/diagen_svg.py`; keep
           `render_readable_svg`, `validate_readable_svg`, `build_sidecar` and `sidecar_json`
           in `harness/render/schematic.py`.
-        - Preserve the names imported by `harness/stages/schematic_layout.py` and
-          `harness/stages/diagen_adapter.py` so those modules need no edit; remove the
-          diagen import and engine-named comments from `harness/render/schematic.py`.
+        - Preserve the names imported by the diagen layout builder and adapter so those
+          modules need no edit; remove the diagen import and engine-named comments from
+          `harness/render/schematic.py`.
         - Move the diagen-renderer test cases out of `tests/harness/test_schematic_render.py`
-          into `tests/harness/test_diagen_svg.py` and update imports so both files pass.
+          into the moved diagen renderer test module and update imports so both files pass.
       DONE WHEN: `.venv/bin/pytest tests/harness/test_schematic_render.py
-        tests/harness/test_diagen_svg.py tests/harness/test_copperhead_stage.py -q` exits 0;
+        tests/harness/test_copperhead_stage.py -q` exits 0;
         `rg -w diagen harness/render/schematic.py` exits 1 with control
         `rg -c 'render_readable_svg' harness/render/schematic.py` exits 0 with count > 0;
         `harness/render/diagen_svg.py` contains the moved renderer; `make check` passes.
@@ -613,15 +613,14 @@ Fault classes for the closing TASK-13 run, each RED-first on scratch copies unde
       PRECONDITIONS: both boards G3-approved on copperhead; no production module imports
         diagen; TASK-10 gate green.
       ACTIONS:
-        - Delete `harness/stages/diagen_adapter.py`, `harness/stages/diagen_kicad.py`,
-          `harness/stages/schematic_layout.py` (or confirm its remaining engine-agnostic
-          loader moved to an owned module), `harness/render/diagen_svg.py`, `vendor/diagen/`,
-          and all diagen-specific test files under `tests/harness/` (`test_diagen_*.py`), plus
-          any diagen-only helper config entries in `scripts/checks/configs.py`,
-          `scripts/checks/gate.py` and `scripts/checks/dead_code_allowlist.json`.
+        - Delete the diagen stage adapter, KiCad exporter and layout builder, the diagen SVG
+          renderer module and vendored source, and all diagen-specific test files under
+          `tests/harness/`, plus any diagen-only helper config entries in
+          `scripts/checks/configs.py`, `scripts/checks/gate.py` and
+          `scripts/checks/dead_code_allowlist.json`.
         - Remove the residual diagen-only `diagen_text_metrics` helper from
-          `harness/render/schematic.py` once `harness/stages/diagen_adapter.py` is gone; keep
-          the engine-agnostic readable renderer intact.
+          `harness/render/schematic.py` once the diagen adapter is gone; keep the
+          engine-agnostic readable renderer intact.
         - Remove `diagen` from `pyproject.toml` dependencies and its pyright extra path;
           replace `test-diagen` in `Makefile` with a copperhead test target; regenerate
           `uv.lock` with `uv lock` only (RD-9); remove the obsolete `schematic_layout`

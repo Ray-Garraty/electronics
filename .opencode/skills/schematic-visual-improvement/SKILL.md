@@ -20,7 +20,7 @@ user is satisfied or the prioritized list is empty.
   `docs/specs/schematic_generation.md` (SSOT prose) and
   `lib/components/visual_rules.yaml` (machine values). If an improvement changes
   a rule, update the spec first; add or update a test; then change
-  `harness/render/schematic.py` / `harness/stages/diagen_kicad.py`.
+  `harness/render/schematic.py` / `harness/stages/copperhead_adapter.py`.
 - **Never hand-edit generated artifacts.** Regenerate the SVG from its inputs;
   fix the generator. `boards/<id>/design/*.svg` is git-ignored on purpose.
 - **Never bend placement or routing just to pass a visual check or a gate.**
@@ -36,12 +36,12 @@ user is satisfied or the prioritized list is empty.
 | Golden visual reference | `docs/reference/ph_orp_ise_circuit_diagram_schematic_golden_example.svg` | committed |
 | Current generated SVG | `boards/ph_orp_ise/design/schematic.svg` | git-ignored (generated) |
 | Sidecar (values, refs, nets) | `boards/ph_orp_ise/design/schematic.json` | git-ignored (generated) |
-| Renderer entry point | `harness/render/schematic.py` (`render_diagen_svg`) | code |
+| Renderer entry point | `harness/render/schematic.py` (`render_readable_svg`) | code |
 | Render glue / promotion | `harness/stages/schematic.py` (`render_board`, `promote_board`) | code |
 | Visual numeric rules | `lib/components/visual_rules.yaml` | committed |
 | Visual prose rules | `docs/specs/schematic_generation.md` §2, §6, §10, §11 | committed |
 | Geometry gate | `harness/gates/schematic_geometry.py` (`check_schematic_geometry`) | code |
-| SVG/readability tests | `tests/harness/test_diagen_svg.py`, `tests/harness/test_visual_audit.py`, `tests/harness/test_schematic_geometry.py` | tests |
+| SVG/readability tests | `tests/harness/test_schematic_render.py`, `tests/harness/test_copperhead_render.py`, `tests/harness/test_visual_audit.py`, `tests/harness/test_schematic_geometry.py` | tests |
 
 The golden file is a **style and readability target only** — it is never a
 netlist source and its geometry is not copied verbatim.
@@ -107,8 +107,8 @@ remaining context window (target work budget 100-150 KB) and one session.
    routing. Fix the floorplan first: left-to-right signal flow, power at the
    top, ground at the bottom, related parts together, decoupling at its power
    pin, symmetric paired nets. Change placement through the generator
-   (`design/schematic_layout.yaml` regions and the diagen layout), never by
-   nudging the SVG by hand.
+   (`design/schematic_layout.yaml` sheets and placement hints, and the copperhead
+   intent), never by nudging the SVG by hand.
 2. **No overlaps.** No label over label, label over a symbol outline, label over
    a wire, or a wire through a body. Treat the geometry gate and the
    SVG-to-netlist round-trip as hard evidence, and do not trust a coarse
@@ -137,11 +137,13 @@ For each chosen item, in priority order:
 1. Update the spec (`docs/specs/schematic_generation.md`) if a rule changes.
 2. Update/add the test that encodes the new rule.
 3. Change the generator (`harness/render/schematic.py`, and only if genuinely
-   needed `harness/stages/diagen_kicad.py` / `lib/components/visual_rules.yaml`).
+   needed `harness/stages/copperhead_adapter.py` /
+   `lib/components/visual_rules.yaml`).
 4. Regenerate: `./pcb schematic svg`.
 5. Verify (all must PASS):
    ```bash
-   .venv/bin/pytest tests/harness/test_diagen_svg.py tests/harness/test_visual_audit.py \
+   .venv/bin/pytest tests/harness/test_schematic_render.py \
+       tests/harness/test_copperhead_render.py tests/harness/test_visual_audit.py \
        tests/harness/test_schematic_geometry.py -q
    scripts/checks/run.sh --all      # read-only full gate; use --staged before committing
    ```

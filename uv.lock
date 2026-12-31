@@ -173,11 +173,6 @@ wheels = [
 ]
 
 [[package]]
-name = "diagen"
-version = "0.1.0"
-source = { editable = "vendor/diagen" }
-
-[[package]]
 name = "execnet"
 version = "2.1.2"
 source = { registry = "https://pypi.org/simple" }
@@ -246,7 +241,6 @@ version = "0.0.0"
 source = { editable = "." }
 dependencies = [
     { name = "cairosvg" },
-    { name = "diagen" },
     { name = "jsonschema" },
     { name = "pyyaml" },
 ]
@@ -272,7 +266,6 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "cairosvg", specifier = ">=2.9.1" },
-    { name = "diagen", editable = "vendor/diagen" },
     { name = "jsonschema", specifier = ">=4.21" },
     { name = "pyserial", marker = "extra == 'sender'", specifier = ">=3.5" },
     { name = "pyside6", marker = "extra == 'gui'", specifier = ">=6.12.1" },

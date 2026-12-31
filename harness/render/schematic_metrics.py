@@ -1,8 +1,8 @@
-"""Advisory geometry metrics for the resolved diagen schematic drawing.
+"""Advisory geometry metrics for the resolved schematic drawing.
 
-This module measures the same object both consumers use, the ``Drawing``
-resolved by the layout engine; it never re-derives placement from the SVG or
-from the committed KiCad schematic. The numbers are stage evidence for the
+This module measures the geometry both consumers use - wires, pins and the
+content bounding box - and never re-derives placement from the SVG or from the
+committed KiCad schematic. The numbers are stage evidence for the
 schematic-layout-quality plan and are not a gate: the gate contract lives in
 ``docs/specs/schematic_generation.md`` and ``harness/gates/``.
 
@@ -19,8 +19,6 @@ import math
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-
-from diagen.geom import Drawing
 
 GRID_MM = 1.27
 # Advisory parallel clearance for the collinear-different-net metric. The hard
@@ -470,9 +468,8 @@ def measure_geometry(
 ) -> DrawingMetrics:
     """Measure per-net bends, segments, crossings and layout extent.
 
-    ``wires``, ``pins`` and ``bbox`` are in grid units (1.27 mm), the same
-    object the diagen ``Drawing`` exposes and the engine-agnostic schematic
-    measurement callers convert their coordinates to.
+    ``wires``, ``pins`` and ``bbox`` are in grid units (1.27 mm); schematic
+    measurement callers convert their coordinates to this shared core.
     """
     raw_by_net: dict[str, list[Segment]] = defaultdict(list)
     for net, segment in _net_segments(wires):
@@ -538,11 +535,6 @@ def measure_geometry(
     )
 
 
-def measure_drawing(drawing: Drawing) -> DrawingMetrics:
-    """Measure the diagen ``Drawing`` through the engine-agnostic core."""
-    return measure_geometry(drawing.wires, drawing.pins, drawing.bbox)
-
-
 def format_metrics_table(metrics: DrawingMetrics) -> str:
     """Render the advisory metrics as a Markdown table for stage evidence."""
     lines = [
@@ -583,6 +575,5 @@ __all__ = [
     "DrawingMetrics",
     "NetGeometry",
     "format_metrics_table",
-    "measure_drawing",
     "measure_geometry",
 ]

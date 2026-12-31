@@ -93,19 +93,7 @@ def placement_refs(document: object) -> set[str]:
 
 
 def layout_refs(document: object) -> set[str]:
-    root = _mapping(document, LAYOUT_PATH.as_posix())
-    refs: set[str] = set()
-    for entry in _mapping(root.get("sheets"), "layout.sheets").values():
-        refs.update(_string_items(entry))
-    diagen = _mapping(root.get("diagen"), "layout.diagen")
-    refs.update(_mapping(diagen.get("decoupling"), "layout.decoupling"))
-    refs.update(_mapping(diagen.get("rank"), "layout.rank"))
-    refs.update(_mapping(diagen.get("unit_regions"), "layout.unit_regions"))
-    refs.update(_string_items(diagen.get("hflip")))
-    for pair in cast(list[object], diagen.get("nc") or []):
-        if isinstance(pair, list) and pair and isinstance(pair[0], str):
-            refs.add(pair[0])
-    return refs
+    return layout_sheet_refs(document)
 
 
 def layout_sheet_refs(document: object) -> set[str]:

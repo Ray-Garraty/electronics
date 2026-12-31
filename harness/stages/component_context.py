@@ -165,15 +165,7 @@ def _layout_lines(board_root: Path, ref: str) -> list[str]:
         if isinstance(sheets, dict)
         else []
     )
-    diagen = document.get("diagen")
-    diagen_map = cast(dict[str, object], diagen) if isinstance(diagen, dict) else {}
-    rank = diagen_map.get("rank")
-    rank_value = cast(dict[str, object], rank).get(ref) if isinstance(rank, dict) else None
-    hflip = diagen_map.get("hflip")
-    flipped = isinstance(hflip, list) and ref in hflip
-    return [
-        f"schematic_layout: sheets={sheet_names} rank={rank_value} hflip={'yes' if flipped else 'no'}"
-    ]
+    return [f"schematic_layout: sheets={sheet_names}"]
 
 
 def _placement_lines(board_root: Path, ref: str) -> list[str]:

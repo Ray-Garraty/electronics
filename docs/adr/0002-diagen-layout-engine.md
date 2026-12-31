@@ -1,6 +1,6 @@
 # ADR 0002 — Replace schematizer with a vendored diagen layout engine
 
-- Status: Accepted for implementation; distribution decision recorded (internal-only, no distribution)
+- Status: Superseded by ADR 0010 and ADR 0012; historical decision record (accepted 2026-12-07, internal-only, no distribution)
 - Date: 2026-12-07
 - Scope: Stage 3 schematic layout/routing, KiCad schematic export and SVG render
 - Related: `README.md` (Stage 3, G3, §6.8.1, §11);

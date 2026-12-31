@@ -10,7 +10,6 @@ requires-python = ">=3.11"
 dependencies = [
 	"jsonschema>=4.21",
 	"PyYAML>=6.0",
-	"diagen",
 	"cairosvg>=2.9.1",
 ]
 
@@ -83,7 +82,6 @@ max-complexity = 10
 
 [tool.pyright]
 include = ["harness", "scripts", "tools"]
-extraPaths = ["vendor/diagen"]
 exclude = [
 	".venv",
 	"**/__pycache__",
@@ -113,5 +111,3 @@ ignore_decorators = ["@pytest.fixture*"]
 module-name = ["harness", "tools"]
 module-root = ""
 
-[tool.uv.sources]
-diagen = { path = "vendor/diagen", editable = true }

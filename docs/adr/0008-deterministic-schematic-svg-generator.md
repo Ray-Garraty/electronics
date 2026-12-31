@@ -1,6 +1,6 @@
 # ADR 0008 — Deterministic harness placement with the diagen router and exporter
 
-- Status: Accepted for implementation (operator decisions D-1 to D-4, 2026-12-17)
+- Status: Superseded by ADR 0010 and ADR 0012; historical decision record (accepted 2026-12-17)
 - Date: 2026-12-19
 - Scope: Stage 3 schematic generation path: floorplan and placement, routing seam,
   SVG render and the shared `Drawing`

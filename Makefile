@@ -1,4 +1,4 @@
-.PHONY: hooks check check-all sync test-diagen
+.PHONY: hooks check check-all sync
 
 hooks:
 	scripts/dev/install-hooks.sh
@@ -11,7 +11,3 @@ check-all:
 
 sync:
 	scripts/provision/dev_pc/toolchain.sh dev
-
-test-diagen:
-	cd vendor/diagen && python3 -m unittest discover tests
-	.venv/bin/pytest tests/harness/test_diagen_vendor.py -q

@@ -892,33 +892,12 @@ def _strip_refs(document: dict[str, object], known: set[str]) -> None:
         document.pop("tie", None)
 
 
-def _nc_pair_touches_removed(pair: object, known: set[str]) -> bool:
-    if not isinstance(pair, list):
-        return False
-    entries = cast(list[object], pair)
-    if not entries:
-        return False
-    head = entries[0]
-    return isinstance(head, str) and head not in known
-
-
 def _strip_layout_refs(document: dict[str, object], known: set[str]) -> None:
     sheets = document.get("sheets")
     if isinstance(sheets, dict):
         table = cast(dict[str, object], sheets)
         for sheet, refs in table.items():
             table[sheet] = [ref for ref in _string_list(refs) if ref in known]
-    diagen = document.get("diagen")
-    if not isinstance(diagen, dict):
-        return
-    record = cast(dict[str, object], diagen)
-    for key in ("decoupling", "rank", "unit_regions"):
-        _prune_keys(record.get(key), known)
-    _prune_list(record, "hflip", known)
-    nc = record.get("nc")
-    if isinstance(nc, list):
-        entries = cast(list[object], nc)
-        record["nc"] = [pair for pair in entries if not _nc_pair_touches_removed(pair, known)]
 
 
 def _sync_placement(

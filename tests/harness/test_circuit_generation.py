@@ -59,7 +59,9 @@ def test_generation_is_deterministic(tmp_path: Path) -> None:
 
 
 def test_canonical_schematic_hash_ignores_generator_version() -> None:
-    text = '(kicad_sch\n  (generator "diagen")\n  (generator_version "0.1.0")\n  (uuid "x"))'
+    text = (
+        '(kicad_sch\n  (generator "copperhead-draft")\n  (generator_version "0.1.0")\n  (uuid "x"))'
+    )
     bumped = text.replace('"0.1.0"', '"9.9.9"')
     assert canonical_schematic_text(text) != text
     assert canonical_schematic_sha256(text) == canonical_schematic_sha256(bumped)

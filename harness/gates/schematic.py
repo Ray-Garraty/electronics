@@ -68,7 +68,6 @@ from harness.render.schematic import (
     render_readable_svg,
     sidecar_json,
 )
-from harness.render.schematic_metrics import DrawingMetrics
 from harness.render.svg import canonical_svg_sha256
 from harness.render.values import format_value
 from harness.resolve.context import Context
@@ -115,20 +114,6 @@ class SheetMetadata:
 
 
 @dataclass(frozen=True)
-class DiagenEvidence:
-    """Stage-3 diagen verification handed to G3 by the stage layer."""
-
-    report_ok: bool
-    unrouted: tuple[str, ...]
-    warnings: tuple[str, ...]
-    netlist_round_trip: bool
-    drawing_metrics: DrawingMetrics | None = None
-    bend_max: int = DEFAULT_BEND_MAX
-    align_max: int = 0
-    bend_exceptions: tuple[tuple[str, int], ...] = ()
-
-
-@dataclass(frozen=True)
 class G3Result:
     glib: GLibResult
     connectivity: ConnectivitySummary
@@ -142,7 +127,6 @@ class G3Result:
     schematic_json_sha256: str
     approval: Decision
     drawing: DrawingSummary | None = None
-    diagen: DiagenEvidence | None = None
 
 
 _KICAD_HINT = f"{GATE}: kicad-cli is missing; install KiCad with scripts/provision/dev_pc/system.sh"
@@ -860,37 +844,6 @@ def _require_g3_approval(
         raise SchematicError(str(exc)) from exc
 
 
-def _require_diagen_svg(board_root: Path, diagen: DiagenEvidence) -> Path:
-    if not diagen.report_ok:
-        raise SchematicError(f"{GATE}: diagen report is not OK")
-    if diagen.unrouted:
-        raise SchematicError(f"{GATE}: diagen left unrouted net(s): " + ", ".join(diagen.unrouted))
-    if diagen.warnings:
-        raise SchematicError(
-            f"{GATE}: diagen warnings are not justified: " + "; ".join(diagen.warnings)
-        )
-    if not diagen.netlist_round_trip:
-        raise SchematicError(f"{GATE}: diagen export does not round-trip to the canonical netlist")
-    path = board_root / "design" / SVG_FILENAME
-    if not path.is_file():
-        raise SchematicError(f"{GATE}: diagen did not write design/{SVG_FILENAME}")
-    return path
-
-
-def _check_drawing_metrics(diagen: DiagenEvidence | None) -> DrawingSummary | None:
-    if diagen is None or diagen.drawing_metrics is None:
-        return None
-    try:
-        return check_drawing_metrics(
-            diagen.drawing_metrics,
-            diagen.bend_max,
-            diagen.align_max,
-            dict(diagen.bend_exceptions),
-        )
-    except SchematicDrawingError as exc:
-        raise SchematicError(str(exc)) from exc
-
-
 def _drawing_quality(board_root: Path) -> tuple[int, int, dict[str, int]]:
     layout = _layout_mapping(board_root)
     try:
@@ -1052,7 +1005,7 @@ def _connectivity_scope(board_root: Path) -> tuple[dict[str, str] | None, frozen
     return _layout_groups(layout.get("sheets")), _layout_rails(layout.get("rails"))
 
 
-def check_g3(repo_root: Path, context: Context, diagen: DiagenEvidence | None = None) -> G3Result:
+def check_g3(repo_root: Path, context: Context) -> G3Result:
     board_root = context.root
     try:
         invariants = require_g1_approval(board_root, GATE)
@@ -1089,12 +1042,8 @@ def check_g3(repo_root: Path, context: Context, diagen: DiagenEvidence | None = 
         raise SchematicError(str(exc)) from exc
     erc = run_erc(board_root)
     _check_erc(erc, board_root)
-    if diagen is None:
-        svg_path = export_svg(board_root, netlist)
-        drawing = _check_schematic_drawing(board_root, schematic_text)
-    else:
-        svg_path = _require_diagen_svg(board_root, diagen)
-        drawing = _check_drawing_metrics(diagen)
+    svg_path = export_svg(board_root, netlist)
+    drawing = _check_schematic_drawing(board_root, schematic_text)
     semantic_findings = _semantic_findings(svg_path.read_text(encoding="utf-8"), netlist)
     if semantic_findings:
         raise SchematicError(
@@ -1119,7 +1068,6 @@ def check_g3(repo_root: Path, context: Context, diagen: DiagenEvidence | None = 
         schematic_json_sha256=sidecar_sha,
         approval=approval,
         drawing=drawing,
-        diagen=diagen,
     )
 
 
@@ -1132,7 +1080,6 @@ __all__ = [
     "SIDECAR_FILENAME",
     "SIDECAR_PATH",
     "SVG_FILENAME",
-    "DiagenEvidence",
     "ErcReport",
     "ErcViolation",
     "G3Result",

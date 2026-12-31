@@ -1595,20 +1595,6 @@ _TEXT_DESCENT = _rule_number("text_metrics", "descent", 0.22)
 _TEXT_MARGIN_MM = 0.15
 
 
-def diagen_text_metrics() -> dict[str, float]:
-    """Grid-unit text metrics matching the rendered sheet typography."""
-    body = _rule_number("typography", "body", 2.0)
-    width = _rule_number("text_metrics", "char_width", 0.60)
-    height = _rule_number("text_metrics", "line_height", 1.0)
-    label = _rule_number("text_metrics", "label_line", 1.10)
-    scale = body / GRID_MM
-    return {
-        "text_width": width * scale,
-        "text_height": height * scale,
-        "label_line": label * height * scale,
-    }
-
-
 Wire = tuple[tuple[float, float], tuple[float, float]]
 TextBox = tuple[float, float, float, float]
 

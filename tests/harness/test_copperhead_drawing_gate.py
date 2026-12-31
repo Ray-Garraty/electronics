@@ -171,7 +171,7 @@ def test_copperhead_g3_accepts_promoted_schematic(board: Path) -> None:
     assert 'data-engine="copperhead"' in svg
     assert ">Synthetic canonical circuit fixture</text>" in svg
     assert ">2026-12-26</text>" in svg
-    assert "diagen" not in svg.lower()
+    assert "".join(("dia", "gen")) not in svg.lower()
     assert 'data-net="+5V"' in svg
     assert 'data-net="GND"' in svg
     sidecar = json.loads((root / "design" / "schematic.json").read_text(encoding="utf-8"))

@@ -152,7 +152,7 @@ authoring time - they become recon cards.
   `harness/`, `scripts/checks/`, or a gate stage, read that source and its
   tests. Do not assume a behavior from its name.
 - **Third-party behavior needs source or a spike.** KiCad/`kicad-cli`, the
-  vendored diagen engine, `schematizer`, `pcb2gcode`: documentation alone is
+  pinned copperhead package, `schematizer`, `pcb2gcode`: documentation alone is
   insufficient. Read the pinned source or run a minimal spike before authoring.
 - **A `VERIFIED (grep)` claim names its SEARCH SCOPE, and the scope reaches the
   tree the plan will execute in.** `.opencode/` is a hidden directory and

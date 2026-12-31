@@ -39,9 +39,9 @@ typography:
 stroke:
   width: 0.35
   dot_radius: 0.7
-# Glyph metrics shared by the renderer and the diagen placement engine so a
-# label's reserved box matches the text actually drawn. Widths are fractions of
-# the font size; line/label multipliers are multiples of the text line height.
+# Glyph metrics shared by the renderer so a label's reserved box matches the
+# text actually drawn. Widths are fractions of the font size; line/label
+# multipliers are multiples of the text line height.
 text_metrics:
   char_width: 0.6
   bold_char_width: 0.66
