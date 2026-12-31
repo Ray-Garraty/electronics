@@ -1100,3 +1100,23 @@ netlist_sha256: a2884ab20e412ee2801cc08da5ea6dd31386d98f2f1fef13bbc135a1e0c4b403
 svg_sha256: 224f2576dc58a4ffa09033f17623cbd9ad8dadd65decd3076da0bd21ce941872
 schematic_json_sha256: 04872eb00e63a8f705470597e4cb1b19fad2e9deabdefee807d9d14518dad7b7
 ```
+
+## G5 approval 2026-12-31: keep_p60_seq_opt24 routing candidate
+
+Operator approved the `keep_p60_seq_opt24` routing candidate (14 vias,
+345.663 mm copper, 104 bends, 0 DRC errors / 0 unconnected, G-Parity and G1
+layout invariants pass) after reviewing the five rendered candidates. Promoted
+from `output/routing-loop/20261231-100014-finalists/candidates/keep_p60_seq_opt24.kicad_pcb`;
+recorded at the operator's instruction, the agent did not self-approve.
+Bottom review image hash: `17cb88adf136f2e0554d6ec1d9afe3f50dd28a3aa701b6bb6f4b531edd8e7c78`.
+
+```yaml
+gate: G5
+approved: true
+date: 2026-12-31
+actor: operator
+rationale: "Operator approved keep_p60_seq_opt24 (14 vias, 345.663 mm copper, 104 bends) as the promoted layout; G-Parity and layout invariants pass, 0 DRC errors, 0 unconnected, and all 67 DRC warnings are justified for the milled two-sided process."
+board_sha256: 45dc03e688eebf18dea747f326143d5270cef0a7cd39408d171243ca5add3220
+svg_sha256: 9ab9f5413ff5bdbf742107e1872da79a316e655b94afcaae9aaff24e9d669e48
+constraints_sha256: 06a74ccf57cf37fddcc63ad18bf261e6cce445266892cec7d930815cd0ed540c
+```
