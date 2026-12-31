@@ -26,16 +26,16 @@ canvas:
 # Tiered typography and stroke weight (mm on the A3 sheet). The renderer reads
 # these values; the tests pin the resulting size set.
 typography:
-  title: 4.0
-  heading: 3.0
-  body: 2.0
-  net: 2.0
+  title: 5.0
+  heading: 3.5
+  body: 2.4
+  net: 2.4
   note: 2.2
-  power: 1.8
-  pin_name: 1.7
-  pin_number: 1.5
+  power: 2.2
+  pin_name: 2.0
+  pin_number: 1.7
   frame: 3.0
-  title_block: 2.2
+  title_block: 2.4
 stroke:
   width: 0.35
   dot_radius: 0.7

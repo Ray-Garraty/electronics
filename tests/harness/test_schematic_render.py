@@ -13,6 +13,7 @@ from harness.render.schematic import (
     PAGE_HEIGHT_MM,
     PAGE_WIDTH_MM,
     SchematicRenderError,
+    _layout_texts,
     _SheetScale,
     build_sidecar,
     render_readable_svg,
@@ -408,3 +409,21 @@ def test_sheet_layer_validation_rejects_frame_date_notes_and_engine_drift() -> N
     wrong_engine = rendered.replace('data-engine="copperhead"', 'data-engine="other"')
     with pytest.raises(SchematicRenderError, match="data-engine"):
         validate_readable_svg(wrong_engine, SIDECAR, "demo", **kwargs)
+
+
+def test_long_net_label_flips_anchor_to_stay_clear_of_symbol_body() -> None:
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg">'
+        '<text x="100" y="100" class="net" font-size="2.4" '
+        'text-anchor="start">LONG_LABEL</text></svg>'
+    )
+    sidecar = {"components": [], "nets": [{"name": "LONG_LABEL", "nodes": []}]}
+    rendered = _layout_texts(
+        svg,
+        sidecar,
+        {},
+        [("U1", (104.0, 95.0, 130.0, 105.0))],
+        [],
+        None,
+    )
+    assert 'text-anchor="end"' in rendered

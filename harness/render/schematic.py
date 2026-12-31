@@ -959,23 +959,30 @@ def _layout_texts(  # noqa: C901
         base_y = cast(float, record["y"])
         pin_box = cast(Box | None, record["pin_box"])
         selected: tuple[float, float] | None = None
+        alternate = "end" if anchor == "start" else "start"
         for allow_obstacles in (True, False):
             for dx, dy in _candidate_offsets(0.25, 40 if allow_obstacles else 24):
                 px, py = base_x + dx, base_y + dy
-                box = _text_box_mm(px, py, size, anchor, content)
-                if allow_obstacles and bounds is not None and not _inside(box, bounds):
-                    continue
-                if _overlaps_any(box, placed, margin=0.1):
-                    continue
-                inside_body = css == "pin-name" and any(_inside(box, body) for body in all_bodies)
-                if not inside_body:
-                    if _overlaps_any(box, all_bodies, margin=0.15):
+                for trial_anchor in (anchor, alternate):
+                    box = _text_box_mm(px, py, size, trial_anchor, content)
+                    if allow_obstacles and bounds is not None and not _inside(box, bounds):
                         continue
-                    padded = (box[0] - 0.15, box[1] - 0.15, box[2] + 0.15, box[3] + 0.15)
-                    if any(_wire_hits_box(wire, padded) for wire in wires):
+                    if _overlaps_any(box, placed, margin=0.1):
                         continue
-                selected = (px, py)
-                break
+                    inside_body = css == "pin-name" and any(
+                        _inside(box, body) for body in all_bodies
+                    )
+                    if not inside_body:
+                        if _overlaps_any(box, all_bodies, margin=0.15):
+                            continue
+                        padded = (box[0] - 0.15, box[1] - 0.15, box[2] + 0.15, box[3] + 0.15)
+                        if any(_wire_hits_box(wire, padded) for wire in wires):
+                            continue
+                    selected = (px, py)
+                    anchor = trial_anchor
+                    break
+                if selected is not None:
+                    break
             if selected is not None:
                 break
         if selected is None:
