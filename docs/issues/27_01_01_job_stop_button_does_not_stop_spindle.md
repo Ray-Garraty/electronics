@@ -6,7 +6,7 @@ description: >
   mc_line retained a stale modal-spindle block, re-arming PWM through segment prep/ISR.
 tags: [cnc_sender, gui, job, emergency_stop, spindle, firmware]
 timestamp: 2027-01-01
-status: awaiting_validation
+status: open
 created: 2027-01-01
 severity: high
 affected_component: firmware/grbl_cnc3020
@@ -162,6 +162,37 @@ Problem). Pre-flash backup `~/cnc3020_flash_backup/grbl_pre_softstop_fix.hex` sh
 
 Final image 30716 bytes (sha256 above) was flashed with avrdude write and verify both
 reporting `30716 bytes of flash verified`; GUI restarted pid 69484 with preflight PASS
-(journal seq 17626-17653) and `$G` baseline `M5 M9`. Live hardware validation is NOT yet
+(journal seq 17626-17653) and `$G` baseline `M5 M9`. Live hardware validation was NOT yet
 done: no post-fix stop run journal excerpt or operator observation of a stationary spindle
-exists, so the report stays `awaiting_validation` and is not `resolved`.
+exists, so the report stayed `awaiting_validation` and was not `resolved`.
+
+### Reopened after failed live validation (2027-01-01)
+
+Operator report, verbatim: `И у нас повторился баг с отсутствием остановки шпинделя после
+нажатия кнопки остановки на вкладке "Задание"`.
+
+Provenance: live GUI run PID 99339 on `cnc3020`, serial `/dev/ttyUSB0`, journal
+`~/.local/state/pcb-sender/journal.jsonl`. The operator clicked Stop on the Job tab while the
+job was held; the journal records `0x87` delivered and job abort/end, yet the operator
+observed the spindle still rotating. Verbatim journal excerpt (wrapped at commas for the
+120-column limit):
+
+```
+{"actor":"gui","corr_id":null,"payload":{"byte":"87","kind":"soft_stop"},"schema_version":1,
+"seq":23124,"subsystem":"realtime","ts":"2027-01-01T07:09:22.174+00:00","type":"realtime_cmd"}
+{"actor":"gui","corr_id":"c1642","payload":{"kind":"cancelled",
+"line":"G04 P0 ( dwell for no time -- G64 should not smooth over this point )"},
+"schema_version":1,"seq":23125,"subsystem":"transport","ts":"2027-01-01T07:09:22.318+00:00","type":"transport_error"}
+{"actor":"gui","corr_id":null,"payload":{"reason":"operator_stop"},"schema_version":1,"seq":23126,
+"subsystem":"job","ts":"2027-01-01T07:09:22.321+00:00","type":"job_abort"}
+{"actor":"gui","corr_id":null,"payload":{"check_mode":false,
+"file_sha256":"afee05055886f4623d7800701f9c95dfa48c68ab9dae8e0d799ac88bb62abae1",
+"last_line_no":1251,"line_count":9271,"lines_sent":1225,"lines_skipped":176,
+"outcome":"aborted","reason":"operator_stop"},"schema_version":1,"seq":23127,"subsystem":"job",
+"ts":"2027-01-01T07:09:22.321+00:00","type":"job_end"}
+```
+
+The implementation did not survive live validation; per the bug-reporting state machine the
+report is reopened (`status: open`) in `docs/issues/`. The next investigation must establish
+whether the flashed image is the 30716-byte build, and identify why `0x87` did not leave the
+spindle disabled in this run.

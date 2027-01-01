@@ -275,6 +275,36 @@ static void scenario_hold_stop(void)
   CHECK(sys_position[X_AXIS] > 0);
 }
 
+/* 3b: stop while the main loop is suspended in feed hold.
+ * protocol_exec_rt_suspend() loops on protocol_exec_rt_system() only, so a soft stop
+ * pending while suspended must be serviced by protocol_exec_rt_system(). */
+static void scenario_hold_suspend_stop(void)
+{
+  printf("-- hold suspend stop\n");
+  init_fw();
+  start_spindle_move(10.0);
+  run_realtime(2000, 600);
+  CHECK(spindle_get_state() == SPINDLE_STATE_CW);
+  system_set_exec_state_flag(EXEC_FEED_HOLD);
+  run_realtime(200, -1);
+  {
+    int i;
+    for (i = 0; i < 50 && sys.state != STATE_HOLD; i++) {
+      __wrap_protocol_execute_realtime();
+    }
+  }
+  CHECK(sys.state == STATE_HOLD);
+  CHECK(spindle_get_state() == SPINDLE_STATE_CW);
+  sys.suspend |= SUSPEND_HOLD_COMPLETE;
+
+  system_set_exec_soft_stop_flag();
+  protocol_exec_rt_system();
+
+  CHECK(sys.state == STATE_IDLE);
+  CHECK(sys.suspend == SUSPEND_DISABLE);
+  assert_stopped_clean();
+}
+
 /* 4: stop while IDLE with manual M3 on: spindle must stop, nothing else changes. */
 static void scenario_idle_stop(void)
 {
@@ -432,6 +462,7 @@ int main(void)
   scenario_cycle_stop();
   scenario_jog_stop();
   scenario_hold_stop();
+  scenario_hold_suspend_stop();
   scenario_idle_stop();
   scenario_alarm_stop();
   scenario_homing_stop();

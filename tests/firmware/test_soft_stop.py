@@ -31,6 +31,7 @@ SCENARIOS = (
     "-- cycle stop",
     "-- jog stop",
     "-- hold stop",
+    "-- hold suspend stop",
     "-- idle stop",
     "-- alarm stop",
     "-- homing stop",

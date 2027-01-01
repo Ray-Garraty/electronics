@@ -1,0 +1,23 @@
+--- a/grbl/protocol.c
++++ b/grbl/protocol.c
+@@ -218,9 +218,6 @@
+ // limit switches, or the main program.
+ void protocol_execute_realtime()
+ {
+-  limits_handle_soft_stop();     // Run a pending host soft stop before other realtime work.
+-  limits_handle_pending_event(); // Run a recoverable limit event before other realtime work.
+-  limits_handle_probe_guard();   // Run an always-on Z-down probe-guard event (plan 014 C-3).
+   protocol_exec_rt_system();
+   if (sys.suspend) { protocol_exec_rt_suspend(); }
+ }
+@@ -231,6 +228,10 @@
+ // NOTE: Do not alter this unless you know exactly what you are doing!
+ void protocol_exec_rt_system()
+ {
++  limits_handle_soft_stop();     // Run a pending host soft stop before other realtime work.
++  limits_handle_pending_event(); // Run a recoverable limit event before other realtime work.
++  limits_handle_probe_guard();   // Run an always-on Z-down probe-guard event (plan 014 C-3).
++
+   uint8_t rt_exec; // Temp variable to avoid calling volatile multiple times.
+   rt_exec = sys_rt_exec_alarm; // Copy volatile sys_rt_exec_alarm.
+   if (rt_exec) { // Enter only if any bit flag is true

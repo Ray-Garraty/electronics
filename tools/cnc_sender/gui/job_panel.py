@@ -200,17 +200,9 @@ class JobPanel(QWidget):
         depth_row.addWidget(self.depth_slider, 1)
         depth_row.addWidget(self.depth_field)
         depth_row.addWidget(self.use_map)
-        map_row = QHBoxLayout()
-        map_row.addStretch(1)
-        map_row.addWidget(
-            self.lines_label,
-            0,
-            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-        )
         layout = QVBoxLayout(self)
         layout.addLayout(forms)
         layout.addLayout(depth_row)
-        layout.addLayout(map_row)
         buttons = QWidget()
         buttons_layout = QHBoxLayout(buttons)
         buttons_layout.setContentsMargins(0, 0, 0, 0)
@@ -219,6 +211,11 @@ class JobPanel(QWidget):
         progress_row = QHBoxLayout()
         progress_row.addWidget(buttons, 0, Qt.AlignmentFlag.AlignLeft)
         progress_row.addWidget(self.progress, 1)
+        progress_row.addWidget(
+            self.lines_label,
+            0,
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+        )
         progress_row.addWidget(self.eta)
         layout.addLayout(progress_row)
         layout.addStretch(1)
