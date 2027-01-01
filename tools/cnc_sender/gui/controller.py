@@ -29,7 +29,7 @@ from tools.cnc_sender.calibration import (
     validate_steps_per_mm,
     validate_travel_mm,
 )
-from tools.cnc_sender.events import probe_telemetry_summary
+from tools.cnc_sender.events import SessionEvent, probe_telemetry_summary
 from tools.cnc_sender.gui.profiles import MachineProfile, locate
 from tools.cnc_sender.gui.tasks import SerialWorker
 from tools.cnc_sender.heightmap import transform_payload, transform_plan
@@ -79,6 +79,7 @@ from tools.cnc_sender.state import BASELINE_COMMANDS, MachineState, MapState
 
 SessionFactory = Callable[[Path], Session]
 StatusCallback = Callable[[MachineState], None]
+SessionEventCallback = Callable[[SessionEvent], None]
 ProgressCallback = Callable[[str, int, int], None]
 TextCallback = Callable[[str], None]
 ConnectedCallback = Callable[[], None]
@@ -367,6 +368,7 @@ class SenderController:
         self._connection_lost = False
         self._last_status_error: str | None = None
         self.on_status: StatusCallback | None = None
+        self.on_session_event: SessionEventCallback | None = None
         self.on_progress: ProgressCallback | None = None
         self.on_alert: TextCallback | None = None
         self.on_connection_lost: TextCallback | None = None
@@ -824,6 +826,7 @@ class SenderController:
         session.on_tx = self._log_tx
         session.on_rx = self._log_rx
         session.on_status = self._handle_session_status
+        session.on_event = self._handle_session_event
         session.limits = limits
         try:
             projection = session.open(port, baud)
@@ -1285,6 +1288,10 @@ class SenderController:
 
     def _handle_session_status(self, state: MachineState) -> None:
         self._emit_status(state)
+
+    def _handle_session_event(self, event: SessionEvent) -> None:
+        if self.on_session_event is not None:
+            self.on_session_event(event)
 
     def _emit_status(self, state: MachineState) -> None:
         state = replace(state, map=self._active_map_state())

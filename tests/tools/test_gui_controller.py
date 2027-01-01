@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from tools.cnc_sender.events import Event, read_events
+from tools.cnc_sender.events import Event, EventLog, read_events
 from tools.cnc_sender.fake_grbl import FakeGrbl
 from tools.cnc_sender.gui.controller import (
     ControlGate,
@@ -115,6 +115,93 @@ def test_connect_and_disconnect_publish_the_machine_state(tmp_path: Path) -> Non
         controller.disconnect()
         _wait_until(lambda: not controller.connected)
         assert statuses[-1].state == "Unknown"
+    finally:
+        controller.shutdown()
+
+
+def _seed_historical_alerts(journal: Path) -> None:
+    with EventLog(journal, clock=lambda: FIXED_TS, actor="sender") as log:
+        log.append(
+            "probe_guard",
+            subsystem="probe",
+            payload={
+                "axis": "Z",
+                "direction": -1,
+                "state": "stopped",
+                "raw": "PROBE_EVENT axis=Z dir=-1 state=stopped",
+                "position": [0.0, 0.0, 0.0],
+                "pins": ["P"],
+                "source": "firmware",
+            },
+        )
+        log.append(
+            "alert",
+            subsystem="session",
+            payload={"text": "PROBE_EVENT axis=Z dir=-1 state=stopped", "source": "firmware"},
+        )
+        log.append(
+            "limit_hit",
+            subsystem="session",
+            payload={
+                "axis": "X",
+                "direction": 1,
+                "state": "cancelled",
+                "code": None,
+                "position": [0.0, 0.0, 0.0],
+                "pins": [],
+                "source": "firmware",
+            },
+        )
+
+
+def test_controller_forwards_only_live_session_events_in_order(tmp_path: Path) -> None:
+    from tools.cnc_sender.events import SessionEvent
+
+    _seed_historical_alerts(tmp_path / "gui.jsonl")
+    fake = FakeGrbl()
+    controller = _controller(tmp_path, fake)
+    received: list[SessionEvent] = []
+    statuses: list[MachineState] = []
+    alerts: list[str] = []
+    controller.on_session_event = received.append
+    controller.on_status = statuses.append
+    controller.on_alert = alerts.append
+    try:
+        controller.connect("fake")
+        _wait_until(
+            lambda: (
+                controller.connected
+                and not controller.worker.busy
+                and any(item.event.type == "session_start" for item in received)
+            )
+        )
+        assert received[0].event.type == "session_start"
+        assert received[0].generation == 1
+        assert all(item.event.seq > 3 for item in received)
+        assert all(item.generation == 1 for item in received)
+        assert not [item for item in received if item.event.type == "limit_hit"]
+
+        fake.emit_probe_guard_next("stopped", on="$J=G91 Z-")
+        controller.jog("Z", -1, 1.0, 100.0)
+        _wait_until(
+            lambda: (
+                not controller.worker.busy
+                and any(item.event.type == "probe_guard" for item in received)
+                and any(item.event.type == "alert" for item in received)
+            )
+        )
+        live = [item.event for item in received if item.event.seq > 3]
+        assert [event.type for event in live].count("probe_guard") == 1
+        assert [event.type for event in live].count("alert") == 1
+        guard = next(event for event in live if event.type == "probe_guard")
+        alert = next(event for event in live if event.type == "alert")
+        assert guard.payload.get("state") == "stopped"
+        assert alert.payload.get("source") == "firmware"
+        assert all(item.generation == 1 for item in received)
+        assert alerts == []
+        assert any(
+            item.source == "firmware" and "PROBE_EVENT" in item.text for item in statuses[-1].alerts
+        )
     finally:
         controller.shutdown()
 

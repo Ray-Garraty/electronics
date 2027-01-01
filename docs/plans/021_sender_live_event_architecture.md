@@ -310,7 +310,7 @@ uncertainty: med
         - implements `docs/specs/cnc_sender_event_architecture.md` (D-4 / I-1..I-4).
       VALIDATES: I-1, I-2, I-3, I-4.
 
-- [ ] TASK-4: Forward live session events through SenderController with hardware-free tests
+- [x] TASK-4: Forward live session events through SenderController with hardware-free tests
       DEPENDS ON: TASK-3
       PRECONDITIONS:
         - `tools/cnc_sender/session.py` exposes `SessionEvent` through `on_event` and
@@ -510,5 +510,5 @@ uncertainty: med
 Completion rule: the `[x]` checkbox is the single source of truth for a card;
 tick it in the same step as the work, and an unticked card is not done.
 status: pending
-current_task: TASK-4
+current_task: TASK-5
 last_updated: 2027-01-01
