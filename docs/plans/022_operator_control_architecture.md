@@ -152,7 +152,7 @@ uncertainty: med
 
 ## Tasks
 
-- [ ] TASK-1: Prove the interactive real-firmware host transport and reproduce the red class
+- [x] TASK-1: Prove the interactive real-firmware host transport and reproduce the red class
       DEPENDS ON: none
       PRECONDITIONS:
         - `tests/firmware/test_soft_stop.py` compiles the patched Grbl host harness via host
@@ -750,6 +750,6 @@ uncertainty: med
 
 Completion rule: the `[x]` checkbox is the single source of truth for a card;
 tick it in the same step as the work, and an unticked card is not done.
-status: pending
-current_task: TASK-1
+status: in_progress
+current_task: TASK-2
 last_updated: 2027-01-01
