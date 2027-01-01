@@ -116,7 +116,7 @@ class MainWindow(QMainWindow):
         self.heightmap_report_modal_count = 0
         self._suppressed_probe_error: str | None = None
         self._pending_probe_path: Path | None = None
-        self._heightmap_grid: tuple[int, int] | None = None
+        self._heightmap_request: tuple[int, int, int] | None = None
         self.limit_dialog: MessageDialog | None = None
         self.limit_modal_count = 0
         self.connection_lost_dialog: MessageDialog | None = None
@@ -342,18 +342,20 @@ class MainWindow(QMainWindow):
         retry = dialog.exec() == QDialog.DialogCode.Accepted
         dialog.deleteLater()
         QTimer.singleShot(0, self._clear_probe_error_suppression)
-        if retry and self._heightmap_grid is not None:
-            self._start_heightmap_probe(*self._heightmap_grid)
+        if retry and self._heightmap_request is not None:
+            self._start_heightmap_probe(*self._heightmap_request)
 
-    def _on_heightmap_probe_requested(self, grid_x: int, grid_y: int) -> None:
-        self._start_heightmap_probe(grid_x, grid_y)
+    def _on_heightmap_probe_requested(self, grid_x: int, grid_y: int, retract_mm: int) -> None:
+        self._start_heightmap_probe(grid_x, grid_y, retract_mm)
 
-    def _start_heightmap_probe(self, grid_x: int, grid_y: int) -> None:
-        self._heightmap_grid = (grid_x, grid_y)
+    def _start_heightmap_probe(self, grid_x: int, grid_y: int, retract_mm: int) -> None:
+        self._heightmap_request = (grid_x, grid_y, retract_mm)
         staging = Path(tempfile.gettempdir()) / f"pcb-sender-heightmap-{uuid4().hex}.map"
         self._pending_probe_path = staging
         try:
-            self.controller.build_heightmap(grid_x, grid_y, staging, publish=False)
+            self.controller.build_heightmap(
+                grid_x, grid_y, staging, publish=False, retract_mm=retract_mm
+            )
         except ControllerError as exc:
             self._pending_probe_path = None
             self.log_panel.append(f"ОШИБКА: {HEIGHTMAP_LABEL}: {exc}")

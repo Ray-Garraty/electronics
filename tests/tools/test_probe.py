@@ -211,6 +211,85 @@ def test_a_zero_size_border_is_rejected() -> None:
         build_probe_plan(_config(), Border(x=0.0, y=0.0, width=0.0, height=10.0))
 
 
+@pytest.mark.parametrize("value", [1, 100])
+def test_retract_amount_accepts_the_integer_bounds(value: int) -> None:
+    plan = build_probe_plan(_config(), BORDER, retract_mm=value)
+    assert plan.retract_mm == value
+    assert [step.retract_mm for step in plan.steps if step.kind == "retract"] == [value] * 6
+
+
+@pytest.mark.parametrize("value", [0, 101, -1, 2.5, "2", True])
+def test_retract_amount_must_be_an_integer_within_bounds(value: object) -> None:
+    with pytest.raises(ProbeError, match="retract"):
+        build_probe_plan(_config(), BORDER, retract_mm=value)  # type: ignore[arg-type]
+
+
+def test_retract_lift_retracts_each_contact_and_keeps_xy_at_local_clearance(
+    tmp_path: Path,
+) -> None:
+    session, journal, fake = _open(tmp_path, "retract")
+    fake.set_probe_surface(_surface)
+    map_path = tmp_path / "retract.map"
+    try:
+        result = run_probe(
+            session,
+            build_probe_plan(_config(), BORDER, retract_mm=2),
+            limits=_limits(),
+            map_path=map_path,
+        )
+    finally:
+        session.release()
+    assert result.points_done == 6
+    assert [line for line in fake.written if line.startswith("G0 Z")] == [
+        "G0 Z5.000",
+        "G0 Z2.300",
+        "G0 Z3.300",
+        "G0 Z4.300",
+        "G0 Z3.800",
+        "G0 Z2.800",
+        "G0 Z1.800",
+    ]
+    heightmap = load_map(map_path)
+    assert heightmap.values[0] == pytest.approx((0.0, 1.0, 2.0))
+    assert heightmap.values[1] == pytest.approx((-0.5, 0.5, 1.5))
+    events = list(read_events(journal))
+    types = [event.type for event in events]
+    assert types.count("probe_end") == 1
+    assert "probe_fail" not in types
+
+
+def test_retract_lift_uses_work_coordinates_after_z_probe_with_active_g92(
+    tmp_path: Path,
+) -> None:
+    session, journal, fake = _open(tmp_path, "g92_lift")
+    fake.set_wco((0.0, 0.0, 0.0))
+    fake.set_wco_refresh(100)
+    session.command(
+        "G10 L2 P1 X-114.363 Y-62.173 Z-30.730",
+        actor="setup",
+        subsystem="motion",
+    )
+    session.command("$#", actor="setup", subsystem="baseline")
+    session.command("?", actor="setup", subsystem="baseline")
+    fake.set_probe_surface(lambda _x, _y: -27.334)
+    config = replace(_config(), grid_points_x=2, grid_points_y=2)
+    map_path = tmp_path / "g92_lift.map"
+    try:
+        probe_z(session, _config(), limits=_limits())
+        result = run_probe(
+            session,
+            build_probe_plan(config, BORDER, retract_mm=2),
+            limits=_limits(),
+            map_path=map_path,
+        )
+    finally:
+        session.release()
+    assert result.points_done == 4
+    assert fake.written.count("G0 Z2.000") == 4
+    events = list(read_events(journal))
+    assert not [event for event in events if event.type == "probe_fail"]
+
+
 def test_probe_progress_reports_every_probed_point(tmp_path: Path) -> None:
     session, _journal, fake = _open(tmp_path)
     fake.set_probe_surface(_surface)

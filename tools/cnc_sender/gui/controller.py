@@ -64,6 +64,7 @@ from tools.cnc_sender.probe import (
     build_probe_plan,
     probe_z,
     run_probe,
+    validate_retract_mm,
 )
 from tools.cnc_sender.probe_config import load_probe_config, validate_probe_limits
 from tools.cnc_sender.protocol import GrblSettings
@@ -571,7 +572,13 @@ class SenderController:
         self.emergency_stop()
 
     def build_heightmap(
-        self, grid_x: int, grid_y: int, map_path: Path, *, publish: bool = True
+        self,
+        grid_x: int,
+        grid_y: int,
+        map_path: Path,
+        *,
+        publish: bool = True,
+        retract_mm: int | None = None,
     ) -> None:
         self._submit(
             HEIGHTMAP_LABEL,
@@ -580,6 +587,7 @@ class SenderController:
             grid_y,
             map_path,
             publish,
+            retract_mm,
             gate="coordinates",
         )
 
@@ -1104,7 +1112,15 @@ class SenderController:
             self.on_job_finished(finished)
         self._handle_connection_loss(exc)
 
-    def _build_heightmap(self, grid_x: int, grid_y: int, map_path: Path, publish: bool) -> None:
+    def _build_heightmap(
+        self,
+        grid_x: int,
+        grid_y: int,
+        map_path: Path,
+        publish: bool,
+        retract_mm: int | None,
+    ) -> None:
+        lift = None if retract_mm is None else validate_retract_mm(retract_mm)
         session = self._require_session()
         self._require_session_gate(session, HEIGHTMAP_LABEL, "coordinates")
         job = self._require_plan()
@@ -1116,7 +1132,7 @@ class SenderController:
         )
         validate_probe_limits(config, limits)
         border = border_from_job(job, config.border_margin_mm)
-        plan = build_probe_plan(config, border)
+        plan = build_probe_plan(config, border, retract_mm=lift)
         self._emit_map_start(grid_x, grid_y, border)
         try:
             result = run_probe(

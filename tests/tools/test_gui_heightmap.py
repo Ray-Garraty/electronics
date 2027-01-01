@@ -228,20 +228,21 @@ def test_probe_emits_the_point_counts_after_confirmation(app: QApplication, tmp_
     panel.confirm = lambda _question: True
     panel.x_points.setValue(4)
     panel.y_points.setValue(3)
+    panel.retract_mm.setValue(5)
     save_calls: list[bool] = []
     panel.save_dialog = lambda: save_calls.append(True) or str(tmp_path / "surface.map")
-    received: list[tuple[int, int]] = []
-    panel.probe_requested.connect(lambda x, y: received.append((x, y)))
+    received: list[tuple[int, int, int]] = []
+    panel.probe_requested.connect(lambda x, y, lift: received.append((x, y, lift)))
     panel.probe_button.click()
-    assert received == [(4, 3)]
+    assert received == [(4, 3, 5)]
     assert save_calls == []
 
 
 def test_a_denied_confirmation_does_not_start_the_probe(app: QApplication) -> None:
     panel = _panel()
     panel.confirm = lambda _question: False
-    received: list[tuple[int, int]] = []
-    panel.probe_requested.connect(lambda x, y: received.append((x, y)))
+    received: list[tuple[int, int, int]] = []
+    panel.probe_requested.connect(lambda x, y, lift: received.append((x, y, lift)))
     panel.probe_button.click()
     assert received == []
 

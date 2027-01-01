@@ -319,6 +319,54 @@ def test_heightmap_probe_reports_points_and_publishes_the_map(tmp_path: Path) ->
         controller.shutdown()
 
 
+def test_heightmap_probe_retracts_by_the_requested_lift_from_each_contact(
+    tmp_path: Path,
+) -> None:
+    fake = FakeGrbl()
+    fake.set_probe_surface(lambda x, y: 0.3)
+    controller = _controller(tmp_path, fake)
+    reports: list[HeightmapReport] = []
+    controller.on_heightmap_report = reports.append
+    map_path = tmp_path / "lift.map"
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        _mark_homed(controller)
+        controller.load_job(JOBS / "heightmap_linear.nc")
+        _wait_until(lambda: controller.current_plan is not None and not controller.worker.busy)
+        controller.build_heightmap(2, 2, map_path, publish=False, retract_mm=3)
+        _wait_until(lambda: bool(reports) and not controller.worker.busy)
+        assert reports[0].ok is True
+        assert fake.written.count("G0 Z3.300") == 4
+        assert fake.written.count("G0 Z5.000") == 1
+    finally:
+        controller.shutdown()
+
+
+def test_heightmap_rejects_an_out_of_range_retract_before_any_motion(tmp_path: Path) -> None:
+    fake = FakeGrbl()
+    fake.set_probe_surface(lambda x, y: 0.3)
+    controller = _controller(tmp_path, fake)
+    reports: list[HeightmapReport] = []
+    controller.on_heightmap_report = reports.append
+    map_path = tmp_path / "bad_lift.map"
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        _mark_homed(controller)
+        controller.load_job(JOBS / "heightmap_linear.nc")
+        _wait_until(lambda: controller.current_plan is not None and not controller.worker.busy)
+        before = len(fake.written)
+        controller.build_heightmap(2, 2, map_path, publish=False, retract_mm=0)
+        _wait_until(lambda: bool(reports) and not controller.worker.busy)
+        assert reports[0].ok is False
+        assert "retract" in reports[0].reason
+        assert len(fake.written) == before
+        assert not map_path.exists()
+    finally:
+        controller.shutdown()
+
+
 def test_heightmap_deferred_build_reports_success_without_binding_the_map(
     tmp_path: Path,
 ) -> None:

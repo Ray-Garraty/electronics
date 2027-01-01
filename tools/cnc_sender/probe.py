@@ -50,6 +50,9 @@ _XY_MOTION = re.compile(r"(?<![A-Za-z])[XY]\s*[+-]?(?:[0-9]|\.)", re.IGNORECASE)
 
 _OPERATION_Z = "probe-z"
 _OPERATION_MAP = "heightmap"
+MIN_RETRACT_MM = 1
+MAX_RETRACT_MM = 100
+DEFAULT_RETRACT_MM = 2
 
 
 class ProbeError(ValueError):
@@ -99,6 +102,7 @@ class ProbeStep:
     kind: str
     line: str
     point: ProbePoint | None = None
+    retract_mm: int | None = None
 
 
 @dataclass(frozen=True)
@@ -108,6 +112,7 @@ class ProbePlan:
     reference: ProbePoint
     points: tuple[ProbePoint, ...]
     steps: tuple[ProbeStep, ...]
+    retract_mm: int | None = None
 
 
 @dataclass(frozen=True)
@@ -134,6 +139,18 @@ def _validate_border(border: Border) -> None:
         raise ProbeError("the probing border must be finite")
 
 
+def validate_retract_mm(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ProbeError(
+            f"retract lift must be an integer between {MIN_RETRACT_MM} and {MAX_RETRACT_MM} mm"
+        )
+    if not MIN_RETRACT_MM <= value <= MAX_RETRACT_MM:
+        raise ProbeError(
+            f"retract lift {value} mm is outside {MIN_RETRACT_MM}..{MAX_RETRACT_MM} mm"
+        )
+    return value
+
+
 def _points(config: ProbeConfig, border: Border) -> tuple[ProbePoint, ...]:
     step_x = border.width / (config.grid_points_x - 1)
     step_y = border.height / (config.grid_points_y - 1)
@@ -158,31 +175,44 @@ def _points(config: ProbeConfig, border: Border) -> tuple[ProbePoint, ...]:
     return tuple(points)
 
 
-def build_probe_plan(config: ProbeConfig, border: Border) -> ProbePlan:
+def build_probe_plan(
+    config: ProbeConfig,
+    border: Border,
+    *,
+    retract_mm: int | None = None,
+) -> ProbePlan:
     """Create the reference plus serpentine grid program with safe Z first."""
     _validate_border(border)
+    lift = None if retract_mm is None else validate_retract_mm(retract_mm)
     points = _points(config, border)
     feed = _mm(config.probe_feed_mm_min)
     depth = _mm(config.probe_depth_mm)
     safe_line = _safe_z_line(config)
     reference = points[0]
+
+    def retract_step(point: ProbePoint | None) -> ProbeStep:
+        if lift is None:
+            return ProbeStep("move", safe_line, point)
+        return ProbeStep("retract", "", point, lift)
+
     steps: list[ProbeStep] = [
         ProbeStep("setup", f"G21 G90 G94 F{feed}"),
         ProbeStep("move", safe_line),
         ProbeStep("move", f"G0 X{_mm(reference.x)} Y{_mm(reference.y)}"),
         ProbeStep("probe", f"G38.2 Z{depth} F{feed}", reference),
-        ProbeStep("move", safe_line),
+        retract_step(None),
     ]
     for point in points[1:]:
         steps.append(ProbeStep("move", f"G0 X{_mm(point.x)} Y{_mm(point.y)}", point))
         steps.append(ProbeStep("probe", f"G38.2 Z{depth} F{feed}", point))
-        steps.append(ProbeStep("move", safe_line, point))
+        steps.append(retract_step(point))
     return ProbePlan(
         config=config,
         border=border,
         reference=reference,
         points=points,
         steps=tuple(steps),
+        retract_mm=lift,
     )
 
 
@@ -281,15 +311,30 @@ def _validate_feed(
         )
 
 
-def _validate_target(line: str, kind: str, config: ProbeConfig) -> None:
+def _validate_target(
+    line: str,
+    kind: str,
+    config: ProbeConfig,
+    expected_z: float | None = None,
+) -> None:
     if kind not in {"z_move", "z_rapid", "probe"}:
         return
     axes = _axis_map(line)
-    expected = config.probe_depth_mm if kind == "probe" else config.safe_z_mm
+    if kind == "probe":
+        expected = config.probe_depth_mm
+    elif expected_z is None:
+        expected = config.safe_z_mm
+    else:
+        expected = expected_z
     if abs(axes["Z"] - expected) > 1e-6:
         label = "Z move target" if kind != "probe" else "probe target"
-        field = "safe_z_mm" if kind != "probe" else "probe_depth_mm"
-        raise ProbeError(f"{label} {axes['Z']:g} is not the profile {field} {expected:g}")
+        if kind == "probe":
+            raise ProbeError(
+                f"{label} {axes['Z']:g} is not the profile probe_depth_mm {expected:g}"
+            )
+        if expected_z is None:
+            raise ProbeError(f"{label} {axes['Z']:g} is not the profile safe_z_mm {expected:g}")
+        raise ProbeError(f"{label} {axes['Z']:g} is not the expected Z {expected:g}")
 
 
 @dataclass
@@ -350,6 +395,8 @@ class _ProbeExecutor:
         self._locked = False
         self._last_status: StatusReport | None = None
         self._last_wco: tuple[float, ...] | None = None
+        self._expected_z = config.safe_z_mm
+        self._expected_label = "safe_z_mm"
         self.telemetry = _TelemetryStats()
 
     @property
@@ -382,7 +429,13 @@ class _ProbeExecutor:
             metadata["probe_index"] = point_index
         return metadata
 
-    def _validate_line(self, line: str, *, z_upward: bool | None = None) -> str:
+    def _validate_line(
+        self,
+        line: str,
+        *,
+        z_upward: bool | None = None,
+        expected_z: float | None = None,
+    ) -> str:
         kind = _classify_line(line)
         xy_word = _has_xy_word(line)
         if kind == "xy_move" and not self._allow_xy:
@@ -401,7 +454,7 @@ class _ProbeExecutor:
         if kind == "setup" and self._locked:
             raise ProbeError(f"probe setup is not allowed while locked: '{line}'")
         _validate_feed(line, kind, self._config, self._limits)
-        _validate_target(line, kind, self._config)
+        _validate_target(line, kind, self._config, expected_z)
         return kind
 
     def _command(
@@ -524,6 +577,7 @@ class _ProbeExecutor:
         step: int,
         point_index: int | None,
         kind: str,
+        expected_z: float | None = None,
     ) -> tuple[str, ...]:
         line_kind = _classify_line(line)
         z_upward: bool | None = None
@@ -533,7 +587,7 @@ class _ProbeExecutor:
             target = _axis_map(line)["Z"]
             line = f"G0 Z{_mm(target)}"
             line_kind = "z_rapid"
-        line_kind = self._validate_line(line, z_upward=z_upward)
+        line_kind = self._validate_line(line, z_upward=z_upward, expected_z=expected_z)
         if line_kind not in {"xy_move", "z_move", "z_rapid", "probe"}:
             raise ProbeError(f"line '{line}' is not a probe motion line")
         responses = self._command(line, step=step, point_index=point_index, kind=kind)
@@ -563,13 +617,41 @@ class _ProbeExecutor:
         z_value = self._work_z(status)
         if z_value is None:
             raise ProbeError(f"{context} requires a finite position")
-        if abs(z_value - self._config.safe_z_mm) > _SAFE_Z_TOLERANCE + 1e-9:
+        if abs(z_value - self._expected_z) > _SAFE_Z_TOLERANCE + 1e-9:
             raise ProbeError(
-                f"{context} requires Z at safe_z_mm {self._config.safe_z_mm:g}, "
+                f"{context} requires Z at {self._expected_label} {self._expected_z:g}, "
                 f"observed {z_value:g}"
             )
         if "P" in status.pins:
             raise ProbeError(f"{context} requires an inactive probe pin")
+
+    def retract_after_contact(
+        self,
+        retract_mm: int,
+        *,
+        step: int,
+        point_index: int | None,
+        kind: str,
+    ) -> None:
+        if not self._locked:
+            raise ProbeError("probe retract requires the active probe lock")
+        status = self._last_status
+        contact_z = None if status is None else self._work_z(status)
+        if contact_z is None:
+            raise ProbeError("probe retract requires the contacted work Z")
+        target = float(_mm(contact_z + retract_mm))
+        if not math.isfinite(target):
+            raise ProbeError("probe retract target is not finite")
+        line = f"G1 Z{_mm(target)} F{_mm(self._config.probe_feed_mm_min)}"
+        self.send_motion(
+            line,
+            step=step,
+            point_index=point_index,
+            kind=kind,
+            expected_z=target,
+        )
+        self._expected_z = target
+        self._expected_label = "retract target"
 
     def require_safe_status(self, context: str) -> None:
         self._require_safe_status(context)
@@ -758,6 +840,17 @@ def _consume_plan_step(
     plan: ProbePlan,
 ) -> tuple[float | None, int]:
     point_index = None if step.point is None else step.point.index
+    if step.kind == "retract":
+        if step.retract_mm is None:
+            raise ProbeError("a retract step has no retract amount")
+        executor.retract_after_contact(
+            step.retract_mm,
+            step=index,
+            point_index=point_index,
+            kind=step.kind,
+        )
+        executor.require_safe_status("after Z retract")
+        return reference_z, done
     line_kind = _classify_line(step.line)
     if line_kind == "setup":
         executor.send_command(step.line, step=index, point_index=point_index, kind=step.kind)
@@ -819,6 +912,7 @@ def run_probe(
             "reference": [plan.reference.x, plan.reference.y],
             "grid": [grid_x, grid_y],
             "points_total": len(plan.points),
+            "retract_mm": plan.retract_mm,
         },
     )
     try:

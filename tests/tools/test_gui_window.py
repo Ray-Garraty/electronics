@@ -131,10 +131,16 @@ class FakeController:
         self.calls.append("stop")
 
     def build_heightmap(
-        self, grid_x: int, grid_y: int, map_path: Path, *, publish: bool = True
+        self,
+        grid_x: int,
+        grid_y: int,
+        map_path: Path,
+        *,
+        publish: bool = True,
+        retract_mm: int | None = None,
     ) -> None:
         self.calls.append("heightmap")
-        self.heightmap_call = (grid_x, grid_y, Path(map_path), publish)
+        self.heightmap_call = (grid_x, grid_y, Path(map_path), publish, retract_mm)
 
     def load_map_file(self, path: Path) -> None:
         self.calls.append(f"map:{path}")

@@ -28,7 +28,12 @@ from PySide6.QtWidgets import (
 
 from tools.cnc_sender.gui.dialogs import ask_confirmation
 from tools.cnc_sender.mapfile import CandleMap
-from tools.cnc_sender.probe import Border
+from tools.cnc_sender.probe import (
+    DEFAULT_RETRACT_MM,
+    MAX_RETRACT_MM,
+    MIN_RETRACT_MM,
+    Border,
+)
 
 _CONFIRM = "Щупы подключены? Положение выставлено?"
 _OUTLIER_YELLOW = QColor(Qt.GlobalColor.yellow)
@@ -42,7 +47,7 @@ _ETA_SAMPLE_LIMIT = 8
 
 
 class HeightmapPanel(QWidget):
-    probe_requested = Signal(int, int)
+    probe_requested = Signal(int, int, int)
     load_map_requested = Signal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -64,6 +69,10 @@ class HeightmapPanel(QWidget):
         self.y_points = QSpinBox()
         self.y_points.setRange(2, 500)
         self.y_points.setValue(2)
+        self.retract_mm = QSpinBox()
+        self.retract_mm.setRange(MIN_RETRACT_MM, MAX_RETRACT_MM)
+        self.retract_mm.setValue(DEFAULT_RETRACT_MM)
+        self.retract_mm.setToolTip("Подъём оси Z вверх от точки касания с заготовкой")
         self.map_path = QLineEdit()
         self.map_path.setReadOnly(True)
         self.quality = QLineEdit()
@@ -92,11 +101,13 @@ class HeightmapPanel(QWidget):
         settings.addWidget(self.x_points, 0, 1)
         settings.addWidget(QLabel("Точек по Y"), 0, 2)
         settings.addWidget(self.y_points, 0, 3)
-        settings.addWidget(QLabel("Файл карты"), 1, 0)
-        settings.addWidget(self.map_path, 1, 1, 1, 2)
-        settings.addWidget(self.choose_path, 1, 3)
-        settings.addWidget(QLabel("Качество карты"), 2, 0)
-        settings.addWidget(self.quality, 2, 1, 1, 3)
+        settings.addWidget(QLabel("Отъезд по Z вверх, мм"), 1, 0)
+        settings.addWidget(self.retract_mm, 1, 1)
+        settings.addWidget(QLabel("Файл карты"), 2, 0)
+        settings.addWidget(self.map_path, 2, 1, 1, 2)
+        settings.addWidget(self.choose_path, 2, 3)
+        settings.addWidget(QLabel("Качество карты"), 3, 0)
+        settings.addWidget(self.quality, 3, 1, 1, 3)
         buttons = QHBoxLayout()
         buttons.addWidget(self.probe_button)
         buttons.addWidget(self.load_button)
@@ -298,7 +309,9 @@ class HeightmapPanel(QWidget):
             return
         if not self._ask(_CONFIRM):
             return
-        self.probe_requested.emit(self.x_points.value(), self.y_points.value())
+        self.probe_requested.emit(
+            self.x_points.value(), self.y_points.value(), self.retract_mm.value()
+        )
 
     def _choose_save_path(self) -> None:
         path = self.ask_save_path()

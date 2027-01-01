@@ -154,7 +154,11 @@ def test_heightmap_create_button_requests_a_probe_with_the_panel_grid(
     assert args[:2] == (4, 3)
     assert args[2].name.startswith("pcb-sender-heightmap-")
     assert args[2].suffix == ".map"
-    assert kwargs == {"publish": False}
+    assert kwargs == {"publish": False, "retract_mm": 2}
+    heightmap.retract_mm.setValue(7)
+    heightmap.probe_button.click()
+    _args, kwargs = controller.build_heightmap.call_args
+    assert kwargs == {"publish": False, "retract_mm": 7}
 
 
 def test_each_jog_arrow_calls_jog_with_axis_direction_and_step(gui: Gui) -> None:
@@ -286,7 +290,7 @@ def test_heightmap_save_probe_and_load_buttons(gui: Gui, tmp_path: Path) -> None
     args, kwargs = controller.build_heightmap.call_args
     assert args[:2] == (5, 2)
     assert args[2] != probe_target
-    assert kwargs == {"publish": False}
+    assert kwargs == {"publish": False, "retract_mm": 2}
     assert not probe_target.exists()
 
     panel.open_dialog = lambda: str(MAP_FIXTURE)
