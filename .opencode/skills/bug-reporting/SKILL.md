@@ -11,7 +11,7 @@ description: >
   read-only by default and no branches/worktrees are created (AGENTS.md).
   CNC sender and machine reports MUST attach direct verbatim log excerpts and a
   log analysis; without them the machine report is INVALID.
-  Enforced by `scripts/checks/issues.py` (`ISS-001`-`ISS-007`, wired into the
+  Enforced by `scripts/checks/issues.py` (`ISS-001`-`ISS-008`, wired into the
   commit gate). Mandatory on creating or editing any file under `docs/issues/`.
 ---
 
@@ -19,7 +19,7 @@ description: >
 
 Loaded for any work that creates or edits a bug report under `docs/issues/`.
 This skill is the SSOT for the bug-report format; `scripts/checks/issues.py`
-(wired into `scripts/checks/gate.py`) enforces `ISS-001`-`ISS-007` on every
+(wired into `scripts/checks/gate.py`) enforces `ISS-001`-`ISS-008` on every
 staged issue file. Follow every rule below in order.
 
 > **MANDATORY FOR CNC SENDER / MACHINE REPORTS.** Any report about
@@ -192,13 +192,14 @@ The archive move is gated on IMPLEMENTATION ending, not on validation ending:
   already `completed`/`cancelled`, otherwise the plan/issue drift check `ISS-006`
   fails), and restate `## Validation` with what actually happened.
 - **Consequence:** `docs/issues/archive/` legitimately holds
-  `awaiting_validation` reports; the linter couples no status to the bucket
-  (only the enum is checked), so nothing needs relaxing to accommodate it.
+  `awaiting_validation` reports. The linter enforces this coupling (`ISS-008`):
+  an issue with `status: awaiting_validation` outside `docs/issues/archive/` is
+  an ERROR, so the archive move and the status flip happen together.
 
-The `archive/` bucket and the frontmatter `status` need not always agree (for
-example `archive/` may hold an `awaiting_validation` issue). The frontmatter
-`status` is authoritative for the state machine; the bucket is the storage
-location.
+The frontmatter `status` is authoritative for the state machine; the bucket is
+the storage location. `awaiting_validation` always lives under `archive/`;
+other statuses may live in either bucket depending on whether implementation
+ended.
 
 ### 4.2 Executing a fix (repository git and work rules)
 
@@ -252,6 +253,8 @@ readable `## Progress` status.
 - [ ] `plan_ref` present iff driven by a plan; plan status and issue status in
       sync (§5, `ISS-006`).
 - [ ] H1 equals frontmatter title (`ISS-004`).
+- [ ] `status: awaiting_validation` reports live under `docs/issues/archive/`
+      (`ISS-008`).
 - [ ] No fabricated physical claims; evidence over invention.
 - [ ] Every line <= 120 characters (`ISS-007`).
 - [ ] The gate accepts the staged report: `make check` (or
@@ -332,6 +335,8 @@ report lint exits 0.
   operator-accepted (§4.1).
 - **NEVER** leave a reopened report behind in `archive/` - a failed validation
   moves it back to `docs/issues/` with `status: open` (§4.1).
+- **NEVER** leave an `awaiting_validation` report outside `docs/issues/archive/`
+  (`ISS-008`).
 - **NEVER** create branches or worktrees, and never commit or `git mv` without
   explicit operator consent (`AGENTS.md`, `opencode.json`).
 - **NEVER** hand-edit a generated artifact or committed design source to make a
@@ -351,7 +356,7 @@ report lint exits 0.
 
 ## 9. Interaction with other tools
 
-- `scripts/checks/issues.py` enforces `ISS-001`-`ISS-007` on every staged issue
+- `scripts/checks/issues.py` enforces `ISS-001`-`ISS-008` on every staged issue
   file; `scripts/checks/gate.py` runs it from `scripts/checks/run.sh`
   (`make check` / `make check-all`) as part of the staged-only commit gate.
   With no arguments the linter audits every active `docs/issues/*.md`; archived

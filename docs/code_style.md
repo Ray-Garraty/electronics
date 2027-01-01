@@ -327,7 +327,7 @@ rule and the rule is named by `README.md` or this document. Then:
 
 The custom checks allowed today are `ARCH-001`, the shared comment checker
 (`CMT-001` / `CMT-002`), `ARCH-004`, `ARCH-006`, `PROC-001`, `PROC-002`, the plan linter
-(`PLN-001`-`PLN-011`), the issue linter (`ISS-001`-`ISS-007`) and the `STY-009`
+(`PLN-001`-`PLN-011`), the issue linter (`ISS-001`-`ISS-008`) and the `STY-009`
 precision filter around pinned `vulture`.
 `STY-009` keeps the heavy scan in the pinned tool and only post-processes its
 output in stdlib; it runs only when Python files are staged and stays within the
@@ -377,6 +377,7 @@ section or a faked `resolved` status makes the record unusable for the next read
 | `ISS-005` | `resolved` requires `accepted: true` and `accepted: true` requires `resolved` | ERROR | `scripts.checks.issues` |
 | `ISS-006` | `plan_ref` resolves to an existing plan, and plan status and issue status agree | ERROR | `scripts.checks.issues` |
 | `ISS-007` | No line exceeds 120 characters | ERROR | `scripts.checks.issues` |
+| `ISS-008` | An issue with `status: awaiting_validation` lives under `docs/issues/archive/` | ERROR | `scripts.checks.issues` |
 
 ## 7. Semgrep policy
 

@@ -118,6 +118,6 @@ def test_staged_hook_lints_only_staged_issue_reports(
     _git(root, "add", issue)
 
     calls = _record(root, monkeypatch)
-    args = dict(calls)["ISS-001/ISS-007"]
+    args = dict(calls)["ISS-001/ISS-008"]
     assert issue in args
     assert unstaged not in args

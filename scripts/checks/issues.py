@@ -18,6 +18,7 @@ RULE_TITLE = "ISS-004"
 RULE_ACCEPTED = "ISS-005"
 RULE_PLAN_REF = "ISS-006"
 RULE_WIDTH = "ISS-007"
+RULE_ARCHIVE = "ISS-008"
 
 _NAME = re.compile(r"^docs/issues/(?:archive/)?\d{2}_\d{2}_\d{2}_[a-z0-9_]+\.md$")
 _HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
@@ -193,6 +194,19 @@ def _status_findings(path: str, data: dict[str, object]) -> list[Finding]:
     return errors
 
 
+def _archive_findings(path: str, data: dict[str, object]) -> list[Finding]:
+    if data.get("status") == "awaiting_validation" and not path.startswith("docs/issues/archive/"):
+        return [
+            Finding(
+                RULE_ARCHIVE,
+                path,
+                1,
+                "status: awaiting_validation requires docs/issues/archive/",
+            )
+        ]
+    return []
+
+
 def _plan_findings(path: str, data: dict[str, object], root: Path) -> list[Finding]:
     plan_ref = data.get("plan_ref")
     if plan_ref is None:
@@ -237,6 +251,7 @@ def check_issue(path: str, text: str, root: Path = Path(".")) -> list[Finding]:
         errors.extend(_frontmatter_findings(path, data))
     errors.extend(_heading_findings(path, lines, start, data))
     errors.extend(_status_findings(path, data))
+    errors.extend(_archive_findings(path, data))
     errors.extend(_plan_findings(path, data, root))
     for number, line in enumerate(lines, start=1):
         if len(line) > _MAX:

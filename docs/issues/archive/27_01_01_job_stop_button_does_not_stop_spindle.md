@@ -69,12 +69,12 @@ decelerated/flushed and returned to Idle, so the last programmed M3/M4 output st
 
 ## References
 
-- [docs/specs/cnc_sender_emergency_stop.md](../../docs/specs/cnc_sender_emergency_stop.md)
-- [lib/sender/emergency_stop.yaml](../../lib/sender/emergency_stop.yaml)
-- [firmware/grbl_cnc3020/patches/0007-soft-stop.patch](../../firmware/grbl_cnc3020/patches/0007-soft-stop.patch)
-- [firmware/grbl_cnc3020/RESULTS.md](../../firmware/grbl_cnc3020/RESULTS.md)
-- [tests/tools/test_emergency_stop.py](../../tests/tools/test_emergency_stop.py)
-- [tests/firmware/test_soft_stop.py](../../tests/firmware/test_soft_stop.py)
+- [docs/specs/cnc_sender_emergency_stop.md](../../../docs/specs/cnc_sender_emergency_stop.md)
+- [lib/sender/emergency_stop.yaml](../../../lib/sender/emergency_stop.yaml)
+- [firmware/grbl_cnc3020/patches/0007-soft-stop.patch](../../../firmware/grbl_cnc3020/patches/0007-soft-stop.patch)
+- [firmware/grbl_cnc3020/RESULTS.md](../../../firmware/grbl_cnc3020/RESULTS.md)
+- [tests/tools/test_emergency_stop.py](../../../tests/tools/test_emergency_stop.py)
+- [tests/firmware/test_soft_stop.py](../../../tests/firmware/test_soft_stop.py)
 
 ## Verification
 

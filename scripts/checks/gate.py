@@ -477,9 +477,9 @@ def _run_plan_checks(plans: list[str], check_all: bool, root: Path) -> None:
 def _run_issue_checks(issues: list[str], check_all: bool, root: Path) -> None:
     base = [sys.executable, "-m", "scripts.checks.issues", "--root", str(root)]
     if check_all:
-        _run_check("ISS-001/ISS-007", base, root)
+        _run_check("ISS-001/ISS-008", base, root)
     elif issues:
-        _run_check("ISS-001/ISS-007", [*base, *issues], root)
+        _run_check("ISS-001/ISS-008", [*base, *issues], root)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

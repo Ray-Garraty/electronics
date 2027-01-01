@@ -73,6 +73,15 @@ def test_line_too_long() -> None:
     assert "ISS-007" in _lint("bad_long_line.md")
 
 
+def test_awaiting_validation_must_be_archived() -> None:
+    assert "ISS-008" in _lint("bad_awaiting_validation_not_archived.md")
+
+
+def test_archived_awaiting_validation_passes() -> None:
+    archived = "docs/issues/archive/26_12_20_sample_issue.md"
+    assert "ISS-008" not in _lint("bad_awaiting_validation_not_archived.md", path=archived)
+
+
 def test_naming() -> None:
     assert check_naming("docs/issues/26_12_20_sample_issue.md") is None
     assert check_naming("docs/issues/archive/26_12_20_sample_issue.md") is None
