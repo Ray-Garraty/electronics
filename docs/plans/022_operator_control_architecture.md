@@ -260,7 +260,7 @@ uncertainty: med
         - `make check`; `rg` invariant check; YAML parse check.
       VALIDATES: D-1, D-2; creates OC-1..OC-10 consumed by TASK-3..TASK-9.
 
-- [ ] TASK-3: Move all control handlers to one firmware dispatch and make the red scenario green
+- [x] TASK-3: Move all control handlers to one firmware dispatch and make the red scenario green
       DEPENDS ON: TASK-1, TASK-2
       PRECONDITIONS:
         - The workspace has the pre-existing red `-- hold suspend stop` scenario in
@@ -751,5 +751,5 @@ uncertainty: med
 Completion rule: the `[x]` checkbox is the single source of truth for a card;
 tick it in the same step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-3
+current_task: TASK-4
 last_updated: 2027-01-01
