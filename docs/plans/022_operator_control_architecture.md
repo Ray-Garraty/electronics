@@ -204,7 +204,7 @@ uncertainty: med
         - `git status --short`.
       VALIDATES: none (recon evidence for D-3 and D-5).
 
-- [ ] TASK-2: Author ADR 0014, the operator-control spec and the coverage manifest
+- [x] TASK-2: Author ADR 0014, the operator-control spec and the coverage manifest
       DEPENDS ON: TASK-1
       PRECONDITIONS:
         - `/tmp/opencode/operator_022_recon/RESULTS.md` records the reproduced RED class
@@ -751,5 +751,5 @@ uncertainty: med
 Completion rule: the `[x]` checkbox is the single source of truth for a card;
 tick it in the same step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-2
+current_task: TASK-3
 last_updated: 2027-01-01

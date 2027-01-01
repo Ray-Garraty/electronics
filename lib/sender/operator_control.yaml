@@ -1,0 +1,47 @@
+# Operator-control contract for the pcb-sender GUI
+# (docs/specs/cnc_sender_operator_control.md). Pause/resume wire bytes are owned
+# here; the stop byte is owned only by lib/sender/emergency_stop.yaml.
+contract: operator_control
+version: 1
+source: "docs/specs/cnc_sender_operator_control.md"
+pause_wire_bytes_hex: "21"
+resume_wire_bytes_hex: "7e"
+stop_contract: "lib/sender/emergency_stop.yaml"
+states:
+  - idle
+  - cycle
+  - cycle_line_pending
+  - hold
+  - hold_suspend
+  - homing
+  - jog
+  - probe
+  - alarm
+cases:
+  - {id: pause_idle, command: pause, state: idle, expect: idle_unchanged}
+  - {id: pause_cycle, command: pause, state: cycle, expect: hold_suspend}
+  - {id: pause_cycle_line_pending, command: pause, state: cycle_line_pending, expect: hold_suspend}
+  - {id: pause_hold, command: pause, state: hold, expect: hold_suspend_idempotent}
+  - {id: pause_hold_suspend, command: pause, state: hold_suspend, expect: hold_suspend_idempotent}
+  - {id: pause_homing, command: pause, state: homing, expect: homing_safe}
+  - {id: pause_jog, command: pause, state: jog, expect: jog_hold_suspend}
+  - {id: pause_probe, command: pause, state: probe, expect: probe_hold_suspend}
+  - {id: pause_alarm, command: pause, state: alarm, expect: alarm_unchanged}
+  - {id: resume_idle, command: resume, state: idle, expect: idle_unchanged}
+  - {id: resume_cycle, command: resume, state: cycle, expect: cycle_unchanged}
+  - {id: resume_cycle_line_pending, command: resume, state: cycle_line_pending, expect: cycle_unchanged}
+  - {id: resume_hold, command: resume, state: hold, expect: cycle_resumes}
+  - {id: resume_hold_suspend, command: resume, state: hold_suspend, expect: cycle_resumes}
+  - {id: resume_homing, command: resume, state: homing, expect: homing_safe}
+  - {id: resume_jog, command: resume, state: jog, expect: jog_continues}
+  - {id: resume_probe, command: resume, state: probe, expect: probe_continues}
+  - {id: resume_alarm, command: resume, state: alarm, expect: alarm_unchanged}
+  - {id: soft_stop_idle, command: soft_stop, state: idle, expect: idle_safe}
+  - {id: soft_stop_cycle, command: soft_stop, state: cycle, expect: stopped_idle_spindle_off}
+  - {id: soft_stop_cycle_line_pending, command: soft_stop, state: cycle_line_pending, expect: stopped_idle_spindle_off}
+  - {id: soft_stop_hold, command: soft_stop, state: hold, expect: stopped_idle_spindle_off}
+  - {id: soft_stop_hold_suspend, command: soft_stop, state: hold_suspend, expect: stopped_idle_spindle_off}
+  - {id: soft_stop_homing, command: soft_stop, state: homing, expect: homing_stopped_idle_no_alarm}
+  - {id: soft_stop_jog, command: soft_stop, state: jog, expect: stopped_idle_spindle_off}
+  - {id: soft_stop_probe, command: soft_stop, state: probe, expect: probe_stopped_idle_no_alarm}
+  - {id: soft_stop_alarm, command: soft_stop, state: alarm, expect: alarm_safe}
