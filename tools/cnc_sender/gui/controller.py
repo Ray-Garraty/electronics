@@ -118,7 +118,7 @@ ProbeReportCallback = Callable[[ProbeReport], None]
 HeightmapReportCallback = Callable[[HeightmapReport], None]
 
 
-_JOB_LABEL = "запуск задания"
+JOB_LABEL = "запуск задания"
 PROBE_Z_LABEL = "проба Z"
 HEIGHTMAP_LABEL = "карта высот"
 JOG_TO_LIMIT_LABEL = "jog к концевику"
@@ -429,7 +429,7 @@ class SenderController:
     def _cancel_active_operation(self) -> None:
         self._jog_cancel_event.set()
         self._control_queue.put("stop")
-        if self._active_label == _JOB_LABEL:
+        if self._active_label == JOB_LABEL:
             return
         with self._cancel_lock:
             self._cancel_event.set()
@@ -555,12 +555,12 @@ class SenderController:
             raise ControllerError(str(exc)) from exc
 
     def start_job(self, *, check_mode: bool = False, use_map: bool = False) -> None:
-        self._require_gate(_JOB_LABEL, "coordinates")
+        self._require_gate(JOB_LABEL, "coordinates")
         self._require_plan()
         if use_map and self._map is None:
             raise ControllerError("карта высот не загружена")
         self._control_queue = queue.SimpleQueue()
-        self._submit(_JOB_LABEL, self._start_job, check_mode, use_map, gate="coordinates")
+        self._submit(JOB_LABEL, self._start_job, check_mode, use_map, gate="coordinates")
 
     def pause_job(self) -> None:
         self._control_queue.put("pause")
@@ -1044,7 +1044,7 @@ class SenderController:
 
     def _start_job(self, check_mode: bool, use_map: bool) -> None:
         session = self._require_session()
-        self._require_session_gate(session, _JOB_LABEL, "coordinates")
+        self._require_session_gate(session, JOB_LABEL, "coordinates")
         plan = self._require_plan()
         if use_map:
             if self._map is None:

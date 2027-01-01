@@ -150,6 +150,27 @@ def test_operator_stop_soft_stops_without_reset(tmp_path: Path) -> None:
     assert ends[0].payload.get("outcome") == "aborted"
 
 
+def test_m0_resume_requested_while_waiting_for_hold_is_not_dropped(
+    tmp_path: Path,
+) -> None:
+    session, journal, fake = _session(tmp_path)
+    requested = {"done": False}
+
+    def poll() -> str | None:
+        if not requested["done"] and fake._m0_pending:
+            requested["done"] = True
+            return "resume"
+        return None
+
+    result = run_job(session, _plan(), control=Control(poll), actor="job")
+    session.release()
+    assert result.outcome == "completed"
+    assert requested["done"] is True
+    events = list(read_events(journal))
+    assert _types(events).count("job_pause") == 1
+    assert _types(events).count("job_resume") == 1
+
+
 def test_m0_pause_sends_no_line_before_resume_and_consumes_the_ack(tmp_path: Path) -> None:
     session, journal, _fake = _session(tmp_path)
     run_job(session, _plan(), control=_resume_when_paused(session), actor="job")

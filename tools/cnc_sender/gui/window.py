@@ -27,6 +27,7 @@ from tools.cnc_sender.gui.calibration_panel import CalibrationPanel
 from tools.cnc_sender.gui.connection_panel import ConnectionPanel
 from tools.cnc_sender.gui.controller import (
     HEIGHTMAP_LABEL,
+    JOB_LABEL,
     JOG_TO_LIMIT_LABEL,
     PROBE_Z_LABEL,
     ControllerError,
@@ -257,9 +258,14 @@ class MainWindow(QMainWindow):
         title, text = self._alert_queue.popleft()
         dialog = notice_dialog(self, title, text)
         dialog.setModal(True)
+        dialog.accepted.connect(self._resume_after_alert_ack)
         dialog.finished.connect(self._on_alert_dialog_finished)
         self.alert_dialog = dialog
         dialog.open()
+
+    def _resume_after_alert_ack(self) -> None:
+        if self._active_operation == JOB_LABEL:
+            self.controller.resume_job()
 
     def _on_alert_dialog_finished(self, _result: int) -> None:
         dialog = self.alert_dialog

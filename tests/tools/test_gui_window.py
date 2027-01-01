@@ -18,6 +18,7 @@ from PySide6.QtWidgets import QApplication, QProgressBar, QPushButton
 from tools.cnc_sender.calibration import CalibrationReference
 from tools.cnc_sender.fake_grbl import FakeGrbl
 from tools.cnc_sender.gui.controller import (
+    JOB_LABEL,
     ControlGate,
     ControllerError,
     HeightmapReport,
@@ -462,6 +463,39 @@ def test_a_non_limit_alert_opens_its_own_modal(app: QApplication, tmp_path: Path
         dialog.accept()
         app.processEvents()
         assert window.alert_dialog is None
+    finally:
+        window.close()
+
+
+def test_alert_ok_resumes_a_running_job(app: QApplication, tmp_path: Path) -> None:
+    controller = FakeController()
+    window = MainWindow(controller, settings=_settings(tmp_path))
+    try:
+        window.operation_changed.emit(JOB_LABEL)
+        app.processEvents()
+        window.alert_received.emit("Change tool bit to V-bit 0.1 мм, 25°")
+        app.processEvents()
+        dialog = window.alert_dialog
+        assert dialog is not None
+        dialog.accept()
+        app.processEvents()
+        assert controller.calls == ["resume"]
+        assert window.alert_dialog is None
+    finally:
+        window.close()
+
+
+def test_alert_ok_does_not_resume_without_a_running_job(app: QApplication, tmp_path: Path) -> None:
+    controller = FakeController()
+    window = MainWindow(controller, settings=_settings(tmp_path))
+    try:
+        window.alert_received.emit("hello")
+        app.processEvents()
+        dialog = window.alert_dialog
+        assert dialog is not None
+        dialog.accept()
+        app.processEvents()
+        assert "resume" not in controller.calls
     finally:
         window.close()
 

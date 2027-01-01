@@ -513,6 +513,7 @@ class _Runner:
 
     def _pause_for_tool_change(self, line: JobLine) -> None:
         self._paused = False
+        self._pause_active = True
         self._resume_requested = False
         self._session.send_unacked(
             line.text,
@@ -524,7 +525,6 @@ class _Runner:
         self._last_line_no = line.line_no
         self._control.progress(self._lines_sent, len(self._plan.wire_lines))
         self._wait_for_hold()
-        self._pause_active = True
         self._emit("job_pause", {"reason": "tool_change", "line_no": line.line_no})
         self._wait_for_resume()
         self._pause_active = False
