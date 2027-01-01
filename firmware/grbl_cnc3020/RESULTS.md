@@ -278,3 +278,37 @@ BUILD: patched (7 patches), image=30706 limit=30720 margin=14
 - Post-flash serial check at 115200: `?` returned status
   `<Alarm|MPos:0.000,0.000,0.000|WCO:-114.363,-62.173,-30.730>` (homing-init lock
   after reset), controller booted the new image. EEPROM untouched; no sudo.
+
+## Soft-stop root-cause fix (patch 0007 rebuild 2)
+
+The previous ordering fix left a second re-enable path: a soft stop processed inside
+`mc_line()`'s `protocol_execute_realtime()` returned to `mc_line()`, which still planned the
+stale modal-CW `pl_data`; `st_prep_buffer()`/the stepper ISR then called
+`spindle_set_speed()` and set `SPINDLE_COMB_BIT` again. The host harness (`-- line stop`)
+failed five checks red on that tree.
+
+```
+Grbl 1.1f.20170801
+BUILD: hex=/tmp/opencode/grbl-softstop-final/build-a/grbl.hex sha256=05967a1335df03ddbf4924e58bf0c55d6c7273f82380bc84162b69e1e990343a
+BUILD: bin=/tmp/opencode/grbl-softstop-final/build-a/grbl.bin bytes=30716 sha256=013e85f79d14c713ae76b5c79e0b94cdd13dfa6e9fac76c724d547aae38821d5
+BUILD: deterministic (two independent trees are byte-identical)
+BUILD: patched (7 patches), image=30716 limit=30720 margin=4
+```
+
+- Fix: `mc_line()` returns after the post-realtime checkpoint when `sys.soft_stop` is set;
+  `spindle_sync()` returns after synchronizing without applying stale state and
+  `gc_execute_line()` aborts the block before restoring modal spindle; `spindle_stop()`
+  zeroes `sys.spindle_speed` via `memset` for truthful `FS`; soft-stop helper/homing/probe
+  handling kept compact for the 4-byte margin.
+- `pytest tests/firmware/test_soft_stop.py -q`: 2 passed (`-- line stop`, `-- m3 stop`
+  added); `pytest tests/tools/test_state.py tests/tools/test_gui_manual.py
+  tests/tools/test_gui_integration.py -q`: 59 passed.
+- Flash: `avrdude -c arduino -p m328p -P /dev/ttyUSB0 -b 57600
+  -U flash:w:/tmp/opencode/grbl-softstop-final/build-a/grbl.hex:i
+  -U flash:v:/tmp/opencode/grbl-softstop-final/build-a/grbl.hex:i` on ATmega328P at
+  `/dev/ttyUSB0`: both write verify and repeat verify reported
+  `30716 bytes of flash verified`. Previous image was backed up earlier as
+  `~/cnc3020_flash_backup/grbl_pre_softstop_fix.hex`; EEPROM untouched.
+- Post-flash GUI restart: pid 69484, preflight PASS in journal seq 17626-17653; `$I`
+  reports `VER:1.1f.20170801`, baseline `$G` reports `M5 M9`. Live Stop validation with
+  spindle observation is still pending operator run.

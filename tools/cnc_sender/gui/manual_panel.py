@@ -156,6 +156,7 @@ class ManualPanel(QWidget):
         self._busy = False
         self._spindle_pending = False
         self._spindle_seen_busy = False
+        self._spindle_rpm: float | None = None
         self._ready = False
         self._home_ready = False
         self._goto_work_ready = False
@@ -363,6 +364,26 @@ class ManualPanel(QWidget):
     def spindle_speed(self) -> int:
         return self.spindle_slider.value() * _SPINDLE_RPM_STEP
 
+    def set_spindle_rpm(self, rpm: float | None) -> None:
+        """Project the machine's actual spindle state into this panel."""
+        self._spindle_rpm = None if rpm is None else max(0.0, float(rpm))
+        if self._spindle_rpm is not None and not self._spindle_pending:
+            running = self._spindle_rpm > 0
+            if self.spindle_button.isChecked() != running:
+                self.spindle_button.blockSignals(True)
+                self.spindle_button.setChecked(running)
+                self.spindle_button.blockSignals(False)
+            if running:
+                steps = min(
+                    round(self._spindle_rpm / _SPINDLE_RPM_STEP),
+                    self.spindle_slider.maximum(),
+                )
+                self.spindle_slider.blockSignals(True)
+                self.spindle_slider.setValue(steps)
+                self.spindle_slider.blockSignals(False)
+                self._update_spindle_label(steps)
+        self._apply_state()
+
     def set_connected(self, connected: bool) -> None:
         self._connected = connected
         self._apply_state()
@@ -374,6 +395,12 @@ class ManualPanel(QWidget):
         elif self._spindle_pending and self._spindle_seen_busy:
             self._spindle_pending = False
             self._spindle_seen_busy = False
+            if self._spindle_rpm is not None:
+                running = self._spindle_rpm > 0
+                if self.spindle_button.isChecked() != running:
+                    self.spindle_button.blockSignals(True)
+                    self.spindle_button.setChecked(running)
+                    self.spindle_button.blockSignals(False)
         self._apply_state()
 
     def set_ready(
@@ -422,12 +449,10 @@ class ManualPanel(QWidget):
         self.stop_button.setEnabled(self._connected)
 
     def _sync_spindle_animation(self) -> None:
-        running = (
-            self.spindle_button.isChecked()
-            and self._connected
-            and not self._spindle_pending
-            and self.spindle_button.isEnabled()
-        )
+        if self._spindle_rpm is not None and not self._spindle_pending:
+            running = self._spindle_rpm > 0 and self._connected
+        else:
+            running = self.spindle_button.isChecked() and self._connected
         if running:
             if not self._spindle_timer.isActive():
                 self._spindle_timer.start()

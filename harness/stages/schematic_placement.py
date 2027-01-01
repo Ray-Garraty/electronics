@@ -1,3 +1,4 @@
+# pyright: reportPrivateUsage=false
 from __future__ import annotations
 
 import math
@@ -11,6 +12,16 @@ from typing import cast
 from harness.gates.circuit import CanonicalCircuit
 from harness.gates.connectivity import library_pins, placed_pins, transform_point
 from harness.gates.schematic import body_boxes_for
+from harness.gates.schematic_geometry import (
+    _boxes_overlap,
+    _instance_ref,
+    _label_box,
+    _property_text_items,
+    _segment_enters_box,
+    _symbol_body_boxes,
+    _text_items,
+    _TextItem,
+)
 from harness.gates.sexpr import (
     Node,
     child_lists,
@@ -48,6 +59,7 @@ _COLUMN_GAP_MAX = 24
 _ROW_GAP_MAX = 24
 _TITLE_BASE_DX = 2.0
 _TITLE_BASE_DY = 2.0
+_WireBlock = tuple[int, int, str, tuple[float, float], tuple[float, float]]
 
 
 class SchematicPlacementError(Exception):
@@ -490,6 +502,8 @@ def _stack_dividers(  # noqa: C901
     text: str,
     layout: Mapping[str, object],
     circuit: CanonicalCircuit,
+    affected: set[str] | None = None,
+    affected_points: set[tuple[float, float]] | None = None,
 ) -> str:
     pairs = _divider_pairs(circuit)
     if not pairs:
@@ -579,6 +593,18 @@ def _stack_dividers(  # noqa: C901
             ),
         ):
             start, end, block = blocks[ref]
+            if affected is not None and (dx or dy or changed):
+                for net_name, nodes in circuit.nets.items():
+                    if net_name in circuit.rails or not any(node[0] == ref for node in nodes):
+                        continue
+                    affected.add(net_name)
+                    if affected_points is not None:
+                        for node_ref, node_pin in nodes:
+                            if node_ref != ref:
+                                continue
+                            point = pins.get((node_ref, node_pin))
+                            if point is not None:
+                                affected_points.add(point)
             updated = _shift_block(block, dx, dy)
             if changed:
                 angle, mirror = place[1], place[2]
@@ -699,11 +725,19 @@ def _wire_element(
     )
 
 
-def _label_element(net: str, point: tuple[float, float], index: int) -> str:
-    token = uuid.uuid5(uuid.NAMESPACE_URL, f"harness-placement-label:{net}:{index}:{point}")
+def _label_element(
+    net: str,
+    point: tuple[float, float],
+    index: int,
+    justify: str = "left bottom",
+) -> str:
+    token = uuid.uuid5(
+        uuid.NAMESPACE_URL,
+        f"harness-placement-label:{net}:{index}:{point}:{justify}",
+    )
     return (
         f'\t(label "{net}" (at {_num(point[0])} {_num(point[1])} 0)\n'
-        "\t\t(effects (font (size 1.27 1.27)) (justify left bottom))\n"
+        f"\t\t(effects (font (size 1.27 1.27)) (justify {justify}))\n"
         f'\t\t(uuid "{token}")\n'
         "\t)\n"
     )
@@ -721,6 +755,134 @@ def _label_point(
     if not (low + GRID * 0.5 <= grid_x <= high - GRID * 0.5):
         grid_x = target
     return (grid_x, y1)
+
+
+def _label_box_at(
+    text: str,
+    point: tuple[float, float],
+    justify: str = "left bottom",
+) -> tuple[float, float, float, float]:
+    return _label_box(text, point, 0.0, justify, "label")
+
+
+def _existing_label_boxes(text: str) -> list[tuple[float, float, float, float]]:
+    boxes: list[tuple[float, float, float, float]] = []
+    for match in _LABEL_RE.finditer(text):
+        block = match.group(0)
+        name = re.search(r'\((?:global_)?label "([^"]+)"', block)
+        at = re.search(r"\(at (-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?)( -?\d+(?:\.\d+)?)?\)", block)
+        if name is None or at is None:
+            continue
+        kind = "global_label" if "global_label" in block[:20] else "label"
+        justify = re.search(r"\(justify ([^)]+)\)", block)
+        token = justify.group(1) if justify is not None else ""
+        angle = float(at.group(3) or "0") if at.group(3) is not None else 0.0
+        boxes.append(
+            _label_box(
+                name.group(1),
+                (float(at.group(1)), float(at.group(2))),
+                angle,
+                token,
+                kind,
+            )
+        )
+    return boxes
+
+
+def _label_placement_clear(
+    text: str,
+    point: tuple[float, float],
+    boxes: list[tuple[float, float, float, float]],
+    wires: list[tuple[tuple[float, float], tuple[float, float]]],
+    label_boxes: list[tuple[float, float, float, float]],
+    justify: str = "left bottom",
+) -> bool:
+    box = _label_box_at(text, point, justify)
+    if any(_boxes_overlap(box, other) for other in boxes):
+        return False
+    if any(_segment_enters_box(start, end, box) for start, end in wires):
+        return False
+    return not any(_boxes_overlap(box, other) for other in label_boxes)
+
+
+def _choose_label_point(
+    text: str,
+    segments: list[tuple[tuple[float, float], tuple[float, float]]],
+    boxes: list[tuple[float, float, float, float]],
+    wires: list[tuple[tuple[float, float], tuple[float, float]]],
+    label_boxes: list[tuple[float, float, float, float]],
+) -> tuple[float, float]:
+    candidates: list[tuple[float, float]] = []
+    for start, end in sorted(
+        segments,
+        key=lambda seg: -(abs(seg[1][0] - seg[0][0]) + abs(seg[1][1] - seg[0][1])),
+    ):
+        if _close(start[1], end[1]):
+            low, high = sorted((start[0], end[0]))
+            steps = round((high - low) / GRID)
+            points = [(low + index * GRID, start[1]) for index in range(1, max(1, steps))]
+            if len(points) > 2:
+                middle = len(points) // 2
+                points = [points[middle], *points[:middle], *points[middle + 1 :]]
+        else:
+            low, high = sorted((start[1], end[1]))
+            steps = round((high - low) / GRID)
+            points = [(start[0], low + index * GRID) for index in range(1, max(1, steps))]
+            if len(points) > 2:
+                middle = len(points) // 2
+                points = [points[middle], *points[:middle], *points[middle + 1 :]]
+        candidates.extend(points)
+        candidates.extend([start, end])
+    for point in candidates:
+        if _label_placement_clear(text, point, boxes, wires, label_boxes):
+            return point
+    for point in candidates:
+        if _label_placement_clear(text, point, boxes, wires, label_boxes):
+            return point
+    return _label_point(segments)
+
+
+def _choose_stub(
+    text: str,
+    point: tuple[float, float],
+    boxes: list[tuple[float, float, float, float]],
+    foreign: list[tuple[float, float]],
+    existing: list[tuple[tuple[float, float], tuple[float, float]]],
+    label_boxes: list[tuple[float, float, float, float]],
+) -> (
+    tuple[
+        tuple[tuple[float, float], tuple[float, float]],
+        tuple[float, float],
+        str,
+    ]
+    | None
+):
+    directions = ((1, 0), (-1, 0), (0, -1), (0, 1))
+    for length in (2, 3, 4, 5):
+        for dx, dy in directions:
+            target = (point[0] + dx * GRID * length, point[1] + dy * GRID * length)
+            seg = (point, target)
+            if any(_segment_hits_box(seg[0], seg[1], box) for box in boxes):
+                continue
+            if any(_on_segment(pin, seg) for pin in foreign):
+                continue
+            if any(_collinear_overlap(seg, other) for other in existing):
+                continue
+            if any(_on_segment(point, other) for point in seg for other in existing):
+                continue
+            if any(
+                (cross := _perpendicular_cross(seg, other)) is not None
+                and _strict_interior(cross, seg)
+                and _strict_interior(cross, other)
+                for other in existing
+            ):
+                continue
+            for justify in ("left bottom", "right bottom"):
+                if _label_placement_clear(
+                    text, target, boxes, [*existing, seg], label_boxes, justify
+                ):
+                    return seg, target, justify
+    return None
 
 
 def _expand_group_frame(
@@ -767,6 +929,8 @@ def _shared_nets(
 ) -> dict[str, tuple[str, str, tuple[str, str]]]:
     shared: dict[str, tuple[str, str, tuple[str, str]]] = {}
     for name, nodes in circuit.nets.items():
+        if name in circuit.rails:
+            continue
         refs = {ref for ref, _ in nodes}
         if part not in refs or anchor not in refs or part == anchor:
             continue
@@ -1417,6 +1581,11 @@ def _rewrite_power_glyphs(text: str) -> str:
         replacements.append((sub_start, sub_end, body))
     for start, end, body in sorted(replacements, reverse=True):
         segment = segment[:start] + body + segment[end:]
+    segment = re.sub(
+        r"(?m)^(\t\t\t\(power\)\n)(?=\t\t\t\(pin_names)",
+        r"\1\t\t\t(pin_numbers hide)\n",
+        segment,
+    )
     return text[:lib_start] + segment + text[lib_end:]
 
 
@@ -1476,6 +1645,456 @@ def _normalize_power_values(text: str) -> str:  # noqa: C901
         replacements.append((start, end, updated))
     for start, end, block in sorted(replacements, reverse=True):
         text = text[:start] + block + text[end:]
+    return text
+
+
+def _property_style(text: str, owner: str, point: tuple[float, float]) -> tuple[float, str] | None:
+    reference = owner.rsplit("#", 1)[0]
+    unit = owner.rsplit("#", 1)[1] if "#" in owner else "1"
+    for _start, _end, block in _symbol_blocks(text).values():
+        ref = re.search(r'\(property "Reference" "([^"]+)"', block)
+        if ref is None or ref.group(1) != reference:
+            continue
+        unit_match = re.search(r"\n\t\t\(unit (\d+)\)", block)
+        if unit_match and unit_match.group(1) != unit:
+            continue
+        for prop in re.finditer(r'\(property "(?:Reference|Value)"', block):
+            prop_start = prop.start()
+            prop_end = _block_end(block, prop_start)
+            prop_block = block[prop_start:prop_end]
+            at = re.search(
+                r"\(at (-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?)(?: (-?\d+(?:\.\d+)?))?\)",
+                prop_block,
+            )
+            if at is None:
+                continue
+            if (
+                abs(float(at.group(1)) - point[0]) > 1e-6
+                or abs(float(at.group(2)) - point[1]) > 1e-6
+            ):
+                continue
+            justify = re.search(r"\(justify ([^)]*)\)", prop_block)
+            return (float(at.group(3) or 0), justify.group(1) if justify else "center")
+    return None
+
+
+def _move_property(
+    text: str,
+    owner: str,
+    old: tuple[float, float],
+    new: tuple[float, float],
+) -> str | None:
+    reference = owner.rsplit("#", 1)[0]
+    unit = owner.rsplit("#", 1)[1] if "#" in owner else "1"
+    found: tuple[int, int, str] | None = None
+    for start, end, block in _symbol_blocks(text).values():
+        ref = re.search(r'\(property "Reference" "([^"]+)"', block)
+        if ref is None or ref.group(1) != reference:
+            continue
+        unit_match = re.search(r"\n\t\t\(unit (\d+)\)", block)
+        if unit_match and unit_match.group(1) != unit:
+            continue
+        for prop in re.finditer(r'\(property "(?:Reference|Value)"', block):
+            prop_start = prop.start()
+            prop_end = _block_end(block, prop_start)
+            prop_block = block[prop_start:prop_end]
+            at = re.search(
+                r"\(at (-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?)(?: (-?\d+(?:\.\d+)?))?\)",
+                prop_block,
+            )
+            if at is None:
+                continue
+            if abs(float(at.group(1)) - old[0]) > 1e-6 or abs(float(at.group(2)) - old[1]) > 1e-6:
+                continue
+            replaced = prop_block
+            replaced = (
+                prop_block[: at.start()]
+                + f"(at {_num(new[0])} {_num(new[1])}{' ' + at.group(3) if at.group(3) else ''})"
+                + prop_block[at.end() :]
+            )
+            found = (start, end, block[:prop_start] + replaced + block[prop_end:])
+            break
+        if found is not None:
+            break
+    if found is None:
+        return None
+    start, end, block = found
+    return text[:start] + block + text[end:]
+
+
+def _wire_segment_touches_point(
+    point: tuple[float, float],
+    skip: int,
+    pin_points: list[tuple[float, float]],
+    segments: list[tuple[float, float, float, float]],
+) -> bool:
+    if any(_close(point[0], p[0]) and _close(point[1], p[1]) for p in pin_points):
+        return True
+    return any(
+        index != skip and _on_segment(point, ((sx, sy), (ex, ey)))
+        for index, (sx, sy, ex, ey) in enumerate(segments)
+    )
+
+
+def _wires_connect(left: _WireBlock, right: _WireBlock) -> bool:
+    cs, ce = left[3], left[4]
+    s, e = right[3], right[4]
+    return any(_on_segment(p, (s, e)) or _on_segment(q, (cs, ce)) for p in (cs, ce) for q in (s, e))
+
+
+def _wire_component(index: int, wires: list[_WireBlock]) -> set[int]:
+    component = {index}
+    changed = True
+    while changed:
+        changed = False
+        for candidate_index, candidate in enumerate(wires):
+            if candidate_index in component:
+                continue
+            if any(_wires_connect(wires[comp_index], candidate) for comp_index in component):
+                component.add(candidate_index)
+                changed = True
+    return component
+
+
+def _component_reaches_rail(
+    component: set[int],
+    wires: list[_WireBlock],
+    rail_points: set[tuple[float, float]],
+) -> bool:
+    return any(
+        _close(point[0], rp[0]) and _close(point[1], rp[1])
+        for rp in rail_points
+        for comp_index in component
+        for point in (wires[comp_index][3], wires[comp_index][4])
+    )
+
+
+def _branch_blocked(
+    dangling: tuple[float, float],
+    other: tuple[float, float],
+    index: int,
+    left: tuple[float, float],
+    right: tuple[float, float],
+    wires: list[_WireBlock],
+    segments: list[tuple[float, float, float, float]],
+    pin_points: list[tuple[float, float]],
+    rail_points: set[tuple[float, float]],
+) -> bool:
+    if _wire_segment_touches_point(dangling, index, pin_points, segments):
+        return True
+    other_pin = any(_close(other[0], p[0]) and _close(other[1], p[1]) for p in pin_points)
+    other_wire = any(
+        other_index != index and _on_segment(other, ((sx, sy), (ex, ey)))
+        for other_index, (sx, sy, ex, ey) in enumerate(segments)
+    )
+    if other_pin and not other_wire:
+        return True
+    if any(
+        _on_segment(pin_point, (left, right))
+        and not (_close(pin_point[0], other[0]) and _close(pin_point[1], other[1]))
+        for pin_point in pin_points
+    ):
+        return True
+    return not _component_reaches_rail(_wire_component(index, wires), wires, rail_points)
+
+
+def _prune_dangling_rail_branches(text: str, circuit: CanonicalCircuit) -> str:
+    for _ in range(60):
+        root = parse(text)
+        lib = first_child(root, "lib_symbols")
+        if lib is None:
+            return text
+        pins = placed_pins(root, library_pins(lib))
+        point_by_pin = {(ref, pin): point for (ref, pin), point in pins.items()}
+        rail_pin_nodes = {node for net in circuit.rails for node in circuit.nets.get(net, ())}
+        rail_points = {point_by_pin[node] for node in rail_pin_nodes if node in point_by_pin}
+        wires = _wire_blocks(text)
+        segments = [(s[0], s[1], e[0], e[1]) for _a, _b, _c, s, e in wires]
+        pin_points = list(point_by_pin.values())
+        removed = False
+        for index, (start, end, _block, left, right) in enumerate(wires):
+            if any(
+                not _branch_blocked(
+                    dangling,
+                    other,
+                    index,
+                    left,
+                    right,
+                    wires,
+                    segments,
+                    pin_points,
+                    rail_points,
+                )
+                for dangling, other in ((left, right), (right, left))
+            ):
+                text = text[:start] + text[end:]
+                removed = True
+                break
+        if not removed:
+            break
+    return text
+
+
+def _rail_node_is_orphan(
+    point: tuple[float, float],
+    node: tuple[str, str],
+    wires: list[tuple[tuple[float, float], tuple[float, float]]],
+    used_pins: list[tuple[float, float]],
+) -> bool:
+    if node[0].startswith("#"):
+        return False
+    if any(_on_segment(point, segment) for segment in wires):
+        return False
+    return not any(
+        _close(point[0], other[0]) and _close(point[1], other[1])
+        for other in used_pins
+        if other != point
+    )
+
+
+def _power_template(
+    ref: str,
+    block: str,
+    rails: set[str],
+    pins: dict[tuple[str, str], tuple[float, float]],
+) -> tuple[str, str, str, tuple[float, float], str] | None:
+    if not ref.startswith("#PWR"):
+        return None
+    value = re.search(r'\(property "Value" "([^"]+)"', block)
+    lib_id = re.search(r'\(lib_id "([^"]+)"\)', block)
+    at = re.search(
+        r"\(at (-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?)(?: (-?\d+))?\)",
+        block,
+    )
+    if value is None or lib_id is None or at is None:
+        return None
+    net = value.group(1)
+    if net not in rails:
+        return None
+    angle = at.group(3) or "0"
+    if angle != "0":
+        return None
+    template_pin = pins.get((ref, "1"))
+    if template_pin is None:
+        return None
+    origin = (float(at.group(1)), float(at.group(2)))
+    delta = (template_pin[0] - origin[0], template_pin[1] - origin[1])
+    return (net, ref, block, delta, lib_id.group(1))
+
+
+def _build_power_addition(
+    template: tuple[str, str, tuple[float, float], str],
+    point: tuple[float, float],
+    next_ref: int,
+    net: str,
+    node: tuple[str, str],
+) -> str | None:
+    old_ref, block, delta, _lib_id = template
+    origin = (point[0] - delta[0], point[1] - delta[1])
+    at = re.search(
+        r"\(at (-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?)(?: (-?\d+))?\)",
+        block,
+    )
+    if at is None:
+        return None
+    template_origin = (float(at.group(1)), float(at.group(2)))
+    shifted = _shift_block(block, origin[0] - template_origin[0], origin[1] - template_origin[1])
+    new_ref = f"#PWR{next_ref:02d}"
+    shifted = shifted.replace(f'"{old_ref}"', f'"{new_ref}"')
+    seed = 0
+
+    def replace_uuid(_match: re.Match[str]) -> str:
+        nonlocal seed
+        token = uuid.uuid5(
+            uuid.NAMESPACE_URL,
+            f"harness-placement-power:{net}:{node[0]}:{node[1]}:{seed}",
+        )
+        seed += 1
+        return f'(uuid "{token}")'
+
+    shifted = re.sub(r'\(uuid "[^"]+"\)', replace_uuid, shifted)
+    return "\t" + shifted + "\n"
+
+
+def _find_orphan_rail_nodes(
+    pins: dict[tuple[str, str], tuple[float, float]],
+    rails: set[str],
+    circuit: CanonicalCircuit,
+    wires: list[tuple[tuple[float, float], tuple[float, float]]],
+    used_pins: list[tuple[float, float]],
+) -> list[tuple[str, tuple[str, str], tuple[float, float]]]:
+    orphans: list[tuple[str, tuple[str, str], tuple[float, float]]] = []
+    for net in sorted(rails):
+        for node in sorted(circuit.nets.get(net, ())):
+            point = pins.get(node)
+            if point is not None and _rail_node_is_orphan(point, node, wires, used_pins):
+                orphans.append((net, node, point))
+    return orphans
+
+
+def _rail_power_templates(
+    blocks: dict[str, tuple[int, int, str]],
+    rails: set[str],
+    pins: dict[tuple[str, str], tuple[float, float]],
+) -> dict[str, tuple[str, str, tuple[float, float], str]]:
+    templates: dict[str, tuple[str, str, tuple[float, float], str]] = {}
+    for ref, (_start, _end, block) in sorted(blocks.items()):
+        template = _power_template(ref, block, rails, pins)
+        if template is None:
+            continue
+        net, old_ref, block_text, delta, lib_id_text = template
+        if net not in templates:
+            templates[net] = (old_ref, block_text, delta, lib_id_text)
+    return templates
+
+
+def _attach_orphan_rail_power(text: str, circuit: CanonicalCircuit) -> str:
+    root = parse(text)
+    lib = first_child(root, "lib_symbols")
+    if lib is None:
+        return text
+    pins = {(ref, pin): point for (ref, pin), point in placed_pins(root, library_pins(lib)).items()}
+    rails = set(circuit.rails)
+    wires = [((s[0], s[1]), (e[0], e[1])) for _a, _b, _c, s, e in _wire_blocks(text)]
+    used = {node for net in rails for node in circuit.nets.get(net, ())}
+    used_pins = [point for node, point in pins.items() if node in used]
+    orphans = _find_orphan_rail_nodes(pins, rails, circuit, wires, used_pins)
+    if not orphans:
+        return text
+    blocks = _symbol_blocks(text)
+    templates = _rail_power_templates(blocks, rails, pins)
+    next_ref = 1 + max(
+        [int(match.group(1)) for ref in blocks if (match := re.fullmatch(r"#PWR(\d+)", ref))] or [0]
+    )
+    additions: list[str] = []
+    for net, node, point in orphans:
+        template = templates.get(net)
+        if template is None:
+            continue
+        addition = _build_power_addition(template, point, next_ref, net, node)
+        if addition is None:
+            continue
+        additions.append(addition)
+        next_ref += 1
+    if not additions:
+        return text
+    closing = text.rfind(")")
+    return text[:closing] + "".join(additions) + text[closing:]
+
+
+def _other_property_items(item: _TextItem, items: list[_TextItem]) -> list[_TextItem]:
+    return [
+        other
+        for other in items
+        if not (
+            other.owner == item.owner
+            and other.text == item.text
+            and abs(other.point[0] - item.point[0]) < 1e-6
+            and abs(other.point[1] - item.point[1]) < 1e-6
+        )
+    ]
+
+
+def _property_collides(
+    item: _TextItem,
+    others: list[_TextItem],
+    bodies: list[tuple[str, tuple[float, float, float, float]]],
+    wires: list[tuple[tuple[float, float], tuple[float, float]]],
+    labels: list[tuple[float, float, float, float]],
+) -> bool:
+    if any(_boxes_overlap(item.box, other.box) for other in others):
+        return True
+    if any(_boxes_overlap(item.box, box) for key, box in bodies if key != item.owner):
+        return True
+    if any(_segment_enters_box(left, right, item.box) for left, right in wires):
+        return True
+    return any(_boxes_overlap(item.box, box) for box in labels)
+
+
+def _candidate_offsets() -> list[tuple[int, int]]:
+    candidates: list[tuple[int, int]] = []
+    for radius in range(1, 9):
+        ring = [
+            (dx, dy)
+            for dx in range(-radius, radius + 1)
+            for dy in range(-radius, radius + 1)
+            if max(abs(dx), abs(dy)) == radius
+        ]
+        candidates.extend(sorted(ring, key=lambda v: (abs(v[0]) + abs(v[1]), v[0], v[1])))
+    return candidates
+
+
+def _candidate_position_clear(
+    item: _TextItem,
+    point: tuple[float, float],
+    angle: float,
+    justify: str,
+    others: list[_TextItem],
+    bodies: list[tuple[str, tuple[float, float, float, float]]],
+    wires: list[tuple[tuple[float, float], tuple[float, float]]],
+    labels: list[tuple[float, float, float, float]],
+) -> bool:
+    box = _label_box(item.text, point, angle, justify, "label")
+    if any(_boxes_overlap(box, other.box) for other in others):
+        return False
+    if any(_boxes_overlap(box, other) for key, other in bodies if key != item.owner):
+        return False
+    if any(_segment_enters_box(left, right, box) for left, right in wires):
+        return False
+    return not any(_boxes_overlap(box, other) for other in labels)
+
+
+def _move_colliding_property(
+    text: str,
+    item: _TextItem,
+    others: list[_TextItem],
+    bodies: list[tuple[str, tuple[float, float, float, float]]],
+    wires: list[tuple[tuple[float, float], tuple[float, float]]],
+    labels: list[tuple[float, float, float, float]],
+) -> str | None:
+    style = _property_style(text, item.owner, item.point)
+    if style is None:
+        return None
+    angle, justify = style
+    for dx, dy in _candidate_offsets():
+        point = (item.point[0] + dx * GRID, item.point[1] + dy * GRID)
+        if not _candidate_position_clear(
+            item, point, angle, justify, others, bodies, wires, labels
+        ):
+            continue
+        updated = _move_property(text, item.owner, item.point, point)
+        if updated is not None:
+            return updated
+    return None
+
+
+def _resolve_property_collisions(text: str) -> str:
+    for _ in range(80):
+        root = parse(text)
+        lib = first_child(root, "lib_symbols")
+        if lib is None:
+            return text
+        items = _text_items(root, lib)
+        properties = _property_text_items(root)
+        wires = [((left, right)) for _, _, _, left, right in _wire_blocks(text)]
+        labels = _existing_label_boxes(text)
+        bodies = [
+            (key, box)
+            for key, box in _symbol_body_boxes(root, lib).items()
+            if not _instance_ref(key).startswith("#")
+        ]
+        moved = False
+        for item in properties:
+            others = _other_property_items(item, items)
+            if not _property_collides(item, others, bodies, wires, labels):
+                continue
+            updated = _move_colliding_property(text, item, others, bodies, wires, labels)
+            if updated is not None:
+                text = updated
+                moved = True
+                break
+        if not moved:
+            break
     return text
 
 
@@ -1593,8 +2212,13 @@ def _route_path(  # noqa: C901
 def _clear_signal_graphics(  # noqa: C901
     text: str,
     circuit: CanonicalCircuit,
+    nets: set[str] | None = None,
+    points: set[tuple[float, float]] | None = None,
 ) -> str:
     signal_nets = {name for name in circuit.nets if name not in circuit.rails}
+    targets = signal_nets if nets is None else signal_nets & nets
+    if not targets:
+        return text
     root = parse(text)
     lib = first_child(root, "lib_symbols")
     pins: dict[tuple[str, str], tuple[float, float]] = {}
@@ -1603,7 +2227,9 @@ def _clear_signal_graphics(  # noqa: C901
             (ref, pin): point for (ref, pin), point in placed_pins(root, library_pins(lib)).items()
         }
     coords: set[tuple[float, float]] = set()
-    for net in signal_nets:
+    if points is not None:
+        coords.update((round(point[0], 4), round(point[1], 4)) for point in points)
+    for net in targets:
         for node in circuit.nets[net]:
             point = pins.get(node)
             if point is not None:
@@ -1612,7 +2238,7 @@ def _clear_signal_graphics(  # noqa: C901
     for match in _LABEL_RE.finditer(text):
         block = match.group(0)
         name = re.search(r'\((?:global_)?label "([^"]+)"', block)
-        if name is None or name.group(1) not in signal_nets:
+        if name is None or name.group(1) not in targets:
             continue
         at = re.search(r"\(at (-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?)", block)
         if at is not None:
@@ -1620,68 +2246,37 @@ def _clear_signal_graphics(  # noqa: C901
         label_spans.append((match.start(), match.end()))
     wire_blocks = _wire_blocks(text)
     removed_wires: list[tuple[int, int]] = []
-    changed = True
+    removed_segments: list[tuple[tuple[float, float], tuple[float, float]]] = []
     removed_ids: set[int] = set()
+    changed = True
     while changed:
         changed = False
         for index, (start, end, _block, left, right) in enumerate(wire_blocks):
             if index in removed_ids:
                 continue
-            if (round(left[0], 4), round(left[1], 4)) in coords or (
-                round(right[0], 4),
-                round(right[1], 4),
-            ) in coords:
-                removed_ids.add(index)
-                removed_wires.append((start, end))
-                coords.add((round(left[0], 4), round(left[1], 4)))
-                coords.add((round(right[0], 4), round(right[1], 4)))
-                changed = True
+            left_key = (round(left[0], 4), round(left[1], 4))
+            right_key = (round(right[0], 4), round(right[1], 4))
+            if (
+                left_key not in coords
+                and right_key not in coords
+                and not any(_on_segment(point, (left, right)) for point in coords)
+            ):
+                continue
+            removed_ids.add(index)
+            removed_wires.append((start, end))
+            removed_segments.append((left, right))
+            coords.add(left_key)
+            coords.add(right_key)
+            changed = True
     junction_spans: list[tuple[int, int]] = []
     for match in re.finditer(r"(?m)^\t\(junction \(at (-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?)\)", text):
-        point = (round(float(match.group(1)), 4), round(float(match.group(2)), 4))
-        if point in coords:
+        point = (
+            round(float(match.group(1)), 4),
+            round(float(match.group(2)), 4),
+        )
+        if point in coords or any(_on_segment(point, segment) for segment in removed_segments):
             start = match.start() + 1
             junction_spans.append((start - 1, _block_end(text, start) + 1))
-    rail_seeds: set[tuple[float, float]] = {
-        (round(point[0], 4), round(point[1], 4))
-        for (ref, _pin), point in pins.items()
-        if ref.startswith("#")
-    }
-    for net_name in circuit.rails:
-        for node in circuit.nets.get(net_name, ()):
-            point = pins.get(node)
-            if point is not None:
-                rail_seeds.add((round(point[0], 4), round(point[1], 4)))
-    remaining = [item for index, item in enumerate(wire_blocks) if index not in removed_ids]
-    reachable_points = set(rail_seeds)
-    reachable_segments: list[tuple[tuple[float, float], tuple[float, float]]] = []
-    kept: set[int] = set()
-    changed = True
-    while changed:
-        changed = False
-        for index, (_start, _end, _block, left, right) in enumerate(remaining):
-            if index in kept:
-                continue
-            left_r = (round(left[0], 4), round(left[1], 4))
-            right_r = (round(right[0], 4), round(right[1], 4))
-            touches = left_r in reachable_points or right_r in reachable_points
-            if not touches:
-                touches = any(
-                    _on_segment(left, segment) or _on_segment(right, segment)
-                    for segment in reachable_segments
-                )
-            if not touches:
-                touches = any(_on_segment(point, (left, right)) for point in reachable_points)
-            if not touches:
-                continue
-            kept.add(index)
-            reachable_points.add(left_r)
-            reachable_points.add(right_r)
-            reachable_segments.append((left, right))
-            changed = True
-    for index, (start, end, _block, _left, _right) in enumerate(remaining):
-        if index not in kept:
-            removed_wires.append((start, end))
     spans = label_spans + removed_wires + junction_spans
     for start, end in sorted(spans, reverse=True):
         text = text[:start] + text[end:]
@@ -1692,8 +2287,14 @@ def _rewire_signal_nets(  # noqa: C901
     text: str,
     layout: Mapping[str, object],
     circuit: CanonicalCircuit,
+    nets: set[str] | None = None,
+    points: set[tuple[float, float]] | None = None,
 ) -> str:
-    text = _clear_signal_graphics(text, circuit)
+    signal_nets = {name for name in circuit.nets if name not in circuit.rails}
+    target_nets = signal_nets if nets is None else signal_nets & nets
+    if not target_nets:
+        return text
+    text = _clear_signal_graphics(text, circuit, target_nets, points)
     root = parse(text)
     lib = first_child(root, "lib_symbols")
     if lib is None:
@@ -1705,13 +2306,14 @@ def _rewire_signal_nets(  # noqa: C901
     existing: list[tuple[tuple[float, float], tuple[float, float]]] = [
         ((s[0], s[1]), (e[0], e[1])) for _a, _b, _c, s, e in _wire_blocks(text)
     ]
+    label_boxes = _existing_label_boxes(text)
     all_pins = [(ref, pin, point) for (ref, pin), point in pins.items()]
     pairs_by_mid: dict[str, list[_DividerPair]] = {}
     for pair in _divider_pairs(circuit):
         pairs_by_mid.setdefault(pair.mid_net, []).append(pair)
     additions = ""
     wire_index = 0
-    for net_name in sorted(circuit.nets):
+    for net_name in sorted(target_nets):
         if net_name in circuit.rails:
             continue
         net_nodes = circuit.nets[net_name]
@@ -1735,6 +2337,7 @@ def _rewire_signal_nets(  # noqa: C901
             ]
             segments: list[tuple[tuple[float, float], tuple[float, float]]] = []
             base_segments: list[tuple[tuple[float, float], tuple[float, float]]] = []
+            label_override: tuple[float, float] | None = None
             tap_mid: tuple[float, float] | None = None
             connected: list[tuple[float, float]] = []
             remaining: list[tuple[float, float]] = []
@@ -1762,25 +2365,19 @@ def _rewire_signal_nets(  # noqa: C901
                 remaining = [item[2] for item in ordered if (item[0], item[1]) not in tap_keys]
                 for start, end in base_segments:
                     existing.append((start, end))
-            elif len(group) == 1:
-                point = group[0][2]
-                candidates = [
-                    ((point[0] + GRID * 2, point[1]), (point[0], point[1])),
-                    ((point[0] - GRID * 2, point[1]), (point[0], point[1])),
-                    ((point[0], point[1] + GRID * 2), (point[0], point[1])),
-                    ((point[0], point[1] - GRID * 2), (point[0], point[1])),
-                ]
-                for target, start in candidates:
-                    route = _route_path(start, target, boxes, foreign, existing)
-                    if route is not None:
-                        segments = route
-                        break
-                if not segments:
-                    segments = [((point[0], point[1]), (point[0] + GRID * 2, point[1]))]
             else:
-                ordered = sorted(group, key=lambda item: (item[2][0], item[2][1]))
-                connected = [ordered[0][2]]
-                remaining = [item[2] for item in ordered[1:]]
+                for _ref, _pin, point in sorted(group, key=lambda item: (item[2][0], item[2][1])):
+                    stub = _choose_stub(net_name, point, boxes, foreign, existing, label_boxes)
+                    if stub is None:
+                        continue
+                    seg, target, justify = stub
+                    additions += _wire_element(net_name, wire_index, seg[0], seg[1])
+                    wire_index += 1
+                    existing.append(seg)
+                    additions += _label_element(net_name, target, wire_index, justify)
+                    wire_index += 1
+                    label_boxes.append(_label_box_at(net_name, target, justify))
+                continue
             while remaining:
                 best: (
                     tuple[
@@ -1844,12 +2441,42 @@ def _rewire_signal_nets(  # noqa: C901
                 additions += _wire_element(net_name, wire_index, start, end)
                 existing.append((start, end))
                 wire_index += 1
-            if tap_mid is not None:
-                additions += _junction_element(net_name, tap_mid)
+            additions += _junction_element(net_name, tap_mid)
             all_segments = base_segments + segments
             if all_segments:
-                annotations = _label_point(all_segments)
+                annotations = (
+                    label_override
+                    if label_override is not None
+                    else _choose_label_point(net_name, all_segments, boxes, existing, label_boxes)
+                )
+                label_boxes.append(_label_box_at(net_name, annotations))
                 additions += _label_element(net_name, annotations, wire_index)
+    closing = text.rfind(")")
+    return text[:closing] + additions + text[closing:]
+
+
+def _add_missing_junctions(text: str) -> str:
+    from harness.gates.schematic_geometry import _junction_nodes
+
+    root = parse(text)
+    lib = first_child(root, "lib_symbols")
+    if lib is None:
+        return text
+    pins = placed_pins(root, library_pins(lib))
+    wires = [((s[0], s[1]), (e[0], e[1])) for _a, _b, _c, s, e in _wire_blocks(text)]
+    existing = [
+        (float(match.group(1)), float(match.group(2)))
+        for match in re.finditer(
+            r"(?m)^\t\(junction \(at (-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?)\)", text
+        )
+    ]
+    additions = ""
+    for node in _junction_nodes(wires, pins):
+        if any(_close(node[0], point[0]) and _close(node[1], point[1]) for point in existing):
+            continue
+        additions += _junction_element("auto", node)
+    if not additions:
+        return text
     closing = text.rfind(")")
     return text[:closing] + additions + text[closing:]
 
@@ -1969,6 +2596,8 @@ def _apply_right_of_hints(  # noqa: C901
     kicad_text: str,
     layout: Mapping[str, object],
     circuit: CanonicalCircuit,
+    affected: set[str] | None = None,
+    affected_points: set[tuple[float, float]] | None = None,
 ) -> str:
     placement_raw = layout.get("placement")
     if not isinstance(placement_raw, dict):
@@ -2056,7 +2685,7 @@ def _apply_right_of_hints(  # noqa: C901
         else:
             new_left = a_box[0] - gap * GRID - (p_box[2] - p_box[0])
         new_left = round(new_left / GRID) * GRID
-        dx = new_left - p_box[0]
+        dx = round((new_left - p_box[0]) / GRID) * GRID
         y_diffs = [
             pins_by_ref[anchor][anchor_pin][1] - pins_by_ref[part][part_pin][1]
             for part_pin, anchor_pin, _ in shared.values()
@@ -2148,6 +2777,18 @@ def _apply_right_of_hints(  # noqa: C901
             dy = min(candidates, key=lambda value: abs(value - base_dy))
             best = ((99.0, 0.0, 0.0), dy, [], [], [])
         _score, dy, _routes, new_wires, net_routes = best
+        if affected is not None and (dx or dy):
+            for net_name, nodes in circuit.nets.items():
+                if net_name in circuit.rails or not any(node[0] == part for node in nodes):
+                    continue
+                affected.add(net_name)
+                if affected_points is not None:
+                    for node_ref, node_pin in nodes:
+                        if node_ref != part:
+                            continue
+                        point = pins_by_ref[part].get(node_pin)
+                        if point is not None:
+                            affected_points.add(point)
         shifted = _shift_block(p_block, dx, dy)
         power_replacements = _attached_power_replacements(
             kicad_text, list(pins_by_ref[part].values()), dx, dy
@@ -2193,13 +2834,20 @@ def apply_placement_hints(
         for unit_key, target in sorted(cast(dict[object, object], units).items()):
             if isinstance(unit_key, str) and isinstance(target, str):
                 kicad_text = _move_unit(kicad_text, layout, unit_key, target)
-    kicad_text = _apply_right_of_hints(kicad_text, layout, circuit)
-    kicad_text = _stack_dividers(kicad_text, layout, circuit)
-    kicad_text = _apply_rows_and_titles(kicad_text, layout)
-    kicad_text = _space_decoupling_rails(kicad_text, layout, circuit)
+    affected: set[str] = set()
+    affected_points: set[tuple[float, float]] = set()
+    kicad_text = _apply_right_of_hints(kicad_text, layout, circuit, affected, affected_points)
+    kicad_text = _stack_dividers(kicad_text, layout, circuit, affected, affected_points)
     kicad_text = _normalize_power_values(kicad_text)
     kicad_text = _rewrite_power_glyphs(kicad_text)
     kicad_text = _remove_non_rail_power(kicad_text, circuit)
-    if placement_table:
-        kicad_text = _rewire_signal_nets(kicad_text, layout, circuit)
+    kicad_text = _resolve_property_collisions(kicad_text)
+    if affected:
+        kicad_text = _rewire_signal_nets(kicad_text, layout, circuit, affected, affected_points)
+        kicad_text = _add_missing_junctions(kicad_text)
+    kicad_text = _apply_rows_and_titles(kicad_text, layout)
+    kicad_text = _space_decoupling_rails(kicad_text, layout, circuit)
+    kicad_text = _prune_dangling_rail_branches(kicad_text, circuit)
+    kicad_text = _attach_orphan_rail_power(kicad_text, circuit)
+    kicad_text = _resolve_property_collisions(kicad_text)
     return kicad_text

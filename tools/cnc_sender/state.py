@@ -182,6 +182,7 @@ class MachineState:
     settings: GrblSettings = field(default_factory=GrblSettings.empty)
     position: tuple[float, ...] | None = None
     position_kind: str | None = None
+    spindle_rpm: float | None = None
     wco: tuple[float, ...] | None = None
     pins: frozenset[str] = frozenset()
     buffer: BufferState | None = None
@@ -225,6 +226,7 @@ class _Accumulator:
     settings: GrblSettings = field(default_factory=GrblSettings.empty)
     position: tuple[float, ...] | None = None
     raw_position: tuple[float, ...] | None = None
+    spindle_rpm: float | None = None
     axis_offsets: dict[int, float] = field(default_factory=dict[int, float])
     pending_snaps: dict[int, float] = field(default_factory=dict[int, float])
     limits: LimitsConfig | None = None
@@ -364,6 +366,8 @@ def _apply_status(acc: _Accumulator, status: StatusReport) -> None:
             del acc.pending_snaps[index]
         acc.position = _apply_offsets(status.position, acc.axis_offsets)
     acc.position_kind = status.position_kind
+    if status.spindle is not None:
+        acc.spindle_rpm = status.spindle
     if status.wco is not None:
         acc.wco = status.wco
     acc.pins = status.pins
@@ -920,6 +924,7 @@ def _reset_machine(acc: _Accumulator) -> None:
     acc.settings = GrblSettings.empty()
     acc.position = None
     acc.position_kind = None
+    acc.spindle_rpm = None
     acc.wco = None
     acc.pins = frozenset()
     acc.buffer = None
@@ -1018,6 +1023,7 @@ def project_events(
         settings=acc.settings,
         position=acc.position,
         position_kind=acc.position_kind,
+        spindle_rpm=acc.spindle_rpm,
         wco=acc.wco,
         pins=acc.pins,
         buffer=acc.buffer,

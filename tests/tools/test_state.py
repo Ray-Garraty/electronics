@@ -489,3 +489,18 @@ def test_unknown_status_state_maps_to_fail_closed_unknown() -> None:
     assert machine.known is False
     assert machine.substate is None
     assert machine.position == (1.0, 2.0, 3.0)
+
+
+def test_status_fs_spindle_speed_is_projected_into_the_machine_state() -> None:
+    events = [
+        _status_ack(1, "<Idle|MPos:0.000,0.000,0.000|FS:0,0>"),
+        _status_ack(2, "<Run|MPos:0.000,0.000,0.000|FS:300,6000>"),
+    ]
+    machine = project_events(events, responses=RESPONSES)
+    assert machine.spindle_rpm == 6000.0
+
+    stopped = project_events(
+        [*events, _status_ack(3, "<Idle|MPos:0.000,0.000,0.000|FS:0,0>")],
+        responses=RESPONSES,
+    )
+    assert stopped.spindle_rpm == 0.0

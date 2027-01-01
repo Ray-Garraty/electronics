@@ -670,6 +670,7 @@ class MainWindow(QMainWindow):
         gate = self.controller.control_gate()
         self.connection_panel.set_connected(connected)
         self.manual_panel.set_connected(connected)
+        self.manual_panel.set_spindle_rpm(state.spindle_rpm)
         self.manual_panel.set_ready(
             gate.ready,
             home_ready=gate.home,

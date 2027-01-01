@@ -13,6 +13,7 @@ static int soft_stop_pwm_violations = 0;
 static int mid_stop_active = 0;
 static int mid_stop_at_tick = -1;
 static int mid_stop_ticks = 0;
+static int rt_stop_next = 0;
 
 #define CHECK(cond) do { if (!(cond)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); failures++; } } while (0)
 #define TICKS_PER_PREP 4
@@ -24,6 +25,10 @@ static void check_pwm_during_stop(void)
 
 void __wrap_protocol_execute_realtime(void)
 {
+  if (rt_stop_next > 0) {
+    rt_stop_next--;
+    system_set_exec_soft_stop_flag();
+  }
   __real_protocol_execute_realtime();
   check_pwm_during_stop();
 }
@@ -102,6 +107,7 @@ static void init_fw(void)
   mid_stop_active = 0;
   mid_stop_at_tick = -1;
   mid_stop_ticks = 0;
+  rt_stop_next = 0;
 }
 
 static void start_spindle_move(float x_target)
@@ -375,6 +381,52 @@ static void scenario_probe_stop(void)
   CHECK(sys_position[Z_AXIS] != 0);
 }
 
+
+/* 8: stop while gc_execute_line/mc_line is planning the current G1 block.
+ * The line handler must not keep the stale pl_data (modal spindle CW) and
+ * queue it after the soft-stop already disabled the spindle. */
+static void scenario_line_stop(void)
+{
+  printf("-- line stop\n");
+  init_fw();
+  gc_init();
+  spindle_sync(SPINDLE_ENABLE_CW, 6000.0);
+  gc_state.modal.spindle = SPINDLE_ENABLE_CW;
+  gc_state.spindle_speed = 6000.0;
+  gc_state.feed_rate = 300.0;
+  gc_state.modal.motion = MOTION_MODE_LINEAR;
+  CHECK(spindle_get_state() == SPINDLE_STATE_CW);
+  CHECK((TCCR2A & (1 << COM2A1)) != 0);
+
+  rt_stop_next = 1;
+  uint8_t status = gc_execute_line("G21G90G94G1X10.0Y0.0Z0.0F300");
+  CHECK(status == STATUS_OK);
+  /* Main loop's post-parse checkpoint: auto-cycle-start and realtime. */
+  protocol_auto_cycle_start();
+  __wrap_protocol_execute_realtime();
+
+  assert_stopped_clean();
+  CHECK(sys_position[X_AXIS] == 0);
+  clear_after_stop();
+}
+
+/* 9: stop while an M3 line is blocked in protocol_buffer_synchronize().
+ * spindle_sync must not apply the stale CW state after the soft stop, and the
+ * line handler must not leave spindle CW in the modal state. */
+static void scenario_m3_stop(void)
+{
+  printf("-- m3 stop\n");
+  init_fw();
+  gc_init();
+  rt_stop_next = 1;
+  uint8_t status = gc_execute_line("M3S6000");
+  CHECK(status == STATUS_OK);
+  protocol_auto_cycle_start();
+  __wrap_protocol_execute_realtime();
+  assert_stopped_clean();
+  clear_after_stop();
+}
+
 int main(void)
 {
   scenario_cycle_stop();
@@ -384,6 +436,8 @@ int main(void)
   scenario_alarm_stop();
   scenario_homing_stop();
   scenario_probe_stop();
+  scenario_line_stop();
+  scenario_m3_stop();
 
   if (failures) { printf("RESULT: FAIL (%d)\n", failures); return 1; }
   printf("RESULT: PASS\n");

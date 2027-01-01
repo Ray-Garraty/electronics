@@ -2,9 +2,8 @@
 type: Known Issue
 title: Stop button on the Job tab does not stop spindle rotation
 description: >
-  Clicking Stop on the Job tab sends soft stop 0x87 and ends motion, but the spindle kept
-  rotating on the flashed 0007 image because spindle_stop() ran before the flush that reloads
-  modal PWM; rebuilt 0007 orders spindle_stop after the flush and awaits live validation.
+  Clicking Stop on the Job tab sends 0x87 and ends motion, but the spindle restarted after
+  mc_line retained a stale modal-spindle block, re-arming PWM through segment prep/ISR.
 tags: [cnc_sender, gui, job, emergency_stop, spindle, firmware]
 timestamp: 2027-01-01
 status: awaiting_validation
@@ -12,204 +11,157 @@ created: 2027-01-01
 severity: high
 affected_component: firmware/grbl_cnc3020
 resolution: >
-  Moved spindle_stop() after limits_stop_and_flush()/limits_flush_sync() in the soft-stop and
-  homing-abort handlers, cleared the modal spindle flag, and replaced the Python model test
-  with a host-compiled firmware harness proving the pre-fix red and post-fix green paths.
+  Abort the interrupted block at every soft-stop return point (mc_line post-realtime guard,
+  spindle_sync guard + gcode early return), clear modal spindle, and project actual spindle
+  RPM from status FS into all GUI tabs.
 ---
 
 # Stop button on the Job tab does not stop spindle rotation
 
 ## Problem
 
-Clicking the Stop button on the "Задание" tab during a running job stopped the axes but left
-the spindle rotating at its last M3 speed. Provenance: live GUI runs on 2027-01-01, machine
-profile `cnc3020`, serial `/dev/ttyUSB0`, journal
-`~/.local/state/pcb-sender/journal.jsonl` (external, not in repo). The stop events are present
-and the GUI did send `0x87`:
+Clicking Stop on the "Задание" tab during a running job stopped the axes but left the spindle
+rotating at its last M3 speed. Provenance: live GUI runs on 2027-01-01, machine profile
+`cnc3020`, serial `/dev/ttyUSB0`, journal `~/.local/state/pcb-sender/journal.jsonl`
+(external, not in repo). The stop events below are the rebuilt-image validation run quoted
+from the journal (wrapped at commas for the 120-column limit):
 
-(raw JSON lines wrapped at commas to fit the 120-column limit)
 ```
-{"actor":"gui","corr_id":null,"payload":{"byte":"87","kind":"soft_stop"},"schema_version":1,"seq":14720,
-  "subsystem":"realtime","ts":"2027-01-01T03:33:58.840+00:00","type":"realtime_cmd"}
-{"actor":"gui","corr_id":null,"payload":{"reason":"operator_stop"},"schema_version":1,"seq":14722,"subsystem":"job",
-  "ts":"2027-01-01T03:33:59.069+00:00","type":"job_abort"}
+{"actor":"gui","corr_id":"c835","payload":{"bytes":24,
+"file_sha256":"705bbb581ffc020139ab8b944071836bc935bb8ace9407544e037bd3c381c6b0","line":"M5      (Spindle stop.)",
+"line_no":14},"schema_version":1,"seq":17426,"subsystem":"job","ts":"2027-01-01T04:53:20.847+00:00",
+"type":"line_sent"}
+{"actor":"gui","corr_id":"c840","payload":{"bytes":29,
+"file_sha256":"705bbb581ffc020139ab8b944071836bc935bb8ace9407544e037bd3c381c6b0",
+"line":"M3 ( Spindle on clockwise. )","line_no":19},"schema_version":1,"seq":17435,"subsystem":"job",
+"ts":"2027-01-01T04:53:34.991+00:00","type":"line_sent"}
+{"actor":"gui","corr_id":"c932","payload":{"bytes":31,
+"file_sha256":"705bbb581ffc020139ab8b944071836bc935bb8ace9407544e037bd3c381c6b0",
+"line":"G1 X6.16284 Y7.75057 Z-0.03446","line_no":110},"schema_version":1,"seq":17619,"subsystem":"job",
+"ts":"2027-01-01T04:53:44.295+00:00","type":"line_sent"}
+{"actor":"gui","corr_id":null,"payload":{"byte":"87","kind":"soft_stop"},"schema_version":1,"seq":17620,
+"subsystem":"realtime","ts":"2027-01-01T04:53:44.346+00:00","type":"realtime_cmd"}
+{"actor":"gui","corr_id":"c932","payload":{"kind":"cancelled","line":"G1 X6.16284 Y7.75057 Z-0.03446"},
+"schema_version":1,"seq":17621,"subsystem":"transport","ts":"2027-01-01T04:53:44.353+00:00","type":"transport_error"}
+{"actor":"gui","corr_id":null,"payload":{"reason":"operator_stop"},"schema_version":1,"seq":17622,"subsystem":"job",
+"ts":"2027-01-01T04:53:44.357+00:00","type":"job_abort"}
 {"actor":"gui","corr_id":null,"payload":{"check_mode":false,
-  "file_sha256":"705bbb581ffc020139ab8b944071836bc935bb8ace9407544e037bd3c381c6b0","last_line_no":3116,
-  "line_count":9390,"lines_sent":3086,"lines_skipped":180,"outcome":"aborted","reason":"operator_stop"},
-  "schema_version":1,"seq":14723,"subsystem":"job","ts":"2027-01-01T03:33:59.069+00:00","type":"job_end"}
+"file_sha256":"705bbb581ffc020139ab8b944071836bc935bb8ace9407544e037bd3c381c6b0","last_line_no":109,"line_count":9386,
+"lines_sent":102,"lines_skipped":176,"outcome":"aborted","reason":"operator_stop"},"schema_version":1,"seq":17623,
+"subsystem":"job","ts":"2027-01-01T04:53:44.357+00:00","type":"job_end"}
 ```
 
-The same stop log appears at 03:00:45 (seq 1873-1876), 03:18:31 (seq 8415-8418) and 03:35:15
-(seq 14725); the operator observed the spindle still turning after each stop.
-
-The first fix attempt (0007 image sha256
-`87dc51efcf624cddb7dc5b65dbb2a13faff99030cdf6c9714bcb41aa7210fddb`, flashed and verified)
-did NOT fix the live behaviour. Stops on that image still left the spindle rotating. Provenance:
-same journal, stops at 06:49:38 and 07:14:20 local time (03:49:38 and 04:14:20 UTC):
-```
-{"actor":"gui","corr_id":null,"payload":{"byte":"87","kind":"soft_stop"},"schema_version":1,"seq":16857,
-  "subsystem":"realtime","ts":"2027-01-01T03:49:38.879+00:00","type":"realtime_cmd"}
-{"actor":"gui","corr_id":null,"payload":{"reason":"operator_stop"},"schema_version":1,"seq":16859,"subsystem":"job",
-  "ts":"2027-01-01T03:49:38.926+00:00","type":"job_abort"}
-{"actor":"gui","corr_id":null,"payload":{"byte":"87","kind":"soft_stop"},"schema_version":1,"seq":17326,
-  "subsystem":"realtime","ts":"2027-01-01T04:14:20.678+00:00","type":"realtime_cmd"}
-{"actor":"gui","corr_id":null,"payload":{"kind":"cancelled","line":"G1 X6.16284 Y7.75057 Z-0.03446"},
-  "schema_version":1,"seq":17327,"subsystem":"transport","ts":"2027-01-01T04:14:20.724+00:00",
-  "type":"transport_error"}
-{"actor":"gui","corr_id":null,"payload":{"reason":"operator_stop"},"schema_version":1,"seq":17328,"subsystem":"job",
-  "ts":"2027-01-01T04:14:20.725+00:00","type":"job_abort"}
-{"actor":"gui","corr_id":null,"payload":{"check_mode":false,
-  "file_sha256":"705bbb581ffc020139ab8b944071836bc935bb8ace9407544e037bd3c381c6b0","last_line_no":109,
-  "line_count":9386,"lines_sent":102,"lines_skipped":176,"outcome":"aborted","reason":"operator_stop"},
-  "schema_version":1,"seq":17329,"subsystem":"job","ts":"2027-01-01T04:14:20.725+00:00","type":"job_end"}
-```
-
-In both post-flash stops axes decelerated to Idle and the job aborted, while the spindle kept
-spinning. Validation therefore FAILED; the issue was reopened and is now under a new fix.
+The operator observed the spindle still rotating after this stop and after earlier stops at
+03:33:58, 03:49:38 and 04:14:20 UTC on the same journal. The GUI did send `0x87` and aborted
+the job each time, so the defect is in firmware handling rather than in the sender.
 
 ## Root Cause
 
 The sender path is correct: `JobPanel` emits `stop_requested`, wired to
 `SenderController.stop_job` -> `emergency_stop`, which writes `0x87` (journal lines above).
 
-The defect is in the 0007 firmware ordering of the soft-stop handler.
-`limits_handle_soft_stop()` (patch `0007-soft-stop.patch`, `limits.c`) called `spindle_stop()`
-FIRST and only afterwards called `limits_stop_and_flush()` (for `STATE_CYCLE`/`STATE_JOG`) or
-`limits_flush_sync()` (for `STATE_HOLD`).
-`limits_stop_and_flush()` sets `EXEC_FEED_HOLD` and loops `protocol_execute_realtime()` until
-`sys.state == STATE_IDLE`. During feed-hold deceleration `st_prep_buffer()` re-preps the
-current planner block. That block still carries the modal spindle condition
-(`PL_COND_FLAG_SPINDLE_CW`/`PL_COND_FLAG_SPINDLE_CCW`), so `st_prep_buffer()` sets
-`STEP_CONTROL_UPDATE_SPINDLE_PWM` and recomputes a non-zero
-`prep.current_spindle_pwm = spindle_compute_pwm_value(rpm)` from `pl_block->spindle_speed`;
-each new segment gets that non-zero `spindle_pwm`.
+The 0007 soft-stop handler stopped the spindle, but returned into code that immediately
+re-planned the interrupted block. `mc_line()` calls `protocol_execute_realtime()` inside its
+planning loop. A host soft stop received there runs `limits_handle_soft_stop()`: it stops
+axes, flushes the planner, calls `spindle_stop()` and clears `gc_state.modal.spindle`.
+Control then returns to `mc_line()`, which continues with the pre-computed `pl_data` whose
+`condition` still contains `PL_COND_FLAG_SPINDLE_CW` and whose `spindle_speed` is 6000 RPM.
+`plan_buffer_line()` queues that block after the flush. `protocol_auto_cycle_start()` and the
+next `protocol_execute_realtime()` run it until main loop clears `sys.soft_stop`;
+`st_prep_buffer()` derives a non-zero `spindle_pwm` from the queued block and the stepper ISR
+calls `spindle_set_speed()`, which sets `SPINDLE_COMB_BIT` (TCCR2A/COM2A1) again. That is why
+motion stopped while the spindle restarted. The same stale-state risk existed in
+`spindle_sync()` when a stop arrived during its `protocol_buffer_synchronize()`.
 
-The stepper ISR loads the next segment and, for every new segment (not only on a new planner
-block), calls `spindle_set_speed(st.exec_segment->spindle_pwm)` (under `VARIABLE_SPINDLE`).
-`spindle_set_speed()` re-enables PWM:
-`SPINDLE_TCCRA_REGISTER |= (1 << SPINDLE_COMB_BIT)` (TCCR2A/COM2A1). This happens AFTER the
-earlier `spindle_stop()` cleared `SPINDLE_COMB_BIT`. `st_reset()` called from
-`limits_flush_sync()` does not touch the PWM registers or modal spindle state, so PWM stays
-enabled at the last M3 speed and the spindle keeps rotating after axes reach Idle.
-
-The same ordering defect was in the homing abort branch of `limits_go_home()`: `spindle_stop()`
-was called before `limits_flush_sync()`. The handler also returned early for `Idle`/`Alarm`
-after calling `spindle_stop()` and did not clear the modal spindle flag, so a resumed `G1`
-without a new `M3` could restore modal PWM.
+This was proven with the host-compiled firmware harness: before the fix, the new scenario
+`-- line stop` in `scenario_line_stop` failed five checks around PWM, timer interrupts,
+soft-stop violations, the planner buffer and modal spindle state; the post-fix run passes.
 
 ## Solution
 
-Implemented in `firmware/grbl_cnc3020/patches/0007-soft-stop.patch`:
+Implemented in `firmware/grbl_cnc3020/patches/0007-soft-stop.patch` and `tools/cnc_sender`:
 
-- `limits_handle_soft_stop()` now calls `spindle_stop()` AFTER `limits_stop_and_flush()`
-  (`CYCLE`/`JOG`) or `limits_flush_sync()` (`HOLD`). Once the flush returns, the segment
-  buffer is reset and no deceleration segment remains to call `spindle_set_speed()` with a
-  non-zero PWM.
-- The handler no longer returns early for `Idle`/`Alarm`: `spindle_stop()` runs in every
-  stop state, while state and position are preserved. When `STATE_HOMING`, the handler
-  returns before clearing the flag so the homing loop aborts itself cleanly.
-- After the flush the handler sets `gc_state.modal.spindle = SPINDLE_DISABLE`, so resumed
-  `G1` motion without a new `M3` does not re-enable PWM; a new `M3` restores it normally.
-- The homing abort branch in `limits_go_home()` calls `limits_flush_sync()` then
-  `spindle_stop()`, clears `gc_state.modal.spindle`, and sets `sys.soft_stop = true` so the
-  main loop drops the interrupted line.
-- `sys.soft_stop = true` is set after the stop; the main loop drops the current line and
-  resets the RX buffer.
-- Deceleration segments keep the modal spindle condition during the feed-hold decel (normal
-  feed-hold behaviour) and stop when the post-flush `spindle_stop()` clears
-  `SPINDLE_COMB_BIT`. Suppression inside `st_prep_buffer()`/ISR was prototyped and not kept:
-  the post-flush stop fixes the output, and 30706 bytes fits the 30720-byte limit (margin 14).
-- `tests/firmware/test_soft_stop.py` no longer uses a Python `Controller` model. It builds
-  the real patched Grbl C sources with host gcc against
-  `tests/firmware/soft_stop_hostsim/` and runs `soft_stop_harness.c` through the real
-  planner, `st_prep_buffer()`, stepper ISR, `protocol_execute_realtime()`, feed hold, homing
-  and `mc_probe_cycle()` paths.
+- `mc_line()` returns after its post-realtime checkpoint when `sys.soft_stop` is set, so stale
+  `pl_data` is never planned after a stopped flush.
+- `spindle_sync()` returns without applying its arguments after
+  `protocol_buffer_synchronize()` when `sys.soft_stop` is set, and `gc_execute_line()` returns
+  immediately after `spindle_sync()` in that case, before restoring modal spindle.
+- `limits_finish_soft_stop()` is a `noinline` helper stopping the spindle, clearing
+  `gc_state.modal.spindle` and setting `sys.soft_stop`; `spindle_stop()` zeroes
+  `sys.spindle_speed` under `VARIABLE_SPINDLE` so status reports an actual stopped spindle.
+- The homing abort checks `sys.soft_stop` early and once after cycles; homing does not
+  re-enter `limits_init()`. Probe abort uses `sys.probe_aborted = sys.probe_cycle`; the
+  handler no longer flushes the serial RX buffer because the main loop drops the line.
+- The GUI projects `StatusReport.spindle` into `MachineState.spindle_rpm`, shows the actual
+  RPM in the always-visible `StatusPanel`, and feeds the same value to `ManualPanel`, whose
+  button, slider, animation and checked state follow the observed machine state even while
+  a job is busy.
 
 ## Edge Cases
 
-- Stop during `STATE_HOLD`: flush without deceleration (`limits_flush_sync()`) then
-  `spindle_stop()`; harness scenario `-- hold stop` asserts Idle, PWM off, modal disabled.
-- Stop during homing: handled in `limits_go_home()` after `limits_flush_sync()`; harness
-  scenario `-- homing stop` asserts Idle, no Alarm, step-exact position, PWM off.
-- Stop during an active `G38.x` probe: `sys.probe_aborted` is set, `mc_probe_cycle()`
-  returns `GC_PROBE_ABORT`, clears the probe state and leaves no Alarm; harness scenario
-  `-- probe stop` drives the real `mc_probe_cycle()`.
-- Resumed cycle after stop: `gc_state.modal.spindle == SPINDLE_DISABLE`; a `G1` planned from
-  the cleared modal state keeps PWM off, while a new `M3` turns it on; both asserted in
-  `-- cycle stop`.
-- Stop while `Idle` or `Alarm`: `spindle_stop()` still runs; the state (including `Alarm`),
-  position and work coordinates are preserved; harness scenarios `-- idle stop` and
-  `-- alarm stop` cover both.
-- The physical red emergency-stop button path is unchanged and out of scope.
+- Stop during `STATE_HOLD`: flush without deceleration, spindle stopped, Idle; harness
+  scenario `-- hold stop` covers it.
+- Stop during homing: `limits_go_home()` flushes and sets soft stop; harness `-- homing stop`
+  checks Idle, no Alarm, step-exact position and PWM off.
+- Stop during `G38.x` probing: `sys.probe_aborted` is set and `mc_probe_cycle()` returns
+  `GC_PROBE_ABORT`; harness `-- probe stop` drives the real cycle.
+- Stop in Idle/Alarm: spindle is still commanded off; state and position are preserved;
+  scenarios `-- idle stop` and `-- alarm stop` cover both.
+- Stop during an M3 line blocked in `protocol_buffer_synchronize()`: `spindle_sync()` must not
+  apply the stale CW state and modal must not be restored; scenario `-- m3 stop` covers it.
+- Stop while `gc_execute_line()` is planning a G1: scenario `-- line stop` reproduces the
+  reported PWM re-arm and asserts the planner stays empty.
+- The physical red emergency-stop button path is unchanged and out of scope. The rebuilt
+  30716-byte image leaves 4 bytes under the 30720-byte limit.
 
 ## References
 
-- [docs/specs/cnc_sender_emergency_stop.md](../../specs/cnc_sender_emergency_stop.md)
-- [lib/sender/emergency_stop.yaml](../../../lib/sender/emergency_stop.yaml)
-- [0007-soft-stop.patch](../../../firmware/grbl_cnc3020/patches/0007-soft-stop.patch)
-- [0002-limits-decelerated-stop.patch](../../../firmware/grbl_cnc3020/patches/0002-limits-decelerated-stop.patch)
-- [RESULTS.md](../../../firmware/grbl_cnc3020/RESULTS.md)
-- [design.md](../../../firmware/grbl_cnc3020/design.md)
-- [test_soft_stop.py](../../../tests/firmware/test_soft_stop.py)
-- [soft_stop_harness.c](../../../tests/firmware/soft_stop_hostsim/soft_stop_harness.c)
-- [test_emergency_stop.py](../../../tests/tools/test_emergency_stop.py)
+- [docs/specs/cnc_sender_emergency_stop.md](../specs/cnc_sender_emergency_stop.md)
+- [lib/sender/emergency_stop.yaml](../../lib/sender/emergency_stop.yaml)
+- [0007-soft-stop.patch](../../firmware/grbl_cnc3020/patches/0007-soft-stop.patch)
+- [RESULTS.md](../../firmware/grbl_cnc3020/RESULTS.md)
+- [design.md](../../firmware/grbl_cnc3020/design.md)
+- [test_soft_stop.py](../../tests/firmware/test_soft_stop.py)
+- [soft_stop_harness.c](../../tests/firmware/soft_stop_hostsim/soft_stop_harness.c)
+- [state.py](../../tools/cnc_sender/state.py)
+- [manual_panel.py](../../tools/cnc_sender/gui/manual_panel.py)
+- [status_panel.py](../../tools/cnc_sender/gui/status_panel.py)
 
 ## Verification
 
-Pre-implementation analysis for THIS root cause:
-
-- Journal excerpts above show `0x87` delivered, `job_abort` and `job_end` recorded at
-  04:14:20, and the operator observed the spindle still spinning after both post-flash stops.
-  The fault is inside the firmware handler, not in the sender.
-- Source trace: `limits_handle_soft_stop()` called `spindle_stop()` before
-  `limits_stop_and_flush()`; `st_prep_buffer()` re-armed `STEP_CONTROL_UPDATE_SPINDLE_PWM`;
-  the stepper ISR called `spindle_set_speed(st.exec_segment->spindle_pwm)` on every new
-  segment; `spindle_set_speed()` set `SPINDLE_COMB_BIT` again. `st_reset()` did not clear
-  PWM.
-- Host-compiled red run against the pre-fix 0007 tree in scratch `/tmp/opencode/hostsim`
-  (vendor `grbl/` + patches `0001..0007`, compiled with host `gcc` and the harness from
-  `tests/firmware/soft_stop_hostsim/soft_stop_harness.c`, linked with
-  `-Wl,--wrap=protocol_execute_realtime -Wl,--wrap=st_prep_buffer`): exit 1,
-  `RESULT: FAIL (17)`. Load-bearing failures:
-  `spindle_get_state() == SPINDLE_STATE_DISABLE` and `(TCCR2A & (1 << COM2A1)) == 0` after
-  `-- cycle stop`, `-- jog stop` and `-- probe stop`; `soft_stop_pwm_violations == 0` (the
-  flush's segment reload re-enabled PWM); and modal spindle assertions after stop.
-- The earlier tests were blind to this: the old `tests/firmware/test_soft_stop.py` only
-  asserted that the patch text contains `"spindle_stop();"` and ran a Python `Controller`
-  model with `spindle_on = False`, which never executed feed-hold, segment prep or the
-  stepper ISR.
+- Journal excerpt at `2027-01-01T04:53:44Z` (quoted in Problem) shows `0x87` delivered and
+  job abort/end recorded while the operator observed the spindle turning.
+- Host-compiled red run against the pre-fix 0007 tree (patches `0001..0007`, host `gcc`,
+  `-Wl,--wrap=protocol_execute_realtime -Wl,--wrap=st_prep_buffer`) exited 1 with:
+  `RESULT: FAIL (5)` in `-- line stop`: `spindle_get_state() == SPINDLE_STATE_DISABLE`,
+  `(TCCR2A & (1 << COM2A1)) == 0`, `(TIMSK1 & (1 << OCIE1A)) == 0`,
+  `soft_stop_pwm_violations == 0`, `plan_get_block_buffer_count() == 0` and modal spindle.
+- Source trace: `mc_line()` returned from `protocol_execute_realtime()` with
+  `sys.soft_stop`, planned stale `pl_data`; `st_prep_buffer()`/ISR called
+  `spindle_set_speed()` and re-set `SPINDLE_COMB_BIT`.
 
 ## Validation
 
-Post-implementation checks on the patched tree (new implementation):
+Post-implementation checks (2027-01-01):
 
-- `.venv/bin/python -m pytest tests/firmware/test_soft_stop.py -q`: `2 passed`
-  (real host-compiled firmware harness, 7 scenarios, run twice with identical stdout).
-- `.venv/bin/python -m pytest tests/firmware tests/tools/test_emergency_stop.py -q`:
-  `98 passed`.
-- Build: `bash firmware/grbl_cnc3020/build.sh --out-dir /tmp/opencode/grbl-softstop-fixed`
-  exit 0, deterministic two-tree build:
-  `BUILD: patched (7 patches), image=30706 limit=30720 margin=14`,
-  `grbl.hex` sha256 `d2a3659548915886ee5fa643a3ea7a768c82a9fcc394d58a11e3083da743d0b7`,
-  `grbl.bin` sha256 `695b329aec80c5b3f792dee4b24d3eb7e8e2910f68de618a4e02502c1b604d16`
-  (30706 bytes).
+- `.venv/bin/python -m pytest tests/firmware/test_soft_stop.py -q`: `2 passed`, including
+  `-- line stop` and `-- m3 stop`.
+- `.venv/bin/python -m pytest tests/tools/test_state.py tests/tools/test_gui_manual.py
+  tests/tools/test_gui_integration.py -q`: `59 passed`.
+- Build `bash firmware/grbl_cnc3020/build.sh --out-dir /tmp/opencode/grbl-softstop-final`:
+  `BUILD: patched (7 patches), image=30716 limit=30720 margin=4`, deterministic two-tree
+  match; `grbl.hex` sha256
+  `05967a1335df03ddbf4924e58bf0c55d6c7273f82380bc84162b69e1e990343a`, `grbl.bin` sha256
+  `013e85f79d14c713ae76b5c79e0b94cdd13dfa6e9fac76c724d547aae38821d5` (30716 bytes).
 
-First validation attempt (old 0007 image) FAILED and remains historical evidence:
+Historical failed validation (old 0007 ordering fix, image sha256
+`d2a3659548915886ee5fa643a3ea7a768c82a9fcc394d58a11e3083da743d0b7`): flashed and verified;
+live stop at 04:53:44 UTC stopped axes, aborted job, spindle kept rotating (journal excerpt in
+Problem). Pre-flash backup `~/cnc3020_flash_backup/grbl_pre_softstop_fix.hex` sha256
+`64bce205eebf031128d6bded5855649e79e1d726b7237fd6f77a485fae2db16d`.
 
-- Flashed old image sha256
-  `87dc51efcf624cddb7dc5b65dbb2a13faff99030cdf6c9714bcb41aa7210fddb` (30684 bytes,
-  avrdude verified); live stop at 07:14:20 local (journal seq 17326-17329 quoted in Problem):
-  axes stopped, job aborted, spindle kept rotating (operator observation).
-
-Hardware validation is NOT done for the rebuilt image:
-
-- The new 30706-byte image (`grbl.hex` sha256 `d2a36595...`, `grbl.bin` sha256
-  `695b329a...`) was flashed via `avrdude -c arduino -p m328p -P /dev/ttyUSB0
-  -b 57600 -U flash:w:grbl.hex:i -U flash:v:grbl.hex:i` with both write and
-  verify reporting `30706 bytes of flash verified`; pre-flash backup
-  `~/cnc3020_flash_backup/grbl_pre_softstop_fix.hex` sha256
-  `64bce205eebf031128d6bded5855649e79e1d726b7237fd6f77a485fae2db16d`.
-- No post-fix live run/journal excerpt exists yet, so the report stays
-  `awaiting_validation` and is archived per the issue lifecycle; it cannot be marked
-  `resolved` without a live stop run with direct journal excerpt and operator
-  observation of spindle stop.
+Final image 30716 bytes (sha256 above) was flashed with avrdude write and verify both
+reporting `30716 bytes of flash verified`; GUI restarted pid 69484 with preflight PASS
+(journal seq 17626-17653) and `$G` baseline `M5 M9`. Live hardware validation is NOT yet
+done: no post-fix stop run journal excerpt or operator observation of a stationary spindle
+exists, so the report stays `awaiting_validation` and is not `resolved`.

@@ -74,6 +74,7 @@ class StatusPanel(QGroupBox):
         self._workpiece_z = QLabel("—")
         self._z_probe = QLabel("—")
         self._feed = QLabel("—")
+        self._spindle = QLabel("—")
         self._clock: Callable[[], float] = time.monotonic
         self._last_sample: tuple[float, tuple[float, ...]] | None = None
         left = QFormLayout()
@@ -82,6 +83,7 @@ class StatusPanel(QGroupBox):
         left.addRow("Концевики", self._pins)
         left.addRow("Z щуп", self._z_probe)
         left.addRow("Подача, мм/мин", self._feed)
+        left.addRow("Шпиндель, об./мин", self._spindle)
         right = QFormLayout()
         right.addRow("Раб. коорд.", self._work_coords)
         right.addRow("Z заготовки", self._workpiece_z)
@@ -108,6 +110,10 @@ class StatusPanel(QGroupBox):
         return self._feed.text()
 
     @property
+    def spindle_text(self) -> str:
+        return self._spindle.text()
+
+    @property
     def map_text(self) -> str:
         return self._map.full_text
 
@@ -121,6 +127,7 @@ class StatusPanel(QGroupBox):
         self._render_status()
         self._position.setText(_position_text(state, homed=homed))
         self._feed.setText(self._feed_text(state, homed=homed))
+        self._spindle.setText("—" if state.spindle_rpm is None else f"{state.spindle_rpm:.0f}")
         limit_pins = sorted(pin for pin in state.pins if pin in _LIMIT_PINS)
         self._pins.setText(", ".join(limit_pins) or "—")
         coordinates = parse_work_coordinates(state.baseline.get("$#", ()))

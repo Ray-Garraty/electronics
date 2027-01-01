@@ -10,23 +10,43 @@ index 130eb29..02a275b 100644
  #define CMD_FEED_OVR_RESET 0x90         // Restores feed override value to 100%.
  #define CMD_FEED_OVR_COARSE_PLUS 0x91
  #define CMD_FEED_OVR_COARSE_MINUS 0x92
+diff --git a/grbl/gcode.c b/grbl/gcode.c
+index 2af1a92..92d2a98 100644
+--- a/grbl/gcode.c
++++ b/grbl/gcode.c
+@@ -950,6 +950,7 @@ uint8_t gc_execute_line(char *line)
+     // NOTE: All spindle state changes are synced, even in laser mode. Also, pl_data,
+     // rather than gc_state, is used to manage laser state for non-laser motions.
+     spindle_sync(gc_block.modal.spindle, pl_data->spindle_speed);
++    if (sys.soft_stop) { return(STATUS_OK); } // Host soft stop aborts the rest of the block.
+     gc_state.modal.spindle = gc_block.modal.spindle;
+   }
+   pl_data->condition |= gc_state.modal.spindle; // Set condition flag for planner use.
 diff --git a/grbl/limits.c b/grbl/limits.c
-index 9a5ecae..3d40fbb 100644
+index 9a5ecae..2c5b4d8 100644
 --- a/grbl/limits.c
 +++ b/grbl/limits.c
-@@ -233,6 +233,30 @@ void limits_handle_probe_guard()
+@@ -233,6 +233,35 @@ void limits_handle_probe_guard()
  }
  
  
 +// Host soft stop realtime command (0x87): decelerated stop, spindle stop, flush
 +// and Idle with no Alarm, reset or coordinate change. An active G38.x probe
 +// cycle is aborted without the probe-fail Alarm; homing checks the flag in its loop.
++static void __attribute__((noinline)) limits_finish_soft_stop()
++{
++  spindle_stop(); // After flush: no segment can leave PWM enabled.
++  gc_state.modal.spindle = SPINDLE_DISABLE;
++  sys.soft_stop = true;
++}
++
++
 +void limits_handle_soft_stop()
 +{
 +  if (!sys_rt_exec_soft_stop) { return; }
 +  if (sys.state & STATE_HOMING) { return; } // Homing loop owns the flag and aborts itself.
 +  system_clear_exec_soft_stop_flag();
-+  if (sys.probe_cycle || sys_probe_state == PROBE_ACTIVE) { sys.probe_aborted = true; }
++  sys.probe_aborted = sys.probe_cycle;
 +  if (sys.state & (STATE_CYCLE | STATE_JOG)) {
 +    limits_stop_and_flush();
 +  } else if (sys.state == STATE_HOLD) {
@@ -35,17 +55,23 @@ index 9a5ecae..3d40fbb 100644
 +    sys.step_control = STEP_CONTROL_NORMAL_OP;
 +    limits_flush_sync();
 +  }
-+  spindle_stop(); // After flush: no deceleration segment can leave PWM enabled.
-+  gc_state.modal.spindle = SPINDLE_DISABLE;
-+  sys.soft_stop = true;
-+  serial_reset_read_buffer();
++  limits_finish_soft_stop();
 +}
 +
 +
  uint8_t limits_is_locked()
  {
    return(limit_locked);
-@@ -395,6 +419,19 @@ void limits_go_home(uint8_t cycle_mask)
+@@ -309,7 +338,7 @@ uint8_t limits_is_blocked(float *target)
+ // TODO: Move limit pin-specific calls to a general function for portability.
+ void limits_go_home(uint8_t cycle_mask)
+ {
+-  if (sys.abort) { return; } // Block if system reset has been issued.
++  if (sys.soft_stop || sys.abort) { return; } // Block if stopping or reset issued.
+ 
+   // Initialize plan data struct for homing motion. Spindle and coolant are disabled.
+   plan_line_data_t plan_data;
+@@ -395,6 +424,17 @@ void limits_go_home(uint8_t cycle_mask)
      st_prep_buffer(); // Prep and fill segment buffer from newly planned block.
      st_wake_up(); // Initiate motion
      do {
@@ -57,9 +83,7 @@ index 9a5ecae..3d40fbb 100644
 +        sys.step_control = STEP_CONTROL_NORMAL_OP;
 +        sys.homing_axis_lock = 0;
 +        limits_flush_sync();
-+        spindle_stop();
-+        gc_state.modal.spindle = SPINDLE_DISABLE;
-+        sys.soft_stop = true;
++        limits_finish_soft_stop();
 +        return;
 +      }
        if (approach) {
@@ -92,10 +116,19 @@ index 9e29f37..14e1a5b 100644
    volatile uint8_t sys_rt_exec_debug;
  #endif
 diff --git a/grbl/motion_control.c b/grbl/motion_control.c
-index 4c70416..499abc8 100644
+index 4c70416..7502605 100644
 --- a/grbl/motion_control.c
 +++ b/grbl/motion_control.c
-@@ -233,17 +233,22 @@ void mc_homing_cycle(uint8_t cycle_mask)
+@@ -70,7 +70,7 @@ void mc_line(float *target, plan_line_data_t *pl_data)
+   // Remain in this loop until there is room in the buffer.
+   do {
+     protocol_execute_realtime(); // Check for any run-time commands
+-    if (sys.abort) { return; } // Bail, if system abort.
++    if (sys.abort || sys.soft_stop) { return; } // Bail on abort or host soft stop.
+     if ( plan_check_full_buffer() ) { protocol_auto_cycle_start(); } // Auto-cycle start when buffer is full.
+     else { break; }
+   } while (1);
+@@ -233,8 +233,9 @@ void mc_homing_cycle(uint8_t cycle_mask)
    // Perform homing routine. NOTE: Special motion case. Only system reset works.
    
    #ifdef HOMING_SINGLE_AXIS_COMMANDS
@@ -103,24 +136,19 @@ index 4c70416..499abc8 100644
 -    else
 +    if (cycle_mask) {
 +      limits_go_home(cycle_mask); // Perform homing cycle based on mask.
-+      if (sys.state == STATE_IDLE) { limits_init(); return; }
 +    } else
    #endif
    {
      // Search to engage all axes limit switches at faster homing seek rate.
-     limits_go_home(HOMING_CYCLE_0);  // Homing cycle 0
-+    if (sys.state == STATE_IDLE) { limits_init(); return; } // Host soft stop aborted homing.
-     #ifdef HOMING_CYCLE_1
-       limits_go_home(HOMING_CYCLE_1);  // Homing cycle 1
-+      if (sys.state == STATE_IDLE) { limits_init(); return; }
-     #endif
-     #ifdef HOMING_CYCLE_2
+@@ -246,6 +247,7 @@ void mc_homing_cycle(uint8_t cycle_mask)
        limits_go_home(HOMING_CYCLE_2);  // Homing cycle 2
-+      if (sys.state == STATE_IDLE) { limits_init(); return; }
      #endif
    }
++  if (sys.soft_stop) { limits_init(); return; } // Host soft stop aborted homing.
  
-@@ -302,6 +307,18 @@ uint8_t mc_probe_cycle(float *target, plan_line_data_t *pl_data, uint8_t parser_
+   protocol_execute_realtime(); // Check for reset and set system abort.
+   if (sys.abort) { return; } // Did not complete. Alarm state set by mc_alarm.
+@@ -302,6 +304,18 @@ uint8_t mc_probe_cycle(float *target, plan_line_data_t *pl_data, uint8_t parser_
      protocol_execute_realtime();
      if (sys.abort) { return(GC_PROBE_ABORT); } // Check for system abort
    } while (sys.state != STATE_IDLE);
@@ -191,6 +219,26 @@ index cf5f35e..73cacd6 100644
            case CMD_JOG_CANCEL:   
              if (sys.state & STATE_JOG) { // Block all other states from invoking motion cancel.
                system_set_exec_state_flag(EXEC_MOTION_CANCEL); 
+diff --git a/grbl/spindle_control.c b/grbl/spindle_control.c
+index 61cb90b..010bea9 100644
+--- a/grbl/spindle_control.c
++++ b/grbl/spindle_control.c
+@@ -92,6 +92,7 @@ uint8_t spindle_get_state()
+ void spindle_stop()
+ {
+   #ifdef VARIABLE_SPINDLE
++    memset(&sys.spindle_speed, 0, sizeof(sys.spindle_speed)); // Report the actual stopped spindle state.
+     SPINDLE_TCCRA_REGISTER &= ~(1<<SPINDLE_COMB_BIT); // Disable PWM. Output voltage is zero.
+     #ifdef USE_SPINDLE_DIR_AS_ENABLE_PIN
+       #ifdef INVERT_SPINDLE_ENABLE_PIN
+@@ -271,6 +272,7 @@ void spindle_stop()
+   {
+     if (sys.state == STATE_CHECK_MODE) { return; }
+     protocol_buffer_synchronize(); // Empty planner buffer to ensure spindle is set when programmed.
++    if (sys.soft_stop) { return; } // Never re-enable spindle from a stale line after host stop.
+     spindle_set_state(state,rpm);
+   }
+ #else
 diff --git a/grbl/system.c b/grbl/system.c
 index 8d75872..edc8ced 100644
 --- a/grbl/system.c

@@ -35,6 +35,8 @@ SCENARIOS = (
     "-- alarm stop",
     "-- homing stop",
     "-- probe stop",
+    "-- line stop",
+    "-- m3 stop",
 )
 
 
@@ -118,14 +120,16 @@ def test_patch_defines_wire_byte_and_ordering() -> None:
     assert "sys.soft_stop" in text
 
     handler = text.split("void limits_handle_soft_stop")[1].split("uint8_t limits_is_locked")[0]
-    assert handler.count("spindle_stop();") == 1
+    finish = text.split("limits_finish_soft_stop()")[1].split("void limits_handle_soft_stop")[0]
+    assert finish.count("spindle_stop();") == 1
+    assert "gc_state.modal.spindle = SPINDLE_DISABLE" in finish
     flush_at = handler.index("limits_stop_and_flush();")
-    assert handler.index("spindle_stop();") > flush_at
-    assert "gc_state.modal.spindle = SPINDLE_DISABLE" in handler
-    assert "limits_stop_and_flush();" in handler
+    assert handler.index("limits_finish_soft_stop();") > flush_at
     assert "mc_reset" not in handler
     assert "EXEC_RESET" not in handler
     assert "EXEC_ALARM" not in handler
+    assert "if (sys.abort || sys.soft_stop) { return; }" in text
+    assert "if (sys.soft_stop) { return; } // Never re-enable spindle" in text
 
 
 def test_host_compiled_soft_stop_contract(harness_binary: Path) -> None:

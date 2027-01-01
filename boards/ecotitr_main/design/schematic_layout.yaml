@@ -22,6 +22,8 @@ sheets:
 placement:
   right_of:
     J2: U2
+  gaps:
+    J2: 8
 
 quality:
   bend_max: 2

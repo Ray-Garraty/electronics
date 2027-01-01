@@ -282,3 +282,38 @@ def test_coordinate_macros_require_coordinate_ready(app: QApplication) -> None:
     assert all(button.isEnabled() for button in panel.jog_buttons.values())
     panel.set_ready(True, home_ready=True, goto_work_ready=True, coordinate_ready=True)
     assert all(button.isEnabled() for button in panel.macro_buttons.values())
+
+
+def test_the_spindle_display_follows_the_machine_running_state(app: QApplication) -> None:
+    panel = _panel()
+    panel.set_spindle_rpm_max(12000)
+    assert not panel.spindle_button.isChecked()
+    panel.set_spindle_rpm(6000)
+    assert panel.spindle_button.isChecked()
+    assert panel.spindle_slider.value() == 60
+    assert panel.spindle_field.text() == "6000"
+    assert not panel.spindle_slider.isEnabled()
+    assert panel._spindle_timer.isActive()
+    panel.set_busy(True)
+    assert panel._spindle_timer.isActive()
+    panel.set_spindle_rpm(0)
+    assert not panel.spindle_button.isChecked()
+    assert not panel._spindle_timer.isActive()
+
+
+def test_pending_spindle_command_reconciles_with_observed_machine_state(
+    app: QApplication,
+) -> None:
+    panel = _panel()
+    panel.set_spindle_rpm_max(12000)
+    panel.spindle_slider.setValue(30)
+    emitted: list[bool] = []
+    panel.spindle_toggle_requested.connect(emitted.append)
+    panel.spindle_button.click()
+    assert emitted == [True]
+    panel.set_spindle_rpm(3000)
+    assert panel.spindle_button.isChecked()
+    panel.set_busy(True)
+    panel.set_busy(False)
+    assert panel.spindle_button.isChecked()
+    assert panel._spindle_timer.isActive()
