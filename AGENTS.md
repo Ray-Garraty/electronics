@@ -36,6 +36,13 @@ not belong here.
   alternate implementation is forbidden without explicit operator approval.
 - **Don't overwrite existing designs**; don't bend placement/routing to pass a gate
   or visual check.
+- **Never hide, discard, or alter others' changes (hard rule)**: uncommitted
+  working-tree and index changes you did not author belong to the operator or
+  another agent. Never stash, revert, restore, reset, clean, temporarily edit,
+  reverse-apply, stage, or commit them; never use `git stash`, `git checkout --`,
+  `git restore`, `git reset`, `git clean`, `git apply -R`, or any equivalent trick
+  to make a gate or commit pass. If unrelated changes block a gate or commit, stop
+  and ask the operator via the Question Tool.
 - **Staged-only commit hook (`GATE-STAGED-ONLY`, hard architectural invariant)**:
   `docs/code_style.md` §4.2.1. The commit hook binds only staged-change checks;
   whole-project checks run manually and are never wired into the hook. Violation is
