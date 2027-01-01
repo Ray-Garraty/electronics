@@ -491,7 +491,7 @@ uncertainty: med
         - `make check`.
       VALIDATES: OC-3, OC-4.
 
-- [ ] TASK-7: Centralize SenderController operator dispatch and outcome logging
+- [x] TASK-7: Centralize SenderController operator dispatch and outcome logging
       DEPENDS ON: TASK-6
       PRECONDITIONS:
         - TASK-6 job control state machine tests are green.
@@ -751,5 +751,5 @@ uncertainty: med
 Completion rule: the `[x]` checkbox is the single source of truth for a card;
 tick it in the same step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-7
+current_task: TASK-8
 last_updated: 2027-01-01

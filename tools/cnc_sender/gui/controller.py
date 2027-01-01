@@ -361,6 +361,7 @@ class SenderController:
         self._serial_config: SerialConfig | None = None
         self._jog_cancel_event = threading.Event()
         self._control_queue: queue.SimpleQueue[str] = queue.SimpleQueue()
+        self._pending_controls: set[str] = set()
         self._cancel_lock = threading.Lock()
         self._cancel_event = threading.Event()
         self._active_label: str | None = None
@@ -451,7 +452,7 @@ class SenderController:
         if session is not None:
             with contextlib.suppress(Exception):
                 session.release()
-        self._control_queue = queue.SimpleQueue()
+        self._reset_control_queue()
         self._jog_cancel_event.clear()
         self._state = MachineState()
         self._emit_status(self._state)
@@ -496,16 +497,38 @@ class SenderController:
         self._jog_cancel_event.clear()
         self._submit(JOG_TO_LIMIT_LABEL, self._jog_to_limit, axis, direction, feed, gate="ready")
 
+    def _reset_control_queue(self) -> None:
+        self._control_queue = queue.SimpleQueue()
+        self._pending_controls.clear()
+
+    def _queue_control(self, action: str) -> bool:
+        if action in self._pending_controls:
+            return False
+        self._pending_controls.add(action)
+        self._control_queue.put(action)
+        return True
+
+    def _dispatch_control(self, action: str) -> None:
+        if action == "stop":
+            self._jog_cancel_event.set()
+            self._queue_control("stop")
+            with self._cancel_lock:
+                self._cancel_event.set()
+            session = self._session
+            if session is not None:
+                with contextlib.suppress(Exception):
+                    session.emergency_stop(actor="gui")
+            self._emit_text(self.on_log, "ОСТАНОВКА: команда оператора")  # noqa: RUF001
+            return
+        if action not in {"pause", "resume"}:
+            raise ValueError(f"unsupported operator control: {action}")
+        if not self._queue_control(action):
+            return
+        text = "ПАУЗА: команда оператора" if action == "pause" else "ПРОДОЛЖЕНИЕ: команда оператора"
+        self._emit_text(self.on_log, text)
+
     def emergency_stop(self) -> None:
-        self._jog_cancel_event.set()
-        self._control_queue.put("stop")
-        with self._cancel_lock:
-            self._cancel_event.set()
-        session = self._session
-        if session is not None:
-            with contextlib.suppress(Exception):
-                session.emergency_stop(actor="gui")
-        self._emit_text(self.on_log, "ОСТАНОВКА: команда оператора")  # noqa: RUF001
+        self._dispatch_control("stop")
 
     def cancel_jog(self) -> None:
         self.emergency_stop()
@@ -561,17 +584,17 @@ class SenderController:
         self._require_plan()
         if use_map and self._map is None:
             raise ControllerError("карта высот не загружена")
-        self._control_queue = queue.SimpleQueue()
+        self._reset_control_queue()
         self._submit(JOB_LABEL, self._start_job, check_mode, use_map, gate="coordinates")
 
     def pause_job(self) -> None:
-        self._control_queue.put("pause")
+        self._dispatch_control("pause")
 
     def resume_job(self) -> None:
-        self._control_queue.put("resume")
+        self._dispatch_control("resume")
 
     def stop_job(self) -> None:
-        self.emergency_stop()
+        self._dispatch_control("stop")
 
     def build_heightmap(
         self,
@@ -853,7 +876,7 @@ class SenderController:
             with contextlib.suppress(Exception):
                 session.release()
         self._clear_loaded_state()
-        self._control_queue = queue.SimpleQueue()
+        self._reset_control_queue()
         self._jog_cancel_event.clear()
         with self._cancel_lock:
             self._cancel_event.clear()
@@ -887,7 +910,7 @@ class SenderController:
         self._session = None
         self._connection_lost = False
         self._clear_loaded_state()
-        self._control_queue = queue.SimpleQueue()
+        self._reset_control_queue()
         with contextlib.suppress(Exception):
             session.release()
         self._emit_text(self.on_log, f"нештатная ситуация: сброс станка: {exc}")  # noqa: RUF001
@@ -904,7 +927,7 @@ class SenderController:
         self._session = None
         self._connection_lost = True
         self._clear_loaded_state()
-        self._control_queue = queue.SimpleQueue()
+        self._reset_control_queue()
         with contextlib.suppress(Exception):
             session.release()
         self._emit_text(self.on_log, f"связь потеряна: {exc}")
@@ -1041,9 +1064,11 @@ class SenderController:
 
     def _poll_control(self) -> str | None:
         try:
-            return self._control_queue.get_nowait()
+            action = self._control_queue.get_nowait()
         except queue.Empty:
             return None
+        self._pending_controls.discard(action)
+        return action
 
     def _start_job(self, check_mode: bool, use_map: bool) -> None:
         session = self._require_session()
