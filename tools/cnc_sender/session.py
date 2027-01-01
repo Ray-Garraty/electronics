@@ -8,7 +8,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import TracebackType
 from typing import cast
@@ -59,6 +59,7 @@ PROBE_LOCK_PATH = Path("lib") / "sender" / "probe_lock.yaml"
 _PROBE_LOCK_CONTRACT = "probe_lock"
 PROBE_TELEMETRY_HZ = 20
 _MOTION_STATUS_POLL_SECONDS = 0.25
+_PUMP_WAIT_SECONDS = 0.05
 _XY_MOTION_WORD = re.compile(r"(?<![A-Za-z])[XY]\s*[+-]?(?:[0-9]|\.)", re.IGNORECASE)
 _PARKING_COMMAND = re.compile(r"(?<![0-9])G(?:28|30)(?![0-9.])", re.IGNORECASE)
 
@@ -130,6 +131,28 @@ class SessionProjection:
     state: str
     baseline: Mapping[str, tuple[str, ...]]
     last_error: str | None
+
+
+def _empty_strings() -> list[str]:
+    return []
+
+
+def _empty_parsed() -> list[ParsedLine | None]:
+    return []
+
+
+@dataclass
+class _PendingWait:
+    corr_id: str
+    text: str
+    actor: str
+    subsystem: str
+    poll: bool
+    status: bool
+    responses: list[str] = field(default_factory=_empty_strings)
+    parsed: list[ParsedLine | None] = field(default_factory=_empty_parsed)
+    terminal: bool = False
+    error: BaseException | None = None
 
 
 def _default_transport(port: str, baud: int) -> Transport:
@@ -271,6 +294,11 @@ class Session:
         self._write_lock = threading.RLock()
         self._framer = SerialLineFramer()
         self._line_queue: deque[str] = deque()
+        self._pump_lock = threading.Lock()
+        self._wait_cond = threading.Condition()
+        self._line_waiters: dict[str, _PendingWait] = {}
+        self._status_waiters: deque[_PendingWait] = deque()
+        self._auto_status_requests: deque[tuple[str, str]] = deque()
         self.on_tx: Callable[[str], None] | None = None
         self.on_rx: Callable[[str], None] | None = None
         self.on_status: Callable[[MachineState], None] | None = None
@@ -450,7 +478,20 @@ class Session:
                 payload=sent_payload,
             )
             self._notify(self.on_tx, text)
-        self._transport_write(transport, wire_bytes)
+        waiter = _PendingWait(
+            corr_id=corr_id,
+            text=text,
+            actor=resolved_actor,
+            subsystem=subsystem,
+            poll=poll,
+            status=status,
+        )
+        self._register_waiter(waiter)
+        try:
+            self._transport_write(transport, wire_bytes)
+        except BaseException:
+            self._unregister_waiter(waiter)
+            raise
         responses = self._read_guarded(
             text,
             corr_id,
@@ -459,6 +500,7 @@ class Session:
             status=status,
             on_poll=on_poll,
             timeout=timeout,
+            waiter=waiter,
         )
         if self._limit_pending is not None:
             event = self._limit_pending
@@ -500,6 +542,7 @@ class Session:
         status: bool,
         on_poll: Callable[[], None] | None,
         timeout: float | None,
+        waiter: _PendingWait,
     ) -> tuple[str, ...]:
         try:
             return self._read(
@@ -510,6 +553,7 @@ class Session:
                 status=status,
                 on_poll=on_poll,
                 timeout=timeout,
+                waiter=waiter,
             )
         except (ProtocolError, SerialFramingError) as exc:
             self._protocol.abandon(corr_id)
@@ -548,6 +592,21 @@ class Session:
             self._flush()
             raise SessionError(f"command tracker refused '{text}': {exc}") from exc
 
+    def _register_waiter(self, waiter: _PendingWait) -> None:
+        with self._wait_cond:
+            if waiter.status:
+                self._status_waiters.append(waiter)
+            else:
+                self._line_waiters[waiter.corr_id] = waiter
+
+    def _unregister_waiter(self, waiter: _PendingWait) -> None:
+        with self._wait_cond:
+            if waiter.status:
+                with contextlib.suppress(ValueError):
+                    self._status_waiters.remove(waiter)
+            elif self._line_waiters.get(waiter.corr_id) is waiter:
+                del self._line_waiters[waiter.corr_id]
+
     def _read(
         self,
         text: str,
@@ -558,63 +617,235 @@ class Session:
         status: bool,
         on_poll: Callable[[], None] | None,
         timeout: float | None = None,
+        waiter: _PendingWait,
     ) -> tuple[str, ...]:
         _log, transport = self._require_open()
-        poll = self._is_poll_status(text, subsystem)
-        responses: list[str] = []
-        parsed: list[ParsedLine | None] = []
         resolved = self._timeout if timeout is None else timeout
         deadline = None if resolved is None else time.monotonic() + resolved
         last_status_poll = time.monotonic()
-        pending_status = 0
-        while True:
-            if self._cancel_event.is_set():
-                raise self._cancelled_error(corr_id=corr_id, text=text, actor=actor)
-            if on_poll is not None:
-                on_poll()
-                last_status_poll, sent = self._maybe_poll_status(
-                    transport, last_status_poll, status=status
-                )
-                pending_status += int(sent)
+        try:
+            while True:
+                if self._cancel_event.is_set():
+                    raise self._cancelled_error(corr_id=corr_id, text=text, actor=actor)
+                if waiter.terminal:
+                    return self._waiter_result(waiter, transport, actor, corr_id)
+                if on_poll is not None:
+                    on_poll()
+                    last_status_poll, _sent = self._maybe_poll_status(
+                        transport,
+                        last_status_poll,
+                        status=status,
+                        actor=actor,
+                        corr_id=corr_id,
+                    )
+                self._pump(transport)
+                if waiter.terminal:
+                    return self._waiter_result(waiter, transport, actor, corr_id)
+                if deadline is not None and time.monotonic() >= deadline:
+                    self._raise_timeout(waiter)
+                if on_poll is None:
+                    self._wait_for_pump(waiter)
+        finally:
+            self._unregister_waiter(waiter)
+
+    def _waiter_result(
+        self,
+        waiter: _PendingWait,
+        transport: Transport,
+        actor: str,
+        corr_id: str,
+    ) -> tuple[str, ...]:
+        if waiter.error is not None:
+            raise waiter.error
+        result = tuple(waiter.responses)
+        self._maybe_drain_trailing(transport, actor, corr_id)
+        return result
+
+    def _raise_timeout(self, waiter: _PendingWait) -> None:
+        self._protocol.abandon(waiter.corr_id)
+        self._record_event(
+            "transport_error",
+            subsystem="transport",
+            actor=waiter.actor,
+            corr_id=waiter.corr_id,
+            payload={"kind": "timeout", "line": waiter.text},
+        )
+        self._flush()
+        raise SessionError(f"timeout waiting for a response to '{waiter.text}'")
+
+    def _wait_for_pump(self, waiter: _PendingWait) -> None:
+        with self._wait_cond:
+            if not waiter.terminal and waiter.error is None:
+                self._wait_cond.wait(0.005)
+
+    def _pump(self, transport: Transport) -> None:
+        if not self._pump_lock.acquire(timeout=_PUMP_WAIT_SECONDS):
+            return
+        try:
             chunk = self._transport_read(transport, 0.05)
-            if self._cancel_event.is_set():
-                raise self._cancelled_error(corr_id=corr_id, text=text, actor=actor)
-            self._line_queue.extend(self._framer.feed(chunk))
+            if chunk:
+                self._line_queue.extend(self._framer.feed(chunk))
             while self._line_queue:
                 line = self._line_queue.popleft()
-                spontaneous = pending_status > 0 and line.startswith("<") and line.endswith(">")
-                terminal = self._consume_read_line(
-                    line,
-                    responses,
-                    parsed,
-                    text,
-                    corr_id,
-                    actor,
-                    subsystem,
-                    poll=poll,
-                    status=status,
-                    spontaneous_status=spontaneous,
-                )
-                pending_status -= int(spontaneous)
-                if terminal:
-                    self._drain_trailing(transport, actor, corr_id)
-                    return tuple(responses)
-            if deadline is not None and time.monotonic() >= deadline:
-                self._protocol.abandon(corr_id)
-                self._record_event(
-                    "transport_error",
-                    subsystem="transport",
-                    actor=actor,
-                    corr_id=corr_id,
-                    payload={"kind": "timeout", "line": text},
-                )
-                self._flush()
-                raise SessionError(f"timeout waiting for a response to '{text}'")
-            if not chunk:
-                time.sleep(0.01)
+                if self._process_incoming_line(line, transport):
+                    break
+        finally:
+            self._pump_lock.release()
+            with self._wait_cond:
+                self._wait_cond.notify_all()
+
+    def _maybe_drain_trailing(self, transport: Transport, actor: str, corr_id: str) -> None:
+        if not self._pump_lock.acquire(timeout=_PUMP_WAIT_SECONDS):
+            return
+        try:
+            with self._wait_cond:
+                if self._line_waiters or self._status_waiters:
+                    return
+            self._drain_trailing(transport, actor, corr_id)
+        finally:
+            self._pump_lock.release()
+            with self._wait_cond:
+                self._wait_cond.notify_all()
+
+    def _process_incoming_line(self, line: str, transport: Transport) -> bool:
+        if is_reset_banner(line):
+            self._notify(self.on_rx, line)
+            actor, waiting_for = self._reset_context()
+            self._handle_reset_banner(actor, waiting_for)
+        response = self._protocol.consume(line)
+        if isinstance(response, StatusReport):
+            return self._deliver_status_frame(line, response)
+        return self._deliver_line(line, response)
+
+    def _reset_context(self) -> tuple[str, str]:
+        with self._wait_cond:
+            if self._line_waiters:
+                waiter = next(iter(self._line_waiters.values()))
+                return waiter.actor, waiter.text
+            if self._status_waiters:
+                waiter = self._status_waiters[0]
+                return waiter.actor, waiter.text
+        return self._actor, "command"
+
+    def _deliver_status_frame(self, line: str, response: StatusReport) -> bool:
+        with self._wait_cond:
+            waiter = self._status_waiters.popleft() if self._status_waiters else None
+            auto = None
+            if waiter is None and self._auto_status_requests:
+                auto = self._auto_status_requests.popleft()
+        if waiter is not None:
+            if not waiter.poll:
+                self._notify(self.on_rx, line)
+            waiter.responses.append(line)
+            waiter.parsed.append(response)
+            self._handle_response(response, waiter.actor, waiter.poll, waiter.corr_id)
+            self._emit_terminal(
+                tuple(waiter.responses),
+                waiter.parsed,
+                waiter.text,
+                waiter.corr_id,
+                waiter.actor,
+                waiter.subsystem,
+            )
+            with self._wait_cond:
+                waiter.terminal = True
+                self._wait_cond.notify_all()
+            return True
+        if auto is not None:
+            actor, corr_id = auto
+            event_corr: str | None = corr_id
+        else:
+            actor = self._actor
+            corr_id = ""
+            event_corr = None
+        self._record_event(
+            "ack",
+            subsystem="session",
+            actor=actor,
+            corr_id=event_corr,
+            payload={"line": "?", "response": [line]},
+            persist=False,
+        )
+        self._handle_response(response, actor, True, corr_id)
+        self._notify_status()
+        return False
+
+    def _deliver_line(self, line: str, response: ParsedLine | None) -> bool:
+        waiter = self._select_line_waiter(response)
+        if waiter is not None and not waiter.poll:
+            self._notify(self.on_rx, line)
+        if _is_stale_reply(response):
+            self._record_stale_reply(line, waiter.actor if waiter is not None else self._actor)
+            return False
+        if waiter is None:
+            self._handle_unmatched_line(line, response)
+            return False
+        waiter.responses.append(line)
+        waiter.parsed.append(response)
+        self._handle_response(response, waiter.actor, waiter.poll, waiter.corr_id)
+        if not _is_terminal(line, waiter.status):
+            return False
+        self._finish_line_waiter(waiter)
+        return True
+
+    def _select_line_waiter(self, response: ParsedLine | None) -> _PendingWait | None:
+        corr = None
+        if isinstance(response, (Ack, ErrorResponse)):
+            corr = response.corr_id
+        with self._wait_cond:
+            if corr is not None:
+                waiter = self._line_waiters.get(corr)
+                if waiter is not None:
+                    return waiter
+                if self._status_waiters:
+                    return self._status_waiters[0]
+            if self._line_waiters:
+                return next(iter(self._line_waiters.values()))
+            if self._status_waiters:
+                return self._status_waiters[0]
+        return None
+
+    def _finish_line_waiter(self, waiter: _PendingWait) -> None:
+        self._emit_terminal(
+            tuple(waiter.responses),
+            waiter.parsed,
+            waiter.text,
+            waiter.corr_id,
+            waiter.actor,
+            waiter.subsystem,
+        )
+        with self._wait_cond:
+            if waiter.status:
+                with contextlib.suppress(ValueError):
+                    self._status_waiters.remove(waiter)
+            elif self._line_waiters.get(waiter.corr_id) is waiter:
+                del self._line_waiters[waiter.corr_id]
+            waiter.terminal = True
+            self._wait_cond.notify_all()
+
+    def _handle_unmatched_line(self, line: str, response: ParsedLine | None) -> None:
+        if isinstance(response, LimitEvent):
+            self._record_limit_event(response, self._actor)
+        elif isinstance(response, ProbeGuardEvent):
+            self._record_probe_guard(response, self._actor)
+        elif isinstance(response, Message):
+            self._emit(
+                "alert",
+                subsystem="session",
+                actor=self._actor,
+                payload={"text": response.text, "source": "firmware"},
+            )
+        elif isinstance(response, ErrorResponse):
+            self._handle_trailing_error(line, response, self._actor, response.corr_id or "")
 
     def _maybe_poll_status(
-        self, transport: Transport, last_status_poll: float, *, status: bool
+        self,
+        transport: Transport,
+        last_status_poll: float,
+        *,
+        status: bool,
+        actor: str,
+        corr_id: str,
     ) -> tuple[float, bool]:
         if status:
             return last_status_poll, False
@@ -622,51 +853,9 @@ class Session:
         if now - last_status_poll < _MOTION_STATUS_POLL_SECONDS:
             return last_status_poll, False
         self._transport_write(transport, b"?")
+        with self._wait_cond:
+            self._auto_status_requests.append((actor, corr_id))
         return now, True
-
-    def _consume_read_line(
-        self,
-        line: str,
-        responses: list[str],
-        parsed: list[ParsedLine | None],
-        text: str,
-        corr_id: str,
-        actor: str,
-        subsystem: str,
-        *,
-        poll: bool,
-        status: bool,
-        spontaneous_status: bool = False,
-    ) -> bool:
-        if not poll:
-            self._notify(self.on_rx, line)
-        if is_reset_banner(line):
-            self._handle_reset_banner(actor, text)
-        response = self._protocol.consume(line)
-        if _is_stale_reply(response):
-            self._record_stale_reply(line, actor)
-            return False
-        if isinstance(response, StatusReport) and spontaneous_status:
-            self._record_event(
-                "ack",
-                subsystem="session",
-                actor=actor,
-                corr_id=corr_id,
-                payload={"line": "?", "response": [line]},
-                persist=False,
-            )
-            self._handle_response(response, actor, True, corr_id)
-            self._notify_status()
-            return False
-        responses.append(line)
-        parsed.append(response)
-        self._handle_response(response, actor, poll, corr_id)
-        if _is_terminal(line, status):
-            self._emit_terminal(tuple(responses), parsed, text, corr_id, actor, subsystem)
-            if not poll:
-                self._emit_buffer(parsed, corr_id, actor)
-            return True
-        return False
 
     def _reset_framing(self) -> None:
         self._framer = SerialLineFramer()

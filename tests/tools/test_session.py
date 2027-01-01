@@ -1296,7 +1296,7 @@ def test_partial_line_is_retained_across_commands(tmp_path: Path) -> None:
     responses = session.command("G4 P1", actor="cli")
     session.release()
 
-    assert responses == ("<Idle|MPos:0,0,0|Pn:P|FS:0,0>", "ok")
+    assert responses == ("ok",)
     events = list(read_events(journal))
     triggers = [event for event in events if event.type == "probe_trigger"]
     assert len(triggers) == 1

@@ -380,7 +380,7 @@ uncertainty: med
         - manifest identity check in the test; `make check`.
       VALIDATES: OC-1, OC-2, OC-8, OC-9, OC-10 (firmware/Session leg).
 
-- [ ] TASK-5: Separate Session operator controls and status frames from line replies, red-first
+- [x] TASK-5: Separate Session operator controls and status frames from line replies, red-first
       DEPENDS ON: TASK-2, TASK-4
       PRECONDITIONS:
         - TASK-4 provides `tests/firmware/host_firmware.py` and a green real-firmware matrix.
@@ -751,5 +751,5 @@ uncertainty: med
 Completion rule: the `[x]` checkbox is the single source of truth for a card;
 tick it in the same step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-5
+current_task: TASK-6
 last_updated: 2027-01-01
