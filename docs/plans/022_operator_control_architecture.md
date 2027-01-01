@@ -602,7 +602,7 @@ uncertainty: med
         - `QT_QPA_PLATFORM=offscreen`; restart log check; `make check`.
       VALIDATES: OC-6.
 
-- [ ] TASK-9: Add one MainWindow button-click logging observer, offscreen-tested
+- [x] TASK-9: Add one MainWindow button-click logging observer, offscreen-tested
       DEPENDS ON: TASK-8
       PRECONDITIONS:
         - TASK-8 JobPanel tests and restart evidence are green.
@@ -751,5 +751,5 @@ uncertainty: med
 Completion rule: the `[x]` checkbox is the single source of truth for a card;
 tick it in the same step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-9
+current_task: TASK-10
 last_updated: 2027-01-01

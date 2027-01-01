@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
     QMainWindow,
+    QPushButton,
     QSizePolicy,
     QStackedWidget,
     QStyle,
@@ -131,6 +132,8 @@ class MainWindow(QMainWindow):
         self.error_modal_count = 0
         self._active_operation: str | None = None
         self._skip_close_confirmation = False
+        self._click_watched: list[QPushButton] = []
+        self._click_armed: dict[int, tuple[bool, str]] = {}
         self.setWindowTitle("pcb-sender — CNC control panel")
         self.resize(1000, 720)
         self.connection_panel = ConnectionPanel()
@@ -159,6 +162,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
         self._wire_controller()
         self._wire_panels()
+        self._wire_button_click_logging()
         self._restore_settings()
         self._configure_jog_feed()
         self._configure_spindle()
@@ -233,6 +237,46 @@ class MainWindow(QMainWindow):
         self.heightmap_report_received.connect(self._show_heightmap_report)
         self.calibration_panel.calibrate_requested.connect(self.controller.calibrate)
         self.calibration_panel.save_requested.connect(self.controller.save_calibration)
+
+    def _wire_button_click_logging(self) -> None:
+        for button in self.findChildren(QPushButton):
+            if any(button is watched for watched in self._click_watched):
+                continue
+            self._click_watched.append(button)
+            button.pressed.connect(lambda b=button: self._on_button_pressed(b))
+            button.released.connect(lambda b=button: self._schedule_click_disarm(b))
+            button.clicked.connect(lambda _checked=False, b=button: self._on_button_clicked(b))
+
+    @staticmethod
+    def _button_identity(button: QPushButton) -> str:
+        parts: list[str] = []
+        if button.objectName():
+            parts.append(f"name={button.objectName()}")
+        text = button.text().strip()
+        if text:
+            parts.append(f"text={text}")
+        tooltip = button.toolTip().strip()
+        if tooltip:
+            parts.append(f"tooltip={tooltip}")
+        if not parts:
+            parts.append(f"class={type(button).__name__}")
+        return " ".join(parts)
+
+    def _on_button_pressed(self, button: QPushButton) -> None:
+        self._click_armed[id(button)] = (
+            button.isEnabled(),
+            self._button_identity(button),
+        )
+
+    def _schedule_click_disarm(self, button: QPushButton) -> None:
+        QTimer.singleShot(0, lambda: self._click_armed.pop(id(button), None))
+
+    def _on_button_clicked(self, button: QPushButton) -> None:
+        armed = self._click_armed.pop(id(button), None)
+        if armed is None or not armed[0]:
+            return
+        enabled, identity = armed
+        self.log_received.emit(f"КНОПКА: {identity}; enabled={str(enabled).lower()}")
 
     def _refresh_status(self) -> None:
         if self.controller.connected:
