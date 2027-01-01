@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from tools.cnc_sender.gui.dialogs import ask_confirmation
+from tools.cnc_sender.gui.eta import ETA_PLACEHOLDER, EtaTracker
 from tools.cnc_sender.mapfile import CandleMap
 from tools.cnc_sender.probe import (
     DEFAULT_RETRACT_MM,
@@ -40,10 +41,6 @@ _OUTLIER_YELLOW = QColor(Qt.GlobalColor.yellow)
 _OUTLIER_RED = QColor(Qt.GlobalColor.red)
 _WARNING_RESIDUAL_MM = 0.02
 _CRITICAL_RESIDUAL_MM = 0.05
-_ETA_PLACEHOLDER = "ETA: —"
-_ETA_MIN_ELAPSED_S = 10.0
-_ETA_MAX_REASONABLE_S = 3600.0
-_ETA_SAMPLE_LIMIT = 8
 
 
 class HeightmapPanel(QWidget):
@@ -60,9 +57,7 @@ class HeightmapPanel(QWidget):
         self._ready = False
         self._job_available = False
         self._clock: Callable[[], float] = time.monotonic
-        self._eta_started_at: float | None = None
-        self._eta_samples: list[tuple[float, int]] = []
-        self._eta_done = 0
+        self._eta = EtaTracker(clock=lambda: self._clock())
         self.x_points = QSpinBox()
         self.x_points.setRange(2, 500)
         self.x_points.setValue(2)
@@ -83,7 +78,7 @@ class HeightmapPanel(QWidget):
         self.progress = QProgressBar()
         self.progress.setRange(0, 1)
         self.progress.setValue(0)
-        self.eta = QLabel(_ETA_PLACEHOLDER)
+        self.eta = QLabel(ETA_PLACEHOLDER)
         self.table = QTableWidget()
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setAlternatingRowColors(True)
@@ -152,48 +147,11 @@ class HeightmapPanel(QWidget):
         if total <= 0 or done < 0:
             self.reset_eta()
             return
-        now = self._clock()
-        if self._eta_started_at is None:
-            self._eta_started_at = now
-            self._eta_samples = [(now, 0)]
-        if done > self._eta_done:
-            self._eta_done = done
-            self._eta_samples.append((now, done))
-            if len(self._eta_samples) > _ETA_SAMPLE_LIMIT:
-                self._eta_samples = self._eta_samples[-_ETA_SAMPLE_LIMIT:]
-        self._update_eta(now, done, total)
+        self.eta.setText(self._eta.update(done, total))
 
     def reset_eta(self) -> None:
-        self._eta_started_at = None
-        self._eta_samples = []
-        self._eta_done = 0
-        self.eta.setText(_ETA_PLACEHOLDER)
-
-    def _update_eta(self, now: float, done: int, total: int) -> None:
-        if (
-            self._eta_started_at is None
-            or done <= 0
-            or now - self._eta_started_at < _ETA_MIN_ELAPSED_S
-        ):
-            self.eta.setText(_ETA_PLACEHOLDER)
-            return
-        if done >= total:
-            self.eta.setText("ETA: 0 с")
-            return
-        if len(self._eta_samples) < 2:
-            self.eta.setText(_ETA_PLACEHOLDER)
-            return
-        anchor_time, anchor_done = self._eta_samples[0]
-        span_done = done - anchor_done
-        span_time = now - anchor_time
-        if span_done <= 0 or span_time <= 0:
-            self.eta.setText(_ETA_PLACEHOLDER)
-            return
-        eta_seconds = (total - done) * span_time / span_done
-        if not math.isfinite(eta_seconds) or eta_seconds > _ETA_MAX_REASONABLE_S:
-            self.eta.setText(_ETA_PLACEHOLDER)
-            return
-        self.eta.setText(f"ETA: {_format_duration(eta_seconds)}")
+        self._eta.reset()
+        self.eta.setText(ETA_PLACEHOLDER)
 
     def show_map(self, heightmap: CandleMap) -> None:
         if heightmap.path is not None:
@@ -253,8 +211,7 @@ class HeightmapPanel(QWidget):
             [_axis_label(border.x, border.width, grid_x, index, "X") for index in range(grid_x)],
             [_axis_label(border.y, border.height, grid_y, index, "Y") for index in range(grid_y)],
         )
-        self._eta_started_at = self._clock()
-        self._eta_samples = [(self._eta_started_at, 0)]
+        self._eta.begin()
 
     def set_point(self, row: int, column: int, delta: float) -> None:
         if 0 <= row < self.table.rowCount() and 0 <= column < self.table.columnCount():
@@ -358,17 +315,6 @@ def _cell(value: float) -> str:
     if value != value:
         return "—"
     return f"{value:.3f}"
-
-
-def _format_duration(seconds: float) -> str:
-    total = max(0, round(seconds))
-    if total < 60:
-        return f"{total} с"
-    minutes, remainder = divmod(total, 60)
-    if minutes < 60:
-        return f"{minutes} мин {remainder:02d} с"
-    hours, minutes = divmod(minutes, 60)
-    return f"{hours} ч {minutes:02d} мин"
 
 
 def _quality_text(grid_x: int, grid_y: int, values: Sequence[Sequence[float]]) -> str:

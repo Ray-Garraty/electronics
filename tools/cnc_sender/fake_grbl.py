@@ -425,7 +425,8 @@ class FakeGrbl:
             self._substate = 1
 
     def _soft_stop(self) -> None:
-        """Firmware 0x87: decelerated stop, flush and Idle; no Alarm/reset/position loss."""
+        """Firmware 0x87: decelerated stop, spindle stop, flush, Idle; no Alarm/reset."""
+        self._spindle = "M5"
         if self._state in {"Run", "Jog", "Hold", "Home"}:
             self._state = "Idle"
             self._substate = None

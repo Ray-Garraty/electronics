@@ -58,6 +58,7 @@ def test_contract_matches_spec_and_wire_bytes() -> None:
     assert contract["state_checks"] == "none"
     assert contract["wire_bytes_hex"] == EMERGENCY_STOP_BYTES.hex() == "87"
     assert contract["wire_bytes"] == ["soft_stop"]
+    assert contract["effects"] == ["decelerated_stop", "spindle_stop", "flush", "idle"]
     assert contract["forbidden"] == ["soft_reset", "alarm", "position_loss"]
     spec = SPEC.read_text(encoding="utf-8")
     assert "**any** active operation" in spec

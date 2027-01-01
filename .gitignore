@@ -50,10 +50,7 @@ boards/*/fabrication/bom_assembly.csv
 boards/*/fabrication/manufacturing_manifest.json
 
 # CAM outputs
-boards/*/gcode/*.nc
-boards/*/gcode/millproject
-boards/*/gcode/runbook.md
-boards/*/gcode/cam_report.md
+boards/*/gcode/
 
 # Dev toolchain state and caches
 .venv/

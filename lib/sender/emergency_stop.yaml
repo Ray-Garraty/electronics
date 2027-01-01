@@ -11,5 +11,5 @@ wire_bytes_hex: "87"
 wire_bytes: ["soft_stop"]
 delivery: immediate_unconditional
 state_checks: none
-effects: ["decelerated_stop", "flush", "idle"]
+effects: ["decelerated_stop", "spindle_stop", "flush", "idle"]
 forbidden: ["soft_reset", "alarm", "position_loss"]

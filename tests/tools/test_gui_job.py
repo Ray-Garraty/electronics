@@ -139,6 +139,72 @@ def test_job_status_drives_the_buttons(app: QApplication) -> None:
     assert not panel.pause_button.isEnabled()
 
 
+def test_transformed_job_updates_the_line_counter(app: QApplication) -> None:
+    panel = _panel()
+    plan = _plan()
+    panel.set_loaded(plan)
+    panel.update_job(
+        JobState(
+            status="running",
+            file_sha256="derived-sha",
+            line_count=12,
+            lines_sent=5,
+        )
+    )
+    assert panel.lines_label.text() == "5 / 12"
+    panel.update_job(
+        JobState(
+            status="completed",
+            file_sha256="derived-sha",
+            line_count=12,
+            lines_sent=12,
+        )
+    )
+    assert panel.lines_label.text() == "12 / 12"
+    panel.set_loaded(JobPlan.from_path(JOBS / "heightmap_linear.nc", repo_root=REPO_ROOT))
+    panel.update_job(
+        JobState(
+            status="completed",
+            file_sha256="other-job-sha",
+            line_count=9,
+            lines_sent=9,
+        )
+    )
+    assert panel.lines_label.text() == f"0 / {plan.line_count}"
+
+
+def test_job_eta_tracks_progress_and_excludes_pause(app: QApplication) -> None:
+    panel = _panel()
+    now = [100.0]
+    panel._clock = lambda: now[0]
+    panel.set_loaded(_plan())
+    assert panel.eta.text() == "ETA: —"
+    assert not panel.eta.isHidden()
+    panel.update_job(JobState(status="running", line_count=6, lines_sent=0))
+    now[0] = 109.0
+    panel.set_progress(1, 6)
+    assert panel.eta.text() == "ETA: —"
+    now[0] = 112.0
+    panel.set_progress(2, 6)
+    assert panel.eta.text() == "ETA: 24 с"
+    panel.update_job(JobState(status="paused", line_count=6, lines_sent=2))
+    now[0] = 500.0
+    panel.update_job(JobState(status="running", line_count=6, lines_sent=2))
+    now[0] = 503.0
+    panel.set_progress(3, 6)
+    assert panel.eta.text() == "ETA: 15 с"
+    now[0] = 520.0
+    panel.set_progress(6, 6)
+    assert panel.eta.text() == "ETA: 0 с"
+    panel.update_job(JobState(status="completed", line_count=6, lines_sent=6))
+    assert panel.eta.text() == "ETA: 0 с"
+    panel.update_job(JobState(status="failed", line_count=6, lines_sent=3))
+    assert panel.eta.text() == "ETA: —"
+    panel.reset()
+    assert panel.eta.text() == "ETA: —"
+    assert panel.eta.isHidden()
+
+
 def test_job_controls_require_ready_and_keep_stop_available(app: QApplication) -> None:
     panel = JobPanel()
     panel.set_connected(True)

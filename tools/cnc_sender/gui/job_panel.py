@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -22,6 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from tools.cnc_sender.gui.controls import SLIDER_STYLE, NumberField, SmoothSlider
+from tools.cnc_sender.gui.eta import ETA_PLACEHOLDER, EtaTracker
 from tools.cnc_sender.gui.icons import svg_icon
 from tools.cnc_sender.gui.job_sources import list_boards, list_nc_files
 from tools.cnc_sender.gui.job_tools import (
@@ -112,6 +114,8 @@ class JobPanel(QWidget):
         self._generated: dict[tuple[str, str], GeneratedIsolation] = {}
         self._tool_generator = generate_isolation_job if tool_generator is None else tool_generator
         self._status = "idle"
+        self._clock: Callable[[], float] = time.monotonic
+        self._eta = EtaTracker(clock=lambda: self._clock())
         self._loaded_sha256: str | None = None
         self.board_combo = _JobComboBox()
         self.file_combo = _JobComboBox()
@@ -155,6 +159,8 @@ class JobPanel(QWidget):
         self.progress.setRange(0, 1)
         self.progress.setValue(0)
         self.progress.setVisible(False)
+        self.eta = QLabel(ETA_PLACEHOLDER)
+        self.eta.setVisible(False)
         self.board_combo.currentIndexChanged.connect(self._on_board_changed)
         self.file_combo.currentIndexChanged.connect(self._on_file_changed)
         self.tool_combo.currentIndexChanged.connect(self._on_tool_changed)
@@ -199,7 +205,10 @@ class JobPanel(QWidget):
         layout.addLayout(buttons)
         layout.addLayout(depth_row)
         layout.addLayout(map_row)
-        layout.addWidget(self.progress)
+        progress_row = QHBoxLayout()
+        progress_row.addWidget(self.progress, 1)
+        progress_row.addWidget(self.eta)
+        layout.addLayout(progress_row)
         layout.addStretch(1)
         self.refresh_sources()
         self._apply_state()
@@ -255,6 +264,9 @@ class JobPanel(QWidget):
         self._reset_depth()
         self.lines_label.setText(f"0 / {plan.line_count}")
         self.lines_label.setVisible(True)
+        self._eta.reset()
+        self.eta.setText(ETA_PLACEHOLDER)
+        self.eta.setVisible(True)
         self.progress.setVisible(True)
         self._select_loaded_file(plan.path)
         self._apply_state()
@@ -274,6 +286,9 @@ class JobPanel(QWidget):
         self.progress.setRange(0, 1)
         self.progress.setValue(0)
         self.progress.setVisible(False)
+        self._eta.reset()
+        self.eta.setText(ETA_PLACEHOLDER)
+        self.eta.setVisible(False)
         self._apply_state()
 
     def set_map_available(self, available: bool) -> None:
@@ -283,7 +298,21 @@ class JobPanel(QWidget):
         self._apply_state()
 
     def update_job(self, job: JobState) -> None:
+        previous = self._status
         self._status = job.status
+        if job.status == "running":
+            if previous not in {"running", "paused"}:
+                self._eta.begin()
+                self.eta.setText(ETA_PLACEHOLDER)
+            elif previous == "paused":
+                self._eta.resume()
+        elif job.status == "paused":
+            self._eta.pause()
+        elif job.status in {"aborted", "failed"}:
+            self._eta.reset()
+            self.eta.setText(ETA_PLACEHOLDER)
+        if job.status in {"running", "paused"} and job.file_sha256 is not None:
+            self._loaded_sha256 = job.file_sha256
         self.progress.setRange(0, max(job.line_count, 1))
         self.progress.setValue(min(job.lines_sent, max(job.line_count, 1)))
         same_job = (
@@ -299,6 +328,7 @@ class JobPanel(QWidget):
         maximum = max(total, 1)
         self.progress.setRange(0, maximum)
         self.progress.setValue(min(done, maximum))
+        self.eta.setText(self._eta.update(done, total))
 
     def _on_board_changed(self, _index: int) -> None:
         if self._syncing_sources:

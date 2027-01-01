@@ -75,6 +75,7 @@ max-complexity = 10
 "tools/cnc_sender/cli.py" = ["T20"]
 # Operator-facing GUI labels are Russian prose; Cyrillic/Latin lookalikes are intentional.
 "tools/cnc_sender/gui/*_panel.py" = ["RUF001"]
+"tools/cnc_sender/gui/eta.py" = ["RUF001"]
 "tools/cnc_sender/__main__.py" = ["T20"]
 # The runbook is operator-facing Russian prose; Cyrillic/Latin lookalike pairs
 # are intentional, not accidental homoglyphs.

@@ -30,6 +30,7 @@ class State(StrEnum):
 @dataclass
 class Controller:
     state: State = State.IDLE
+    spindle_on: bool = True
     position: dict[str, float] = field(default_factory=lambda: dict.fromkeys(AXES, -10.0))
     work_zero: dict[str, float] = field(default_factory=lambda: dict.fromkeys(AXES, -50.0))
     alarm: bool = False
@@ -39,6 +40,7 @@ class Controller:
     probe_cycle: bool = False
 
     def soft_stop(self) -> None:
+        self.spindle_on = False
         if self.state in {State.CYCLE, State.JOG, State.HOLD, State.HOME}:
             self.state = State.IDLE
             self.flushes += 1
@@ -57,7 +59,9 @@ def test_patch_defines_wire_byte_and_hooks() -> None:
     assert "limits_flush_sync" in text
     assert "serial_reset_read_buffer" in text
     assert "sys.soft_stop" in text
+    assert "spindle_stop();" in text
     handler = text.split("void limits_handle_soft_stop")[1].split("uint8_t limits_is_locked")[0]
+    assert "spindle_stop();" in handler
     assert "mc_reset" not in handler
     assert "EXEC_RESET" not in handler
     assert "EXEC_ALARM" not in handler
@@ -69,6 +73,7 @@ def test_soft_stop_stops_to_idle_without_reset_alarm_or_position_loss(state: Sta
     before = dict(controller.position)
     controller.soft_stop()
     assert controller.state is State.IDLE
+    assert controller.spindle_on is False
     assert controller.position == before
     assert controller.work_zero == dict.fromkeys(AXES, -50.0)
     assert controller.alarm is False
@@ -82,4 +87,5 @@ def test_soft_stop_does_not_clear_an_alarm() -> None:
     controller.soft_stop()
     assert controller.state is State.ALARM
     assert controller.alarm is True
+    assert controller.spindle_on is False
     assert controller.flushes == 0

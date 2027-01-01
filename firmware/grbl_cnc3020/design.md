@@ -273,6 +273,8 @@ cycle). No new Alarm, `$X`, reset, pull-off or coordinate change is introduced.
 `patches/0007-soft-stop.patch` adds a normal stop realtime byte `CMD_SOFT_STOP = 0x87`
 (SSOT: `lib/sender/emergency_stop.yaml`, `docs/specs/cnc_sender_emergency_stop.md`).
 It is a normal stop, not a reset: no `mc_reset`, no Alarm, no position loss.
+The handler disables the spindle (`spindle_stop()`) in every state, so an aborted
+job cannot keep the spindle running at its last programmed M3/M4 speed.
 
 - `CYCLE`/`JOG`: the shared `limits_stop_and_flush` primitive decelerates, flushes
   planner/stepper buffers, syncs positions and returns to `Idle`.

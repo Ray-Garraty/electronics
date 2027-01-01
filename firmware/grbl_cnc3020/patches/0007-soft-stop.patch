@@ -6,7 +6,7 @@ index 130eb29..761f92b 100644
  #define CMD_SAFETY_DOOR 0x84
  #define CMD_JOG_CANCEL  0x85
  #define CMD_DEBUG_REPORT 0x86 // Only when DEBUG enabled, sends debug report in '{}' braces.
-+#define CMD_SOFT_STOP 0x87 // Host soft stop: decelerated stop, flush, Idle; no Alarm/reset.
++#define CMD_SOFT_STOP 0x87 // Host soft stop: stop motion and spindle, flush, Idle; no Alarm/reset.
  #define CMD_FEED_OVR_RESET 0x90         // Restores feed override value to 100%.
  #define CMD_FEED_OVR_COARSE_PLUS 0x91
  #define CMD_FEED_OVR_COARSE_MINUS 0x92
@@ -14,17 +14,18 @@ diff --git a/grbl/limits.c b/grbl/limits.c
 index 9a5ecae..77a09f6 100644
 --- a/grbl/limits.c
 +++ b/grbl/limits.c
-@@ -233,6 +233,29 @@ void limits_handle_probe_guard()
+@@ -233,6 +233,30 @@ void limits_handle_probe_guard()
  }
  
  
-+// Host soft stop realtime command (0x87): decelerated stop, flush and Idle with
-+// no Alarm, reset or coordinate change. An active G38.x probe cycle is aborted
-+// without the probe-fail Alarm; homing checks the flag in its own loop.
++// Host soft stop realtime command (0x87): decelerated stop, spindle stop, flush
++// and Idle with no Alarm, reset or coordinate change. An active G38.x probe
++// cycle is aborted without the probe-fail Alarm; homing checks the flag in its loop.
 +void limits_handle_soft_stop()
 +{
 +  if (!sys_rt_exec_soft_stop) { return; }
 +  system_clear_exec_soft_stop_flag();
++  spindle_stop();
 +  if (sys.probe_cycle || sys_probe_state == PROBE_ACTIVE) { sys.probe_aborted = true; }
 +  if (sys.state & (STATE_CYCLE | STATE_JOG)) {
 +    limits_stop_and_flush();
@@ -44,13 +45,14 @@ index 9a5ecae..77a09f6 100644
  uint8_t limits_is_locked()
  {
    return(limit_locked);
-@@ -395,6 +418,16 @@ void limits_go_home(uint8_t cycle_mask)
+@@ -395,6 +418,17 @@ void limits_go_home(uint8_t cycle_mask)
      st_prep_buffer(); // Prep and fill segment buffer from newly planned block.
      st_wake_up(); // Initiate motion
      do {
 +      if (sys_rt_exec_soft_stop) {
 +        // Host soft stop aborts homing cleanly: Idle, step-exact position, no Alarm or reset.
 +        system_clear_exec_soft_stop_flag();
++        spindle_stop();
 +        sys.state = STATE_IDLE;
 +        sys.suspend = SUSPEND_DISABLE;
 +        sys.step_control = STEP_CONTROL_NORMAL_OP;
