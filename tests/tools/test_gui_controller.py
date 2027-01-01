@@ -192,6 +192,28 @@ def test_jog_uses_the_core_jog_line_and_reports_status(tmp_path: Path) -> None:
         controller.shutdown()
 
 
+def test_z_up_jog_is_sent_after_a_probe_guard_stops_a_z_down_jog(tmp_path: Path) -> None:
+    fake = FakeGrbl()
+    fake.emit_probe_guard_next("stopped", on="$J=G91 Z-")
+    controller = _controller(tmp_path, fake)
+    errors: list[str] = []
+    controller.on_error = errors.append
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        controller.jog("Z", -1, 7.0, 500.0)
+        _wait_until(lambda: bool(errors) and not controller.worker.busy)
+        assert "probe guard" in errors[0]
+        before = len(fake.written)
+        controller.jog("Z", 1, 7.0, 500.0)
+        _wait_until(
+            lambda: "$J=G91 Z+7.000 F500" in fake.written[before:] and not controller.worker.busy
+        )
+        assert not [error for error in errors[1:] if "probe guard" in error]
+    finally:
+        controller.shutdown()
+
+
 def test_jog_publishes_the_sent_command_and_machine_response_to_the_log(tmp_path: Path) -> None:
     fake = FakeGrbl()
     controller = _controller(tmp_path, fake)

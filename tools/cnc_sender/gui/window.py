@@ -39,7 +39,6 @@ from tools.cnc_sender.gui.dialogs import (
     MessageDialog,
     ask_confirmation,
     notice_dialog,
-    show_error,
 )
 from tools.cnc_sender.gui.heightmap_panel import HeightmapPanel
 from tools.cnc_sender.gui.job_panel import JobPanel
@@ -128,6 +127,8 @@ class MainWindow(QMainWindow):
         self.alert_prompt: Callable[[str], None] | None = None
         self.alert_dialog: MessageDialog | None = None
         self.alert_modal_count = 0
+        self.error_dialog_box: MessageDialog | None = None
+        self.error_modal_count = 0
         self._active_operation: str | None = None
         self._skip_close_confirmation = False
         self.setWindowTitle("pcb-sender — CNC control panel")
@@ -252,13 +253,18 @@ class MainWindow(QMainWindow):
         self._show_message(title, text)
 
     def _show_message(self, title: str, text: str) -> None:
-        self.alert_modal_count += 1
         if self.alert_prompt is not None:
+            self.alert_modal_count += 1
             self.alert_prompt(text)
             return
         if self.alert_dialog is not None:
+            self.alert_modal_count += 1
             self.alert_dialog.append_text(text)
             return
+        if self.error_dialog_box is not None:
+            self.error_dialog_box.append_text(text)
+            return
+        self.alert_modal_count += 1
         dialog = notice_dialog(self, title, text)
         dialog.setModal(True)
         dialog.accepted.connect(self._resume_after_alert_ack)
@@ -276,15 +282,37 @@ class MainWindow(QMainWindow):
         if dialog is not None:
             dialog.deleteLater()
 
+    def _on_error_dialog_finished(self, _result: int) -> None:
+        dialog = self.error_dialog_box
+        self.error_dialog_box = None
+        if dialog is not None:
+            dialog.deleteLater()
+
     def _on_error(self, text: str) -> None:
         self.log_panel.append(f"ОШИБКА: {text}")
         if self._suppressed_probe_error == text:
             self._suppressed_probe_error = None
             return
+        if self.alert_dialog is not None:
+            self.alert_dialog.append_text(text)
+            return
+        if self.error_dialog_box is not None:
+            self.error_dialog_box.append_text(text)
+            return
         if self.error_dialog is not None:
             self.error_dialog(text)
-        else:
-            show_error(self, text)
+            return
+        dialog = notice_dialog(
+            self,
+            "Ошибка",
+            text,
+            icon=QStyle.StandardPixmap.SP_MessageBoxCritical,
+        )
+        dialog.setModal(True)
+        dialog.finished.connect(self._on_error_dialog_finished)
+        self.error_dialog_box = dialog
+        self.error_modal_count += 1
+        dialog.open()
 
     def _show_probe_report(self, report: ProbeReport) -> None:
         self.probe_report_modal_count += 1
@@ -753,6 +781,11 @@ class MainWindow(QMainWindow):
         if self.alert_dialog is not None:
             dialog = self.alert_dialog
             self.alert_dialog = None
+            dialog.close()
+            dialog.deleteLater()
+        if self.error_dialog_box is not None:
+            dialog = self.error_dialog_box
+            self.error_dialog_box = None
             dialog.close()
             dialog.deleteLater()
         self._discard_staged_heightmap()

@@ -16,7 +16,7 @@ from weakref import WeakKeyDictionary
 
 from tools.cnc_sender.limits_config import LimitsConfig
 from tools.cnc_sender.protocol import GrblSettings
-from tools.cnc_sender.session import Session, SessionError
+from tools.cnc_sender.session import ProbeGuardError, Session, SessionError
 from tools.cnc_sender.state import BASELINE_COMMANDS, MachineState, parse_work_coordinates
 
 JOG_MIN_STEP_MM = 0.01
@@ -264,6 +264,47 @@ def travel_for_axis(limits: LimitsConfig, axis: str) -> float:
     return travel
 
 
+def _jog_reply_outcome(
+    session: Session,
+    axis: str,
+    direction: int,
+    line: str,
+    payload: dict[str, object],
+    responses: tuple[str, ...],
+    *,
+    actor: str,
+) -> str | None:
+    alarm = _alarm_code(responses)
+    if alarm is not None:
+        if session.machine.state == "Alarm":
+            with contextlib.suppress(SessionError):
+                session.poll_status(actor=actor)
+        handle_limit(session, axis, direction, code=alarm, actor=actor)
+        _record_end(session, actor, payload, "limit")
+        return "limit"
+    error = _error_code(responses)
+    if error is not None:
+        _record_end(session, actor, payload, "error", reason=error)
+        raise MotionError(f"jog line '{line}' returned {error}")
+    return None
+
+
+def _apply_jog_limit_event(
+    session: Session,
+    payload: dict[str, object],
+    *,
+    actor: str,
+    state: MachineState | None = None,
+) -> bool:
+    event = session.pop_limit_event()
+    if event is None:
+        return False
+    if event.direction != 0:
+        handle_limit(session, event.axis, event.direction, actor=actor, record=False)
+    _record_end(session, actor, payload, "limit", state=state)
+    return True
+
+
 def _send_jog(
     session: Session,
     axis: str,
@@ -278,26 +319,25 @@ def _send_jog(
     session.record("jog_start", subsystem="motion", actor=actor, payload=payload)
     try:
         responses = session.command(line, actor=actor, subsystem="motion", metadata=payload)
+    except ProbeGuardError as exc:
+        session.clear_probe_failure()
+        _record_end(session, actor, payload, "error", reason=str(exc))
+        raise MotionError(f"jog command failed: {exc}") from exc
     except SessionError as exc:
         _record_end(session, actor, payload, "error", reason=str(exc))
         raise MotionError(f"jog command failed: {exc}") from exc
-    alarm = _alarm_code(responses)
-    if alarm is not None:
-        if session.machine.state == "Alarm":
-            with contextlib.suppress(SessionError):
-                session.poll_status(actor=actor)
-        handle_limit(session, axis, direction, code=alarm, actor=actor)
-        _record_end(session, actor, payload, "limit")
-        return "limit"
-    error = _error_code(responses)
-    if error is not None:
-        _record_end(session, actor, payload, "error", reason=error)
-        raise MotionError(f"jog line '{line}' returned {error}")
-    event = session.pop_limit_event()
-    if event is not None:
-        if event.direction != 0:
-            handle_limit(session, event.axis, event.direction, actor=actor, record=False)
-        _record_end(session, actor, payload, "limit")
+    outcome = _jog_reply_outcome(
+        session,
+        axis,
+        direction,
+        line,
+        payload,
+        responses,
+        actor=actor,
+    )
+    if outcome is not None:
+        return outcome
+    if _apply_jog_limit_event(session, payload, actor=actor):
         return "limit"
     try:
         state = wait_idle(session, actor=actor, cancel=cancel)
@@ -305,11 +345,11 @@ def _send_jog(
         cancel_jog(session, actor=actor)
         _record_end(session, actor, payload, "cancelled")
         return "cancelled"
-    event = session.pop_limit_event()
-    if event is not None:
-        if event.direction != 0:
-            handle_limit(session, event.axis, event.direction, actor=actor, record=False)
-        _record_end(session, actor, payload, "limit", state=state)
+    except ProbeGuardError as exc:
+        session.clear_probe_failure()
+        _record_end(session, actor, payload, "error", reason=str(exc))
+        raise
+    if _apply_jog_limit_event(session, payload, actor=actor, state=state):
         return "limit"
     _record_end(session, actor, payload, "completed", state=state)
     return "completed"

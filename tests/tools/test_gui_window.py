@@ -978,6 +978,64 @@ def test_first_status_firmware_alert_is_shown_once(app: QApplication, tmp_path: 
         window.close()
 
 
+def test_error_is_merged_into_the_open_alert_modal(app: QApplication, tmp_path: Path) -> None:
+    window = MainWindow(FakeController(), settings=_settings(tmp_path))
+    errors: list[str] = []
+    window.error_dialog = errors.append
+    try:
+        window.alert_received.emit("PROBE_EVENT axis=Z dir=-1 state=stopped")
+        app.processEvents()
+        assert window.alert_modal_count == 1
+        dialog = window.alert_dialog
+        assert dialog is not None
+        window.error_received.emit(
+            "jog: probe guard stopped: PROBE_EVENT axis=Z dir=-1 state=stopped"
+        )
+        app.processEvents()
+        assert errors == []
+        assert window.alert_modal_count == 1
+        assert window.alert_dialog is dialog
+        assert "jog: probe guard stopped" in dialog.text()
+    finally:
+        if window.alert_dialog is not None:
+            window.alert_dialog.close()
+        window.close()
+
+
+def test_alert_is_merged_into_the_open_error_modal(
+    app: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tools.cnc_sender.gui import window as window_module
+
+    blocked: list[str] = []
+    monkeypatch.setattr(
+        window_module,
+        "show_error",
+        lambda _parent, text: blocked.append(text),
+        raising=False,
+    )
+    window = MainWindow(FakeController(), settings=_settings(tmp_path))
+    try:
+        window.error_received.emit(
+            "jog: probe guard stopped: PROBE_EVENT axis=Z dir=-1 state=stopped"
+        )
+        app.processEvents()
+        assert blocked == []
+        assert window.error_modal_count == 1
+        dialog = window.error_dialog_box
+        assert dialog is not None
+        window.alert_received.emit("PROBE_EVENT axis=Z dir=-1 state=stopped")
+        app.processEvents()
+        assert window.alert_modal_count == 0
+        assert window.error_modal_count == 1
+        assert window.error_dialog_box is dialog
+        assert "PROBE_EVENT axis=Z dir=-1 state=stopped" in dialog.text()
+    finally:
+        if window.error_dialog_box is not None:
+            window.error_dialog_box.close()
+        window.close()
+
+
 def test_duplicate_limit_hits_do_not_stack_a_second_modal(
     app: QApplication, tmp_path: Path
 ) -> None:

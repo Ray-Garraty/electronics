@@ -21,7 +21,7 @@ from tools.cnc_sender.motion import (
     set_work_xy_zero,
     wait_idle,
 )
-from tools.cnc_sender.session import Session, SessionError
+from tools.cnc_sender.session import ProbeGuardError, Session, SessionError
 
 REPO_ROOT = Path(__file__).parents[2]
 LIMITS = load_limits_config(REPO_ROOT / "lib" / "machine" / "cnc3020" / "limits.yaml")
@@ -792,3 +792,49 @@ def test_probe_active_blocks_only_z_down_before_wire(tmp_path: Path) -> None:
     assert jog(session, "Z", 1, 1.0, None, LIMITS) == "completed"
     assert fake.state == "Idle"
     session.release()
+
+
+class _GuardOnPollGrbl(FakeGrbl):
+    """Emit PROBE_EVENT during the wait_idle poll, as in the live journal."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._guard_on_poll = False
+
+    def write(self, data: bytes) -> None:
+        line = data.decode("utf-8", errors="replace").strip()
+        if line.startswith("$J=G91 Z-"):
+            self._guard_on_poll = True
+        if line == "?" and self._guard_on_poll:
+            self._guard_on_poll = False
+            self.set_pins("P")
+            self._state = "Idle"
+            self._substate = None
+            self._send("[MSG:PROBE_EVENT axis=Z dir=-1 state=stopped]")
+            self._send("<Idle|MPos:0.000,0.000,-28.776|Pn:P>")
+            return
+        super().write(data)
+
+
+def _assert_z_up_after_guard(tmp_path: Path, fake: FakeGrbl) -> None:
+    session, journal, _fake = _session(tmp_path, fake)
+    with pytest.raises((MotionError, ProbeGuardError), match="probe guard"):
+        jog(session, "Z", -1, 7.0, 500.0, LIMITS)
+    result = jog(session, "Z", 1, 7.0, 500.0, LIMITS)
+    session.release()
+    assert result == "completed"
+    assert "$J=G91 Z+7.000 F500" in fake.written
+    events = list(read_events(journal))
+    assert any(event.type == "probe_guard" for event in events)
+    ends = [event for event in events if event.type == "jog_end"]
+    assert [end.payload.get("outcome") for end in ends] == ["error", "completed"]
+
+
+def test_z_up_jog_is_sent_after_a_probe_guard_stops_z_down_jog(tmp_path: Path) -> None:
+    fake = FakeGrbl()
+    fake.emit_probe_guard_next("stopped", on="$J=G91 Z-")
+    _assert_z_up_after_guard(tmp_path, fake)
+
+
+def test_z_up_jog_is_sent_after_a_probe_guard_during_wait_idle(tmp_path: Path) -> None:
+    _assert_z_up_after_guard(tmp_path, _GuardOnPollGrbl())
