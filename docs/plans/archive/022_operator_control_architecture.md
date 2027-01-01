@@ -667,7 +667,7 @@ uncertainty: med
         - `QT_QPA_PLATFORM=offscreen`; restart log check; `make check`.
       VALIDATES: OC-7.
 
-- [ ] TASK-10: Add the hardware-free full-chain matrix and closing adversarial gate
+- [x] TASK-10: Add the hardware-free full-chain matrix and closing adversarial gate
       DEPENDS ON: TASK-4, TASK-5, TASK-6, TASK-7, TASK-8, TASK-9
       PRECONDITIONS:
         - Host firmware adapter, Session, JobRunner, controller and both GUI cards are green;
@@ -758,6 +758,6 @@ uncertainty: med
 
 Completion rule: the `[x]` checkbox is the single source of truth for a card;
 tick it in the same step as the work, and an unticked card is not done.
-status: in_progress
-current_task: TASK-10
+status: completed
+current_task: none
 last_updated: 2027-01-01
