@@ -199,7 +199,7 @@ uncertainty: med
       SPEC IMPACT: none (evidence only).
       VALIDATES: none (recon evidence for D-1 and D-2).
 
-- [ ] TASK-2: Author the sender live-event architecture spec and ADR
+- [x] TASK-2: Author the sender live-event architecture spec and ADR
       DEPENDS ON: TASK-1
       PRECONDITIONS:
         - `/tmp/opencode/sender_021_recon/RESULTS.md` records the reproduced RED replay.
@@ -510,5 +510,5 @@ uncertainty: med
 Completion rule: the `[x]` checkbox is the single source of truth for a card;
 tick it in the same step as the work, and an unticked card is not done.
 status: pending
-current_task: TASK-2
+current_task: TASK-3
 last_updated: 2027-01-01
