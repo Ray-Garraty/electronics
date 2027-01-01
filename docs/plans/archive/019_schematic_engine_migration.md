@@ -1,8 +1,8 @@
 # Replace diagen with copperhead as the Stage 3 schematic engine
 
 Document type: implementation plan
-Status: in_progress
-Last updated: 2026-12-26
+Status: completed
+Last updated: 2027-01-01
 Normative sources: `README.md` (Stage 3, §7 G3, §11); `AGENTS.md`; `docs/code_style.md`;
 `docs/specs/schematic_generation.md`. On conflict, `README.md` wins.
 
@@ -90,7 +90,7 @@ uncertainty: med
 ## Discovery
 
 - [x] Tree inspected 2026-12-26: HEAD `a9835c8`; staged ADR 0010 and archived plan 018;
-      `docs/plans/019_schematic_engine_migration.md` does not exist yet.
+      `docs/plans/archive/019_schematic_engine_migration.md` does not exist yet.
 - [x] Pilot evidence read: `RESULTS_COPPERHEAD.md` (pin, conversion, determinism,
       round-trip, SVG gaps), ADR 0010, plan 018 D-8/D-13/D-14.
 - [x] Owner surfaces located: `harness/stages/schematic.py`, `diagen_adapter.py`,
@@ -106,7 +106,7 @@ uncertainty: med
       TASK-1; kill-criterion if two draft runs differ or network is required at draft.
 - [ ] G3 label-pair checker is a design decision only: implemented and proven in TASK-2
       behind explicit operator approval.
-- [x] Measured sizes for budgets: `uv.lock` 154,242 B (not loaded); `vendor/diagen`
+- [x] Measured sizes for budgets: `uv.lock` 154,242 B (not loaded); `vendor/diagen/`
       removed by directory scope; board schematic outputs are directory write scopes.
 - [x] TASK-6 split measured 2026-12-26 with `card_context.py` on this plan: TASK-6
       134,284 B (131.1 KiB), TASK-7 139,000 B (135.7 KiB), TASK-8 94,811 B (92.6 KiB),
@@ -397,7 +397,7 @@ Fault classes for the closing TASK-13 run, each RED-first on scratch copies unde
       ACTIONS:
         - Move `render_diagen_svg`, `SemanticPin`, `SemanticPort` and the diagen `Drawing`
           glyph/placement helpers and `from diagen import geom` out of
-          `harness/render/schematic.py` into a new `harness/render/diagen_svg.py`; keep
+          `harness/render/schematic.py` into a new diagen SVG renderer module; keep
           `render_readable_svg`, `validate_readable_svg`, `build_sidecar` and `sidecar_json`
           in `harness/render/schematic.py`.
         - Preserve the names imported by the diagen layout builder and adapter so those
@@ -409,7 +409,7 @@ Fault classes for the closing TASK-13 run, each RED-first on scratch copies unde
         tests/harness/test_copperhead_stage.py -q` exits 0;
         `rg -w diagen harness/render/schematic.py` exits 1 with control
         `rg -c 'render_readable_svg' harness/render/schematic.py` exits 0 with count > 0;
-        `harness/render/diagen_svg.py` contains the moved renderer; `make check` passes.
+        the moved diagen renderer module contains the moved renderer; `make check` passes.
       AFFECTS:
         harness/render/schematic.py
         harness/render/diagen_svg.py
@@ -564,7 +564,7 @@ Fault classes for the closing TASK-13 run, each RED-first on scratch copies unde
         -q`.
       VALIDATES: README §7 G3; docs/specs/schematic_generation.md drawing rules.
 
-- [ ] TASK-10: Migrate both committed boards to copperhead and obtain human G3 approvals
+- [x] TASK-10: Migrate both committed boards to copperhead and obtain human G3 approvals
       DEPENDS ON: TASK-5, TASK-8, TASK-9
       PRECONDITIONS: TASK-5, TASK-8 and TASK-9 are green; both boards' committed `circuit.yaml`
         and `schematic_layout.yaml` are valid; operator available for G3 approval via the
@@ -608,7 +608,7 @@ Fault classes for the closing TASK-13 run, each RED-first on scratch copies unde
         for both boards; `.venv/bin/pytest` relevant circuit/schematic suites.
       VALIDATES: README Stage 3 and §7 G3; board spec approval contract.
 
-- [ ] TASK-11: Remove the diagen engine, tests, dependency and vendored source
+- [x] TASK-11: Remove the diagen engine, tests, dependency and vendored source
       DEPENDS ON: TASK-10
       PRECONDITIONS: both boards G3-approved on copperhead; no production module imports
         diagen; TASK-10 gate green.
@@ -662,7 +662,7 @@ Fault classes for the closing TASK-13 run, each RED-first on scratch copies unde
         tests/checks -q`; `git ls-files vendor/diagen`.
       VALIDATES: D-8; AGENTS DRY/no alternate implementation.
 
-- [ ] TASK-12: Rename CLI/engine labels to copperhead and record the ADR
+- [x] TASK-12: Rename CLI/engine labels to copperhead and record the ADR
       DEPENDS ON: TASK-11
       PRECONDITIONS: TASK-11 removed diagen production modules; TASK-10 approvals exist.
       ACTIONS:
@@ -697,7 +697,7 @@ Fault classes for the closing TASK-13 run, each RED-first on scratch copies unde
         updated CLI tests).
       VALIDATES: ADR 0010 follow-up; AGENTS repo-shape provenance.
 
-- [ ] TASK-13: Closing adversarial run and residual live-item record
+- [x] TASK-13: Closing adversarial run and residual live-item record
       DEPENDS ON: TASK-12
       PRECONDITIONS: TASK-12 is green; both boards approved; TASK-1 recon artifacts retained.
       ACTIONS:
@@ -749,6 +749,6 @@ Fault classes for the closing TASK-13 run, each RED-first on scratch copies unde
 
 Completion rule: the `[x]` checkbox is the single source of truth for a card; tick it in
 the same step as the work, and an unticked card is not done.
-status: in_progress
-current_task: TASK-10
-last_updated: 2026-12-27
+status: completed
+current_task: none
+last_updated: 2027-01-01
