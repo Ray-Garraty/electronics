@@ -11,8 +11,11 @@ from typing import cast
 
 import yaml
 
+from harness.common.decisions import DecisionError, approval_for
+from harness.common.hashing import sha256_file_or_none
 from harness.common.identifiers import ID_PATTERN, VARIANT_PATTERN
 from harness.schemas.manifest import INVENTORY_SCHEMA, ManifestError, validate_document
+from tools.cnc_sender.gui.job_sources import list_nc_files
 
 
 class JobToolError(Exception):
@@ -166,6 +169,57 @@ def _parse_generated(root: Path, board_id: str, tool_id: str, stdout: str) -> Ge
     )
 
 
+def has_approved_routing(repo_root: Path, board_id: str) -> bool:
+    if ID_PATTERN.fullmatch(board_id) is None:
+        return False
+    board_root = _board_dir(repo_root, board_id)
+    if board_root is None:
+        return False
+    board_sha = sha256_file_or_none(board_root / "design" / "board.kicad_pcb")
+    if board_sha is None:
+        return False
+    try:
+        decision = approval_for(board_root, "G5")
+    except DecisionError:
+        return False
+    if decision is None or not decision.approved:
+        return False
+    return decision.hashes.get("board_sha256") == board_sha
+
+
+def generate_board_nc(repo_root: Path, board_id: str) -> tuple[Path, ...]:
+    if ID_PATTERN.fullmatch(board_id) is None:
+        raise JobToolError(f"некорректный id платы: {board_id}")
+    root = repo_root.resolve()
+    command = [
+        sys.executable,
+        "-m",
+        "harness.cli.main",
+        "gcode",
+        "--board",
+        board_id,
+        "--reason",
+        "cnc_sender GUI: full NC package via pcb2gcode",
+    ]
+    try:
+        result = subprocess.run(  # noqa: S603  # GUI: explicit argv, harness CLI generation
+            command,
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError as exc:
+        raise JobToolError(f"не удалось запустить генерацию NC: {exc}") from exc
+    if result.returncode != 0:
+        detail = result.stderr.strip() or result.stdout.strip() or f"код {result.returncode}"
+        raise JobToolError(detail)
+    files = list_nc_files(root, board_id)
+    if not files:
+        raise JobToolError("harness gcode не создал NC-файлы")
+    return files
+
+
 def generate_isolation_job(repo_root: Path, board_id: str, tool_id: str) -> GeneratedIsolation:
     if ID_PATTERN.fullmatch(board_id) is None:
         raise JobToolError(f"некорректный id платы: {board_id}")
@@ -203,7 +257,9 @@ __all__ = [
     "JobToolError",
     "VBitOption",
     "default_tool_id",
+    "generate_board_nc",
     "generate_isolation_job",
+    "has_approved_routing",
     "isolation_side",
     "list_isolation_tools",
 ]

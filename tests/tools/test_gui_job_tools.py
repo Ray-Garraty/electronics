@@ -7,11 +7,14 @@ from typing import Any
 
 import pytest
 
+from harness.common.hashing import sha256_file
 from tools.cnc_sender.gui.job_tools import (
     GeneratedIsolation,
     JobToolError,
     default_tool_id,
+    generate_board_nc,
     generate_isolation_job,
+    has_approved_routing,
     isolation_side,
     list_isolation_tools,
 )
@@ -123,6 +126,91 @@ def test_isolation_side(name: str, expected: str | None) -> None:
 
 def _run_result(stdout: str = "", stderr: str = "", returncode: int = 0) -> Any:
     return subprocess.CompletedProcess(["cmd"], returncode, stdout, stderr)
+
+
+def _write_g5_approval(board: Path, pcbs_sha: str, *, approved: bool = True) -> None:
+    path = board / "spec" / "decisions.md"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "```yaml\n"
+        "gate: G5\n"
+        f"approved: {str(approved).lower()}\n"
+        "date: 2026-01-01\n"
+        "actor: operator\n"
+        "rationale: test approval\n"
+        f"board_sha256: {pcbs_sha}\n"
+        "```\n",
+        encoding="utf-8",
+    )
+
+
+def test_has_approved_routing_matches_g5_and_current_board(tmp_path: Path) -> None:
+    board = _board(tmp_path)
+    pcb = board / "design" / "board.kicad_pcb"
+    pcb.parent.mkdir(parents=True)
+    pcb.write_text("v1\n", encoding="utf-8")
+    assert not has_approved_routing(tmp_path, "alpha")
+    _write_g5_approval(board, sha256_file(pcb))
+    assert has_approved_routing(tmp_path, "alpha")
+    pcb.write_text("v2\n", encoding="utf-8")
+    assert not has_approved_routing(tmp_path, "alpha")
+
+
+def test_has_approved_routing_rejects_unapproved_and_malformed(tmp_path: Path) -> None:
+    board = _board(tmp_path)
+    pcb = board / "design" / "board.kicad_pcb"
+    pcb.parent.mkdir(parents=True)
+    pcb.write_text("v1\n", encoding="utf-8")
+    _write_g5_approval(board, sha256_file(pcb), approved=False)
+    assert not has_approved_routing(tmp_path, "alpha")
+    (board / "spec" / "decisions.md").write_text("```yaml\nnot: [valid\n```\n", encoding="utf-8")
+    assert not has_approved_routing(tmp_path, "alpha")
+
+
+def test_generate_board_nc_invokes_gcode_cli_and_returns_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    board = _board(tmp_path)
+    gcode = board / "gcode"
+    gcode.mkdir()
+    expected = gcode / "01_isolation_top.nc"
+    expected.write_text("G0\n", encoding="utf-8")
+    calls: list[tuple[list[str], Path]] = []
+
+    def fake_run(command: list[str], **kwargs: Any) -> Any:
+        calls.append((command, kwargs["cwd"]))
+        return _run_result(stdout="PASS: G7\n")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    files = generate_board_nc(tmp_path, "alpha")
+    assert files == (expected.resolve(),)
+    command, cwd = calls[0]
+    assert command[1:4] == ["-m", "harness.cli.main", "gcode"]
+    assert command[4:6] == ["--board", "alpha"]
+    assert "--reason" in command
+    assert cwd == tmp_path.resolve()
+
+
+def test_generate_board_nc_requires_generated_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _board(tmp_path)
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: _run_result(stdout="PASS\n"))
+    with pytest.raises(JobToolError, match="не создал"):
+        generate_board_nc(tmp_path, "alpha")
+
+
+def test_generate_board_nc_surfaces_cli_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _board(tmp_path)
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *args, **kwargs: _run_result(stderr="FAIL: G7\n", returncode=1),
+    )
+    with pytest.raises(JobToolError, match="G7"):
+        generate_board_nc(tmp_path, "alpha")
 
 
 def test_generate_invokes_harness_cli_and_resolves_paths(

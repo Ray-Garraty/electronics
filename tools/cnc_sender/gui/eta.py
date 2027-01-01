@@ -16,8 +16,14 @@ _MAX_GAP_S = 2.0
 class EtaTracker:
     """Estimate remaining time from progress samples; paused time is excluded."""
 
-    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(
+        self,
+        clock: Callable[[], float] = time.monotonic,
+        *,
+        formatter: Callable[[float], str] | None = None,
+    ) -> None:
         self._clock = clock
+        self._formatter = format_duration if formatter is None else formatter
         self._started = False
         self._running = False
         self._run_started_at = 0.0
@@ -85,7 +91,7 @@ class EtaTracker:
         if done <= 0 or now < _MIN_ELAPSED_S:
             return ETA_PLACEHOLDER
         if done >= total:
-            return "ETA: 0 с"
+            return f"ETA: {self._formatter(0.0)}"
         if len(self._samples) < 2:
             return ETA_PLACEHOLDER
         anchor_time, anchor_done = self._samples[0]
@@ -96,7 +102,7 @@ class EtaTracker:
         eta_seconds = (total - done) * span_time / span_done
         if not math.isfinite(eta_seconds) or eta_seconds > _MAX_REASONABLE_S:
             return ETA_PLACEHOLDER
-        return f"ETA: {format_duration(eta_seconds)}"
+        return f"ETA: {self._formatter(eta_seconds)}"
 
 
 def format_duration(seconds: float) -> str:
@@ -108,3 +114,9 @@ def format_duration(seconds: float) -> str:
         return f"{minutes} мин {remainder:02d} с"
     hours, minutes = divmod(minutes, 60)
     return f"{hours} ч {minutes:02d} мин"
+
+
+def format_mmss(seconds: float) -> str:
+    total = max(0, round(seconds))
+    minutes, remainder = divmod(total, 60)
+    return f"{minutes:02d}:{remainder:02d}"

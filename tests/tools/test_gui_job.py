@@ -79,10 +79,117 @@ def test_board_without_nc_shows_empty_state(app: QApplication, tmp_path: Path) -
     panel = _panel(tmp_path)
     emitted: list[str] = []
     panel.load_requested.connect(emitted.append)
+    assert panel.generate_button.isHidden()
     panel.board_combo.setCurrentIndex(panel.board_combo.findData("empty"))
     assert panel.file_combo.currentText() == "Нет NC-файлов"
     assert not panel.file_combo.isEnabled()
+    assert not panel.generate_button.isHidden()
+    assert panel.generate_button.isEnabled()
     assert emitted == []
+
+
+def _approve_routing(board: Path) -> None:
+    from harness.common.hashing import sha256_file
+
+    pcb = board / "design" / "board.kicad_pcb"
+    pcb.parent.mkdir(parents=True)
+    pcb.write_text("(kicad_pcb)\n", encoding="utf-8")
+    decisions = board / "spec" / "decisions.md"
+    decisions.parent.mkdir(parents=True)
+    decisions.write_text(
+        "```yaml\n"
+        "gate: G5\n"
+        "approved: true\n"
+        "date: 2026-01-01\n"
+        "actor: operator\n"
+        "rationale: test approval\n"
+        f"board_sha256: {sha256_file(pcb)}\n"
+        "```\n",
+        encoding="utf-8",
+    )
+
+
+def test_generate_button_generates_full_nc_package_for_empty_board(
+    app: QApplication, tmp_path: Path
+) -> None:
+    _tool_repo(tmp_path)
+    empty = tmp_path / "boards" / "beta"
+    empty.mkdir()
+    (empty / "board.yaml").write_text("machine: test\n", encoding="utf-8")
+    _approve_routing(empty)
+    generated = empty / "gcode" / "01_isolation_top.nc"
+    calls: list[tuple[Path, str]] = []
+
+    def fake_generator(repo_root: Path, board_id: str) -> object:
+        calls.append((repo_root, board_id))
+        generated.parent.mkdir(parents=True, exist_ok=True)
+        generated.write_text("G0 X0\n", encoding="utf-8")
+        return (generated,)
+
+    panel = JobPanel(repo_root=tmp_path, board_generator=fake_generator)
+    panel.set_connected(True)
+    panel.set_ready(True)
+    messages: list[str] = []
+    panel.alert_requested.connect(messages.append)
+    assert panel.generate_button.isHidden()
+    panel.board_combo.setCurrentIndex(panel.board_combo.findData("beta"))
+    assert not panel.generate_button.isHidden()
+    panel.generate_button.click()
+    _wait_until(lambda: panel.file_combo.findData(str(generated)) >= 0)
+    assert calls == [(tmp_path, "beta")]
+    assert messages == []
+    assert panel.generate_button.isHidden()
+
+
+def test_generate_button_failure_alerts_without_reverting_tool(
+    app: QApplication, tmp_path: Path
+) -> None:
+    from tools.cnc_sender.gui.job_tools import JobToolError
+
+    _tool_repo(tmp_path)
+    empty = tmp_path / "boards" / "beta"
+    empty.mkdir()
+    (empty / "board.yaml").write_text("machine: test\n", encoding="utf-8")
+    _approve_routing(empty)
+
+    def fake_generator(repo_root: Path, board_id: str) -> object:
+        raise JobToolError("pcb2gcode упал")
+
+    panel = JobPanel(repo_root=tmp_path, board_generator=fake_generator)
+    panel.set_connected(True)
+    panel.set_ready(True)
+    messages: list[str] = []
+    panel.alert_requested.connect(messages.append)
+    panel.board_combo.setCurrentIndex(panel.board_combo.findData("beta"))
+    panel.generate_button.click()
+    _wait_until(lambda: bool(messages))
+    assert "pcb2gcode упал" in messages[-1]
+    assert not panel.generate_button.isHidden()
+    assert panel.generate_button.isEnabled()
+
+
+def test_generate_button_requires_approved_routing(app: QApplication, tmp_path: Path) -> None:
+    _tool_repo(tmp_path)
+    empty = tmp_path / "boards" / "beta"
+    empty.mkdir()
+    (empty / "board.yaml").write_text("machine: test\n", encoding="utf-8")
+    calls: list[tuple[Path, str]] = []
+    messages: list[str] = []
+
+    def fake_generator(repo_root: Path, board_id: str) -> object:
+        calls.append((repo_root, board_id))
+        return ()
+
+    panel = JobPanel(repo_root=tmp_path, board_generator=fake_generator)
+    panel.set_connected(True)
+    panel.set_ready(True)
+    panel.alert_requested.connect(messages.append)
+    panel.board_combo.setCurrentIndex(panel.board_combo.findData("beta"))
+    panel.generate_button.click()
+    assert messages == ["Сначала утвердите трассировку платы (G5)."]
+    assert calls == []
+    assert not panel.generate_button.isHidden()
+    assert panel.generate_button.isEnabled()
 
 
 def test_refresh_preserves_board_and_file_selection(app: QApplication, tmp_path: Path) -> None:
@@ -243,18 +350,18 @@ def test_job_eta_tracks_progress_and_excludes_pause(app: QApplication) -> None:
     assert panel.eta.text() == "ETA: —"
     now[0] = 112.0
     panel.set_progress(2, 6)
-    assert panel.eta.text() == "ETA: 22 с"
+    assert panel.eta.text() == "ETA: 00:22"
     panel.update_job(JobState(status="paused", line_count=6, lines_sent=2))
     now[0] = 500.0
     panel.update_job(JobState(status="running", line_count=6, lines_sent=2))
     now[0] = 503.0
     panel.set_progress(3, 6)
-    assert panel.eta.text() == "ETA: 13 с"
+    assert panel.eta.text() == "ETA: 00:13"
     now[0] = 520.0
     panel.set_progress(6, 6)
-    assert panel.eta.text() == "ETA: 0 с"
+    assert panel.eta.text() == "ETA: 00:00"
     panel.update_job(JobState(status="completed", line_count=6, lines_sent=6))
-    assert panel.eta.text() == "ETA: 0 с"
+    assert panel.eta.text() == "ETA: 00:00"
     panel.update_job(JobState(status="failed", line_count=6, lines_sent=3))
     assert panel.eta.text() == "ETA: —"
     panel.reset()
@@ -273,7 +380,30 @@ def test_job_eta_ignores_long_stalls(app: QApplication) -> None:
         panel.set_progress(done, 100)
     now[0] = 175.0
     panel.set_progress(11, 100)
-    assert panel.eta.text() == "ETA: 1 мин 45 с"
+    assert panel.eta.text() == "ETA: 01:45"
+
+
+def test_job_eta_display_updates_at_most_every_three_seconds(app: QApplication) -> None:
+    panel = _panel()
+    now = [100.0]
+    panel._clock = lambda: now[0]
+    panel.set_loaded(_plan())
+    panel.update_job(JobState(status="running", line_count=100, lines_sent=0))
+    now[0] = 109.0
+    panel.set_progress(1, 100)
+    assert panel.eta.text() == "ETA: —"
+    now[0] = 110.5
+    panel.set_progress(2, 100)
+    assert panel.eta.text() == "ETA: —"
+    now[0] = 112.0
+    panel.set_progress(3, 100)
+    assert panel.eta.text() == "ETA: 06:28"
+    now[0] = 114.9
+    panel.set_progress(5, 100)
+    assert panel.eta.text() == "ETA: 06:28"
+    now[0] = 115.0
+    panel.set_progress(6, 100)
+    assert panel.eta.text() == "ETA: 03:41"
 
 
 def test_job_controls_require_ready_and_keep_stop_available(app: QApplication) -> None:

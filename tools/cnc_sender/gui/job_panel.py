@@ -23,14 +23,16 @@ from PySide6.QtWidgets import (
 )
 
 from tools.cnc_sender.gui.controls import SLIDER_STYLE, NumberField, SmoothSlider
-from tools.cnc_sender.gui.eta import ETA_PLACEHOLDER, EtaTracker
+from tools.cnc_sender.gui.eta import ETA_PLACEHOLDER, EtaTracker, format_mmss
 from tools.cnc_sender.gui.icons import svg_icon
 from tools.cnc_sender.gui.job_sources import list_boards, list_nc_files
 from tools.cnc_sender.gui.job_tools import (
     GeneratedIsolation,
     VBitOption,
     default_tool_id,
+    generate_board_nc,
     generate_isolation_job,
+    has_approved_routing,
     isolation_side,
     list_isolation_tools,
 )
@@ -43,6 +45,8 @@ from tools.cnc_sender.job import (
 )
 from tools.cnc_sender.runtime import find_repo_root
 from tools.cnc_sender.state import JobState
+
+_ETA_RENDER_INTERVAL_S = 3.0
 
 _PLAY_SVG = """\
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
@@ -88,6 +92,7 @@ class JobPanel(QWidget):
         *,
         repo_root: Path | None = None,
         tool_generator: Callable[[Path, str, str], GeneratedIsolation] | None = None,
+        board_generator: Callable[[Path, str], object] | None = None,
     ) -> None:
         super().__init__(parent)
         self.repo_root = find_repo_root() if repo_root is None else repo_root
@@ -111,11 +116,14 @@ class JobPanel(QWidget):
         self._generating = False
         self._generation_token = 0
         self._pending_generation: tuple[str, str, str] | None = None
+        self._pending_board_generation: str | None = None
         self._generated: dict[tuple[str, str], GeneratedIsolation] = {}
         self._tool_generator = generate_isolation_job if tool_generator is None else tool_generator
+        self._board_generator = generate_board_nc if board_generator is None else board_generator
         self._status = "idle"
         self._clock: Callable[[], float] = time.monotonic
-        self._eta = EtaTracker(clock=lambda: self._clock())
+        self._eta = EtaTracker(clock=lambda: self._clock(), formatter=format_mmss)
+        self._eta_rendered_at: float | None = None
         self._loaded_sha256: str | None = None
         self.board_combo = _JobComboBox()
         self.file_combo = _JobComboBox()
@@ -123,6 +131,7 @@ class JobPanel(QWidget):
         self.tool_combo = _JobComboBox()
         self.tool_combo.setToolTip("V-фреза из реестра станка")
         self.refresh_button = QPushButton("Обновить")
+        self.generate_button = QPushButton("Сгенерировать")
         self.lines_label = QLabel("")
         self.lines_label.setVisible(False)
         color = self.palette().color(QPalette.ColorRole.ButtonText).name()
@@ -169,6 +178,7 @@ class JobPanel(QWidget):
         self.tool_combo.popup_opening.connect(self.refresh_sources)
         self.generation_finished.connect(self._on_generation_finished)
         self.refresh_button.clicked.connect(self.refresh_sources)
+        self.generate_button.clicked.connect(self._on_generate_clicked)
         self.run_button.clicked.connect(self._on_run_clicked)
         self.pause_button.clicked.connect(self._on_pause_clicked)
         forms = QGridLayout()
@@ -176,24 +186,21 @@ class JobPanel(QWidget):
         forms.addWidget(self.board_combo, 0, 1)
         forms.addWidget(self.refresh_button, 0, 2)
         forms.addWidget(QLabel("NC-файл"), 1, 0)
-        forms.addWidget(self.file_combo, 1, 1, 1, 2)
+        forms.addWidget(self.file_combo, 1, 1)
+        forms.addWidget(self.generate_button, 1, 2)
         forms.addWidget(QLabel("V-фреза"), 2, 0)
         forms.addWidget(self.tool_combo, 2, 1, 1, 2)
         forms.setColumnStretch(0, 0)
         forms.setColumnStretch(1, 1)
         forms.setColumnStretch(2, 0)
-        buttons = QHBoxLayout()
-        buttons.addWidget(self.run_button)
-        buttons.addWidget(self.pause_button)
-        buttons.addStretch(1)
         depth_row = QHBoxLayout()
         depth_title = QLabel("Глубина Z, %")
         depth_title.setAlignment(Qt.AlignmentFlag.AlignVCenter)
         depth_row.addWidget(depth_title)
         depth_row.addWidget(self.depth_slider, 1)
         depth_row.addWidget(self.depth_field)
+        depth_row.addWidget(self.use_map)
         map_row = QHBoxLayout()
-        map_row.addWidget(self.use_map)
         map_row.addStretch(1)
         map_row.addWidget(
             self.lines_label,
@@ -202,10 +209,15 @@ class JobPanel(QWidget):
         )
         layout = QVBoxLayout(self)
         layout.addLayout(forms)
-        layout.addLayout(buttons)
         layout.addLayout(depth_row)
         layout.addLayout(map_row)
+        buttons = QWidget()
+        buttons_layout = QHBoxLayout(buttons)
+        buttons_layout.setContentsMargins(0, 0, 0, 0)
+        buttons_layout.addWidget(self.run_button)
+        buttons_layout.addWidget(self.pause_button)
         progress_row = QHBoxLayout()
+        progress_row.addWidget(buttons, 0, Qt.AlignmentFlag.AlignLeft)
         progress_row.addWidget(self.progress, 1)
         progress_row.addWidget(self.eta)
         layout.addLayout(progress_row)
@@ -265,6 +277,7 @@ class JobPanel(QWidget):
         self.lines_label.setText(f"0 / {plan.line_count}")
         self.lines_label.setVisible(True)
         self._eta.reset()
+        self._eta_rendered_at = None
         self.eta.setText(ETA_PLACEHOLDER)
         self.eta.setVisible(True)
         self.progress.setVisible(True)
@@ -287,6 +300,7 @@ class JobPanel(QWidget):
         self.progress.setValue(0)
         self.progress.setVisible(False)
         self._eta.reset()
+        self._eta_rendered_at = None
         self.eta.setText(ETA_PLACEHOLDER)
         self.eta.setVisible(False)
         self._apply_state()
@@ -302,6 +316,7 @@ class JobPanel(QWidget):
         if job.status == "running":
             if previous not in {"running", "paused"}:
                 self._eta.begin()
+                self._eta_rendered_at = None
                 self.eta.setText(ETA_PLACEHOLDER)
             elif previous == "paused":
                 self._eta.resume()
@@ -309,6 +324,7 @@ class JobPanel(QWidget):
             self._eta.pause()
         elif job.status in {"aborted", "failed"}:
             self._eta.reset()
+            self._eta_rendered_at = None
             self.eta.setText(ETA_PLACEHOLDER)
         if job.status in {"running", "paused"} and job.file_sha256 is not None:
             self._loaded_sha256 = job.file_sha256
@@ -327,7 +343,16 @@ class JobPanel(QWidget):
         maximum = max(total, 1)
         self.progress.setRange(0, maximum)
         self.progress.setValue(min(done, maximum))
-        self.eta.setText(self._eta.update(done, total))
+        text = self._eta.update(done, total)
+        if total <= 0 or done < 0:
+            self._eta_rendered_at = None
+            self.eta.setText(text)
+            return
+        now = self._clock()
+        due = self._eta_rendered_at is None or now - self._eta_rendered_at >= _ETA_RENDER_INTERVAL_S
+        if due or done >= total:
+            self._eta_rendered_at = now
+            self.eta.setText(text)
 
     def _on_board_changed(self, _index: int) -> None:
         if self._syncing_sources:
@@ -430,25 +455,46 @@ class JobPanel(QWidget):
         self.load_requested.emit(str(path))
 
     def _start_generation(self, board_id: str, tool_id: str, side: str) -> None:
+        self._start_generation_worker(
+            pending=(board_id, tool_id, side),
+            pending_board=None,
+            work=lambda: self._tool_generator(self.repo_root, board_id, tool_id),
+        )
+
+    def _start_board_generation(self, board_id: str) -> None:
+        self._start_generation_worker(
+            pending=None,
+            pending_board=board_id,
+            work=lambda: self._board_generator(self.repo_root, board_id),
+        )
+
+    def _start_generation_worker(
+        self,
+        *,
+        pending: tuple[str, str, str] | None,
+        pending_board: str | None,
+        work: Callable[[], object],
+    ) -> None:
         self._generation_token += 1
         token = self._generation_token
         self._generating = True
-        self._pending_generation = (board_id, tool_id, side)
+        self._pending_generation = pending
+        self._pending_board_generation = pending_board
         self._loaded = False
         self.lines_label.setText("Генерация NC…")
         self.lines_label.setVisible(True)
         self._apply_state()
 
-        def work() -> None:
+        def run() -> None:
             try:
-                result = self._tool_generator(self.repo_root, board_id, tool_id)
+                result = work()
             except Exception as exc:
                 detail = str(exc).strip() or exc.__class__.__name__
                 self.generation_finished.emit((token, None, detail))
                 return
             self.generation_finished.emit((token, result, None))
 
-        threading.Thread(target=work, name="job-nc-generate", daemon=True).start()
+        threading.Thread(target=run, name="job-nc-generate", daemon=True).start()
 
     def _on_generation_finished(self, payload: object) -> None:
         if not isinstance(payload, tuple) or len(payload) != 3:
@@ -458,9 +504,14 @@ class JobPanel(QWidget):
             return
         self._generating = False
         pending = self._pending_generation
+        pending_board = self._pending_board_generation
         self._pending_generation = None
+        self._pending_board_generation = None
         if error is not None:
-            self._generation_failed(str(error))
+            self._generation_failed(str(error), revert_tool=pending is not None)
+            return
+        if pending_board is not None:
+            self._finish_board_generation(pending_board, result)
             return
         if not isinstance(result, GeneratedIsolation):
             self._generation_failed("генератор вернул неожиданный результат")
@@ -471,12 +522,11 @@ class JobPanel(QWidget):
             return
         board_id, tool_id, side = pending
         current = self.file_combo.currentData()
+        current_file = current if isinstance(current, str) and current else ""
         if (
             self.board_combo.currentData() != board_id
             or self._tool_id != tool_id
-            or not isinstance(current, str)
-            or not current
-            or isolation_side(Path(current)) != side
+            or (current_file and isolation_side(Path(current_file)) != side)
         ):
             self._apply_state()
             return
@@ -487,10 +537,24 @@ class JobPanel(QWidget):
         self.lines_label.setVisible(False)
         self._emit_load(target)
 
-    def _generation_failed(self, detail: str) -> None:
+    def _finish_board_generation(self, board_id: str, result: object) -> None:
+        if not isinstance(result, tuple) or not result:
+            self._generation_failed("генератор не вернул NC-файлы", revert_tool=False)
+            return
+        if self.board_combo.currentData() != board_id:
+            self._apply_state()
+            return
+        self.lines_label.setVisible(False)
+        self.refresh_sources()
+
+    def _generation_failed(self, detail: str, *, revert_tool: bool = True) -> None:
         self.lines_label.setText("")
         self.lines_label.setVisible(False)
         self.alert_requested.emit(f"ошибка генерации NC: {detail}")
+        if not revert_tool:
+            self._loaded = False
+            self._apply_state()
+            return
         fallback = self._default_tool_id
         if fallback is None and self._previous_tool_id in self._tools_by_id:
             fallback = self._previous_tool_id
@@ -513,16 +577,15 @@ class JobPanel(QWidget):
         self._generation_token += 1
         self._generating = False
         self._pending_generation = None
+        self._pending_board_generation = None
 
     def _fill_files(self, preferred_file: str) -> None:
         board_id = self.board_combo.currentData()
-        files = (
-            list_nc_files(self.repo_root, board_id)
-            if isinstance(board_id, str) and board_id
-            else ()
-        )
+        has_board = isinstance(board_id, str) and bool(board_id)
+        files = list_nc_files(self.repo_root, board_id) if has_board else ()
         self._file_count = len(files)
         self.file_combo.clear()
+        self.generate_button.setVisible(has_board and not files)
         if not files:
             self.file_combo.addItem("Нет NC-файлов", "")
             self.file_combo.setCurrentIndex(0)
@@ -566,6 +629,17 @@ class JobPanel(QWidget):
         elif self._status == "running":
             self.pause_requested.emit()
 
+    def _on_generate_clicked(self) -> None:
+        if self._generating:
+            return
+        board_id = self.board_combo.currentData()
+        if not isinstance(board_id, str) or not board_id:
+            return
+        if not has_approved_routing(self.repo_root, board_id):
+            self.alert_requested.emit("Сначала утвердите трассировку платы (G5).")
+            return
+        self._start_board_generation(board_id)
+
     def _apply_state(self) -> None:
         base = self._connected and not self._busy
         running = self._status in {"running", "paused"} or self._busy
@@ -574,6 +648,7 @@ class JobPanel(QWidget):
         self.board_combo.setEnabled(controls and self._board_count > 0)
         self.file_combo.setEnabled(controls and self._file_count > 0)
         self.refresh_button.setEnabled(controls)
+        self.generate_button.setEnabled(controls and self._file_count == 0)
         tool_enabled = (
             controls and self._tool_count > 0 and self._selected_isolation_side() is not None
         )
