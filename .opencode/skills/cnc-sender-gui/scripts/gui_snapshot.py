@@ -32,7 +32,7 @@ def _say(message: str) -> None:
 
 
 def _repo_root() -> Path:
-    # .opencode/skills/gui-polish/scripts/gui_snapshot.py -> repo root
+    # .opencode/skills/cnc-sender-gui/scripts/gui_snapshot.py -> repo root
     return Path(__file__).resolve().parents[4]
 
 

@@ -1,6 +1,6 @@
 """Live GUI control for cnc_sender: process lifecycle and serial-port helpers.
 
-This module is the single implementation behind the cnc-sender-live-debug skill
+This module is the single implementation behind the cnc-sender-gui skill
 scripts and the repository GUI launcher wrappers. It starts, restarts and kills
 the detached pcb-sender GUI process and inspects or frees the CNC serial port
 while the operator is debugging a live machine. It never sends motion commands
