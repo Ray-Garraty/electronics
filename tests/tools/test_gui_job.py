@@ -112,9 +112,33 @@ def test_start_emits_the_map_flag(app: QApplication) -> None:
     assert received == [False]
     panel.set_map_available(True)
     assert panel.use_map.isEnabled()
-    panel.use_map.setChecked(True)
+    assert panel.use_map.isChecked()
     panel.run_button.click()
     assert received[-1] is True
+
+
+def test_loading_a_height_map_checks_the_use_map_checkbox(app: QApplication) -> None:
+    panel = _panel()
+    panel.set_connected(True)
+    panel.set_loaded(_plan())
+    assert not panel.use_map.isChecked()
+    panel.set_map_available(True)
+    assert panel.use_map.isChecked()
+    panel.set_ready(True)
+    assert panel.use_map.isChecked()
+    assert panel.use_map.isEnabled()
+
+
+def test_map_loaded_before_ready_stays_checked_when_ready_arrives(app: QApplication) -> None:
+    panel = _panel()
+    panel.set_loaded(_plan())
+    panel.set_ready(False)
+    panel.set_map_available(True)
+    assert panel.use_map.isChecked()
+    assert not panel.use_map.isEnabled()
+    panel.set_ready(True)
+    assert panel.use_map.isChecked()
+    assert panel.use_map.isEnabled()
 
 
 def test_map_checkbox_stays_checked_while_the_job_runs(app: QApplication) -> None:

@@ -1040,7 +1040,7 @@ def test_disconnect_clears_loaded_job_map_and_use_map_from_the_window(
         window.map_ready.emit(load_map(MAPS / "candle_v3_3x2_lf.map"))
         app.processEvents()
         assert job_panel.use_map.isEnabled()
-        assert not job_panel.use_map.isChecked()
+        assert job_panel.use_map.isChecked()
     finally:
         window.close()
 
