@@ -117,6 +117,22 @@ def test_start_emits_the_map_flag(app: QApplication) -> None:
     assert received[-1] is True
 
 
+def test_map_checkbox_stays_checked_while_the_job_runs(app: QApplication) -> None:
+    panel = _panel()
+    panel.set_loaded(_plan())
+    panel.set_map_available(True)
+    panel.use_map.setChecked(True)
+    assert panel.use_map.isChecked()
+    panel.update_job(JobState(status="running", line_count=9390, lines_sent=0, lines_skipped=180))
+    assert panel.use_map.isChecked()
+    assert not panel.use_map.isEnabled()
+    panel.update_job(JobState(status="completed", line_count=9390, lines_sent=9390))
+    assert panel.use_map.isChecked()
+    assert panel.use_map.isEnabled()
+    panel.reset()
+    assert not panel.use_map.isChecked()
+
+
 def test_job_status_drives_the_buttons(app: QApplication) -> None:
     panel = _panel()
     panel.set_loaded(_plan())
