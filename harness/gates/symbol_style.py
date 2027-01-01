@@ -126,7 +126,7 @@ def _kind_from_block(block: str) -> str:
     return UNKNOWN
 
 
-def _kind_from_lib_id(lib_id: str) -> str:
+def kind_from_lib_id(lib_id: str) -> str:
     name = lib_id.rsplit(":", 1)[-1].upper()
     for exact, prefixes, kind in _LIB_KINDS:
         if name in exact or name.startswith(prefixes):
@@ -772,7 +772,7 @@ def check_board_symbols(board_root: Path, *, visual: bool = False) -> None:
         symbol = symbols.get(lib_id)
         if symbol is None:
             continue
-        kind = kinds.get(reference) or _kind_from_lib_id(lib_id)
+        kind = kinds.get(reference) or kind_from_lib_id(lib_id)
         label = f"{GATE}: {reference} ({lib_id})"
         if visual:
             check_symbol(symbol, kind, label)
@@ -798,4 +798,5 @@ __all__ = [
     "check_board_symbols",
     "check_symbol",
     "check_symbol_legacy",
+    "kind_from_lib_id",
 ]

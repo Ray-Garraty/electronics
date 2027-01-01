@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from typing import cast
 
 from harness.gates.circuit import CanonicalCircuit
-from harness.gates.connectivity import library_pins, placed_pins
+from harness.gates.connectivity import library_pins, placed_pins, transform_point
 from harness.gates.schematic import body_boxes_for
 from harness.gates.sexpr import (
     Node,
@@ -21,6 +21,7 @@ from harness.gates.sexpr import (
     quote,
     scalar,
 )
+from harness.gates.symbol_style import RESISTOR, kind_from_lib_id
 
 GRID = 1.27
 _AT_RE = re.compile(r"\(at (-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?)( -?\d+(?:\.\d+)?)?\)")
@@ -51,6 +52,19 @@ _TITLE_BASE_DY = 2.0
 
 class SchematicPlacementError(Exception):
     """The generated schematic cannot satisfy the declared block placement."""
+
+
+@dataclass(frozen=True)
+class _DividerPair:
+    upper: str
+    lower: str
+    mid_net: str
+    top_net: str
+    bottom_net: str
+    upper_top_pin: str
+    upper_mid_pin: str
+    lower_mid_pin: str
+    lower_bottom_pin: str
 
 
 def _num(value: float) -> str:
@@ -291,6 +305,382 @@ def _route(
             continue
         return segments
     return None
+
+
+def _divider_pairs(circuit: CanonicalCircuit) -> list[_DividerPair]:  # noqa: C901
+    pin_net: dict[tuple[str, str], str] = {}
+    for net, nodes in circuit.nets.items():
+        for ref, pin in nodes:
+            pin_net[(ref, pin)] = net
+    resistors: dict[str, dict[str, str]] = {}
+    for ref, part in sorted(circuit.parts.items()):
+        if len(part.pins) != 2 or kind_from_lib_id(part.symbol) != RESISTOR:
+            continue
+        nets = {pin: pin_net.get((ref, pin)) for pin in sorted(part.pins)}
+        if all(net is not None for net in nets.values()):
+            resistors[ref] = {pin: str(net) for pin, net in nets.items()}
+    pairs: list[_DividerPair] = []
+    used: set[str] = set()
+    for upper in sorted(resistors):
+        if upper in used:
+            continue
+        for lower in sorted(resistors):
+            if lower == upper or lower in used:
+                continue
+            shared = [
+                (up_pin, lo_pin, up_net)
+                for up_pin, up_net in resistors[upper].items()
+                for lo_pin, lo_net in resistors[lower].items()
+                if up_net == lo_net
+            ]
+            if len(shared) != 1:
+                continue
+            up_mid_pin, lo_mid_pin, mid_net = shared[0]
+            up_top_pin = next(pin for pin in resistors[upper] if pin != up_mid_pin)
+            lo_bottom_pin = next(pin for pin in resistors[lower] if pin != lo_mid_pin)
+            top_net = resistors[upper][up_top_pin]
+            bottom_net = resistors[lower][lo_bottom_pin]
+            if circuit.rails.get(bottom_net) != "gnd":
+                continue
+            if circuit.rails.get(top_net) == "gnd":
+                continue
+            pairs.append(
+                _DividerPair(
+                    upper=upper,
+                    lower=lower,
+                    mid_net=mid_net,
+                    top_net=top_net,
+                    bottom_net=bottom_net,
+                    upper_top_pin=up_top_pin,
+                    upper_mid_pin=up_mid_pin,
+                    lower_mid_pin=lo_mid_pin,
+                    lower_bottom_pin=lo_bottom_pin,
+                )
+            )
+            used.add(upper)
+            used.add(lower)
+            break
+    return pairs
+
+
+def _divider_receiver(
+    circuit: CanonicalCircuit,
+    pair: _DividerPair,
+    pins: Mapping[tuple[str, str], tuple[float, float]],
+    axis_x: float,
+) -> tuple[str, str, tuple[float, float]] | None:
+    candidates: list[tuple[int, float, str, str, tuple[float, float]]] = []
+    for ref, pin in circuit.nets.get(pair.mid_net, ()):
+        if ref in (pair.upper, pair.lower) or ref.startswith("#"):
+            continue
+        point = pins.get((ref, pin))
+        if point is None:
+            continue
+        candidates.append(
+            (
+                0 if point[0] > axis_x + 1e-6 else 1,
+                abs(point[0] - axis_x),
+                ref,
+                pin,
+                point,
+            )
+        )
+    if not candidates:
+        return None
+    _side, _distance, ref, pin, point = min(candidates, key=lambda item: item[:4])
+    return (ref, pin, point)
+
+
+def _local_pin_points(
+    library: Mapping[str, list[tuple[str, float, float, int | None]]],
+    ref: str,
+    circuit: CanonicalCircuit,
+) -> dict[str, tuple[float, float]]:
+    lib_id = circuit.parts[ref].symbol
+    return {number: (x, y) for number, x, y, _unit in library.get(lib_id, ())}
+
+
+def _symbol_placement(block: str) -> tuple[tuple[float, float], int, str | None]:
+    at = _AT_RE.search(block)
+    if at is None:
+        raise SchematicPlacementError("Stage 3: symbol block has no placement position")
+    x = float(at.group(1))
+    y = float(at.group(2))
+    angle_text = (at.group(3) or "").strip()
+    angle = int(float(angle_text or "0"))
+    mirror_match = re.search(r"\(mirror ([xy])\)", block)
+    mirror = mirror_match.group(1) if mirror_match is not None else None
+    return (x, y), angle, mirror
+
+
+def _set_symbol_orientation(block: str, angle: int, mirror: str | None) -> str:
+    at = _AT_RE.search(block)
+    if at is None:
+        raise SchematicPlacementError("Stage 3: symbol block has no placement position")
+    x = float(at.group(1))
+    y = float(at.group(2))
+    block = block[: at.start()] + f"(at {_num(x)} {_num(y)} {angle})" + block[at.end() :]
+    block = re.sub(r"(?m)^\t\t\(mirror [xy]\)\n", "", block, count=1)
+    if mirror is not None:
+        at = _AT_RE.search(block)
+        if at is None:
+            raise SchematicPlacementError("Stage 3: symbol block lost its placement position")
+        block = block[: at.end()] + f"\n\t\t(mirror {mirror})" + block[at.end() :]
+    return block
+
+
+def _set_property_at(block: str, name: str, x: float, y: float) -> str:
+    pattern = re.compile(
+        r'(\(property "'
+        + re.escape(name)
+        + r'" "(?:[^"\\]|\\.)*" \(at )'
+        + r"(-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?)(?: -?\d+(?:\.\d+)?)?\)"
+    )
+    updated, count = pattern.subn(
+        lambda match: f"{match.group(1)}{_num(x)} {_num(y)} 0)", block, count=1
+    )
+    if count != 1:
+        raise SchematicPlacementError(f"Stage 3: resistor symbol is missing property '{name}'")
+    return updated
+
+
+def _reposition_resistor_properties(block: str, origin: tuple[float, float], side: float) -> str:
+    block = _set_property_at(block, "Reference", origin[0] + side * 4.6 * GRID, origin[1] - GRID)
+    return _set_property_at(block, "Value", origin[0] + side * 4.6 * GRID, origin[1] + GRID)
+
+
+def _vertical_transform(
+    local_pins: Mapping[str, tuple[float, float]], top_pin: str, bottom_pin: str
+) -> tuple[int, str | None, tuple[float, float], tuple[float, float]] | None:
+    if top_pin not in local_pins or bottom_pin not in local_pins:
+        return None
+    top_local = local_pins[top_pin]
+    bottom_local = local_pins[bottom_pin]
+    for mirror in (None, "x", "y"):
+        for angle in (0, 180, 90, 270):
+            top = transform_point(top_local[0], top_local[1], angle, mirror)
+            bottom = transform_point(bottom_local[0], bottom_local[1], angle, mirror)
+            if _close(top[0], bottom[0]) and top[1] < bottom[1]:
+                return angle, mirror, top, bottom
+    return None
+
+
+def _divider_vertical_placement(
+    block: str,
+    local_pins: Mapping[str, tuple[float, float]],
+    top_pin: str,
+    bottom_pin: str,
+    ref: str,
+) -> tuple[tuple[float, float], int, str | None, tuple[float, float], tuple[float, float], bool]:
+    origin, angle, mirror = _symbol_placement(block)
+    top = transform_point(*local_pins[top_pin], angle, mirror)
+    bottom = transform_point(*local_pins[bottom_pin], angle, mirror)
+    if _close(top[0], bottom[0]) and top[1] < bottom[1]:
+        return origin, angle, mirror, top, bottom, False
+    found = _vertical_transform(local_pins, top_pin, bottom_pin)
+    if found is None:
+        raise SchematicPlacementError(
+            f"Stage 3: resistor {ref} cannot be oriented as a vertical divider"
+        )
+    angle, mirror, top, bottom = found
+    return origin, angle, mirror, top, bottom, True
+
+
+def _stack_dividers(  # noqa: C901
+    text: str,
+    layout: Mapping[str, object],
+    circuit: CanonicalCircuit,
+) -> str:
+    pairs = _divider_pairs(circuit)
+    if not pairs:
+        return text
+    for pair in pairs:
+        root = parse(text)
+        lib = first_child(root, "lib_symbols")
+        if lib is None:
+            return text
+        library = library_pins(lib)
+        pins = placed_pins(root, library)
+        boxes = dict(body_boxes_for(root, lib))
+        blocks = _symbol_blocks(text)
+        if pair.upper not in blocks or pair.lower not in blocks:
+            continue
+        if pair.upper not in boxes or pair.lower not in boxes:
+            continue
+        required = (
+            (pair.upper, pair.upper_top_pin),
+            (pair.upper, pair.upper_mid_pin),
+            (pair.lower, pair.lower_mid_pin),
+            (pair.lower, pair.lower_bottom_pin),
+        )
+        if any(key not in pins for key in required):
+            continue
+        upper_local = _local_pin_points(library, pair.upper, circuit)
+        lower_local = _local_pin_points(library, pair.lower, circuit)
+        if not upper_local or not lower_local:
+            continue
+        upper_place = _divider_vertical_placement(
+            blocks[pair.upper][2],
+            upper_local,
+            pair.upper_top_pin,
+            pair.upper_mid_pin,
+            pair.upper,
+        )
+        lower_place = _divider_vertical_placement(
+            blocks[pair.lower][2],
+            lower_local,
+            pair.lower_mid_pin,
+            pair.lower_bottom_pin,
+            pair.lower,
+        )
+        upper_old = upper_place[0]
+        upper_mid_off = upper_place[4]
+        upper_changed = upper_place[5]
+        lower_old = lower_place[0]
+        lower_mid_off = lower_place[3]
+        lower_changed = lower_place[5]
+        axis_x = round(upper_old[0] / GRID) * GRID
+        receiver = _divider_receiver(circuit, pair, pins, axis_x)
+        if receiver is None:
+            mid_y = round((pins[required[0]][1] + pins[required[2]][1]) / 2.0 / GRID) * GRID
+        else:
+            mid_y = receiver[2][1]
+        gap = 2 * GRID if len(circuit.nets.get(pair.mid_net, ())) > 2 else 0.0
+        upper_target = (
+            axis_x - upper_mid_off[0],
+            mid_y - gap / 2.0 - upper_mid_off[1],
+        )
+        lower_target = (
+            axis_x - lower_mid_off[0],
+            mid_y + gap / 2.0 - lower_mid_off[1],
+        )
+        upper_dx = upper_target[0] - upper_old[0]
+        upper_dy = upper_target[1] - upper_old[1]
+        lower_dx = lower_target[0] - lower_old[0]
+        lower_dy = lower_target[1] - lower_old[1]
+        _items, frames = _parse_groups(text, layout)
+        replacements: list[tuple[int, int, str]] = []
+        for ref, dx, dy, place, target, changed in (
+            (
+                pair.upper,
+                upper_dx,
+                upper_dy,
+                upper_place,
+                upper_target,
+                upper_changed,
+            ),
+            (
+                pair.lower,
+                lower_dx,
+                lower_dy,
+                lower_place,
+                lower_target,
+                lower_changed,
+            ),
+        ):
+            start, end, block = blocks[ref]
+            updated = _shift_block(block, dx, dy)
+            if changed:
+                angle, mirror = place[1], place[2]
+                updated = _set_symbol_orientation(updated, angle, mirror)
+                box = boxes[ref]
+                cx = (box[0] + box[2]) / 2.0
+                cy = (box[1] + box[3]) / 2.0
+                frame = next(
+                    (f for f in frames.values() if f.contains((cx, cy))),
+                    None,
+                )
+                side = 1.0 if frame is None or target[0] < (frame.x1 + frame.x2) / 2.0 else -1.0
+                updated = _reposition_resistor_properties(updated, target, side)
+            replacements.append((start, end, updated))
+        upper_pins = [point for (ref, _pin), point in pins.items() if ref == pair.upper]
+        lower_pins = [point for (ref, _pin), point in pins.items() if ref == pair.lower]
+        replacements.extend(_attached_power_replacements(text, upper_pins, upper_dx, upper_dy))
+        replacements.extend(_attached_power_replacements(text, lower_pins, lower_dx, lower_dy))
+        text = _apply_replacements(text, replacements)
+        new_root = parse(text)
+        new_lib = first_child(new_root, "lib_symbols")
+        if new_lib is None:
+            return text
+        new_boxes = dict(body_boxes_for(new_root, new_lib))
+        if pair.upper not in new_boxes or pair.lower not in new_boxes:
+            continue
+        old_body = (
+            min(boxes[pair.upper][0], boxes[pair.lower][0]),
+            min(boxes[pair.upper][1], boxes[pair.lower][1]),
+            max(boxes[pair.upper][2], boxes[pair.lower][2]),
+            max(boxes[pair.upper][3], boxes[pair.lower][3]),
+        )
+        new_body = (
+            min(new_boxes[pair.upper][0], new_boxes[pair.lower][0]),
+            min(new_boxes[pair.upper][1], new_boxes[pair.lower][1]),
+            max(new_boxes[pair.upper][2], new_boxes[pair.lower][2]),
+            max(new_boxes[pair.upper][3], new_boxes[pair.lower][3]),
+        )
+        text = _expand_group_frame(text, old_body, new_body)
+    return text
+
+
+def _divider_tap(
+    circuit: CanonicalCircuit,
+    pair: _DividerPair,
+    pins: Mapping[tuple[str, str], tuple[float, float]],
+    group_keys: set[tuple[str, str]],
+) -> (
+    tuple[
+        list[tuple[tuple[float, float], tuple[float, float]]],
+        tuple[float, float],
+        set[tuple[str, str]],
+    ]
+    | None
+):
+    upper_mid = pins.get((pair.upper, pair.upper_mid_pin))
+    lower_mid = pins.get((pair.lower, pair.lower_mid_pin))
+    if upper_mid is None or lower_mid is None:
+        return None
+    if not _close(upper_mid[0], lower_mid[0]) or upper_mid[1] >= lower_mid[1]:
+        return None
+    receiver = _divider_receiver(circuit, pair, pins, upper_mid[0])
+    if receiver is None:
+        return None
+    rec_ref, rec_pin, rec_point = receiver
+    tap_keys = {
+        (pair.upper, pair.upper_mid_pin),
+        (pair.lower, pair.lower_mid_pin),
+        (rec_ref, rec_pin),
+    }
+    if not tap_keys.issubset(group_keys):
+        return None
+    midpoint = (upper_mid[0], (upper_mid[1] + lower_mid[1]) / 2.0)
+    if not _close(midpoint[1], rec_point[1]):
+        return None
+    if _close(midpoint[0], rec_point[0]):
+        return None
+    segments = [
+        (upper_mid, midpoint),
+        (midpoint, lower_mid),
+        (midpoint, rec_point),
+    ]
+    return (
+        [
+            segment
+            for segment in segments
+            if not _close(segment[0][0], segment[1][0]) or not _close(segment[0][1], segment[1][1])
+        ],
+        midpoint,
+        tap_keys,
+    )
+
+
+def _junction_element(net: str, point: tuple[float, float]) -> str:
+    token = uuid.uuid5(uuid.NAMESPACE_URL, f"harness-placement-junction:{net}:{point}")
+    return (
+        f"\t(junction (at {_num(point[0])} {_num(point[1])})\n"
+        "\t\t(diameter 0)\n"
+        "\t\t(color 0 0 0 0)\n"
+        f'\t\t(uuid "{token}")\n'
+        "\t)\n"
+    )
 
 
 def _wire_element(
@@ -1316,6 +1706,9 @@ def _rewire_signal_nets(  # noqa: C901
         ((s[0], s[1]), (e[0], e[1])) for _a, _b, _c, s, e in _wire_blocks(text)
     ]
     all_pins = [(ref, pin, point) for (ref, pin), point in pins.items()]
+    pairs_by_mid: dict[str, list[_DividerPair]] = {}
+    for pair in _divider_pairs(circuit):
+        pairs_by_mid.setdefault(pair.mid_net, []).append(pair)
     additions = ""
     wire_index = 0
     for net_name in sorted(circuit.nets):
@@ -1341,7 +1734,35 @@ def _rewire_signal_nets(  # noqa: C901
                 and not ref.startswith("#")
             ]
             segments: list[tuple[tuple[float, float], tuple[float, float]]] = []
-            if len(group) == 1:
+            base_segments: list[tuple[tuple[float, float], tuple[float, float]]] = []
+            tap_mid: tuple[float, float] | None = None
+            connected: list[tuple[float, float]] = []
+            remaining: list[tuple[float, float]] = []
+            group_keys = {(ref, pin) for ref, pin, _point in group}
+            tap = None
+            for pair in pairs_by_mid.get(net_name, ()):
+                candidate = _divider_tap(circuit, pair, pins, group_keys)
+                if candidate is None:
+                    continue
+                tap_segments, _mid, _keys = candidate
+                if any(
+                    _segment_hits_box(start, end, box)
+                    for start, end in tap_segments
+                    for box in boxes
+                ):
+                    continue
+                if any(_segment_conflicts(segment, existing, foreign) for segment in tap_segments):
+                    continue
+                tap = candidate
+                break
+            if tap is not None:
+                base_segments, tap_mid, tap_keys = tap
+                ordered = sorted(group, key=lambda item: (item[2][0], item[2][1]))
+                connected = [item[2] for item in ordered if (item[0], item[1]) in tap_keys]
+                remaining = [item[2] for item in ordered if (item[0], item[1]) not in tap_keys]
+                for start, end in base_segments:
+                    existing.append((start, end))
+            elif len(group) == 1:
                 point = group[0][2]
                 candidates = [
                     ((point[0] + GRID * 2, point[1]), (point[0], point[1])),
@@ -1360,68 +1781,74 @@ def _rewire_signal_nets(  # noqa: C901
                 ordered = sorted(group, key=lambda item: (item[2][0], item[2][1]))
                 connected = [ordered[0][2]]
                 remaining = [item[2] for item in ordered[1:]]
-                while remaining:
-                    best: (
-                        tuple[
-                            tuple[float, float],
-                            list[tuple[tuple[float, float], tuple[float, float]]],
-                        ]
-                        | None
-                    ) = None
-                    for target in remaining:
-                        for source in connected:
-                            route = _route_path(source, target, boxes, foreign, existing)
-                            if route is None:
-                                continue
-                            cost = (
-                                len(route) - 1,
-                                sum(abs(a[0] - b[0]) + abs(a[1] - b[1]) for a, b in route),
-                            )
-                            if best is None or cost < best[0]:
-                                best = (cost, route)
-                    if best is None:
-                        target = remaining.pop(0)
-                        source = connected[0]
-                        if _close(source[0], target[0]) or _close(source[1], target[1]):
-                            fallback = [(source, target)]
-                        else:
-                            first = [
-                                (source, (target[0], source[1])),
-                                ((target[0], source[1]), target),
-                            ]
-                            second = [
-                                (source, (source[0], target[1])),
-                                ((source[0], target[1]), target),
-                            ]
-                            fallback = (
-                                first
-                                if sum(
-                                    1
-                                    for seg in first
-                                    if any(_segment_hits_box(seg[0], seg[1], box) for box in boxes)
-                                )
-                                <= sum(
-                                    1
-                                    for seg in second
-                                    if any(_segment_hits_box(seg[0], seg[1], box) for box in boxes)
-                                )
-                                else second
-                            )
-                        best = ((99.0, 0.0), fallback)
-                        connected.append(target)
+            while remaining:
+                best: (
+                    tuple[
+                        tuple[float, float],
+                        list[tuple[tuple[float, float], tuple[float, float]]],
+                    ]
+                    | None
+                ) = None
+                for target in remaining:
+                    for source in connected:
+                        route = _route_path(source, target, boxes, foreign, existing)
+                        if route is None:
+                            continue
+                        cost = (
+                            len(route) - 1,
+                            sum(abs(a[0] - b[0]) + abs(a[1] - b[1]) for a, b in route),
+                        )
+                        if best is None or cost < best[0]:
+                            best = (cost, route)
+                if best is None:
+                    target = remaining.pop(0)
+                    source = connected[0]
+                    if _close(source[0], target[0]) or _close(source[1], target[1]):
+                        fallback = [(source, target)]
                     else:
-                        route = best[1]
-                        target = route[-1][1]
-                        if target not in connected:
-                            connected.append(target)
-                        remaining = [p for p in remaining if p != target]
-                    segments.extend(best[1])
+                        first = [
+                            (source, (target[0], source[1])),
+                            ((target[0], source[1]), target),
+                        ]
+                        second = [
+                            (source, (source[0], target[1])),
+                            ((source[0], target[1]), target),
+                        ]
+                        fallback = (
+                            first
+                            if sum(
+                                1
+                                for seg in first
+                                if any(_segment_hits_box(seg[0], seg[1], box) for box in boxes)
+                            )
+                            <= sum(
+                                1
+                                for seg in second
+                                if any(_segment_hits_box(seg[0], seg[1], box) for box in boxes)
+                            )
+                            else second
+                        )
+                    best = ((99.0, 0.0), fallback)
+                    connected.append(target)
+                else:
+                    route = best[1]
+                    target = route[-1][1]
+                    if target not in connected:
+                        connected.append(target)
+                    remaining = [p for p in remaining if p != target]
+                segments.extend(best[1])
+            for start, end in base_segments:
+                additions += _wire_element(net_name, wire_index, start, end)
+                wire_index += 1
             for start, end in segments:
                 additions += _wire_element(net_name, wire_index, start, end)
                 existing.append((start, end))
                 wire_index += 1
-            if segments:
-                annotations = _label_point(segments)
+            if tap_mid is not None:
+                additions += _junction_element(net_name, tap_mid)
+            all_segments = base_segments + segments
+            if all_segments:
+                annotations = _label_point(all_segments)
                 additions += _label_element(net_name, annotations, wire_index)
     closing = text.rfind(")")
     return text[:closing] + additions + text[closing:]
@@ -1767,6 +2194,7 @@ def apply_placement_hints(
             if isinstance(unit_key, str) and isinstance(target, str):
                 kicad_text = _move_unit(kicad_text, layout, unit_key, target)
     kicad_text = _apply_right_of_hints(kicad_text, layout, circuit)
+    kicad_text = _stack_dividers(kicad_text, layout, circuit)
     kicad_text = _apply_rows_and_titles(kicad_text, layout)
     kicad_text = _space_decoupling_rails(kicad_text, layout, circuit)
     kicad_text = _normalize_power_values(kicad_text)

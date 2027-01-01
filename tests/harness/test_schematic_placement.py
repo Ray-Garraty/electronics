@@ -43,6 +43,58 @@ def test_ph_layout_reassigns_unit_rows_and_titles() -> None:
     assert frames["reference"].x2 <= frames["decoupling"].x1
 
 
+def test_ph_divider_is_one_vertical_stack_tapping_receiver_row() -> None:
+    board = REPO / "boards" / "ph_orp_ise"
+    build = build_copperhead(board)
+    root = parse(build.kicad_text)
+    lib_symbols = first_child(root, "lib_symbols")
+    assert lib_symbols is not None
+    pins = placed_pins(root, library_pins(lib_symbols))
+
+    r1_top = pins[("R1", "1")]
+    r1_mid = pins[("R1", "2")]
+    r2_mid = pins[("R2", "1")]
+    r2_bottom = pins[("R2", "2")]
+    receiver = pins[("U1", "5")]
+
+    for point in (r1_top, r1_mid, r2_mid, r2_bottom):
+        assert abs(point[0] - r1_top[0]) < 1e-6
+    assert r1_top[1] < r1_mid[1] < r2_mid[1] < r2_bottom[1]
+    assert r2_mid[1] - r1_mid[1] >= 2.54 - 1e-6
+
+    midpoint = (r1_mid[0], (r1_mid[1] + r2_mid[1]) / 2.0)
+    assert abs(midpoint[1] - receiver[1]) < 1e-6
+
+    def same(left: tuple[float, float], right: tuple[float, float]) -> bool:
+        return abs(left[0] - right[0]) < 1e-6 and abs(left[1] - right[1]) < 1e-6
+
+    wires = [(start, end) for _s, _e, _b, start, end in _wire_blocks(build.kicad_text)]
+    vertical = sorted(
+        (min(start[1], end[1]), max(start[1], end[1]))
+        for start, end in wires
+        if abs(start[0] - r1_mid[0]) < 1e-6
+        and abs(end[0] - r1_mid[0]) < 1e-6
+        and abs(start[1] - end[1]) > 1e-6
+    )
+    cursor = r1_mid[1]
+    for low, high in vertical:
+        if low - 1e-6 <= cursor <= high + 1e-6:
+            cursor = max(cursor, high)
+    assert cursor >= r2_mid[1] - 1e-6
+    assert any(
+        (same(start, midpoint) and same(end, receiver))
+        or (same(start, receiver) and same(end, midpoint))
+        for start, end in wires
+    )
+    junctions = [
+        (float(match.group(1)), float(match.group(2)))
+        for match in re.finditer(
+            r"\(junction \(at (-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?)\)", build.kicad_text
+        )
+    ]
+    assert any(same(point, midpoint) for point in junctions)
+
+
 def test_ph_power_value_labels_sit_at_symbol_offsets() -> None:
     board = REPO / "boards" / "ph_orp_ise"
     build = build_copperhead(board)
