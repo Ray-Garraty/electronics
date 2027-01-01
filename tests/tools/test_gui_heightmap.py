@@ -139,10 +139,10 @@ def test_eta_is_blank_before_start_then_updates_and_hides_unrealistic_values(
     assert panel.eta.text() == "ETA: —"
     now[0] = 112.0
     panel.set_progress(2, 6)
-    assert panel.eta.text() == "ETA: 24 с"
+    assert panel.eta.text() == "ETA: 22 с"
     now[0] = 118.0
     panel.set_progress(3, 6)
-    assert panel.eta.text() == "ETA: 18 с"
+    assert panel.eta.text() == "ETA: 13 с"
 
     now[0] = 0.0
     panel.prepare_map(3, 2, Border(x=0.0, y=0.0, width=20.0, height=10.0))

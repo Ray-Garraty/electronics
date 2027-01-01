@@ -656,6 +656,28 @@ class _ProbeExecutor:
     def require_safe_status(self, context: str) -> None:
         self._require_safe_status(context)
 
+    def _validate_z_probe_start(self, status: StatusReport) -> None:
+        if status.state != "Idle":
+            raise ProbeError(f"Z probe start requires Idle, machine is {status.state}")
+        if "P" in status.pins:
+            raise ProbeError("Z probe start requires an inactive probe pin")
+        z_value = self._work_z(status)
+        if z_value is None:
+            raise ProbeError("Z probe start requires a finite position")
+        if z_value <= self._config.probe_depth_mm:
+            raise ProbeError(
+                f"Z probe start requires Z above probe_depth_mm "
+                f"{self._config.probe_depth_mm:g}, observed {z_value:g}"
+            )
+
+    def require_z_probe_start(self) -> None:
+        status = self._fresh_status("Z probe start")
+        self._validate_z_probe_start(status)
+        self._last_status = status
+
+    def sample_z_probe_start(self) -> None:
+        self._validate_z_probe_start(self._poll_telemetry(0, None))
+
     def require_before_probe(self) -> None:
         if not self._locked:
             raise ProbeError("probe contact requires the active probe lock")
@@ -986,9 +1008,7 @@ def _run_z_probe(
     feed = _mm(config.probe_feed_mm_min)
     safe_line = _safe_z_line(config)
     executor.acquire_lock()
-    executor.send_motion(safe_line, step=0, point_index=None, kind="move")
-    executor.require_safe_status("probe approach")
-    executor.require_before_probe()
+    executor.sample_z_probe_start()
     responses = executor.send_motion(
         f"G38.2 Z{_mm(config.probe_depth_mm)} F{feed}",
         step=1,
@@ -1039,6 +1059,7 @@ def probe_z(
         allow_xy=False,
     )
     executor.check_ready("probe-z")
+    executor.require_z_probe_start()
     machine = session.machine
     session.record(
         "z_probe_start",

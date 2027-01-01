@@ -110,11 +110,28 @@ def test_start_emits_the_map_flag(app: QApplication) -> None:
     panel.start_requested.connect(received.append)
     panel.run_button.click()
     assert received == [False]
+    assert not panel.run_button.isEnabled()
+    panel.set_busy(False)
+    assert panel.run_button.isEnabled()
     panel.set_map_available(True)
     assert panel.use_map.isEnabled()
     assert panel.use_map.isChecked()
     panel.run_button.click()
     assert received[-1] is True
+
+
+def test_start_click_blocks_run_button_immediately(app: QApplication) -> None:
+    panel = _panel()
+    panel.set_loaded(_plan())
+    enabled_when_start_emitted: list[bool] = []
+    panel.start_requested.connect(
+        lambda _use_map: enabled_when_start_emitted.append(panel.run_button.isEnabled())
+    )
+    panel.run_button.click()
+    assert enabled_when_start_emitted == [False]
+    assert not panel.run_button.isEnabled()
+    panel.set_busy(False)
+    assert panel.run_button.isEnabled()
 
 
 def test_loading_a_height_map_checks_the_use_map_checkbox(app: QApplication) -> None:

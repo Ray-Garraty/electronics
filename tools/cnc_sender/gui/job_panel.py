@@ -557,6 +557,7 @@ class JobPanel(QWidget):
         if self._status in {"running", "paused"}:
             self.stop_requested.emit()
         else:
+            self.run_button.setEnabled(False)
             self._emit_start()
 
     def _on_pause_clicked(self) -> None:

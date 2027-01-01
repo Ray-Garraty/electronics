@@ -57,20 +57,22 @@ def _lines(fake: FakeGrbl) -> list[str]:
 def test_successful_probe_sets_temporary_z0_and_retracts(tmp_path: Path) -> None:
     session, journal, fake = _open(tmp_path)
     fake.set_probe_surface(lambda x, y: 2.0)
+    session.command("G0 Z4.000", actor="test", subsystem="motion")
+    before = len(fake.written)
     contact = probe_z(session, _config(), limits=_limits())
     assert contact == pytest.approx(2.0)
-    lines = _lines(fake)
+    lines = [line for line in fake.written[before:] if line != "?"]
     probe_line = next(line for line in lines if line.startswith("G38.2"))
     assert probe_line == "G38.2 Z-1.000 F20.000"
     assert fake.written.count("$P=1") == 1
     assert fake.written.count("$P=0") == 1
     assert not [line for line in lines if _has_xy(line)]
-    safe_line = "G0 Z5.000"
-    first_safe = lines.index(safe_line)
     probe_index = lines.index(probe_line)
     g92_index = lines.index("G92 Z0")
-    retract = max(index for index, line in enumerate(lines) if line == safe_line)
-    assert first_safe < probe_index < g92_index < retract
+    retract = lines.index("G0 Z5.000")
+    assert probe_index < g92_index < retract
+    assert lines.count("G0 Z5.000") == 1
+    assert not [line for line in lines[:probe_index] if line.startswith(("G0", "G1"))]
     assert not [line for line in lines if line.startswith("G1 Z")]
     assert "[G92:0.000,0.000,2.000]" in session.machine.baseline["$#"]
     session.release()
@@ -82,6 +84,21 @@ def test_successful_probe_sets_temporary_z0_and_retracts(tmp_path: Path) -> None
     end = next(event for event in events if event.type == "z_probe_end")
     assert end.payload.get("contact") == [0.0, 0.0, 2.0]
     assert end.payload.get("g92") == "[G92:0.000,0.000,2.000]"
+
+
+@pytest.mark.parametrize("z", [-1.0, -2.0])
+def test_probe_z_rejects_start_at_or_below_probe_depth_before_wire(
+    tmp_path: Path, z: float
+) -> None:
+    session, journal, fake = _open(tmp_path, f"depth_{z}")
+    session.command(f"G0 Z{z:.3f}", actor="test", subsystem="motion")
+    before = len(fake.written)
+    with pytest.raises(ProbeError, match="probe_depth_mm"):
+        probe_z(session, _config(), limits=_limits())
+    session.release()
+    sent = [line for line in fake.written[before:] if line != "?"]
+    assert not [line for line in sent if line.startswith(("G0", "G1", "G38.2", "G92", "$P="))]
+    assert not [event for event in read_events(journal) if event.type == "z_probe_start"]
 
 
 def test_failed_contact_leaves_no_z0_and_no_map(tmp_path: Path) -> None:
