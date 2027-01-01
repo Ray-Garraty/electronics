@@ -152,7 +152,7 @@ uncertainty: med
 
 ## Tasks
 
-- [ ] TASK-1: Reproduce the stale replay through a hardware-free scratch process chain
+- [x] TASK-1: Reproduce the stale replay through a hardware-free scratch process chain
       DEPENDS ON: none
       PRECONDITIONS:
         - `.venv/bin/pytest` exists and imports `tools.cnc_sender` from the repo root.
@@ -510,5 +510,5 @@ uncertainty: med
 Completion rule: the `[x]` checkbox is the single source of truth for a card;
 tick it in the same step as the work, and an unticked card is not done.
 status: pending
-current_task: TASK-1
+current_task: TASK-2
 last_updated: 2027-01-01
