@@ -96,10 +96,30 @@ the split or ask for a password. Verify with `toolchain.sh verify`, then repair
 gaps; never mask a missing critical dependency.
 
 ## Working rules
-- **Log every user instruction verbatim, immediately.** Before acting on a user
-  message, append its full text verbatim to a temporary, git-untracked log at
-  `/tmp/opencode/user_instructions.log`. The log is an audit trail, not a spec;
-  it is never committed and never staged.
+- **Instruction ledger — log verbatim and reconcile before every response.** Before
+  acting on a user message, append its full text verbatim to the temporary,
+  git-untracked ledger at `/tmp/opencode/user_instructions.log`. The ledger is both
+  an audit trail and the open-instruction checklist; it is not a spec, and it is
+  never committed or staged. Before every response or action, read it and reconcile
+  every unresolved instruction. Never ask the operator to repeat an instruction that
+  is already in the ledger.
+- **Definition of done (instruction closure).** Never mark an instruction done by
+  intent or partial evidence. Close it only when the required artifact set exists;
+  otherwise report it as open and name the exact missing artifact:
+  - code: change + regression test (red→green) + relevant checks; when the operator
+    requested a commit, the commit is required, otherwise state explicitly that the
+    change is uncommitted;
+  - GUI: `cnc-sender-gui` restart evidence (new PID, clean startup log) after every
+    GUI change;
+  - firmware: built image with recorded sha256 + flash record (command, verified
+    byte count, target port/board) in the owning report;
+  - machine behavior: post-change journal/log excerpt from the affected live run;
+    unit tests and fake transports never prove the live machine state.
+- **No machine test before evidence exists.** Never ask the operator to run the
+  machine to validate a change while its code/test evidence, build artifact, flash
+  record, or issue record is incomplete.
+- An unresolved instruction blocks the final "done" status of the session; carry it
+  forward explicitly instead of dropping it when a new request arrives.
 - Evidence in stage artifacts, not chat.
 - Never hand-edit generated artifacts or committed design sources (schematic, PCB).
   Change inputs/SSOT and regenerate; if the generator can't express the change,

@@ -104,6 +104,24 @@ def test_completed_run_streams_alerts_and_pauses_on_m0(tmp_path: Path) -> None:
     assert len(session._protocol.tracker) == 0
 
 
+def test_pass_start_alert_is_not_shown_to_the_operator(tmp_path: Path) -> None:
+    path = tmp_path / "start.nc"
+    path.write_text(
+        "G21 G90\n"
+        "(MSG, Change tool bit to V-bit 0.1 mm, 25 deg)\n"
+        "(MSG, Pass 1/3: 50% depth, Z -0.06000 mm, start )\n"
+        "G1 X1 Y0 F200\n",
+        encoding="utf-8",
+    )
+    session, _journal, _fake = _session(tmp_path)
+    plan = JobPlan.from_path(path, repo_root=REPO_ROOT)
+    alerts: list[str] = []
+    result = run_job(session, plan, actor="job", on_alert=alerts.append)
+    session.release()
+    assert result.outcome == "completed"
+    assert alerts == ["Change tool bit to V-bit 0.1 mm, 25 deg"]
+
+
 def test_pass_complete_stops_the_job_at_m0_without_a_pause(tmp_path: Path) -> None:
     path = tmp_path / "pass.nc"
     path.write_text(

@@ -216,6 +216,7 @@ ENGRAVING_DEPTH_MIN_PERCENT = 1
 ENGRAVING_DEPTH_MAX_PERCENT = 100
 _VBIT_MARKER = re.compile(r"^Change tool bit to V-bit(?:\s|$)", re.IGNORECASE)
 _PASS_DONE_ALERT = re.compile(r"^Pass \d+% done\b")
+_PASS_START_ALERT = re.compile(r"^Pass \d+/\d+:.*\bstart\b")
 
 
 class EngravingDepth:
@@ -617,6 +618,8 @@ class _Runner:
             )
             if _PASS_DONE_ALERT.match(alert.text):
                 self._pass_done_pending = True
+            elif _PASS_START_ALERT.match(alert.text):
+                pass
             elif self._on_alert is not None:
                 self._on_alert(alert.text)
             self._alert_index += 1
