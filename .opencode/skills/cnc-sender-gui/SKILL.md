@@ -1,6 +1,17 @@
 ---
 name: cnc-sender-gui
-description: Use when working on the pcb-sender / cnc_sender PySide6 desktop GUI (tools/cnc_sender/gui) — live CNC debugging through the GUI (launch/restart, hung GUI, serial port /dev/ttyUSB*, /dev/ttyACM* check/free, live operator observations) and visual polish (tab headers, group-box titles, slider/layout arrangement, duplicate headings, placeholders, panel sizing). Triggers on "живой станок", "живой работающий станок", "отладка через GUI", "GUI завис", "порт занят", "освободить порт", "ttyUSB0", "перезапустить GUI", "модалка", "проба Z", "GUI", "вкладк", "заголовк", "слайдер", "прогресс-бар", "Журнал", "Станок", "Ручное управление", "снэпшот". Mandatory: after ANY cnc_sender change, restart the GUI immediately without waiting for a reminder.
+description: >
+  Use when working on the pcb-sender / cnc_sender PySide6 desktop GUI
+  (tools/cnc_sender/gui) — live CNC debugging through the GUI
+  (launch/restart, hung GUI, serial port /dev/ttyUSB*, /dev/ttyACM*
+  check/free, live operator observations) and visual polish (tab headers,
+  group-box titles, slider/layout arrangement, duplicate headings, placeholders,
+  panel sizing). Triggers on "живой станок", "живой работающий станок",
+  "отладка через GUI", "GUI завис", "порт занят", "освободить порт",
+  "ttyUSB0", "перезапустить GUI", "модалка", "проба Z", "GUI", "вкладк",
+  "заголовк", "слайдер", "прогресс-бар", "Журнал", "Станок",
+  "Ручное управление", "снэпшот". Mandatory: after ANY cnc_sender change,
+  restart the GUI immediately without waiting for a reminder.
 ---
 
 # pcb-sender GUI: live debugging and polishing
@@ -20,7 +31,8 @@ is not a preference; violating it invalidates the answer.
   "видимо", "должно быть") as an answer. If the cause is not established from
   evidence, say explicitly that the data is insufficient and gather more.
 - Before answering, read the relevant logs: the session journal
-  (`/home/raygarraty/.local/state/pcb-sender/journal.jsonl`, override with
+  (`$XDG_STATE_HOME/pcb-sender/journal.jsonl`, default
+  `~/.local/state/pcb-sender/journal.jsonl`, override with
   `PCB_SENDER_JOURNAL`), the GUI log (`/tmp/opencode/pcb-sender-gui.log`), and
   run `$S/observe_gui.sh` (journal tail, unfinished-operations status, port
   status, live window screenshot when available).

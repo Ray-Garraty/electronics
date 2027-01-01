@@ -597,8 +597,8 @@ from the text.
 ### 7.8 Naming
 | Thing | Pattern | Example |
 |---|---|---|
-| Plan | `<NNN>_<slug>.md` | `024_routing_tie_parallelism.md` |
-| Archived plan | `archive/<NNN>_<slug>.md` | `archive/024_routing_tie_parallelism.md` |
+| Plan | `<NNN>_<slug>.md` | `019_schematic_engine_migration.md` |
+| Archived plan | `archive/<NNN>_<slug>.md` | `archive/001_pcb_routing_quality_tie_parallelism.md` |
 | Task | `TASK-<n>` | `TASK-3` |
 
 Slugs are lowercase, underscore-separated, concise.

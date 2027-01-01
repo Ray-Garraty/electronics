@@ -58,18 +58,6 @@ def test_markdown_links_are_checked(tmp_path: Path) -> None:
     assert [item.rule for item in findings] == [RULE]
 
 
-def test_skill_frontmatter_name_must_match_directory(tmp_path: Path) -> None:
-    root = tmp_path / "repo"
-    _tree(root)
-    path = ".opencode/skills/wrong/SKILL.md"
-    (root / path).parent.mkdir(parents=True)
-    (root / path).write_text(
-        (FIX / "bad_skill_name.md").read_text(encoding="utf-8"), encoding="utf-8"
-    )
-    findings = check_document(path, (root / path).read_text(encoding="utf-8"), root)
-    assert any("must match directory" in item.message for item in findings)
-
-
 def test_agents_skill_index_must_cover_skills(tmp_path: Path) -> None:
     root = tmp_path / "repo"
     _tree(root)

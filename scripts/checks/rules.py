@@ -30,6 +30,7 @@ IMPLEMENTED: dict[str, str] = {
     "PROC-001": "scripts.checks.feeds",
     "PROC-002": "scripts.checks.timeouts",
     "REF-001": "scripts.checks.references",
+    "SKL-001": "scripts.checks.skills",
     "PLN-001": "scripts.checks.plans",
     "PLN-002": "scripts.checks.plans",
     "PLN-003": "scripts.checks.plans",

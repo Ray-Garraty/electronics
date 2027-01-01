@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import cast
 
 from scripts.checks.findings import Finding, report
+from scripts.checks.skills import frontmatter_name
 
 RULE = "REF-001"
 _SKILL_PREFIX = ".opencode/skills/"
@@ -82,19 +83,6 @@ def _refs(lines: list[str]) -> list[tuple[int, str]]:
     return found
 
 
-def _frontmatter_name(path: Path) -> str | None:
-    lines = path.read_text(encoding="utf-8").splitlines()
-    if not lines or lines[0].strip() != "---":
-        return None
-    for line in lines[1:]:
-        if line.strip() == "---":
-            break
-        match = re.match(r"^name:\s*(\S+)\s*$", line)
-        if match is not None:
-            return match.group(1)
-    return None
-
-
 def _skill_dirs(root: Path) -> dict[str, Path]:
     base = root / ".opencode" / "skills"
     if not base.is_dir():
@@ -106,18 +94,6 @@ def _skill_dirs(root: Path) -> dict[str, Path]:
     }
 
 
-def _skill_file_findings(path: str, root: Path) -> list[Finding]:
-    if not (path.startswith(_SKILL_PREFIX) and path.endswith("/SKILL.md")):
-        return []
-    skill = Path(path).parent.name
-    name = _frontmatter_name(root / path)
-    if name is None:
-        return [Finding(RULE, path, 1, "SKILL.md has no frontmatter name")]
-    if name != skill:
-        return [Finding(RULE, path, 1, f"SKILL.md name '{name}' must match directory '{skill}'")]
-    return []
-
-
 def _agents_index_findings(path: str, text: str, root: Path) -> list[Finding]:
     findings: list[Finding] = []
     for name, skill_md in _skill_dirs(root).items():
@@ -125,7 +101,7 @@ def _agents_index_findings(path: str, text: str, root: Path) -> list[Finding]:
             findings.append(
                 Finding(RULE, path, 1, f"skill '{name}' is missing from the skill index")
             )
-        fm_name = _frontmatter_name(skill_md)
+        fm_name = frontmatter_name(skill_md)
         if fm_name is not None and fm_name != name:
             findings.append(
                 Finding(
@@ -150,10 +126,9 @@ def _agents_index_findings(path: str, text: str, root: Path) -> list[Finding]:
 
 
 def _skill_findings(path: str, text: str, root: Path) -> list[Finding]:
-    findings = _skill_file_findings(path, root)
-    if path == "AGENTS.md":
-        findings.extend(_agents_index_findings(path, text, root))
-    return findings
+    if path != "AGENTS.md":
+        return []
+    return _agents_index_findings(path, text, root)
 
 
 def check_document(path: str, text: str, root: Path = Path(".")) -> list[Finding]:

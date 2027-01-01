@@ -181,6 +181,10 @@ gaps; never mask a missing critical dependency.
   editing a bug report under `docs/issues/`. SSOT for the issue format (frontmatter,
   the seven sections, status/accepted/plan_ref state machine); enforced by
   `scripts/checks/issues.py` (`ISS-001`–`ISS-008`) in the commit gate.
+- `skill-authoring` (`.opencode/skills/skill-authoring/SKILL.md`):
+  load when creating or revising a skill under `.opencode/skills/`, or when a
+  skill is not recognized by the runtime; owns the frontmatter contract
+  (`SKL-001`) and the `skill_tool.py` scaffold/check helper.
 - `cnc-sender-gui` (`.opencode/skills/cnc-sender-gui/SKILL.md`):
   load when working on the `pcb-sender`/`cnc_sender` GUI — live CNC debugging
   (launch/restart, hung GUI, serial-port check/free, live operator observations)

@@ -379,6 +379,17 @@ def _run_reference_checks(files: list[str], root: Path) -> None:
     )
 
 
+def _run_skill_checks(files: list[str], root: Path) -> None:
+    targets = [name for name in files if name.startswith(".opencode/skills/")]
+    if not targets:
+        return
+    _run_check(
+        "SKL-001",
+        [sys.executable, "-m", "scripts.checks.skills", "--root", str(root), *targets],
+        root,
+    )
+
+
 def _run_feed_checks(files: list[str], root: Path) -> None:
     if not files:
         return
@@ -528,6 +539,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     _run_architecture_checks(layout, files, root)
     _run_timeout_checks(layout.python, root)
     _run_reference_checks(all_files, root)
+    _run_skill_checks(all_files, root)
     _run_feed_checks(all_files, root)
     board_schematics = [
         name
