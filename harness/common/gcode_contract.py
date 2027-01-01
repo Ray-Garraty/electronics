@@ -25,6 +25,7 @@ _DRILL_CHANGE = re.compile(
     r"и подключите Z-щуп\.?$"
 )
 _DRILL_PROBE_READY = "Снимите Z-щуп и нажмите ОК"  # noqa: RUF001
+_OUTLINE_CUTTER = re.compile(r"cutter diameter\s+([0-9.]+)\s*mm")
 
 
 class GcodeError(Exception):
@@ -184,6 +185,13 @@ def parse_drill_change_message(text: str) -> float | None:
         return None
     value = float(match.group(1))
     return value if value > 0 else None
+
+
+def parse_outline_cutter_diameter(text: str) -> float | None:
+    match = _OUTLINE_CUTTER.search(text)
+    if match is None:
+        return None
+    return float(match.group(1))
 
 
 def load_dialect(repo_root: Path, dialect_id: str) -> Dialect:

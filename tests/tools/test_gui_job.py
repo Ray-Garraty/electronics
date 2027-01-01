@@ -13,6 +13,7 @@ pytest.importorskip("PySide6")
 from PySide6.QtWidgets import QApplication
 
 from tools.cnc_sender.gui.job_panel import JobPanel
+from tools.cnc_sender.gui.job_sources import Operation
 from tools.cnc_sender.job import JobPlan
 from tools.cnc_sender.state import JobState
 
@@ -57,21 +58,23 @@ def test_loading_emits_the_selected_path(app: QApplication, tmp_path: Path) -> N
     panel.load_requested.connect(emitted.append)
     assert panel.board_combo.currentData() == "alpha"
     nc = gcode / "01_drill.nc"
-    panel.file_combo.setCurrentIndex(panel.file_combo.findData(str(nc)))
+    panel.operation_buttons[Operation.DRILL].click()
     assert emitted == [str(nc)]
 
 
-def test_initial_file_combo_shows_dash_without_placeholder_option(
+def test_initial_operation_selector_selects_first_available_and_hides_missing(
     app: QApplication, tmp_path: Path
 ) -> None:
     _tool_repo(tmp_path)
     panel = _panel(tmp_path)
-    assert panel.file_combo.currentIndex() == -1
-    assert panel.file_combo.placeholderText() == "—"
-    texts = [panel.file_combo.itemText(index) for index in range(panel.file_combo.count())]
-    assert "Выберите NC-файл" not in texts
-    assert "01_drill.nc" in texts
-    assert panel.file_combo.isEnabled()
+    assert panel._selected_operation() is Operation.ISOLATION_TOP
+    assert panel.operation_buttons[Operation.ISOLATION_TOP].isChecked()
+    assert not panel.operation_buttons[Operation.ISOLATION_TOP].isHidden()
+    assert panel.operation_buttons[Operation.ISOLATION_BACK].isHidden() is False
+    assert panel.operation_buttons[Operation.DRILL].isHidden() is False
+    assert panel.operation_buttons[Operation.OUTLINE].isHidden()
+    assert panel.no_operations_label.isHidden()
+    assert panel.operation_buttons[Operation.ISOLATION_TOP].isEnabled()
 
 
 def test_board_without_nc_shows_empty_state(app: QApplication, tmp_path: Path) -> None:
@@ -81,8 +84,10 @@ def test_board_without_nc_shows_empty_state(app: QApplication, tmp_path: Path) -
     panel.load_requested.connect(emitted.append)
     assert panel.generate_button.isHidden()
     panel.board_combo.setCurrentIndex(panel.board_combo.findData("empty"))
-    assert panel.file_combo.currentText() == "Нет NC-файлов"
-    assert not panel.file_combo.isEnabled()
+    assert panel._selected_operation() is None
+    assert all(button.isHidden() for button in panel.operation_buttons.values())
+    assert not panel.no_operations_label.isHidden()
+    assert panel.no_operations_label.text() == "Нет NC-файлов"
     assert not panel.generate_button.isHidden()
     assert panel.generate_button.isEnabled()
     assert emitted == []
@@ -135,7 +140,7 @@ def test_generate_button_generates_full_nc_package_for_empty_board(
     panel.board_combo.setCurrentIndex(panel.board_combo.findData("beta"))
     assert not panel.generate_button.isHidden()
     panel.generate_button.click()
-    _wait_until(lambda: panel.file_combo.findData(str(generated)) >= 0)
+    _wait_until(lambda: panel._selected_path() == generated)
     assert calls == [(tmp_path, "beta")]
     assert messages == []
     assert panel.generate_button.isHidden()
@@ -195,11 +200,11 @@ def test_generate_button_requires_approved_routing(app: QApplication, tmp_path: 
 def test_refresh_preserves_board_and_file_selection(app: QApplication, tmp_path: Path) -> None:
     gcode = _source_repo(tmp_path)
     panel = _panel(tmp_path)
-    nc = gcode / "02_isolation.nc"
-    panel.file_combo.setCurrentIndex(panel.file_combo.findData(str(nc)))
+    panel.operation_buttons[Operation.DRILL].click()
     panel.refresh_sources()
     assert panel.board_combo.currentData() == "alpha"
-    assert panel.file_combo.currentData() == str(nc)
+    assert panel._selected_operation() is Operation.DRILL
+    assert panel._selected_path() == gcode / "01_drill.nc"
 
 
 def test_a_loaded_plan_enables_start_and_shows_its_facts(app: QApplication) -> None:
@@ -241,19 +246,29 @@ def test_start_click_blocks_run_button_immediately(app: QApplication) -> None:
     assert panel.run_button.isEnabled()
 
 
-@pytest.mark.parametrize("name", ["01_drill.nc", "04_outline.nc"])
+@pytest.mark.parametrize(
+    ("name", "operation"),
+    [
+        ("01_drill.nc", Operation.DRILL),
+        ("04_outline.nc", Operation.OUTLINE),
+    ],
+)
 def test_height_map_checkbox_is_disabled_for_drill_and_outline(
-    app: QApplication, tmp_path: Path, name: str
+    app: QApplication, tmp_path: Path, name: str, operation: Operation
 ) -> None:
     gcode = _tool_repo(tmp_path)
     path = gcode / name
     path.write_text("G0 X0\n", encoding="utf-8")
     panel = _panel(tmp_path)
     panel.set_map_available(True)
-    panel.file_combo.setCurrentIndex(panel.file_combo.findData(str(path)))
+    panel.operation_buttons[operation].click()
     panel.set_loaded(JobPlan.from_path(path, repo_root=REPO_ROOT))
     assert not panel.use_map.isChecked()
     assert not panel.use_map.isEnabled()
+    assert panel.use_map.isHidden()
+    assert panel.depth_title.isHidden()
+    assert panel.depth_slider.isHidden()
+    assert panel.depth_field.isHidden()
     received: list[bool] = []
     panel.start_requested.connect(received.append)
     panel.run_button.click()
@@ -267,11 +282,12 @@ def test_height_map_checkbox_stays_disabled_when_map_arrives_for_outline(
     path = gcode / "04_outline.nc"
     path.write_text("G0 X0\n", encoding="utf-8")
     panel = _panel(tmp_path)
-    panel.file_combo.setCurrentIndex(panel.file_combo.findData(str(path)))
+    panel.operation_buttons[Operation.OUTLINE].click()
     panel.set_loaded(JobPlan.from_path(path, repo_root=REPO_ROOT))
     panel.set_map_available(True)
     assert not panel.use_map.isChecked()
     assert not panel.use_map.isEnabled()
+    assert panel.use_map.isHidden()
 
 
 def test_height_map_checkbox_returns_for_isolation_after_outline(
@@ -283,18 +299,112 @@ def test_height_map_checkbox_returns_for_isolation_after_outline(
     isolation = gcode / "02_isolation_top.nc"
     panel = _panel(tmp_path)
     panel.set_map_available(True)
-    panel.file_combo.setCurrentIndex(panel.file_combo.findData(str(isolation)))
+    panel.operation_buttons[Operation.ISOLATION_TOP].click()
     panel.set_loaded(JobPlan.from_path(isolation, repo_root=REPO_ROOT))
     assert panel.use_map.isChecked()
     assert panel.use_map.isEnabled()
-    panel.file_combo.setCurrentIndex(panel.file_combo.findData(str(outline)))
+    assert not panel.use_map.isHidden()
+    assert not panel.depth_slider.isHidden()
+    panel.operation_buttons[Operation.OUTLINE].click()
     panel.set_loaded(JobPlan.from_path(outline, repo_root=REPO_ROOT))
     assert not panel.use_map.isChecked()
     assert not panel.use_map.isEnabled()
-    panel.file_combo.setCurrentIndex(panel.file_combo.findData(str(isolation)))
+    assert panel.use_map.isHidden()
+    assert panel.depth_slider.isHidden()
+    panel.operation_buttons[Operation.ISOLATION_TOP].click()
     panel.set_loaded(JobPlan.from_path(isolation, repo_root=REPO_ROOT))
     assert panel.use_map.isChecked()
     assert panel.use_map.isEnabled()
+    assert not panel.use_map.isHidden()
+    assert not panel.depth_slider.isHidden()
+
+
+def _drill_plan(path: Path, diameters: tuple[float, ...]) -> JobPlan:
+    from harness.common.gcode_contract import drill_change_message
+
+    lines = ["G21 G90"]
+    for diameter in diameters:
+        lines.append(f"(MSG, {drill_change_message(diameter)})")
+        lines.append("M0")
+        lines.append("G0 X0 Y0 Z1")
+        lines.append("G1 Z-0.5 F50")
+        lines.append("G0 Z1")
+    lines.append("M2")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return JobPlan.from_path(path, repo_root=REPO_ROOT)
+
+
+def test_drill_operation_shows_single_line_drill_list_with_current_bold(
+    app: QApplication, tmp_path: Path
+) -> None:
+    _tool_repo(tmp_path)
+    panel = _panel(tmp_path)
+    assert panel.drill_list.isHidden()
+    assert panel.drill_label.isHidden()
+    panel.operation_buttons[Operation.DRILL].click()
+    assert not panel.drill_label.isHidden()
+    assert panel.drill_label.text() == "Свёрла"
+    assert not panel.drill_list.isHidden()
+    assert panel.drill_list.text() == "—"
+    assert panel.tool_combo.isHidden()
+    assert panel.depth_slider.isHidden()
+    assert panel.use_map.isHidden()
+
+    plan = _drill_plan(tmp_path / "drill.nc", (1.8, 0.8))
+    panel.set_loaded(plan)
+    assert panel.drill_list.text() == "<b>Ø1.8</b> · Ø0.8"
+    panel.set_current_drill(0.8)
+    assert panel.drill_list.text() == "Ø1.8 · <b>Ø0.8</b>"
+    panel.update_job(JobState(status="running", line_count=10, lines_sent=1))
+    assert panel.drill_list.text() == "Ø1.8 · <b>Ø0.8</b>"
+    panel.update_job(JobState(status="completed", line_count=10, lines_sent=10))
+    assert panel.drill_list.text() == "<b>Ø1.8</b> · Ø0.8"
+
+    panel.operation_buttons[Operation.ISOLATION_TOP].click()
+    assert panel.drill_list.isHidden()
+    assert panel.drill_label.isHidden()
+    assert panel.drill_list.text() == "—"
+
+
+def test_outline_operation_shows_cutter_diameter_and_type(
+    app: QApplication, tmp_path: Path
+) -> None:
+    gcode = _tool_repo(tmp_path)
+    outline = gcode / "04_outline.nc"
+    outline.write_text(
+        "G21\n(MSG, Change tool bit to cutter diameter 2.00000mm)\nM0\nG0 X0\n",
+        encoding="utf-8",
+    )
+    panel = _panel(tmp_path)
+    assert panel.outline_label.isHidden()
+    assert panel.outline_value.isHidden()
+    panel.operation_buttons[Operation.OUTLINE].click()
+    assert not panel.outline_label.isHidden()
+    assert panel.outline_label.text() == "Фреза"
+    assert not panel.outline_value.isHidden()
+    assert panel.outline_value.text() == "—"
+    assert panel.tool_combo.isHidden()
+    assert panel.drill_list.isHidden()
+
+    panel.set_loaded(JobPlan.from_path(outline, repo_root=REPO_ROOT))
+    assert panel.outline_value.text() == "Ø2 мм · концевая фреза"
+
+    panel.operation_buttons[Operation.ISOLATION_TOP].click()
+    assert panel.outline_label.isHidden()
+    assert panel.outline_value.isHidden()
+    assert panel.outline_value.text() == "—"
+
+
+def test_outline_operation_without_tool_message_shows_dash(
+    app: QApplication, tmp_path: Path
+) -> None:
+    gcode = _tool_repo(tmp_path)
+    outline = gcode / "04_outline.nc"
+    outline.write_text("G0 X0\n", encoding="utf-8")
+    panel = _panel(tmp_path)
+    panel.operation_buttons[Operation.OUTLINE].click()
+    panel.set_loaded(JobPlan.from_path(outline, repo_root=REPO_ROOT))
+    assert panel.outline_value.text() == "—"
 
 
 def test_loading_a_height_map_checks_the_use_map_checkbox(app: QApplication) -> None:
@@ -557,6 +667,10 @@ def _tool_repo(tmp_path: Path) -> Path:
         "    angle_deg: 30\n"
         "    tip_mm: 0.1\n"
         "    use: isolation\n"
+        "  - id: corn_2.0\n"
+        "    type: endmill\n"
+        "    diameter_mm: 2.0\n"
+        "    use: outline\n"
         "drills:\n"
         "  - diameter_mm: 0.8\n",
         encoding="utf-8",
@@ -573,13 +687,17 @@ def test_tool_combo_lists_isolation_vbits_and_only_enables_for_isolation_nc(
     panel.load_requested.connect(emitted.append)
     assert panel.tool_combo.count() == 2
     assert panel.tool_combo.currentData() == "vbit_default"
-    assert not panel.tool_combo.isEnabled()
-    panel.file_combo.setCurrentIndex(panel.file_combo.findData(str(gcode / "01_drill.nc")))
+    assert panel.tool_combo.isEnabled()
+    panel.operation_buttons[Operation.DRILL].click()
     assert emitted == [str(gcode / "01_drill.nc")]
     assert not panel.tool_combo.isEnabled()
-    panel.file_combo.setCurrentIndex(panel.file_combo.findData(str(gcode / "02_isolation_top.nc")))
+    assert panel.tool_combo.isHidden()
+    assert panel.tool_label.isHidden()
+    panel.operation_buttons[Operation.ISOLATION_TOP].click()
     assert emitted[-1] == str(gcode / "02_isolation_top.nc")
     assert panel.tool_combo.isEnabled()
+    assert not panel.tool_combo.isHidden()
+    assert not panel.tool_label.isHidden()
 
 
 def test_default_tool_uses_standard_nc_and_alt_tool_generates_and_caches(
@@ -587,7 +705,7 @@ def test_default_tool_uses_standard_nc_and_alt_tool_generates_and_caches(
 ) -> None:
     from tools.cnc_sender.gui.job_tools import GeneratedIsolation
 
-    gcode = _tool_repo(tmp_path)
+    _tool_repo(tmp_path)
     calls: list[tuple[Path, str, str]] = []
     generated_top = tmp_path / "out" / "isolation_top.nc"
     generated_back = tmp_path / "out" / "isolation_back.nc"
@@ -606,15 +724,14 @@ def test_default_tool_uses_standard_nc_and_alt_tool_generates_and_caches(
     messages: list[str] = []
     panel.load_requested.connect(emitted.append)
     panel.alert_requested.connect(messages.append)
-    panel.file_combo.setCurrentIndex(panel.file_combo.findData(str(gcode / "02_isolation_top.nc")))
-    assert emitted[-1] == str(gcode / "02_isolation_top.nc")
+    assert panel._selected_operation() is Operation.ISOLATION_TOP
     panel.tool_combo.setCurrentIndex(panel.tool_combo.findData("vbit_alt"))
-    _wait_until(lambda: emitted[-1] == str(generated_top))
+    _wait_until(lambda: bool(emitted) and emitted[-1] == str(generated_top))
     assert calls == [(tmp_path, "alpha", "vbit_alt")]
     assert messages == []
     assert panel.tool_combo.isEnabled()
 
-    panel.file_combo.setCurrentIndex(panel.file_combo.findData(str(gcode / "03_isolation_back.nc")))
+    panel.operation_buttons[Operation.ISOLATION_BACK].click()
     assert emitted[-1] == str(generated_back)
     assert calls == [(tmp_path, "alpha", "vbit_alt")]
 
@@ -635,9 +752,8 @@ def test_switching_back_to_default_uses_standard_nc(app: QApplication, tmp_path:
     panel.set_ready(True)
     emitted: list[str] = []
     panel.load_requested.connect(emitted.append)
-    panel.file_combo.setCurrentIndex(panel.file_combo.findData(str(gcode / "02_isolation_top.nc")))
     panel.tool_combo.setCurrentIndex(panel.tool_combo.findData("vbit_alt"))
-    _wait_until(lambda: emitted[-1] == str(generated))
+    _wait_until(lambda: bool(emitted) and emitted[-1] == str(generated))
     panel.tool_combo.setCurrentIndex(panel.tool_combo.findData("vbit_default"))
     assert emitted[-1] == str(gcode / "02_isolation_top.nc")
 
@@ -659,7 +775,6 @@ def test_generation_failure_alerts_and_reverts_to_default(
     messages: list[str] = []
     panel.load_requested.connect(emitted.append)
     panel.alert_requested.connect(messages.append)
-    panel.file_combo.setCurrentIndex(panel.file_combo.findData(str(gcode / "02_isolation_top.nc")))
     panel.tool_combo.setCurrentIndex(panel.tool_combo.findData("vbit_alt"))
     _wait_until(lambda: bool(messages) and panel.tool_combo.currentData() == "vbit_default")
     assert "pcb2gcode упал" in messages[-1]
@@ -672,7 +787,7 @@ def test_controls_are_disabled_while_generation_runs(app: QApplication, tmp_path
 
     from tools.cnc_sender.gui.job_tools import GeneratedIsolation
 
-    gcode = _tool_repo(tmp_path)
+    _tool_repo(tmp_path)
     generated = tmp_path / "out" / "isolation_top.nc"
     started = threading.Event()
     release = threading.Event()
@@ -689,19 +804,18 @@ def test_controls_are_disabled_while_generation_runs(app: QApplication, tmp_path
     panel.set_ready(True)
     emitted: list[str] = []
     panel.load_requested.connect(emitted.append)
-    panel.file_combo.setCurrentIndex(panel.file_combo.findData(str(gcode / "02_isolation_top.nc")))
     panel.tool_combo.setCurrentIndex(panel.tool_combo.findData("vbit_alt"))
     try:
         assert started.wait(2.0)
         assert panel.lines_label.text() == "Генерация NC…"
         assert not panel.tool_combo.isEnabled()
-        assert not panel.file_combo.isEnabled()
+        assert all(not button.isEnabled() for button in panel.operation_buttons.values())
         assert not panel.board_combo.isEnabled()
         assert not panel.refresh_button.isEnabled()
         assert not panel.run_button.isEnabled()
     finally:
         release.set()
-    _wait_until(lambda: emitted[-1] == str(generated))
+    _wait_until(lambda: bool(emitted) and emitted[-1] == str(generated))
     assert panel.tool_combo.isEnabled()
 
 
@@ -710,7 +824,7 @@ def test_running_job_disables_tool_combo_and_board_change_resets_default(
 ) -> None:
     from tools.cnc_sender.gui.job_tools import GeneratedIsolation
 
-    gcode = _tool_repo(tmp_path)
+    _tool_repo(tmp_path)
     alternate = tmp_path / "boards" / "beta"
     (alternate / "gcode").mkdir(parents=True)
     (alternate / "board.yaml").write_text("machine: test\n", encoding="utf-8")
@@ -727,9 +841,8 @@ def test_running_job_disables_tool_combo_and_board_change_resets_default(
     panel.set_ready(True)
     emitted: list[str] = []
     panel.load_requested.connect(emitted.append)
-    panel.file_combo.setCurrentIndex(panel.file_combo.findData(str(gcode / "02_isolation_top.nc")))
     panel.tool_combo.setCurrentIndex(panel.tool_combo.findData("vbit_alt"))
-    _wait_until(lambda: emitted[-1] == str(generated))
+    _wait_until(lambda: bool(emitted) and emitted[-1] == str(generated))
     assert panel.tool_combo.isEnabled()
     panel.update_job(JobState(status="running", line_count=10, lines_sent=1))
     assert not panel.tool_combo.isEnabled()

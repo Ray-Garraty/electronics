@@ -4,7 +4,13 @@ from pathlib import Path
 
 import pytest
 
-from tools.cnc_sender.gui.job_sources import list_boards, list_nc_files
+from tools.cnc_sender.gui.job_sources import (
+    Operation,
+    classify_nc,
+    list_boards,
+    list_nc_files,
+    list_operations,
+)
 
 
 def _board(repo: Path, board_id: str, *, files: tuple[str, ...] = ()) -> Path:
@@ -58,3 +64,56 @@ def test_invalid_or_missing_board_has_no_files(tmp_path: Path, board_id: str) ->
     (tmp_path / "escape" / "gcode" / "01.nc").write_text("G0\n", encoding="utf-8")
 
     assert list_nc_files(tmp_path, board_id) == ()
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("01_isolation_top.nc", Operation.ISOLATION_TOP),
+        ("02_isolation_back.nc", Operation.ISOLATION_BACK),
+        ("isolation.nc", Operation.ISOLATION_TOP),
+        ("03_drill.nc", Operation.DRILL),
+        ("02_drill_3.nc", Operation.DRILL),
+        ("04_outline.nc", Operation.OUTLINE),
+        ("upper.NC", None),
+        ("runner.nc", None),
+    ],
+)
+def test_classify_nc_maps_operation_tokens(name: str, expected: Operation | None) -> None:
+    assert classify_nc(Path(name)) is expected
+
+
+def test_list_operations_returns_available_files_in_fixed_ui_order(tmp_path: Path) -> None:
+    board = _board(
+        tmp_path,
+        "alpha",
+        files=(
+            "04_outline.nc",
+            "01_drill.nc",
+            "03_isolation_back.nc",
+            "01_isolation_top.nc",
+            "notes.txt",
+            "runner.nc",
+        ),
+    )
+
+    assert list_operations(tmp_path, "alpha") == (
+        (Operation.ISOLATION_TOP, board / "gcode" / "01_isolation_top.nc"),
+        (Operation.ISOLATION_BACK, board / "gcode" / "03_isolation_back.nc"),
+        (Operation.DRILL, board / "gcode" / "01_drill.nc"),
+        (Operation.OUTLINE, board / "gcode" / "04_outline.nc"),
+    )
+
+
+def test_list_operations_keeps_first_file_per_operation(tmp_path: Path) -> None:
+    board = _board(tmp_path, "alpha", files=("02_isolation_top.nc", "01_isolation_top.nc"))
+
+    assert list_operations(tmp_path, "alpha") == (
+        (Operation.ISOLATION_TOP, board / "gcode" / "01_isolation_top.nc"),
+    )
+
+
+def test_list_operations_for_board_without_files_is_empty(tmp_path: Path) -> None:
+    _board(tmp_path, "empty")
+
+    assert list_operations(tmp_path, "empty") == ()

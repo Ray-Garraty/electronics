@@ -17,15 +17,24 @@ from PySide6.QtWidgets import (
     QLabel,
     QProgressBar,
     QPushButton,
+    QRadioButton,
     QSlider,
     QVBoxLayout,
     QWidget,
 )
 
+from harness.common.gcode_contract import parse_outline_cutter_diameter
 from tools.cnc_sender.gui.controls import SLIDER_STYLE, NumberField, SmoothSlider
 from tools.cnc_sender.gui.eta import ETA_PLACEHOLDER, EtaTracker, format_mmss
 from tools.cnc_sender.gui.icons import svg_icon
-from tools.cnc_sender.gui.job_sources import list_boards, list_nc_files
+from tools.cnc_sender.gui.job_sources import (
+    OPERATION_LABELS,
+    OPERATION_ORDER,
+    Operation,
+    classify_nc,
+    list_boards,
+    list_operations,
+)
 from tools.cnc_sender.gui.job_tools import (
     GeneratedIsolation,
     VBitOption,
@@ -35,6 +44,7 @@ from tools.cnc_sender.gui.job_tools import (
     has_approved_routing,
     isolation_side,
     list_isolation_tools,
+    outline_tool_kind,
     supports_height_map,
 )
 from tools.cnc_sender.job import (
@@ -48,6 +58,34 @@ from tools.cnc_sender.runtime import find_repo_root
 from tools.cnc_sender.state import JobState
 
 _ETA_RENDER_INTERVAL_S = 3.0
+_TOOL_KIND_LABELS: dict[str, str] = {"endmill": "концевая фреза"}
+
+
+def _plan_drill_diameters(plan: JobPlan) -> tuple[float, ...]:
+    diameters: list[float] = []
+    for line in plan.wire_lines:
+        diameter = line.drill_change_mm
+        if diameter is None:
+            continue
+        if any(abs(existing - diameter) <= 1e-9 for existing in diameters):
+            continue
+        diameters.append(diameter)
+    return tuple(diameters)
+
+
+def _plan_outline_diameter(plan: JobPlan) -> float | None:
+    for alert in plan.alerts:
+        diameter = parse_outline_cutter_diameter(alert.text)
+        if diameter is not None:
+            return diameter
+    return None
+
+
+def _same_path(left: Path | None, right: Path | None) -> bool:
+    if left is None or right is None:
+        return left is right
+    return left.resolve() == right.resolve()
+
 
 _PLAY_SVG = """\
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
@@ -109,7 +147,10 @@ class JobPanel(QWidget):
         self._syncing_depth = False
         self._syncing_sources = False
         self._board_count = 0
-        self._file_count = 0
+        self._operation_count = 0
+        self._operations: dict[Operation, Path] = {}
+        self._sources_initialized = False
+        self._auto_load_pending = True
         self._tool_count = 0
         self._tool_syncing = False
         self._tool_id = ""
@@ -121,6 +162,10 @@ class JobPanel(QWidget):
         self._pending_generation: tuple[str, str, str] | None = None
         self._pending_board_generation: str | None = None
         self._generated: dict[tuple[str, str], GeneratedIsolation] = {}
+        self._drill_diameters: tuple[float, ...] = ()
+        self._current_drill_mm: float | None = None
+        self._outline_diameter_mm: float | None = None
+        self._outline_kind: str | None = None
         self._tool_generator = generate_isolation_job if tool_generator is None else tool_generator
         self._board_generator = generate_board_nc if board_generator is None else board_generator
         self._status = "idle"
@@ -130,12 +175,28 @@ class JobPanel(QWidget):
         self._eta_rendered_at: float | None = None
         self._loaded_sha256: str | None = None
         self.board_combo = _JobComboBox()
-        self.file_combo = _JobComboBox()
-        self.file_combo.setPlaceholderText("—")
         self.tool_combo = _JobComboBox()
         self.tool_combo.setToolTip("V-фреза из реестра станка")
+        self.drill_label = QLabel("Свёрла")
+        self.drill_list = QLabel("—")
+        self.drill_list.setTextFormat(Qt.TextFormat.RichText)
+        self.outline_label = QLabel("Фреза")
+        self.outline_value = QLabel("—")
         self.refresh_button = QPushButton("Обновить")
         self.generate_button = QPushButton("Сгенерировать")
+        self.operation_buttons: dict[Operation, QRadioButton] = {}
+        self.operations_widget = QWidget()
+        operations_layout = QGridLayout(self.operations_widget)
+        operations_layout.setContentsMargins(0, 0, 0, 0)
+        for row, operation in enumerate(OPERATION_ORDER):
+            button = QRadioButton(OPERATION_LABELS[operation])
+            button.toggled.connect(
+                lambda checked, op=operation: self._on_operation_toggled(op, checked)
+            )
+            operations_layout.addWidget(button, row, 0)
+            self.operation_buttons[operation] = button
+        self.no_operations_label = QLabel("Нет NC-файлов")
+        operations_layout.addWidget(self.no_operations_label, len(OPERATION_ORDER), 0)
         self.lines_label = QLabel("")
         self.lines_label.setVisible(False)
         color = self.palette().color(QPalette.ColorRole.ButtonText).name()
@@ -175,10 +236,8 @@ class JobPanel(QWidget):
         self.eta = QLabel(ETA_PLACEHOLDER)
         self.eta.setVisible(False)
         self.board_combo.currentIndexChanged.connect(self._on_board_changed)
-        self.file_combo.currentIndexChanged.connect(self._on_file_changed)
         self.tool_combo.currentIndexChanged.connect(self._on_tool_changed)
         self.board_combo.popup_opening.connect(self.refresh_sources)
-        self.file_combo.popup_opening.connect(self.refresh_sources)
         self.tool_combo.popup_opening.connect(self.refresh_sources)
         self.generation_finished.connect(self._on_generation_finished)
         self.refresh_button.clicked.connect(self.refresh_sources)
@@ -189,18 +248,23 @@ class JobPanel(QWidget):
         forms.addWidget(QLabel("Плата"), 0, 0)
         forms.addWidget(self.board_combo, 0, 1)
         forms.addWidget(self.refresh_button, 0, 2)
-        forms.addWidget(QLabel("NC-файл"), 1, 0)
-        forms.addWidget(self.file_combo, 1, 1)
+        forms.addWidget(QLabel("Операция"), 1, 0)
+        forms.addWidget(self.operations_widget, 1, 1)
         forms.addWidget(self.generate_button, 1, 2)
-        forms.addWidget(QLabel("V-фреза"), 2, 0)
+        self.tool_label = QLabel("V-фреза")
+        forms.addWidget(self.tool_label, 2, 0)
         forms.addWidget(self.tool_combo, 2, 1, 1, 2)
+        forms.addWidget(self.drill_label, 2, 0)
+        forms.addWidget(self.drill_list, 2, 1, 1, 2)
+        forms.addWidget(self.outline_label, 2, 0)
+        forms.addWidget(self.outline_value, 2, 1, 1, 2)
         forms.setColumnStretch(0, 0)
         forms.setColumnStretch(1, 1)
         forms.setColumnStretch(2, 0)
         depth_row = QHBoxLayout()
-        depth_title = QLabel("Глубина Z, %")
-        depth_title.setAlignment(Qt.AlignmentFlag.AlignVCenter)
-        depth_row.addWidget(depth_title)
+        self.depth_title = QLabel("Глубина Z, %")
+        self.depth_title.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        depth_row.addWidget(self.depth_title)
         depth_row.addWidget(self.depth_slider, 1)
         depth_row.addWidget(self.depth_field)
         depth_row.addWidget(self.use_map)
@@ -229,11 +293,14 @@ class JobPanel(QWidget):
     def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 - Qt override
         super().showEvent(event)
         self.refresh_sources()
+        if self._auto_load_pending and self._selected_path() is not None and not self._generating:
+            self._auto_load_pending = False
+            self._request_selection_load()
 
     def refresh_sources(self) -> None:
         """Rescan boards and NC files while preserving the current selection."""
         preferred_board = self.board_combo.currentData()
-        preferred_file = self.file_combo.currentData()
+        preferred_path = self._selected_path()
         preferred_tool = self.tool_combo.currentData()
         boards = list_boards(self.repo_root)
         self._board_count = len(boards)
@@ -253,10 +320,20 @@ class JobPanel(QWidget):
                 self.board_combo.addItem("Платы не найдены", "")
                 self.board_combo.setCurrentIndex(0)
             self._fill_tools(preferred_tool if isinstance(preferred_tool, str) else None)
-            self._fill_files(preferred_file if isinstance(preferred_file, str) else "")
+            self._fill_operations(preferred_path)
         finally:
             self._syncing_sources = False
+        new_path = self._selected_path()
+        selection_changed = not _same_path(preferred_path, new_path)
         self._apply_state()
+        if (
+            self._sources_initialized
+            and selection_changed
+            and new_path is not None
+            and not self._generating
+        ):
+            self._request_selection_load()
+        self._sources_initialized = True
 
     def set_connected(self, connected: bool) -> None:
         self._connected = connected
@@ -285,6 +362,10 @@ class JobPanel(QWidget):
         self.eta.setText(ETA_PLACEHOLDER)
         self.eta.setVisible(True)
         self.progress.setVisible(True)
+        self._drill_diameters = _plan_drill_diameters(plan)
+        self._current_drill_mm = self._drill_diameters[0] if self._drill_diameters else None
+        self._render_drill_list()
+        self._load_outline_tool(plan)
         self._select_loaded_file(plan.path)
         self._apply_state()
 
@@ -310,6 +391,12 @@ class JobPanel(QWidget):
         self._eta_rendered_at = None
         self.eta.setText(ETA_PLACEHOLDER)
         self.eta.setVisible(False)
+        self._drill_diameters = ()
+        self._current_drill_mm = None
+        self._render_drill_list()
+        self._outline_diameter_mm = None
+        self._outline_kind = None
+        self._render_outline_tool()
         self._apply_state()
 
     def set_map_available(self, available: bool) -> None:
@@ -346,6 +433,9 @@ class JobPanel(QWidget):
             self._eta.reset()
             self._eta_rendered_at = None
             self.eta.setText(ETA_PLACEHOLDER)
+        if job.status in {"completed", "aborted", "failed"} and previous in {"running", "paused"}:
+            self._current_drill_mm = self._drill_diameters[0] if self._drill_diameters else None
+            self._render_drill_list()
         if job.status in {"running", "paused"} and job.file_sha256 is not None:
             self._loaded_sha256 = job.file_sha256
         self.progress.setRange(0, max(job.line_count, 1))
@@ -380,13 +470,17 @@ class JobPanel(QWidget):
         self._syncing_sources = True
         try:
             self._fill_tools(None)
-            self._fill_files("")
+            self._fill_operations(None)
         finally:
             self._syncing_sources = False
         self._apply_state()
+        if self._selected_path() is not None and not self._generating:
+            self._request_selection_load()
 
-    def _on_file_changed(self, _index: int) -> None:
-        if self._syncing_sources:
+    def _on_operation_toggled(self, operation: Operation, checked: bool) -> None:
+        if self._syncing_sources or not checked:
+            return
+        if self._operations.get(operation) is None:
             return
         self._request_selection_load()
 
@@ -431,11 +525,23 @@ class JobPanel(QWidget):
             self.tool_combo.blockSignals(False)
             self._tool_syncing = False
 
-    def _selected_isolation_side(self) -> str | None:
-        current = self.file_combo.currentData()
-        if not isinstance(current, str) or not current:
+    def _selected_operation(self) -> Operation | None:
+        for operation, button in self.operation_buttons.items():
+            if operation in self._operations and button.isChecked():
+                return operation
+        return None
+
+    def _selected_path(self) -> Path | None:
+        operation = self._selected_operation()
+        if operation is None:
             return None
-        return isolation_side(Path(current))
+        return self._operations.get(operation)
+
+    def _selected_isolation_side(self) -> str | None:
+        path = self._selected_path()
+        if path is None:
+            return None
+        return isolation_side(path)
 
     def _uses_generated_nc(self) -> bool:
         return (
@@ -447,10 +553,9 @@ class JobPanel(QWidget):
     def _request_selection_load(self) -> None:
         if self._generating:
             return
-        current = self.file_combo.currentData()
-        if not isinstance(current, str) or not current:
+        path = self._selected_path()
+        if path is None:
             return
-        path = Path(current)
         side = isolation_side(path)
         if side is not None and self._uses_generated_nc():
             board_id = self.board_combo.currentData()
@@ -471,6 +576,12 @@ class JobPanel(QWidget):
         self._loaded = False
         self._loaded_path = None
         self._engraving_depth = False
+        self._drill_diameters = ()
+        self._current_drill_mm = None
+        self._render_drill_list()
+        self._outline_diameter_mm = None
+        self._outline_kind = None
+        self._render_outline_tool()
         self._reset_depth()
         self._apply_state()
         self.load_requested.emit(str(path))
@@ -542,12 +653,11 @@ class JobPanel(QWidget):
             self._apply_state()
             return
         board_id, tool_id, side = pending
-        current = self.file_combo.currentData()
-        current_file = current if isinstance(current, str) and current else ""
+        current_path = self._selected_path()
         if (
             self.board_combo.currentData() != board_id
             or self._tool_id != tool_id
-            or (current_file and isolation_side(Path(current_file)) != side)
+            or (current_path is not None and isolation_side(current_path) != side)
         ):
             self._apply_state()
             return
@@ -600,45 +710,47 @@ class JobPanel(QWidget):
         self._pending_generation = None
         self._pending_board_generation = None
 
-    def _fill_files(self, preferred_file: str) -> None:
+    def _fill_operations(self, preferred_path: Path | None) -> None:
         board_id = self.board_combo.currentData()
         has_board = isinstance(board_id, str) and bool(board_id)
-        files = list_nc_files(self.repo_root, board_id) if has_board else ()
-        self._file_count = len(files)
-        self.file_combo.clear()
-        self.generate_button.setVisible(has_board and not files)
-        if not files:
-            self.file_combo.addItem("Нет NC-файлов", "")
-            self.file_combo.setCurrentIndex(0)
-            return
-        for path in files:
-            self.file_combo.addItem(path.name, str(path))
-        file_index = self.file_combo.findData(preferred_file) if preferred_file else -1
-        self.file_combo.setCurrentIndex(file_index)
+        operations = list_operations(self.repo_root, board_id) if has_board else ()
+        self._operations = dict(operations)
+        self._operation_count = len(operations)
+        target: Operation | None = None
+        if preferred_path is not None:
+            resolved = preferred_path.resolve()
+            for operation, path in operations:
+                if path.resolve() == resolved:
+                    target = operation
+                    break
+        if target is None and operations:
+            target = operations[0][0]
+        for operation in OPERATION_ORDER:
+            button = self.operation_buttons[operation]
+            button.setAutoExclusive(False)
+            button.setVisible(operation in self._operations)
+            button.setChecked(operation == target)
+            button.setAutoExclusive(True)
+        self.no_operations_label.setVisible(has_board and not operations)
+        self.generate_button.setVisible(has_board and not operations)
 
     def _select_loaded_file(self, path: Path) -> None:
-        target = path.resolve()
-        selected = -1
-        for index in range(self.file_combo.count()):
-            data = self.file_combo.itemData(index)
-            if not isinstance(data, str) or not data:
-                continue
-            if Path(data).resolve() == target:
-                selected = index
-                break
-        if selected < 0:
+        operation = classify_nc(path)
+        if operation is None or operation not in self._operations:
             return
         self._syncing_sources = True
         try:
-            self.file_combo.setCurrentIndex(selected)
+            for candidate, button in self.operation_buttons.items():
+                button.setAutoExclusive(False)
+                button.setChecked(candidate == operation)
+                button.setAutoExclusive(True)
         finally:
             self._syncing_sources = False
 
     def _active_nc_path(self) -> Path | None:
         if self._loaded_path is not None:
             return self._loaded_path
-        current = self.file_combo.currentData()
-        return Path(current) if isinstance(current, str) and current else None
+        return self._selected_path()
 
     def _height_map_allowed(self) -> bool:
         path = self._active_nc_path()
@@ -683,9 +795,10 @@ class JobPanel(QWidget):
         job_running = self._status in {"running", "paused"}
         controls = base and not running and not self._generating
         self.board_combo.setEnabled(controls and self._board_count > 0)
-        self.file_combo.setEnabled(controls and self._file_count > 0)
+        for operation, button in self.operation_buttons.items():
+            button.setEnabled(controls and operation in self._operations)
         self.refresh_button.setEnabled(controls)
-        self.generate_button.setEnabled(controls and self._file_count == 0)
+        self.generate_button.setEnabled(controls and self._operation_count == 0)
         tool_enabled = (
             controls and self._tool_count > 0 and self._selected_isolation_side() is not None
         )
@@ -712,6 +825,70 @@ class JobPanel(QWidget):
         depth_enabled = self._connected and self._engraving_depth and not self._generating
         self.depth_slider.setEnabled(depth_enabled)
         self.depth_field.setEnabled(depth_enabled)
+        isolation_visible = self._selected_operation() not in {
+            Operation.DRILL,
+            Operation.OUTLINE,
+        }
+        self.depth_title.setVisible(isolation_visible)
+        self.depth_slider.setVisible(isolation_visible)
+        self.depth_field.setVisible(isolation_visible)
+        self.use_map.setVisible(isolation_visible)
+        self.tool_label.setVisible(isolation_visible)
+        self.tool_combo.setVisible(isolation_visible)
+        drill_visible = self._selected_operation() is Operation.DRILL
+        self.drill_label.setVisible(drill_visible)
+        self.drill_list.setVisible(drill_visible)
+        outline_visible = self._selected_operation() is Operation.OUTLINE
+        self.outline_label.setVisible(outline_visible)
+        self.outline_value.setVisible(outline_visible)
+
+    def set_current_drill(self, diameter_mm: float) -> None:
+        if not any(abs(value - diameter_mm) <= 1e-9 for value in self._drill_diameters):
+            return
+        self._current_drill_mm = diameter_mm
+        self._render_drill_list()
+
+    def _render_drill_list(self) -> None:
+        if not self._drill_diameters:
+            self.drill_list.setText("—")
+            return
+        parts: list[str] = []
+        for diameter in self._drill_diameters:
+            label = f"Ø{diameter:g}"
+            if (
+                self._current_drill_mm is not None
+                and abs(diameter - self._current_drill_mm) <= 1e-9
+            ):
+                label = f"<b>{label}</b>"
+            parts.append(label)
+        self.drill_list.setText(" · ".join(parts))
+
+    def _load_outline_tool(self, plan: JobPlan) -> None:
+        if classify_nc(plan.path) is not Operation.OUTLINE:
+            self._outline_diameter_mm = None
+            self._outline_kind = None
+            self._render_outline_tool()
+            return
+        diameter = _plan_outline_diameter(plan)
+        board_id = self.board_combo.currentData()
+        kind = (
+            outline_tool_kind(self.repo_root, board_id, diameter)
+            if isinstance(board_id, str) and board_id and diameter is not None
+            else None
+        )
+        self._outline_diameter_mm = diameter
+        self._outline_kind = kind
+        self._render_outline_tool()
+
+    def _render_outline_tool(self) -> None:
+        if self._outline_diameter_mm is None:
+            self.outline_value.setText("—")
+            return
+        text = f"Ø{self._outline_diameter_mm:g} мм"
+        label = _TOOL_KIND_LABELS.get(self._outline_kind or "")
+        if label is not None:
+            text = f"{text} · {label}"
+        self.outline_value.setText(text)
 
     def _reset_depth(self) -> None:
         self._syncing_depth = True

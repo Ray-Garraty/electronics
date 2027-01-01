@@ -206,6 +206,9 @@ class MainWindow(QMainWindow):
         self.alert_received.connect(lambda text: self.log_panel.append(f"ALERT: {text}"))
         self.alert_received.connect(self._show_alert)
         self.drill_change_received.connect(self._show_drill_change)
+        self.drill_change_received.connect(
+            lambda diameter_mm, _text: self.job_panel.set_current_drill(diameter_mm)
+        )
         self.job_panel.alert_requested.connect(self._post_alert)
         self.connection_lost_received.connect(self._show_connection_lost)
         self.machine_reset_received.connect(self._show_machine_reset)

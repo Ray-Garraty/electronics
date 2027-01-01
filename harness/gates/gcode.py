@@ -11,6 +11,7 @@ from harness.common.gcode_contract import (
     GcodeError,
     load_dialect,
     parse_drill_change_message,
+    parse_outline_cutter_diameter,
 )
 
 _TOLERANCE = 1e-4
@@ -18,7 +19,6 @@ _TOLERANCE = 1e-4
 _WORD = re.compile(r"^([A-Z])([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))$")
 _COMMENT = re.compile(r"\(([^)]*)\)")
 _MILL_DIAMETER = re.compile(r"(?:mill diameter|isolation cut width)\s+([0-9.]+)\s*mm")
-_CUTTER_DIAMETER = re.compile(r"cutter diameter\s+([0-9.]+)\s*mm")
 _BIT_SIZES = re.compile(r"Bit sizes:\s*((?:\[[^\]]*\]\s*)+)")
 _DIAMETER = re.compile(r"([0-9]+(?:\.[0-9]+)?)")
 
@@ -380,8 +380,8 @@ def _tool_diameters(kind: str, comments: str) -> tuple[float, ...]:
         match = _MILL_DIAMETER.search(comments)
         return (float(match.group(1)),) if match is not None else ()
     if kind == "outline":
-        match = _CUTTER_DIAMETER.search(comments)
-        return (float(match.group(1)),) if match is not None else ()
+        diameter = parse_outline_cutter_diameter(comments)
+        return () if diameter is None else (diameter,)
     sizes = _BIT_SIZES.search(comments)
     if sizes is None:
         return ()

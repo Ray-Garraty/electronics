@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -16,7 +15,7 @@ from harness.common.decisions import DecisionError, approval_for
 from harness.common.hashing import sha256_file_or_none
 from harness.common.identifiers import ID_PATTERN, VARIANT_PATTERN
 from harness.schemas.manifest import INVENTORY_SCHEMA, ManifestError, validate_document
-from tools.cnc_sender.gui.job_sources import list_nc_files
+from tools.cnc_sender.gui.job_sources import Operation, classify_nc, list_nc_files
 
 
 class JobToolError(Exception):
@@ -70,7 +69,7 @@ def _board_machine(repo_root: Path, board_id: str) -> str | None:
     return machine
 
 
-def list_isolation_tools(repo_root: Path, board_id: str) -> tuple[VBitOption, ...]:
+def _inventory_mills(repo_root: Path, board_id: str) -> tuple[dict[str, object], ...]:
     machine = _board_machine(repo_root, board_id)
     if machine is None:
         return ()
@@ -85,11 +84,16 @@ def list_isolation_tools(repo_root: Path, board_id: str) -> tuple[VBitOption, ..
     mills = cast(dict[str, object], raw).get("mills")
     if not isinstance(mills, list):
         return ()
+    return tuple(
+        cast(dict[str, object], item)
+        for item in cast(list[object], mills)
+        if isinstance(item, dict)
+    )
+
+
+def list_isolation_tools(repo_root: Path, board_id: str) -> tuple[VBitOption, ...]:
     options: list[VBitOption] = []
-    for item in cast(list[object], mills):
-        if not isinstance(item, dict):
-            continue
-        record = cast(dict[str, object], item)
+    for record in _inventory_mills(repo_root, board_id):
         if record.get("use") != "isolation" or record.get("type") != "V-bit":
             continue
         tool_id = record.get("id")
@@ -116,6 +120,18 @@ def list_isolation_tools(repo_root: Path, board_id: str) -> tuple[VBitOption, ..
     return tuple(options)
 
 
+def outline_tool_kind(repo_root: Path, board_id: str, diameter_mm: float) -> str | None:
+    for record in _inventory_mills(repo_root, board_id):
+        if record.get("use") != "outline" or record.get("type") != "endmill":
+            continue
+        diameter = record.get("diameter_mm")
+        if not isinstance(diameter, int | float) or isinstance(diameter, bool):
+            continue
+        if abs(float(diameter) - diameter_mm) <= 1e-6:
+            return "endmill"
+    return None
+
+
 def default_tool_id(tools: tuple[VBitOption, ...]) -> str | None:
     defaults = [tool for tool in tools if tool.is_default]
     if len(defaults) == 1:
@@ -126,15 +142,16 @@ def default_tool_id(tools: tuple[VBitOption, ...]) -> str | None:
 
 
 def isolation_side(path: Path) -> str | None:
-    name = path.name.lower()
-    if "isolation" not in name:
-        return None
-    return "back" if "back" in name else "top"
+    operation = classify_nc(path)
+    if operation is Operation.ISOLATION_TOP:
+        return "top"
+    if operation is Operation.ISOLATION_BACK:
+        return "back"
+    return None
 
 
 def supports_height_map(path: Path) -> bool:
-    tokens = set(re.split(r"[^a-z0-9]+", path.stem.lower()))
-    return not tokens.intersection({"drill", "outline"})
+    return classify_nc(path) not in {Operation.DRILL, Operation.OUTLINE}
 
 
 def _relative_path(repo_root: Path, value: object, label: str) -> Path:
@@ -268,4 +285,5 @@ __all__ = [
     "has_approved_routing",
     "isolation_side",
     "list_isolation_tools",
+    "outline_tool_kind",
 ]

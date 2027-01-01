@@ -17,6 +17,7 @@ from tools.cnc_sender.gui.job_tools import (
     has_approved_routing,
     isolation_side,
     list_isolation_tools,
+    outline_tool_kind,
     supports_height_map,
 )
 
@@ -305,3 +306,11 @@ def test_generate_rejects_bad_payload_and_missing_file(
 def test_generate_rejects_invalid_ids(tmp_path: Path, board_id: str, tool_id: str) -> None:
     with pytest.raises(JobToolError):
         generate_isolation_job(tmp_path, board_id, tool_id)
+
+
+def test_outline_tool_kind_matches_outline_endmill_by_diameter(tmp_path: Path) -> None:
+    _board(tmp_path)
+    _write_inventory(tmp_path, _INVENTORY)
+    assert outline_tool_kind(tmp_path, "alpha", 0.8) == "endmill"
+    assert outline_tool_kind(tmp_path, "alpha", 2.0) is None
+    assert outline_tool_kind(tmp_path, "missing", 0.8) is None

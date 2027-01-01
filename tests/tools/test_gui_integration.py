@@ -25,6 +25,7 @@ from PySide6.QtWidgets import QApplication
 
 from tools.cnc_sender.calibration import CalibrationReference
 from tools.cnc_sender.gui.controller import ControlGate, SenderController
+from tools.cnc_sender.gui.job_sources import Operation
 from tools.cnc_sender.gui.window import MainWindow
 from tools.cnc_sender.job import JobPlan
 from tools.cnc_sender.mapfile import load_map
@@ -242,13 +243,13 @@ def test_job_load_start_and_run_controls_call_the_controller(gui: Gui, tmp_path:
     controller, window = gui
     _activate(controller, window)
     panel = window.job_panel
-    nc = tmp_path / "boards" / "demo" / "gcode" / "runner.nc"
+    nc = tmp_path / "boards" / "demo" / "gcode" / "02_isolation_top.nc"
     nc.parent.mkdir(parents=True)
     (nc.parents[1] / "board.yaml").write_text("machine: test\n", encoding="utf-8")
     nc.write_bytes((JOBS / "runner.nc").read_bytes())
     panel.repo_root = tmp_path
     panel.refresh_sources()
-    panel.file_combo.setCurrentIndex(panel.file_combo.findData(str(nc)))
+    assert panel.operation_buttons[Operation.ISOLATION_TOP].isChecked()
     assert controller.load_job.call_args == call(nc)
 
     plan = JobPlan.from_path(nc, repo_root=REPO_ROOT)
