@@ -510,12 +510,18 @@ uncertainty: med
           immediate, pause/resume are idempotent control requests, and outcome logging is
           emitted at the controller boundary without duplicating GUI click logs (click facts
           belong to TASK-8's GUI observer).
+        - Emit an updated status projection to GUI callbacks when a confirmed job-control
+          event (`job_pause`, `job_resume`, `job_abort`, `job_end`) changes job state, so
+          pending controls settle on confirmation instead of waiting for an unrelated status
+          frame.
         - Run controller tests plus emergency-stop and relevant GUI controller suites; capture
           red/green evidence under `/tmp/opencode/operator_022_controller/`.
       DONE WHEN:
         - New tests fail before the controller edit and pass after; `.venv/bin/pytest
           tests/tools/test_operator_control_controller.py tests/tools/test_emergency_stop.py
           tests/tools/test_gui_controller.py -q` exits 0.
+        - The confirmed-job-resume test fails before the status-propagation edit and passes
+          after, delivering the updated job projection to `on_status` on confirmation.
         - `rg -n 'pause_job|resume_job|stop_job|emergency_stop' tools/cnc_sender/gui/controller.py`
           shows the shared dispatch; `make check` exits 0 for changed files.
       AFFECTS:
@@ -530,6 +536,8 @@ uncertainty: med
       LOCKED DECISIONS: D-2, D-4, D-6, D-7, D-9.
       EVIDENCE:
         - `/tmp/opencode/operator_022_controller/red.log`, `green.log`.
+        - `/tmp/opencode/operator_022_controller/status_projection_red.log`,
+          `status_projection_green.log`.
       NO-GO:
         - do not change GUI wiring/layout here; do not duplicate button click logging here;
           do not add state preconditions to stop; do not make a normal stop show an error

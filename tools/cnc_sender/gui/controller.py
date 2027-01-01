@@ -123,6 +123,7 @@ JOB_LABEL = "запуск задания"
 PROBE_Z_LABEL = "проба Z"
 HEIGHTMAP_LABEL = "карта высот"
 JOG_TO_LIMIT_LABEL = "jog к концевику"
+_CONFIRMED_JOB_STATUS_EVENTS = frozenset({"job_pause", "job_resume", "job_abort", "job_end"})
 
 
 class ControllerError(RuntimeError):
@@ -1315,6 +1316,10 @@ class SenderController:
         self._emit_status(state)
 
     def _handle_session_event(self, event: SessionEvent) -> None:
+        if event.event.type in _CONFIRMED_JOB_STATUS_EVENTS:
+            session = self._session
+            if session is not None:
+                self._emit_status(session.machine)
         if self.on_session_event is not None:
             self.on_session_event(event)
 

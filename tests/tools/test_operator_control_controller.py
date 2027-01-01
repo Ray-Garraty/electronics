@@ -139,3 +139,43 @@ def test_stop_during_blocked_held_operation_has_no_error_dialog(tmp_path: Path) 
         assert statuses
     finally:
         controller.shutdown()
+
+
+def test_confirmed_job_resume_emits_updated_status_projection(tmp_path: Path) -> None:
+    controller = _controller(tmp_path)
+    statuses: list[object] = []
+    events: list[object] = []
+    controller.on_status = statuses.append
+    controller.on_session_event = events.append
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        session = controller._session
+        assert session is not None
+        session.record(
+            "job_start",
+            subsystem="job",
+            actor="job",
+            payload={"file_sha256": "abc", "line_count": 3, "check_mode": False},
+        )
+        session.record(
+            "job_pause",
+            subsystem="job",
+            actor="job",
+            payload={"reason": "operator"},
+        )
+        statuses.clear()
+        events.clear()
+
+        session.record(
+            "job_resume",
+            subsystem="job",
+            actor="job",
+            payload={"reason": "operator"},
+        )
+
+        assert statuses, "confirmed job_resume must deliver an updated status projection"
+        assert statuses[-1].job.status == "running"
+        assert [item.event.type for item in events] == ["job_resume"]
+    finally:
+        controller.shutdown()
