@@ -13,8 +13,10 @@ from harness.render.schematic import (
     PAGE_HEIGHT_MM,
     PAGE_WIDTH_MM,
     SchematicRenderError,
+    _inside,
     _layout_texts,
     _SheetScale,
+    _text_box_mm,
     build_sidecar,
     render_readable_svg,
     validate_readable_svg,
@@ -409,6 +411,139 @@ def test_sheet_layer_validation_rejects_frame_date_notes_and_engine_drift() -> N
     wrong_engine = rendered.replace('data-engine="copperhead"', 'data-engine="other"')
     with pytest.raises(SchematicRenderError, match="data-engine"):
         validate_readable_svg(wrong_engine, SIDECAR, "demo", **kwargs)
+
+
+def test_numeric_connector_pin_name_is_not_duplicated_inside_the_body() -> None:
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg">'
+        '<text x="83.5660" y="215.2650" font-size="1.6933" text-anchor="start">1</text>'
+        '<text x="81.2800" y="214.3760" font-size="1.6933" text-anchor="middle">1</text>'
+        "</svg>"
+    )
+    rendered = _layout_texts(
+        svg,
+        {"components": [], "nets": []},
+        {("J7", "1"): (80.01, 214.63)},
+        [("J7", (82.55, 213.36, 87.63, 220.98))],
+        [],
+        None,
+    )
+    numbers = re.findall(r"<text\b[^>]*>1</text>", rendered)
+    assert len(numbers) == 1
+    assert 'class="pin-number"' in numbers[0]
+    assert 'text-anchor="middle"' in numbers[0]
+
+
+@pytest.mark.parametrize(
+    ("name", "css"),
+    [("SIGNAL_NET", "net"), ("+5V_STIR", "power")],
+)
+def test_net_and_power_labels_stay_inside_their_block_frame(name: str, css: str) -> None:
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg">'
+        '<g style="fill:none;stroke:#000000;stroke-dasharray:3.3,1.2;">'
+        '<rect x="100" y="100" width="60" height="30" /></g>'
+        f'<text x="102" y="111" font-size="2.4" text-anchor="end">{name}</text>'
+        "</svg>"
+    )
+    rendered = _layout_texts(
+        svg,
+        {"components": [], "nets": [{"name": name, "nodes": []}]},
+        {},
+        [],
+        [],
+        None,
+    )
+    match = re.search(rf"<text\b([^>]*)>{re.escape(name)}</text>", rendered)
+    assert match is not None
+    attrs = dict(re.findall(r'([\w:-]+)="([^"]*)"', match.group(1)))
+    assert attrs["class"] == css
+    box = _text_box_mm(
+        float(attrs["x"]),
+        float(attrs["y"]),
+        float(attrs["font-size"]),
+        attrs["text-anchor"],
+        name,
+    )
+    assert box[0] >= 100.5
+    assert box[1] >= 100.5
+    assert box[2] <= 159.5
+    assert box[3] <= 129.5
+
+
+@pytest.mark.parametrize(("name", "css"), [("STEP_STEP", "net"), ("+5V_STIR", "power")])
+def test_net_label_outline_keeps_its_text_inside(name: str, css: str) -> None:
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg">'
+        f'<text x="99.5237" y="100.7258" font-size="1.6933" text-anchor="end">{name}</text>'
+        '<path style="fill:none;stroke:#000000;stroke-width:0.2;" '
+        'd="M 100.0000,100.0000 100.0000,98.6884 88.3413,98.6884 '
+        '88.3413,100.0000 88.3413,101.3116 100.0000,101.3116 Z" />'
+        '<path style="fill:none;stroke:#000000;stroke-width:0.254;" '
+        'd="M 94.0000,99.6000 95.5000,99.6000" />'
+        "</svg>"
+    )
+    rendered = _layout_texts(
+        svg,
+        {"components": [], "nets": [{"name": name, "nodes": []}]},
+        {},
+        [],
+        [],
+        None,
+    )
+    text = re.search(rf"<text\b([^>]*)>{re.escape(name)}</text>", rendered)
+    assert text is not None
+    attrs = dict(re.findall(r'([\w:-]+)="([^"]*)"', text.group(1)))
+    size = float(attrs["font-size"])
+    assert attrs["class"] == css
+    assert size == pytest.approx(1.6933)
+    text_box = _text_box_mm(
+        float(attrs["x"]),
+        float(attrs["y"]),
+        size,
+        attrs["text-anchor"],
+        name,
+    )
+    path = re.search(r'<path\b[^>]*\bd="([^"]*)"', rendered)
+    assert path is not None
+    numbers = [float(value) for value in re.findall(r"-?\d+(?:\.\d+)?", path.group(1))]
+    xs = numbers[0::2]
+    ys = numbers[1::2]
+    assert max(xs) - min(xs) == pytest.approx(11.6587, abs=2e-3)
+    assert max(ys) - min(ys) == pytest.approx(2.6232, abs=2e-3)
+    assert text_box[0] >= min(xs) and text_box[2] <= max(xs)
+    assert text_box[1] >= min(ys) and text_box[3] <= max(ys)
+
+
+def test_power_text_inside_foreign_flag_outline_is_not_snapped() -> None:
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg">'
+        '<text x="344.1700" y="206.1210" font-size="1.6933" text-anchor="middle">GND</text>'
+        '<path style="fill:none;stroke:#000000;stroke-width:0.2;" '
+        'd="M 346.7100,207.0100 346.7100,205.6984 337.6516,205.6984 '
+        '337.6516,207.0100 337.6516,208.3216 346.7100,208.3216 Z" />'
+        "</svg>"
+    )
+    rendered = _layout_texts(
+        svg,
+        {"components": [], "nets": [{"name": "GND", "nodes": []}]},
+        {},
+        [],
+        [],
+        None,
+    )
+    match = re.search(r"<text\b([^>]*)>GND</text>", rendered)
+    assert match is not None
+    attrs = dict(re.findall(r'([\w:-]+)="([^"]*)"', match.group(1)))
+    assert attrs["class"] == "power"
+    box = _text_box_mm(
+        float(attrs["x"]),
+        float(attrs["y"]),
+        float(attrs["font-size"]),
+        attrs["text-anchor"],
+        "GND",
+    )
+    assert not _inside(box, (337.6516, 205.6984, 346.71, 208.3216))
 
 
 def test_long_net_label_flips_anchor_to_stay_clear_of_symbol_body() -> None:

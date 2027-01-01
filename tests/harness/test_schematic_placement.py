@@ -9,6 +9,8 @@ from harness.gates.connectivity import library_pins, placed_pins
 from harness.gates.sexpr import child_value, first_child, parse, scalar
 from harness.stages.schematic import build_copperhead
 from harness.stages.schematic_placement import (
+    GRID,
+    _choose_stub,
     _parse_groups,
     _property,
     _symbol_blocks,
@@ -180,3 +182,24 @@ def test_ph_schematic_has_no_floating_wire_groups() -> None:
                 segments.append((start, end))
                 changed = True
     assert len(reachable) == len(wires)
+
+
+def test_stub_avoids_existing_label_outline() -> None:
+    point = (0.0, 0.0)
+    body = (-5.0, 0.0, 5.0, 10.0)
+    label_box = (-1.5, -1.5, 1.5, -0.2)
+    stub = _choose_stub("NET", point, [], [], [], [label_box], body=body)
+    assert stub is not None
+    _segment, target, _justify = stub
+    assert abs(target[1]) < 1e-6
+
+
+def test_stub_ignores_zone_containing_its_start_point() -> None:
+    point = (0.0, 0.0)
+    body = (-5.0, 0.0, 5.0, 10.0)
+    zone = (-2.0, -1.0, 2.0, 1.0)
+    stub = _choose_stub("NET", point, [], [], [], [zone], body=body)
+    assert stub is not None
+    _segment, target, _justify = stub
+    assert target[0] == 0.0
+    assert target[1] == -2 * GRID

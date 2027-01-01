@@ -23,7 +23,7 @@ placement:
   right_of:
     J2: U2
   gaps:
-    J2: 8
+    J2: 22
 
 quality:
   bend_max: 2

@@ -7,6 +7,7 @@ import statistics
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from itertools import pairwise
 from typing import cast
 
 from harness.gates.circuit import CanonicalCircuit
@@ -725,20 +726,31 @@ def _wire_element(
     )
 
 
+def _label_side(justify: str) -> str:
+    return "right" if "right" in justify.split() else "left"
+
+
 def _label_element(
     net: str,
     point: tuple[float, float],
     index: int,
-    justify: str = "left bottom",
+    justify: str = "left",
 ) -> str:
+    side = _label_side(justify)
+    angle = 180 if side == "right" else 0
     token = uuid.uuid5(
         uuid.NAMESPACE_URL,
-        f"harness-placement-label:{net}:{index}:{point}:{justify}",
+        f"harness-placement-label:{net}:{index}:{point}:{side}",
     )
     return (
-        f'\t(label "{net}" (at {_num(point[0])} {_num(point[1])} 0)\n'
-        f"\t\t(effects (font (size 1.27 1.27)) (justify {justify}))\n"
+        f'\t(global_label "{net}" (shape passive) '
+        f"(at {_num(point[0])} {_num(point[1])} {angle}) (fields_autoplaced yes)\n"
+        f"\t\t(effects (font (size 1.27 1.27) (thickness 0.2)) (justify {side}))\n"
         f'\t\t(uuid "{token}")\n'
+        f'\t\t(property "Intersheetrefs" "${{INTERSHEET_REFS}}" '
+        f"(at {_num(point[0])} {_num(point[1])} 0)\n"
+        "\t\t\t(effects (font (size 1.27 1.27)) hide)\n"
+        "\t\t)\n"
         "\t)\n"
     )
 
@@ -757,12 +769,27 @@ def _label_point(
     return (grid_x, y1)
 
 
+def _global_label_box(
+    text: str,
+    point: tuple[float, float],
+    justify: str = "left",
+) -> tuple[float, float, float, float]:
+    side = _label_side(justify)
+    base = _label_box(text, point, 180.0 if side == "right" else 0.0, side, "global_label")
+    width = (base[2] - base[0]) * 1.45
+    height = GRID * 2.07
+    x, y = point
+    if side == "right":
+        return (x - width, y - height / 2.0, x, y + height / 2.0)
+    return (x, y - height / 2.0, x + width, y + height / 2.0)
+
+
 def _label_box_at(
     text: str,
     point: tuple[float, float],
-    justify: str = "left bottom",
+    justify: str = "left",
 ) -> tuple[float, float, float, float]:
-    return _label_box(text, point, 0.0, justify, "label")
+    return _global_label_box(text, point, justify)
 
 
 def _existing_label_boxes(text: str) -> list[tuple[float, float, float, float]]:
@@ -777,16 +804,47 @@ def _existing_label_boxes(text: str) -> list[tuple[float, float, float, float]]:
         justify = re.search(r"\(justify ([^)]+)\)", block)
         token = justify.group(1) if justify is not None else ""
         angle = float(at.group(3) or "0") if at.group(3) is not None else 0.0
-        boxes.append(
-            _label_box(
-                name.group(1),
-                (float(at.group(1)), float(at.group(2))),
-                angle,
-                token,
-                kind,
-            )
-        )
+        point = (float(at.group(1)), float(at.group(2)))
+        if kind == "global_label":
+            side = "right" if angle in (180.0, 360.0) or "right" in token.split() else "left"
+            boxes.append(_global_label_box(name.group(1), point, side))
+        else:
+            boxes.append(_label_box(name.group(1), point, angle, token, kind))
     return boxes
+
+
+def _pin_text_zones(
+    pins: Mapping[tuple[str, str], tuple[float, float]],
+    bodies: Mapping[str, list[tuple[float, float, float, float]]],
+) -> list[tuple[float, float, float, float]]:
+    zones: list[tuple[float, float, float, float]] = []
+    for (ref, _pin), point in pins.items():
+        if ref.startswith("#"):
+            zones.append((point[0] - 1.0, point[1] - 1.0, point[0] + 1.0, point[1] + 1.0))
+            continue
+        candidates = bodies.get(ref, [])
+        body = (
+            min(
+                candidates,
+                key=lambda box: math.hypot(
+                    (box[0] + box[2]) / 2.0 - point[0], (box[1] + box[3]) / 2.0 - point[1]
+                ),
+            )
+            if candidates
+            else None
+        )
+        if body is None:
+            zones.append((point[0] - 1.5, point[1] - 1.5, point[0] + 1.5, point[1] + 1.5))
+            continue
+        if point[0] <= body[0] + 0.01 or point[0] >= body[2] - 0.01:
+            left, right = sorted((point[0], body[0] if point[0] <= body[0] + 0.01 else body[2]))
+            zones.append((left - 0.2, point[1] - 2.0, right + 0.2, point[1] + 0.4))
+        elif point[1] <= body[1] + 0.01 or point[1] >= body[3] - 0.01:
+            top, bottom = sorted((point[1], body[1] if point[1] <= body[1] + 0.01 else body[3]))
+            zones.append((point[0] - 1.8, top - 0.2, point[0] + 1.8, bottom + 0.2))
+        else:
+            zones.append((point[0] - 1.5, point[1] - 1.5, point[0] + 1.5, point[1] + 1.5))
+    return zones
 
 
 def _label_placement_clear(
@@ -795,7 +853,7 @@ def _label_placement_clear(
     boxes: list[tuple[float, float, float, float]],
     wires: list[tuple[tuple[float, float], tuple[float, float]]],
     label_boxes: list[tuple[float, float, float, float]],
-    justify: str = "left bottom",
+    justify: str = "left",
 ) -> bool:
     box = _label_box_at(text, point, justify)
     if any(_boxes_overlap(box, other) for other in boxes):
@@ -805,50 +863,60 @@ def _label_placement_clear(
     return not any(_boxes_overlap(box, other) for other in label_boxes)
 
 
-def _choose_label_point(
-    text: str,
-    segments: list[tuple[tuple[float, float], tuple[float, float]]],
-    boxes: list[tuple[float, float, float, float]],
-    wires: list[tuple[tuple[float, float], tuple[float, float]]],
-    label_boxes: list[tuple[float, float, float, float]],
-) -> tuple[float, float]:
-    candidates: list[tuple[float, float]] = []
-    for start, end in sorted(
-        segments,
-        key=lambda seg: -(abs(seg[1][0] - seg[0][0]) + abs(seg[1][1] - seg[0][1])),
-    ):
-        if _close(start[1], end[1]):
-            low, high = sorted((start[0], end[0]))
-            steps = round((high - low) / GRID)
-            points = [(low + index * GRID, start[1]) for index in range(1, max(1, steps))]
-            if len(points) > 2:
-                middle = len(points) // 2
-                points = [points[middle], *points[:middle], *points[middle + 1 :]]
+def _point_in_box(point: tuple[float, float], box: tuple[float, float, float, float]) -> bool:
+    return box[0] - 1e-6 <= point[0] <= box[2] + 1e-6 and box[1] - 1e-6 <= point[1] <= box[3] + 1e-6
+
+
+def _outward_directions(
+    point: tuple[float, float],
+    body: tuple[float, float, float, float] | None,
+) -> tuple[tuple[int, int], ...]:
+    directions = ((1, 0), (-1, 0), (0, -1), (0, 1))
+    if body is None:
+        return directions
+    x0, y0, x1, y1 = body
+    if point[0] >= x1 - 1e-6:
+        preferred = (1, 0)
+    elif point[0] <= x0 + 1e-6:
+        preferred = (-1, 0)
+    elif point[1] >= y1 - 1e-6:
+        preferred = (0, 1)
+    elif point[1] <= y0 + 1e-6:
+        preferred = (0, -1)
+    else:
+        cx, cy = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+        if abs(point[0] - cx) >= abs(point[1] - cy):
+            preferred = (1 if point[0] >= cx else -1, 0)
         else:
-            low, high = sorted((start[1], end[1]))
-            steps = round((high - low) / GRID)
-            points = [(start[0], low + index * GRID) for index in range(1, max(1, steps))]
-            if len(points) > 2:
-                middle = len(points) // 2
-                points = [points[middle], *points[:middle], *points[middle + 1 :]]
-        candidates.extend(points)
-        candidates.extend([start, end])
-    for point in candidates:
-        if _label_placement_clear(text, point, boxes, wires, label_boxes):
-            return point
-    for point in candidates:
-        if _label_placement_clear(text, point, boxes, wires, label_boxes):
-            return point
-    return _label_point(segments)
+            preferred = (0, 1 if point[1] >= cy else -1)
+    return (preferred, *(direction for direction in directions if direction != preferred))
 
 
-def _choose_stub(
+def _stub_justifications(
+    direction: tuple[int, int],
+    body: tuple[float, float, float, float] | None,
+) -> tuple[str, ...]:
+    dx, _dy = direction
+    if dx > 0:
+        return ("left", "right")
+    if dx < 0:
+        return ("right", "left")
+    if body is not None:
+        cx = (body[0] + body[2]) / 2.0
+        return ("left", "right") if cx >= 0 else ("right", "left")
+    return ("left", "right")
+
+
+def _choose_stub(  # noqa: C901
     text: str,
     point: tuple[float, float],
     boxes: list[tuple[float, float, float, float]],
     foreign: list[tuple[float, float]],
     existing: list[tuple[tuple[float, float], tuple[float, float]]],
     label_boxes: list[tuple[float, float, float, float]],
+    *,
+    body: tuple[float, float, float, float] | None = None,
+    branch: bool = False,
 ) -> (
     tuple[
         tuple[tuple[float, float], tuple[float, float]],
@@ -857,18 +925,24 @@ def _choose_stub(
     ]
     | None
 ):
-    directions = ((1, 0), (-1, 0), (0, -1), (0, 1))
-    for length in (2, 3, 4, 5):
-        for dx, dy in directions:
+    for length in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16):
+        for dx, dy in _outward_directions(point, body):
             target = (point[0] + dx * GRID * length, point[1] + dy * GRID * length)
             seg = (point, target)
-            if any(_segment_hits_box(seg[0], seg[1], box) for box in boxes):
+            if any(
+                _segment_hits_box(seg[0], seg[1], box)
+                or _segment_enters_box(seg[0], seg[1], box)
+                or _point_in_box(target, box)
+                for box in (*boxes, *(box for box in label_boxes if not _point_in_box(point, box)))
+            ):
                 continue
             if any(_on_segment(pin, seg) for pin in foreign):
                 continue
             if any(_collinear_overlap(seg, other) for other in existing):
                 continue
-            if any(_on_segment(point, other) for point in seg for other in existing):
+            if any(_on_segment(target, other) for other in existing):
+                continue
+            if not branch and any(_on_segment(point, other) for other in existing):
                 continue
             if any(
                 (cross := _perpendicular_cross(seg, other)) is not None
@@ -877,11 +951,83 @@ def _choose_stub(
                 for other in existing
             ):
                 continue
-            for justify in ("left bottom", "right bottom"):
+            for justify in _stub_justifications((dx, dy), body):
                 if _label_placement_clear(
                     text, target, boxes, [*existing, seg], label_boxes, justify
                 ):
                     return seg, target, justify
+    return None
+
+
+def _segment_candidate_points(
+    segments: list[tuple[tuple[float, float], tuple[float, float]]],
+) -> list[tuple[float, float]]:
+    points: list[tuple[float, float]] = []
+    for start, end in sorted(
+        segments,
+        key=lambda seg: -(abs(seg[1][0] - seg[0][0]) + abs(seg[1][1] - seg[0][1])),
+    ):
+        if _close(start[1], end[1]):
+            low, high = sorted((start[0], end[0]))
+            steps = round((high - low) / GRID)
+            middle = [
+                (low + index * GRID, start[1])
+                for index in range(1, max(1, steps))
+                if not _close(low + index * GRID, low) and not _close(low + index * GRID, high)
+            ]
+            middle.sort(key=lambda point: abs(point[0] - (low + high) / 2.0))
+            points.extend((start, end))
+            points.extend(middle)
+        else:
+            low, high = sorted((start[1], end[1]))
+            steps = round((high - low) / GRID)
+            middle = [
+                (start[0], low + index * GRID)
+                for index in range(1, max(1, steps))
+                if not _close(low + index * GRID, low) and not _close(low + index * GRID, high)
+            ]
+            middle.sort(key=lambda point: abs(point[1] - (low + high) / 2.0))
+            points.extend((start, end))
+            points.extend(middle)
+    seen: set[tuple[float, float]] = set()
+    unique: list[tuple[float, float]] = []
+    for point in points:
+        key = (round(point[0], 4), round(point[1], 4))
+        if key not in seen:
+            seen.add(key)
+            unique.append(point)
+    return unique
+
+
+def _attach_flag(
+    net_name: str,
+    segments: list[tuple[tuple[float, float], tuple[float, float]]],
+    boxes: list[tuple[float, float, float, float]],
+    foreign: list[tuple[float, float]],
+    existing: list[tuple[tuple[float, float], tuple[float, float]]],
+    label_boxes: list[tuple[float, float, float, float]],
+    wire_index: int,
+) -> tuple[str, int] | None:
+    for point in _segment_candidate_points(segments):
+        stub = _choose_stub(
+            net_name,
+            point,
+            boxes,
+            foreign,
+            existing,
+            label_boxes,
+            branch=True,
+        )
+        if stub is None:
+            continue
+        seg, target, justify = stub
+        additions = _wire_element(net_name, wire_index, seg[0], seg[1])
+        wire_index += 1
+        existing.append(seg)
+        additions += _label_element(net_name, target, wire_index, justify)
+        wire_index += 1
+        label_boxes.append(_label_box_at(net_name, target, justify))
+        return additions, wire_index
     return None
 
 
@@ -2085,6 +2231,8 @@ def _resolve_property_collisions(text: str) -> str:
         ]
         moved = False
         for item in properties:
+            if _instance_ref(item.owner).startswith("#PWR"):
+                continue
             others = _other_property_items(item, items)
             if not _property_collides(item, others, bodies, wires, labels):
                 continue
@@ -2300,13 +2448,16 @@ def _rewire_signal_nets(  # noqa: C901
     if lib is None:
         return text
     pins = {(ref, pin): point for (ref, pin), point in placed_pins(root, library_pins(lib)).items()}
-    boxes = [box for _ref, box in body_boxes_for(root, lib)]
+    body_by_ref: dict[str, list[tuple[float, float, float, float]]] = {}
+    for ref, box in body_boxes_for(root, lib):
+        body_by_ref.setdefault(ref, []).append(box)
+    boxes = [box for group in body_by_ref.values() for box in group]
     _items, frames = _parse_groups(text, layout)
     frame_list = list(frames.values())
     existing: list[tuple[tuple[float, float], tuple[float, float]]] = [
         ((s[0], s[1]), (e[0], e[1])) for _a, _b, _c, s, e in _wire_blocks(text)
     ]
-    label_boxes = _existing_label_boxes(text)
+    label_boxes = [*_existing_label_boxes(text), *_pin_text_zones(pins, body_by_ref)]
     all_pins = [(ref, pin, point) for (ref, pin), point in pins.items()]
     pairs_by_mid: dict[str, list[_DividerPair]] = {}
     for pair in _divider_pairs(circuit):
@@ -2337,7 +2488,6 @@ def _rewire_signal_nets(  # noqa: C901
             ]
             segments: list[tuple[tuple[float, float], tuple[float, float]]] = []
             base_segments: list[tuple[tuple[float, float], tuple[float, float]]] = []
-            label_override: tuple[float, float] | None = None
             tap_mid: tuple[float, float] | None = None
             connected: list[tuple[float, float]] = []
             remaining: list[tuple[float, float]] = []
@@ -2358,26 +2508,52 @@ def _rewire_signal_nets(  # noqa: C901
                     continue
                 tap = candidate
                 break
+            ordered_group = sorted(group, key=lambda item: (item[2][0], item[2][1]))
             if tap is not None:
                 base_segments, tap_mid, tap_keys = tap
-                ordered = sorted(group, key=lambda item: (item[2][0], item[2][1]))
-                connected = [item[2] for item in ordered if (item[0], item[1]) in tap_keys]
-                remaining = [item[2] for item in ordered if (item[0], item[1]) not in tap_keys]
+                connected = [item[2] for item in ordered_group if (item[0], item[1]) in tap_keys]
+                remaining = [
+                    item[2] for item in ordered_group if (item[0], item[1]) not in tap_keys
+                ]
                 for start, end in base_segments:
                     existing.append((start, end))
-            else:
-                for _ref, _pin, point in sorted(group, key=lambda item: (item[2][0], item[2][1])):
-                    stub = _choose_stub(net_name, point, boxes, foreign, existing, label_boxes)
-                    if stub is None:
-                        continue
-                    seg, target, justify = stub
-                    additions += _wire_element(net_name, wire_index, seg[0], seg[1])
-                    wire_index += 1
-                    existing.append(seg)
-                    additions += _label_element(net_name, target, wire_index, justify)
-                    wire_index += 1
-                    label_boxes.append(_label_box_at(net_name, target, justify))
+            elif len(ordered_group) == 1:
+                ref, _pin, pin_point = ordered_group[0]
+                pin_x, pin_y = pin_point
+                body_boxes = body_by_ref.get(ref)
+                nearest_body = (
+                    min(
+                        body_boxes,
+                        key=lambda box: math.hypot(
+                            (box[0] + box[2]) / 2.0 - pin_x,
+                            (box[1] + box[3]) / 2.0 - pin_y,
+                        ),
+                    )
+                    if body_boxes
+                    else None
+                )
+                stub = _choose_stub(
+                    net_name,
+                    pin_point,
+                    boxes,
+                    foreign,
+                    existing,
+                    label_boxes,
+                    body=nearest_body,
+                )
+                if stub is None:
+                    continue
+                seg, target, justify = stub
+                additions += _wire_element(net_name, wire_index, seg[0], seg[1])
+                wire_index += 1
+                existing.append(seg)
+                additions += _label_element(net_name, target, wire_index, justify)
+                wire_index += 1
+                label_boxes.append(_label_box_at(net_name, target, justify))
                 continue
+            else:
+                connected = [ordered_group[0][2]]
+                remaining = [item[2] for item in ordered_group[1:]]
             while remaining:
                 best: (
                     tuple[
@@ -2441,16 +2617,22 @@ def _rewire_signal_nets(  # noqa: C901
                 additions += _wire_element(net_name, wire_index, start, end)
                 existing.append((start, end))
                 wire_index += 1
-            additions += _junction_element(net_name, tap_mid)
+            if tap_mid is not None:
+                additions += _junction_element(net_name, tap_mid)
             all_segments = base_segments + segments
             if all_segments:
-                annotations = (
-                    label_override
-                    if label_override is not None
-                    else _choose_label_point(net_name, all_segments, boxes, existing, label_boxes)
+                attached = _attach_flag(
+                    net_name,
+                    all_segments,
+                    boxes,
+                    foreign,
+                    existing,
+                    label_boxes,
+                    wire_index,
                 )
-                label_boxes.append(_label_box_at(net_name, annotations))
-                additions += _label_element(net_name, annotations, wire_index)
+                if attached is not None:
+                    addition, wire_index = attached
+                    additions += addition
     closing = text.rfind(")")
     return text[:closing] + additions + text[closing:]
 
@@ -2479,6 +2661,52 @@ def _add_missing_junctions(text: str) -> str:
         return text
     closing = text.rfind(")")
     return text[:closing] + additions + text[closing:]
+
+
+def _split_wires_at_junctions(text: str) -> str:
+    junctions = list(
+        dict.fromkeys(
+            (round(float(match.group(1)), 4), round(float(match.group(2)), 4))
+            for match in re.finditer(r"\(junction \(at (-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?)\)", text)
+        )
+    )
+    if not junctions:
+        return text
+    replacements: list[tuple[int, int, str]] = []
+    for start_index, end_index, block, start, end in _wire_blocks(text):
+        cuts = [point for point in junctions if _strict_interior(point, (start, end))]
+        if not cuts:
+            continue
+        if _close(start[1], end[1]):
+            cuts.sort(key=lambda point: point[0], reverse=end[0] < start[0])
+        else:
+            cuts.sort(key=lambda point: point[1], reverse=end[1] < start[1])
+        points = [start, *cuts, end]
+        token_match = re.search(r'\(uuid "([^"]+)"\)', block)
+        original = token_match.group(1) if token_match is not None else ""
+        pieces: list[str] = []
+        for index, (left, right) in enumerate(pairwise(points)):
+            piece = re.sub(
+                r"\(pts \(xy (-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?)\) "
+                r"\(xy (-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?)\)\)",
+                f"(pts (xy {_num(left[0])} {_num(left[1])}) "
+                f"(xy {_num(right[0])} {_num(right[1])}))",
+                block,
+                count=1,
+            )
+            if index:
+                token = str(
+                    uuid.uuid5(
+                        uuid.NAMESPACE_URL,
+                        f"harness-placement-split:{original}:{index}",
+                    )
+                )
+                piece = re.sub(r'\(uuid "[^"]+"\)', f'(uuid "{token}")', piece, count=1)
+            pieces.append(piece)
+        replacements.append((start_index, end_index, "".join(pieces)))
+    for start_index, end_index, replacement in sorted(replacements, reverse=True):
+        text = text[:start_index] + replacement + text[end_index:]
+    return text
 
 
 def _space_decoupling_rails(  # noqa: C901
@@ -2845,6 +3073,7 @@ def apply_placement_hints(
     if affected:
         kicad_text = _rewire_signal_nets(kicad_text, layout, circuit, affected, affected_points)
         kicad_text = _add_missing_junctions(kicad_text)
+        kicad_text = _split_wires_at_junctions(kicad_text)
     kicad_text = _apply_rows_and_titles(kicad_text, layout)
     kicad_text = _space_decoupling_rails(kicad_text, layout, circuit)
     kicad_text = _prune_dangling_rail_branches(kicad_text, circuit)

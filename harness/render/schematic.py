@@ -736,6 +736,7 @@ def _classify_text(  # noqa: C901
     )
     port_dist = port_hit[0] if port_hit is not None else None
     inside = any(_inside_point(box, (x, y)) for box in body_list)
+    inside_body = any(_inside_point(box, (x, y), pad=0.0) for box in body_list)
     if content in net_names:
         css = "power" if _is_power_net(content) else "net"
         if port_dist is not None and port_dist < 2.5:
@@ -744,6 +745,14 @@ def _classify_text(  # noqa: C901
             key = cast(tuple[str, str], pin_hit[1])
             return "pin-name", "", key
         return css, "", None
+    if (
+        inside_body
+        and pin_hit is not None
+        and pin_dist is not None
+        and pin_dist < 9.0
+        and re.fullmatch(r"[A-Za-z0-9_+\-./]+", content)
+    ):
+        return "pin-name", "", cast(tuple[str, str], pin_hit[1])
     if re.fullmatch(r"[0-9]+", content):
         number_hit = _nearest_point(
             x,
@@ -821,6 +830,61 @@ def _candidate_offsets(step: float, rings: int) -> Iterable[tuple[float, float]]
                 yield (ix * step, iy * step)
 
 
+def _region_boxes(svg: str) -> list[Box]:
+    boxes: list[Box] = []
+    for match in _DASHED_REGION_RE.finditer(svg):
+        attrs = dict(_ATTR_RE.findall(match.group(1)))
+        x = _number(attrs.get("x"))
+        y = _number(attrs.get("y"))
+        width = _number(attrs.get("width"))
+        height = _number(attrs.get("height"))
+        if x is None or y is None or width is None or height is None:
+            continue
+        boxes.append((x, y, x + width, y + height))
+    return boxes
+
+
+def _closed_label_flags(svg: str) -> list[Box]:
+    flags: list[Box] = []
+    for match in _PATH_TAG_RE.finditer(svg):
+        attrs = dict(_ATTR_RE.findall(match.group(0)))
+        path = attrs.get("d") or ""
+        if "Z" not in path:
+            continue
+        points = _path_points(path)
+        if points is None or not 4 <= len(points) <= 8:
+            continue
+        xs = [point[0] for point in points]
+        ys = [point[1] for point in points]
+        box = (min(xs), min(ys), max(xs), max(ys))
+        if box[2] - box[0] < 1.0 or box[3] - box[1] < 1.0:
+            continue
+        flags.append(box)
+    return flags
+
+
+def _wire_within_box(wire: Wire, box: Box, tolerance: float = VIEWBOX_TOLERANCE_MM) -> bool:
+    (x1, y1), (x2, y2) = wire
+    return (
+        box[0] - tolerance <= x1 <= box[2] + tolerance
+        and box[1] - tolerance <= y1 <= box[3] + tolerance
+        and box[0] - tolerance <= x2 <= box[2] + tolerance
+        and box[1] - tolerance <= y2 <= box[3] + tolerance
+    )
+
+
+def _label_flag_for_point(flags: list[Box], x: float, y: float) -> Box | None:
+    matches = [
+        flag
+        for flag in flags
+        if flag[0] - VIEWBOX_TOLERANCE_MM <= x <= flag[2] + VIEWBOX_TOLERANCE_MM
+        and flag[1] - VIEWBOX_TOLERANCE_MM <= y <= flag[3] + VIEWBOX_TOLERANCE_MM
+    ]
+    if not matches:
+        return None
+    return min(matches, key=lambda flag: (flag[2] - flag[0]) * (flag[3] - flag[1]))
+
+
 def _layout_texts(  # noqa: C901
     svg: str,
     sidecar: Mapping[str, object],
@@ -843,8 +907,9 @@ def _layout_texts(  # noqa: C901
     for ref, box in body_list:
         body_map.setdefault(ref, []).append(box)
     all_bodies = [box for _, box in body_list]
-    wires = _svg_path_segments(svg)
     bounds = _frame_content_bounds() if (pin_list or all_bodies or port_list) else None
+    region_boxes = _region_boxes(svg)
+    flags = _closed_label_flags(svg)
 
     records: list[dict[str, object]] = []
     for match in _TEXT_NODE_RE.finditer(svg):
@@ -878,7 +943,28 @@ def _layout_texts(  # noqa: C901
             all_bodies,
             heading_set,
         )
+        if css == "pin-name" and pin_key is not None and content == pin_key[1]:
+            records.append(
+                {
+                    "match": match,
+                    "attrs": attrs,
+                    "content": content,
+                    "drop": True,
+                }
+            )
+            continue
         size = _text_tier_size(css)
+        label_bounds: TextBox | None = None
+        if css in {"net", "power"}:
+            for region in region_boxes:
+                if region[0] <= x <= region[2] and region[1] <= y <= region[3]:
+                    label_bounds = (
+                        region[0] + _REGION_LABEL_PAD_MM,
+                        region[1] + _REGION_LABEL_PAD_MM,
+                        region[2] - _REGION_LABEL_PAD_MM,
+                        region[3] - _REGION_LABEL_PAD_MM,
+                    )
+                    break
         fill = (
             _COLOUR_PIN
             if css == "pin-number"
@@ -889,6 +975,31 @@ def _layout_texts(  # noqa: C901
             else "#000000"
         )
         base_x, base_y, base_anchor = x, y, anchor
+        flag_bounds: TextBox | None = None
+        if css in {"net", "power"}:
+            label_flag = _label_flag_for_point(flags, x, y)
+            source_size = _number(attrs.get("font-size"))
+            if (
+                label_flag is not None
+                and source_size is not None
+                and source_size > 0
+                and not _inside(_text_box_mm(x, y, source_size, anchor, content), label_flag)
+            ):
+                label_flag = None
+            if label_flag is not None:
+                flag_bounds = label_flag
+                if source_size is not None and source_size > 0:
+                    size = min(size, source_size)
+                centre_x = (flag_bounds[0] + flag_bounds[2]) / 2.0
+                centre_y = (flag_bounds[1] + flag_bounds[3]) / 2.0
+                width = _text_width_mm(content, size)
+                if base_anchor == "middle":
+                    base_x = centre_x
+                elif base_anchor == "start":
+                    base_x = centre_x - width / 2.0
+                else:
+                    base_x = centre_x + width / 2.0
+                base_y = centre_y + (_TEXT_ASCENT - _TEXT_DESCENT) * size / 2.0
         pin_box: Box | None = None
         if css in {"pin-number", "pin-name"} and pin_key is not None:
             pin = pin_points.get(pin_key)
@@ -925,9 +1036,12 @@ def _layout_texts(  # noqa: C901
                 "size": size,
                 "fill": fill,
                 "pin_box": pin_box,
+                "label_bounds": label_bounds,
+                "flag_bounds": flag_bounds,
             }
         )
 
+    wires = _svg_path_segments(svg)
     placed: list[TextBox] = []
     order = sorted(
         range(len(records)),
@@ -947,6 +1061,9 @@ def _layout_texts(  # noqa: C901
     rendered: dict[int, str] = {}
     for index in order:
         record = records[index]
+        if record.get("drop"):
+            rendered[index] = ""
+            continue
         if "css" not in record:
             rendered[index] = cast(str, record["original"])
             continue
@@ -957,14 +1074,29 @@ def _layout_texts(  # noqa: C901
         fill = cast(str, record["fill"])
         base_x = cast(float, record["x"])
         base_y = cast(float, record["y"])
-        pin_box = cast(Box | None, record["pin_box"])
+        pin_box = cast(Box | None, record.get("pin_box"))
+        label_bounds = cast(TextBox | None, record.get("label_bounds"))
+        flag_bounds = cast(TextBox | None, record.get("flag_bounds"))
         selected: tuple[float, float] | None = None
         alternate = "end" if anchor == "start" else "start"
+        constrained = label_bounds is not None or flag_bounds is not None
+        obstacles = (
+            wires
+            if flag_bounds is None
+            else [wire for wire in wires if not _wire_within_box(wire, flag_bounds)]
+        )
+        ring_limit = 160 if constrained else 40
         for allow_obstacles in (True, False):
-            for dx, dy in _candidate_offsets(0.25, 40 if allow_obstacles else 24):
+            rings = ring_limit if allow_obstacles or constrained else 24
+            for dx, dy in _candidate_offsets(0.25, rings):
                 px, py = base_x + dx, base_y + dy
                 for trial_anchor in (anchor, alternate):
                     box = _text_box_mm(px, py, size, trial_anchor, content)
+                    if any(
+                        bound is not None and not _inside(box, bound)
+                        for bound in (label_bounds, flag_bounds)
+                    ):
+                        continue
                     if allow_obstacles and bounds is not None and not _inside(box, bounds):
                         continue
                     if _overlaps_any(box, placed, margin=0.1):
@@ -976,7 +1108,7 @@ def _layout_texts(  # noqa: C901
                         if _overlaps_any(box, all_bodies, margin=0.15):
                             continue
                         padded = (box[0] - 0.15, box[1] - 0.15, box[2] + 0.15, box[3] + 0.15)
-                        if any(_wire_hits_box(wire, padded) for wire in wires):
+                        if any(_wire_hits_box(wire, padded) for wire in obstacles):
                             continue
                     selected = (px, py)
                     anchor = trial_anchor
@@ -986,6 +1118,11 @@ def _layout_texts(  # noqa: C901
             if selected is not None:
                 break
         if selected is None:
+            if constrained:
+                raise SchematicRenderError(
+                    f"§6: net/power label {content!r} has no clear position inside its "
+                    "block frame or label outline"
+                )
             selected = (base_x, base_y)
         px, py = selected
         placed.append(_text_box_mm(px, py, size, anchor, content))
@@ -1672,6 +1809,11 @@ _TEXT_BOLD_FACTOR = _rule_number("text_metrics", "bold_char_width", 0.66)
 _TEXT_ASCENT = _rule_number("text_metrics", "ascent", 0.78)
 _TEXT_DESCENT = _rule_number("text_metrics", "descent", 0.22)
 _TEXT_MARGIN_MM = 0.15
+_REGION_LABEL_PAD_MM = 0.5
+_DASHED_REGION_RE = re.compile(
+    r"<g\b[^>]*\bstroke-dasharray\b[^>]*>.*?<rect\b([^>]*?)/?>.*?</g>",
+    re.DOTALL,
+)
 
 
 Wire = tuple[tuple[float, float], tuple[float, float]]

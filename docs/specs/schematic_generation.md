@@ -2,7 +2,7 @@
 
 Document type: normative engineering specification
 Status: active
-Last updated: 2026-12-31
+Last updated: 2027-01-01
 Precedence: `README.md` defines the workflow stages and gates; exact artifact paths
 are owned by the machine-readable artifact classification. This document owns the
 drawing, layout, generation and self-check rules delegated by Stage 3 and §6.8.1. On
@@ -220,6 +220,12 @@ Two crossing wires without a dot are not connected.
 - A label stub is one straight segment from the anchor to its wire, never a
   Pi-shaped detour. When no wire endpoint has clear label space, the label
   attaches to the interior of a wire segment with one perpendicular stub.
+- Every component pin terminates in exactly one of: a wire network that reaches
+  another component pin, a net-label flag at the end of its stub, or a no-connect
+  cross. A bare floating label, a stub that points into a symbol body, or a local
+  label without a flag outline is a drawing defect. Signal net labels are emitted
+  as `global_label` flags whose flag extends away from the wire; text that cannot
+  remain attached to its anchor is never moved away without a leader.
 - A pin intentionally left open is marked NC. A pin with no wire and no mark is not
   allowed.
 - Two symbols may be placed pin-to-pin only when their pin coordinates match exactly.
@@ -372,16 +378,22 @@ Rules:
   and anchor for every text, and no rotated text. The baseline is not a magic offset.
 - Give every label an explicit anchor. Its box must not cross wires, symbols, pin
   names, pin numbers, power text or other labels.
+- When the KiCad export draws a net or power label with a closed outline flag, keep
+  that outline and centre the label text wholly inside it; the font size is at most
+  the source label font size so the text always fits its outline.
 - IC pin names go inside the body, pin numbers outside above the stub. Do not write
-  the same text twice. The renderer shows pin numbers only as the source declares
-  them (§3).
+  the same text twice: when a connector pin name equals its pin number, show that
+  pin number once outside the body and omit the duplicate inside name. The renderer
+  shows pin numbers only as the source declares them (§3).
 - Separate functional blocks per §6.1 and title every large block. The approved
   schematic is a single flat sheet. Each titled block is enclosed by a dashed frame
   in the heading colour, drawn around the block's parts and their rail/glyph
   annotations, with the functional heading (§6.1 rule 9) inside the frame's
   top-left corner. Block membership is per component unit, so a dual op-amp's units
   can sit in different blocks under §6.1 rule 5 and each is framed only by its own
-  block; frames never overlap one another or the sheet border.
+  block; frames never overlap one another or the sheet border. Every net or power
+  label whose anchor belongs to a block sits wholly inside that block's frame with
+  at least `0.5` mm clearance from the dashed edge.
 - Name every fully routed signal net with one net label placed off its wire. A net
   that reaches a connector pin is labelled beside that connector pin, so the
   connector function is readable without tracing the run. A block heading is the
