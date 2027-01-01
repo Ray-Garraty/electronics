@@ -150,10 +150,17 @@ gaps; never mask a missing critical dependency.
   load when adding, changing, or removing a schematic component (BOM, canonical
   circuit, schematic, simulation). NEVER load it for PCB placement, routing, DRC,
   or G5; those are a separate layout workflow.
+- `schematic-visual-improvement`
+  (`.opencode/skills/schematic-visual-improvement/SKILL.md`): load when improving
+  the generated schematic SVG's visual quality/readability against the golden
+  reference or diagnosing layout/fidelity gaps in the renderer.
+- `pcb-routing-review` (`.opencode/skills/pcb-routing-review/SKILL.md`): load when
+  routing/rerouting a PCB, comparing Freerouting parameter variants, or preparing
+  routing PNG candidates for operator approval. Never self-approve G5.
 - `bug-reporting` (`.opencode/skills/bug-reporting/SKILL.md`): load when creating or
   editing a bug report under `docs/issues/`. SSOT for the issue format (frontmatter,
   the seven sections, status/accepted/plan_ref state machine); enforced by
-  `scripts/checks/issues.py` (`ISS-001`–`ISS-007`) in the commit gate.
+  `scripts/checks/issues.py` (`ISS-001`–`ISS-008`) in the commit gate.
 - `cnc-sender-gui` (`.opencode/skills/cnc-sender-gui/SKILL.md`):
   load when working on the `pcb-sender`/`cnc_sender` GUI — live CNC debugging
   (launch/restart, hung GUI, serial-port check/free, live operator observations)
