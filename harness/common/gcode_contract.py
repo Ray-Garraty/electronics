@@ -20,6 +20,11 @@ _MESSAGE_CONTRACT = "msg_markers"
 GRBL_RESPONSES_PATH = Path("lib") / "sender" / "grbl_1_1_responses.yaml"
 _RESPONSES_CONTRACT = "grbl_1_1_responses"
 _RESPONSE_CODE = re.compile(r"^(?:error|ALARM):[0-9]+$")
+_DRILL_CHANGE = re.compile(
+    r"^(?:MSG,\s*)?Установите сверло Ø\s*([0-9]+(?:\.[0-9]+)?)\s*мм "
+    r"и подключите Z-щуп\.?$"
+)
+_DRILL_PROBE_READY = "Снимите Z-щуп и нажмите ОК"  # noqa: RUF001
 
 
 class GcodeError(Exception):
@@ -165,6 +170,22 @@ def _modal_groups(value: object, label: str, supported: frozenset[str]) -> dict[
     return result
 
 
+def drill_change_message(diameter_mm: float) -> str:
+    return f"Установите сверло Ø{diameter_mm:.6g} мм и подключите Z-щуп"
+
+
+def drill_probe_ready_message() -> str:
+    return _DRILL_PROBE_READY
+
+
+def parse_drill_change_message(text: str) -> float | None:
+    match = _DRILL_CHANGE.fullmatch(text.strip())
+    if match is None:
+        return None
+    value = float(match.group(1))
+    return value if value > 0 else None
+
+
 def load_dialect(repo_root: Path, dialect_id: str) -> Dialect:
     if _DIALECT_ID.fullmatch(dialect_id) is None:
         raise GcodeError(f"{GATE}: dialect id '{dialect_id}' must be lowercase snake_case")
@@ -305,7 +326,10 @@ __all__ = [
     "MessageMarker",
     "MessageMarkers",
     "ResponseDiagnostic",
+    "drill_change_message",
+    "drill_probe_ready_message",
     "load_dialect",
     "load_grbl_responses",
     "load_message_markers",
+    "parse_drill_change_message",
 ]

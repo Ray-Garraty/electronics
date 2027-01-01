@@ -1,6 +1,6 @@
 # ADR 0006 — Split drilled G-code per bit; Candle cannot show in-program UI messages
 
-- Status: Accepted (operator decision 2026-12-13)
+- Status: Superseded by ADR 0015 (operator decision 2026-12-13, superseded 2027-01-01)
 - Date: 2026-12-13
 - Scope: Stage 7 CAM (G7), Stage 8 handoff (G8), generated runbook, drill G-code layout
 - Related: `README.md` (Stage 7 CAM, Stage 8 handoff, §3 gates, §7–§8);

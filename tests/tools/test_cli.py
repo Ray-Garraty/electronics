@@ -1082,3 +1082,76 @@ def test_diag_without_a_subcommand_exits_cleanly(capsys: pytest.CaptureFixture[s
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "diag command is required" in captured.err
+
+
+def test_job_run_drill_change_auto_probes_between_prompts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from harness.common.gcode_contract import drill_change_message, drill_probe_ready_message
+
+    fake = _fake()
+    fake.set_probe_surface(lambda x, y: 0.0)
+    monkeypatch.setattr(session_module, "_default_transport", lambda port, baud: fake)
+
+    def poll() -> str | None:
+        if fake.state == "Hold":
+            return "~"
+        if "G92 Z0" in fake.written:
+            return "~"
+        return None
+
+    monkeypatch.setattr(cli, "_stdin_poll", lambda stream: poll)
+    nc = tmp_path / "drill.nc"
+    nc.write_text(
+        f"G21 G90\n(MSG, {drill_change_message(0.8)})\nM0\nG0 X5 Y5 Z5\nM2\n",
+        encoding="utf-8",
+    )
+    journal = tmp_path / "journal.jsonl"
+    assert (
+        cli.main(
+            [
+                "job",
+                "run",
+                str(nc),
+                "--limits",
+                str(LIMITS),
+                "--probing",
+                str(PROBING),
+                "--journal",
+                str(journal),
+                "--port",
+                "fake",
+            ]
+        )
+        == 0
+    )
+    captured = capsys.readouterr()
+    payload = json.loads(captured.out)
+    assert payload["outcome"] == "completed"
+    assert f"ALERT: {drill_change_message(0.8)}" in captured.err
+    assert f"ALERT: {drill_probe_ready_message()}" in captured.err
+    assert "G92 Z0" in fake.written
+    events = list(read_events(journal))
+    realtime = [event.payload.get("byte") for event in events if event.type == "realtime_cmd"]
+    assert realtime == ["7e"]
+    assert sum(1 for event in events if event.type == "job_resume") == 1
+    assert not any(event.type == "job_abort" for event in events)
+    assert not any(event.type == "line_error" for event in events)
+
+
+def test_job_run_drill_change_requires_probe_profiles(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from harness.common.gcode_contract import drill_change_message
+
+    fake = _fake()
+    monkeypatch.setattr(session_module, "_default_transport", lambda port, baud: fake)
+    nc = tmp_path / "drill.nc"
+    nc.write_text(
+        f"G21 G90\n(MSG, {drill_change_message(0.8)})\nM0\nG0 X5 Y5 Z5\nM2\n",
+        encoding="utf-8",
+    )
+    journal = tmp_path / "journal.jsonl"
+    assert cli.main(["job", "run", str(nc), "--journal", str(journal), "--port", "fake"]) == 1
+    assert "--limits" in capsys.readouterr().err
+    assert not journal.exists()

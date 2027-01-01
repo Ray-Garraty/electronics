@@ -35,7 +35,7 @@ from harness.gates.machine import (
 )
 from harness.gates.pcb import BOARD_PATH
 from harness.render.cam import MillprojectError, format_number, render_millproject
-from harness.render.drill import DrillProgram, DrillRenderError, render_drill_files
+from harness.render.drill import DrillProgram, DrillRenderError, DrillSpec, render_drill_program
 from harness.schemas.manifest import (
     CAM_OVERRIDES_SCHEMA,
     MANUFACTURING_MANIFEST_SCHEMA,
@@ -84,9 +84,7 @@ class G6Source:
 @dataclass(frozen=True)
 class DrillArtifact:
     path: Path
-    diameter_mm: float
-    hole_count: int
-    depth_mm: float
+    tools: tuple[DrillSpec, ...]
     lint: GcodeLint
 
 
@@ -545,14 +543,14 @@ def _split_drill(
     *,
     registration_drill_diameters_mm: tuple[float, ...],
     registration_depth_mm: float | None,
-) -> tuple[DrillProgram, ...]:
+) -> DrillProgram | None:
     path = board_root / DRILL_PATH
     try:
         text = path.read_text(encoding="utf-8")
     except OSError as exc:
         raise CamError(f"{GATE}: cannot read '{DRILL_PATH}': {exc}") from exc
     try:
-        programs = render_drill_files(
+        program = render_drill_program(
             text,
             z_safe_mm=limits.safe_z,
             z_change_mm=limits.z_change,
@@ -566,19 +564,17 @@ def _split_drill(
     directory = board_root / GCODE_DIR
     for stale in directory.glob(DRILL_GLOB):
         stale.unlink()
-    for program in programs:
-        target = directory / f"drill_{program.token}.nc"
+    if program is None:
         try:
-            target.write_text(program.text, encoding="utf-8")
+            path.unlink()
         except OSError as exc:
-            raise CamError(
-                f"{GATE}: cannot write '{target.relative_to(board_root)}': {exc}"
-            ) from exc
+            raise CamError(f"{GATE}: cannot remove scratch '{DRILL_PATH}': {exc}") from exc
+        return None
     try:
-        path.unlink()
+        path.write_text(program.text, encoding="utf-8")
     except OSError as exc:
-        raise CamError(f"{GATE}: cannot remove scratch '{DRILL_PATH}': {exc}") from exc
-    return programs
+        raise CamError(f"{GATE}: cannot write '{DRILL_PATH}': {exc}") from exc
+    return program
 
 
 def _numbered(index: int, name: str) -> Path:
@@ -586,15 +582,15 @@ def _numbered(index: int, name: str) -> Path:
 
 
 def _finalize_outputs(
-    board_root: Path, programs: tuple[DrillProgram, ...], *, with_back: bool
+    board_root: Path, program: DrillProgram | None, *, with_back: bool
 ) -> tuple[Path, Path | None, tuple[Path, ...], Path]:
     directory = board_root / GCODE_DIR
     order = 1
     isolation = _numbered(order, "isolation_top.nc")
     order += 1
     drill_paths: list[Path] = []
-    for program in programs:
-        drill_paths.append(_numbered(order, f"drill_{program.token}.nc"))
+    if program is not None:
+        drill_paths.append(_numbered(order, "drill.nc"))
         order += 1
     isolation_back = None
     if with_back:
@@ -605,8 +601,8 @@ def _finalize_outputs(
         stale.unlink()
     try:
         (board_root / ISOLATION_PATH).replace(board_root / isolation)
-        for program, target in zip(programs, drill_paths, strict=True):
-            (directory / f"drill_{program.token}.nc").replace(board_root / target)
+        if drill_paths:
+            (board_root / DRILL_PATH).replace(board_root / drill_paths[0])
         if isolation_back is not None:
             (board_root / ISOLATION_BACK_PATH).replace(board_root / isolation_back)
         (board_root / OUTLINE_PATH).replace(board_root / outline)
@@ -674,8 +670,9 @@ def _lint_drill(
     dialect: Dialect,
     path: Path,
     *,
-    depth_mm: float,
+    program: DrillProgram,
 ) -> GcodeLint:
+    depth_mm = min(tool.depth_mm for tool in program.tools)
     gcode_limits = GcodeLimits(
         max_z_cut_mm=min(limits.max_z_cut, depth_mm),
         z_safe_mm=limits.safe_z,
@@ -689,6 +686,7 @@ def _lint_drill(
         depth_mm=depth_mm,
         drill_diameters_mm=constraints.drill_diameters_mm,
         max_stepdown_mm=limits.max_peck_mm,
+        drill_depths_mm=tuple((tool.diameter_mm, tool.depth_mm) for tool in program.tools),
     )
     full = board_root / path
     try:
@@ -841,7 +839,7 @@ def check_g7(repo_root: Path, board_root: Path, board_id: str, machine: str) -> 
         repo_root, machine, board_root, constraints, limits, settings, mirror_axis
     )
     _run_pcb2gcode(board_root, millproject, source, dialect)
-    programs = _split_drill(
+    program = _split_drill(
         board_root,
         limits,
         settings,
@@ -849,7 +847,7 @@ def check_g7(repo_root: Path, board_root: Path, board_id: str, machine: str) -> 
         registration_depth_mm=registration_depth,
     )
     isolation_path, isolation_back_path, drill_paths, outline_path = _finalize_outputs(
-        board_root, programs, with_back=source.copper_back is not None
+        board_root, program, with_back=source.copper_back is not None
     )
     _rewrite_isolation_tool(board_root, isolation_path, constraints)
     if isolation_back_path is not None:
@@ -869,23 +867,22 @@ def check_g7(repo_root: Path, board_root: Path, board_id: str, machine: str) -> 
         isolation_back=isolation_back_path,
         outline=outline_path,
     )
-    drills = tuple(
-        DrillArtifact(
-            path=drill_paths[index],
-            diameter_mm=program.diameter_mm,
-            hole_count=program.hole_count,
-            depth_mm=program.depth_mm,
-            lint=_lint_drill(
-                board_root,
-                limits,
-                constraints,
-                dialect,
-                drill_paths[index],
-                depth_mm=program.depth_mm,
+    drills: tuple[DrillArtifact, ...] = ()
+    if program is not None:
+        drills = (
+            DrillArtifact(
+                path=drill_paths[0],
+                tools=program.tools,
+                lint=_lint_drill(
+                    board_root,
+                    limits,
+                    constraints,
+                    dialect,
+                    drill_paths[0],
+                    program=program,
+                ),
             ),
         )
-        for index, program in enumerate(programs)
-    )
     board_xy = _board_xy(isolation, drills, outline, isolation_back)
     _check_stock(board_xy, constraints)
     report = _write_report(

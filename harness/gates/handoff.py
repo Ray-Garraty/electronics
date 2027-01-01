@@ -152,11 +152,12 @@ def _runbook_data(
                 path=artifact.path.as_posix(),
                 operation="drill",
                 tool="drill bits",
-                diameters_mm=(artifact.diameter_mm,),
-                depth_mm=artifact.depth_mm,
+                diameters_mm=tuple(tool.diameter_mm for tool in artifact.tools),
+                depth_mm=min(tool.depth_mm for tool in artifact.tools),
                 feed_mm_min=g7.settings.drill_feed_mm_min,
                 spindle_rpm=g7.settings.spindle_rpm,
                 sha256=require_sha256_file(board_root / artifact.path, HandoffError, "handoff"),
+                drill_depths_mm=tuple((tool.diameter_mm, tool.depth_mm) for tool in artifact.tools),
             )
         )
     if g7.isolation_back_path is not None:
@@ -217,7 +218,7 @@ def _runbook_data(
         require_height_map=limits.require_height_map,
         gcode_dialect=limits.gcode_dialect,
         files=tuple(files),
-        drill_tools=tuple((artifact.diameter_mm, artifact.hole_count) for artifact in g7.drills),
+        drill_tools=tuple(tool for artifact in g7.drills for tool in artifact.tools),
         assembly_bom_path=assembly_bom_path,
         assembly_items=assembly_items,
         generated_at=generated_at,

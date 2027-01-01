@@ -22,6 +22,7 @@ from harness.gates.invariants import render_board
 from harness.gates.layout_gate import G5Error, check_g5
 from harness.gates.netlist import load_netlist
 from harness.gates.schematic import export_netlist
+from harness.render.drill import DrillSpec
 from harness.render.handoff import (
     TIMESTAMP_LINE_PREFIX,
     RunbookData,
@@ -172,9 +173,7 @@ def test_handoff_writes_runbook(tmp_path: Path) -> None:
     result = _handoff(root)
     assert (root / BOARD / RUNBOOK_PATH).is_file()
     assert result.isolation_sha256 == _sha256(root / BOARD / "gcode" / "01_isolation_top.nc")
-    assert result.drill_sha256["02_drill_0p8_sha256"] == _sha256(
-        root / BOARD / "gcode" / "02_drill_0p8.nc"
-    )
+    assert result.drill_sha256["02_drill_sha256"] == _sha256(root / BOARD / "gcode" / "02_drill.nc")
     text = (root / BOARD / RUNBOOK_PATH).read_text(encoding="utf-8")
     assert result.runbook_sha256 == runbook_sha256(text)
     assert TIMESTAMP_LINE_PREFIX in text
@@ -203,7 +202,7 @@ def test_runbook_has_required_sections(tmp_path: Path) -> None:
     ):
         assert heading in text
     assert "`gcode/01_isolation_top.nc`" in text
-    assert "`gcode/02_drill_0p8.nc`" in text
+    assert "`gcode/02_drill.nc`" in text
     assert "`gcode/03_outline.nc`" in text
     assert "Задайте область щупа" in text
     assert "Candle" in text
@@ -253,7 +252,16 @@ def test_runbook_two_sided_adds_flip_and_back_hash() -> None:
             0.1,
         ),
         RunbookFile(
-            2, "gcode/drill_0p8.nc", "drill", "drill bits", (0.8,), -1.9, 200.0, 12000, "c" * 64
+            2,
+            "gcode/drill.nc",
+            "drill",
+            "drill bits",
+            (0.8,),
+            -1.9,
+            200.0,
+            12000,
+            "c" * 64,
+            drill_depths_mm=((0.8, -1.9),),
         ),
         RunbookFile(
             3,
@@ -307,7 +315,7 @@ def test_runbook_two_sided_adds_flip_and_back_hash() -> None:
         require_height_map=True,
         gcode_dialect="grbl_1_1",
         files=files,
-        drill_tools=((0.8, 2),),
+        drill_tools=(DrillSpec(diameter_mm=0.8, hole_count=2, depth_mm=-1.9),),
         assembly_bom_path="fabrication/bom_assembly.csv",
         assembly_items=(),
         generated_at="11.12.2026, 15:47:00",
@@ -326,10 +334,11 @@ def test_runbook_two_sided_adds_flip_and_back_hash() -> None:
     assert "0.1 мм, 20°" in text
     assert "ширина реза" not in text
     assert "### Порядок смены свёрл" in text
-    assert "| 1 | 0.8 | 2 |" in text
-    assert "| 2 | `gcode/drill_0p8.nc`" in text
+    assert "| 1 | 0.8 | 2 | -1.9 |" in text
+    assert "| 2 | `gcode/drill.nc`" in text
     assert "| 3 | `gcode/isolation_back.nc`" in text
-    assert "Сверление выполняется с лицевой стороны" in text
+    assert "Сверление выполняется единым файлом с лицевой стороны" in text
+    assert "автоматический цикл пробы" in text
     assert text.count("Размер платы: 42 x 22 мм") == 1
     assert "Минимальная рекомендуемая заготовка: 21 x 21 мм" in text
     assert text.count("Минимальная рекомендуемая заготовка") == 1

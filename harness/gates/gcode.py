@@ -10,6 +10,7 @@ from harness.common.gcode_contract import (
     Dialect,
     GcodeError,
     load_dialect,
+    parse_drill_change_message,
 )
 
 _TOLERANCE = 1e-4
@@ -43,6 +44,7 @@ class GcodeExpectation:
     diameter_mm: float | None = None
     drill_diameters_mm: tuple[float, ...] = ()
     max_stepdown_mm: float | None = None
+    drill_depths_mm: tuple[tuple[float, float], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -88,6 +90,13 @@ class _State:
     moves: int = 0
     codes: set[str] = field(default_factory=lambda: set[str]())
     cut_levels: set[float] = field(default_factory=lambda: set[float]())
+    active_drill_mm: float | None = None
+    drill_min_z: dict[float | None, float] = field(
+        default_factory=lambda: dict[float | None, float]()
+    )
+    drill_cut_levels: dict[float | None, set[float]] = field(
+        default_factory=lambda: dict[float | None, set[float]]()
+    )
 
 
 def _normalize_g(raw: str) -> str:
@@ -236,14 +245,48 @@ def _bound(value: float | None, target: float, minimum: bool) -> float:
     return min(value, target) if minimum else max(value, target)
 
 
-def _apply_z(state: _State, target: float, limits: GcodeLimits, lineno: int) -> None:
+def _check_drill_z_depth(
+    state: _State,
+    target: float,
+    expected: GcodeExpectation,
+    lineno: int,
+) -> None:
+    if expected.kind != "drill" or not expected.drill_depths_mm:
+        return
+    if state.active_drill_mm is None:
+        raise GcodeError(f"{GATE}: drill Z move on line {lineno} before a drill-change message")
+    depths = dict(expected.drill_depths_mm)
+    expected_depth = depths.get(state.active_drill_mm)
+    if expected_depth is None:
+        raise GcodeError(
+            f"{GATE}: drill {state.active_drill_mm:g} mm on line {lineno} is not in the "
+            "expected drill set"
+        )
+    if target < expected_depth - _TOLERANCE:
+        raise GcodeError(
+            f"{GATE}: drill {state.active_drill_mm:g} mm reaches Z{target:g} on line {lineno}, "
+            f"below the expected Z{expected_depth:g}"
+        )
+
+
+def _apply_z(
+    state: _State,
+    target: float,
+    limits: GcodeLimits,
+    expected: GcodeExpectation,
+    lineno: int,
+) -> None:
     if not limits.max_z_cut_mm - _TOLERANCE <= target <= limits.z_change_mm + _TOLERANCE:
         raise GcodeError(
             f"{GATE}: Z{target:g} on line {lineno} is outside "
             f"[{limits.max_z_cut_mm:g}, {limits.z_change_mm:g}]"
         )
+    _check_drill_z_depth(state, target, expected, lineno)
     state.z = target
     state.min_z = _bound(state.min_z, target, minimum=True)
+    state.drill_min_z[state.active_drill_mm] = _bound(
+        state.drill_min_z.get(state.active_drill_mm), target, minimum=True
+    )
 
 
 def _check_retract(
@@ -284,7 +327,13 @@ def _check_plunge(
     state.max_plunge = max(state.max_plunge or 0.0, feed)
 
 
-def _apply_motion(state: _State, words: _Words, limits: GcodeLimits, lineno: int) -> None:
+def _apply_motion(
+    state: _State,
+    words: _Words,
+    limits: GcodeLimits,
+    expected: GcodeExpectation,
+    lineno: int,
+) -> None:
     x = words.values.get("X")
     y = words.values.get("Y")
     z = words.values.get("Z")
@@ -307,9 +356,10 @@ def _apply_motion(state: _State, words: _Words, limits: GcodeLimits, lineno: int
     old_z = state.z
     xy_move = target_x is not None or target_y is not None
     if target_z is not None:
-        _apply_z(state, target_z, limits, lineno)
+        _apply_z(state, target_z, limits, expected, lineno)
         if target_z < 0:
             state.cut_levels.add(target_z)
+            state.drill_cut_levels.setdefault(state.active_drill_mm, set()).add(target_z)
     _check_retract(state, xy_move, old_z, limits, lineno)
     if xy_move and state.motion in {"G1", "G2", "G3"} and state.feed is None:
         raise GcodeError(f"{GATE}: XY move on line {lineno} has no feed rate")
@@ -366,7 +416,9 @@ def _finite(value: float | None, label: str) -> float:
     return value
 
 
-def _check_stepdown(levels: set[float], expected: GcodeExpectation) -> None:
+def _check_stepdown(
+    levels: set[float], expected: GcodeExpectation, label: str | None = None
+) -> None:
     limit = expected.max_stepdown_mm
     if limit is None:
         return
@@ -374,10 +426,49 @@ def _check_stepdown(levels: set[float], expected: GcodeExpectation) -> None:
     for level in sorted((value for value in levels if value < 0.0), reverse=True):
         if previous - level > limit + _TOLERANCE:
             raise GcodeError(
-                f"{GATE}: {expected.kind} steps from Z{previous:g} to Z{level:g}, "
+                f"{GATE}: {label or expected.kind} steps from Z{previous:g} to Z{level:g}, "
                 f"exceeding max cut-infeed {limit:g} mm; cut in multiple passes"
             )
         previous = level
+
+
+def _check_reached_depth(state: _State, expected: GcodeExpectation, min_z: float) -> None:
+    if abs(min_z - expected.depth_mm) > _TOLERANCE:
+        raise GcodeError(
+            f"{GATE}: {expected.kind} reaches Z{min_z:g}, but the constraints require "
+            f"Z{expected.depth_mm:g}"
+        )
+    if expected.kind == "drill" and expected.drill_depths_mm:
+        expected_depths = dict(expected.drill_depths_mm)
+        for diameter, depth in sorted(expected_depths.items()):
+            actual = state.drill_min_z.get(diameter)
+            if actual is None:
+                raise GcodeError(
+                    f"{GATE}: drill {diameter:g} mm has no drilled depth; expected Z{depth:g}"
+                )
+            if abs(actual - depth) > _TOLERANCE:
+                raise GcodeError(
+                    f"{GATE}: drill {diameter:g} mm reaches Z{actual:g}, but the constraints "
+                    f"require Z{depth:g}"
+                )
+            _check_stepdown(
+                state.drill_cut_levels.get(diameter, set()),
+                expected,
+                label=f"drill {diameter:g} mm",
+            )
+    else:
+        _check_stepdown(state.cut_levels, expected)
+
+
+def _check_drill_tool_set(expected: GcodeExpectation, found: tuple[float, ...]) -> None:
+    if expected.kind != "drill" or not expected.drill_depths_mm:
+        return
+    expected_diameters = {diameter for diameter, _depth in expected.drill_depths_mm}
+    if expected_diameters != set(found):
+        raise GcodeError(
+            f"{GATE}: drill tool set {sorted(found)} does not match the expected "
+            f"{sorted(expected_diameters)}"
+        )
 
 
 def lint_gcode(
@@ -386,7 +477,11 @@ def lint_gcode(
     state = _State()
     comments: list[str] = []
     for lineno, raw in enumerate(text.splitlines(), start=1):
-        comments.extend(_COMMENT.findall(raw))
+        for comment in _COMMENT.findall(raw):
+            comments.append(comment)
+            diameter = parse_drill_change_message(comment)
+            if diameter is not None:
+                state.active_drill_mm = diameter
         code = _COMMENT.sub("", raw).strip()
         if not code:
             continue
@@ -396,16 +491,12 @@ def lint_gcode(
         _check_code_requirements(words, specs, lineno)
         _apply_rates(state, words, limits, lineno)
         _apply_modal(state, words, specs)
-        _apply_motion(state, words, limits, lineno)
+        _apply_motion(state, words, limits, expected, lineno)
     min_z = _finite(state.min_z, "Z coordinate")
-    if abs(min_z - expected.depth_mm) > _TOLERANCE:
-        raise GcodeError(
-            f"{GATE}: {expected.kind} reaches Z{min_z:g}, but the constraints require "
-            f"Z{expected.depth_mm:g}"
-        )
-    _check_stepdown(state.cut_levels, expected)
+    _check_reached_depth(state, expected, min_z)
     found = _tool_diameters(expected.kind, " ".join(comments))
     _check_diameter(expected.kind, found, expected)
+    _check_drill_tool_set(expected, found)
     return GcodeLint(
         kind=expected.kind,
         codes=tuple(sorted(state.codes)),

@@ -517,3 +517,232 @@ def test_comment_only_lines_and_m0_comments_do_not_pause_the_stream(tmp_path: Pa
     assert not any(event.type in {"job_pause", "job_resume"} for event in events)
     assert _job_lines_sent(events) == ["G21 G90", "G1 X1 F100", "G1 X2 Y0"]
     assert not any(";" in line or "(MSG" in line for line in fake.written)
+
+
+def _drill_plan(tmp_path: Path, diameters: tuple[float, ...] = (0.8,)) -> JobPlan:
+    from harness.common.gcode_contract import drill_change_message
+
+    lines = ["G21 G90"]
+    for index, diameter in enumerate(diameters, start=1):
+        lines.extend(
+            [
+                f"(MSG, {drill_change_message(diameter)})",
+                "M0",
+                f"G1 X{index} F100",
+            ]
+        )
+    lines.append("M2")
+    path = tmp_path / "drill.nc"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return JobPlan.from_path(path, repo_root=REPO_ROOT)
+
+
+def test_drill_change_runs_probe_between_two_operator_prompts(tmp_path: Path) -> None:
+    from harness.common.gcode_contract import drill_change_message, drill_probe_ready_message
+
+    session, journal, _fake = _session(tmp_path)
+    actions: list[str] = []
+    calls: list[tuple[str, object]] = []
+
+    def on_drill_change(diameter: float, text: str) -> None:
+        calls.append(("prompt", (diameter, text)))
+        actions.append("tool_change_ready")
+
+    def prepare_tool_change(current: Session, diameter: float) -> None:
+        calls.append(("probe", (diameter, current.machine.state)))
+        assert current.machine.state == "Idle"
+
+    def on_alert(text: str) -> None:
+        calls.append(("alert", text))
+        actions.append("resume")
+
+    def poll() -> str | None:
+        return actions.pop(0) if actions else None
+
+    result = run_job(
+        session,
+        _drill_plan(tmp_path),
+        control=Control(poll),
+        on_alert=on_alert,
+        on_drill_change=on_drill_change,
+        prepare_tool_change=prepare_tool_change,
+    )
+    session.release()
+    assert result.outcome == "completed"
+    assert calls == [
+        ("prompt", (0.8, drill_change_message(0.8))),
+        ("probe", (0.8, "Idle")),
+        ("alert", drill_probe_ready_message()),
+    ]
+    events = list(read_events(journal))
+    types = _types(events)
+    assert types.count("job_pause") == 1
+    assert types.count("job_resume") == 1
+    realtime = [event for event in events if event.type == "realtime_cmd"]
+    assert [event.payload.get("byte") for event in realtime] == ["7e"]
+    pause = next(i for i, event in enumerate(events) if event.type == "job_pause")
+    release = next(i for i, event in enumerate(events) if event.type == "realtime_cmd")
+    probe_alert = next(
+        i
+        for i, event in enumerate(events)
+        if event.type == "alert" and event.payload.get("source") == "probe"
+    )
+    resume = next(i for i, event in enumerate(events) if event.type == "job_resume")
+    next_line = next(
+        i
+        for i, event in enumerate(events)
+        if event.type == "line_sent"
+        and event.subsystem == "job"
+        and event.payload.get("line_no") == 4
+    )
+    assert pause < release < probe_alert < resume < next_line
+    next_line_events = [
+        event
+        for event in events
+        if event.type == "line_sent"
+        and event.subsystem == "job"
+        and event.payload.get("line_no") == 4
+    ]
+    assert len(next_line_events) == 1
+    assert len(session._protocol.tracker) == 0
+
+
+def test_drill_change_repeats_for_each_combined_drill_tool(tmp_path: Path) -> None:
+    session, journal, _fake = _session(tmp_path)
+    actions: list[str] = []
+    calls: list[tuple[str, float]] = []
+
+    def poll() -> str | None:
+        return actions.pop(0) if actions else None
+
+    def on_drill_change(diameter: float, _text: str) -> None:
+        calls.append(("prompt", diameter))
+        actions.append("tool_change_ready")
+
+    def prepare_tool_change(_current: Session, diameter: float) -> None:
+        calls.append(("probe", diameter))
+
+    def on_alert(_text: str) -> None:
+        calls.append(("ready", 0.0))
+        actions.append("resume")
+
+    result = run_job(
+        session,
+        _drill_plan(tmp_path, (0.8, 0.4)),
+        control=Control(poll),
+        on_alert=on_alert,
+        on_drill_change=on_drill_change,
+        prepare_tool_change=prepare_tool_change,
+    )
+    session.release()
+    assert result.outcome == "completed"
+    assert calls == [
+        ("prompt", 0.8),
+        ("probe", 0.8),
+        ("ready", 0.0),
+        ("prompt", 0.4),
+        ("probe", 0.4),
+        ("ready", 0.0),
+    ]
+    events = list(read_events(journal))
+    assert _types(events).count("job_pause") == 2
+    assert _types(events).count("job_resume") == 2
+    assert [event.payload.get("byte") for event in events if event.type == "realtime_cmd"] == [
+        "7e",
+        "7e",
+    ]
+
+
+def test_stop_during_first_drill_prompt_aborts_before_probe(tmp_path: Path) -> None:
+    session, journal, _fake = _session(tmp_path)
+    prompt_seen = {"value": False}
+    prepared: list[float] = []
+
+    def on_drill_change(_diameter: float, _text: str) -> None:
+        prompt_seen["value"] = True
+
+    def prepare_tool_change(_current: Session, diameter: float) -> None:
+        prepared.append(diameter)
+
+    def poll() -> str | None:
+        if prompt_seen["value"]:
+            prompt_seen["value"] = False
+            return "stop"
+        return None
+
+    result = run_job(
+        session,
+        _drill_plan(tmp_path),
+        control=Control(poll),
+        on_drill_change=on_drill_change,
+        prepare_tool_change=prepare_tool_change,
+    )
+    session.release()
+    assert result.outcome == "aborted"
+    assert prepared == []
+    events = list(read_events(journal))
+    assert not any(
+        event.type == "realtime_cmd" and event.payload.get("byte") == "7e" for event in events
+    )
+    assert not any(event.type == "job_resume" for event in events)
+    assert not any(
+        event.type == "line_sent" and event.subsystem == "job" and event.payload.get("line_no") == 4
+        for event in events
+    )
+
+
+def test_probe_failure_fails_job_without_second_prompt_or_resume(tmp_path: Path) -> None:
+    session, journal, _fake = _session(tmp_path)
+    actions: list[str] = []
+    alerts: list[str] = []
+
+    def on_drill_change(_diameter: float, _text: str) -> None:
+        actions.append("tool_change_ready")
+
+    def prepare_tool_change(_current: Session, _diameter: float) -> None:
+        raise RuntimeError("probe guard")
+
+    def poll() -> str | None:
+        return actions.pop(0) if actions else None
+
+    result = run_job(
+        session,
+        _drill_plan(tmp_path),
+        control=Control(poll),
+        on_alert=alerts.append,
+        on_drill_change=on_drill_change,
+        prepare_tool_change=prepare_tool_change,
+    )
+    session.release()
+    assert result.outcome == "failed"
+    assert "probe guard" in result.reason
+    assert alerts == []
+    events = list(read_events(journal))
+    assert not any(event.type == "job_resume" for event in events)
+    assert not any(
+        event.type == "alert" and event.payload.get("source") == "probe" for event in events
+    )
+    assert not any(
+        event.type == "line_sent" and event.subsystem == "job" and event.payload.get("line_no") == 4
+        for event in events
+    )
+
+
+def test_drill_prompt_without_prepare_callback_keeps_legacy_pause(tmp_path: Path) -> None:
+    from harness.common.gcode_contract import drill_change_message
+
+    session, journal, _fake = _session(tmp_path)
+    alerts: list[str] = []
+    result = run_job(
+        session,
+        _drill_plan(tmp_path),
+        control=_resume_when_paused(session),
+        on_alert=alerts.append,
+    )
+    session.release()
+    assert result.outcome == "completed"
+    assert alerts == [drill_change_message(0.8)]
+    events = list(read_events(journal))
+    assert _types(events).count("job_pause") == 1
+    assert _types(events).count("job_resume") == 1
+    assert [event.payload.get("byte") for event in events if event.type == "realtime_cmd"] == ["7e"]

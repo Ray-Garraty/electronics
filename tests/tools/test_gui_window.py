@@ -1816,3 +1816,58 @@ def test_probe_z_failure_modal_replaces_the_generic_error_modal(
         assert "ОШИБКА: проба Z: guard blocked" in window.log_panel.text()
     finally:
         window.close()
+
+
+def test_drill_change_modal_confirms_tool_change_before_probe(
+    app: QApplication, tmp_path: Path
+) -> None:
+    controller = FakeController()
+    controller.tool_change_ready = lambda: controller.calls.append("tool_change_ready")
+    window = MainWindow(controller, settings=_settings(tmp_path))
+    try:
+        window.operation_changed.emit(JOB_LABEL)
+        app.processEvents()
+        text = "Установите сверло Ø0.8 мм и подключите Z-щуп"
+        window.drill_change_received.emit(0.8, text)
+        app.processEvents()
+        assert window.drill_change_modal_count == 1
+        dialog = window.drill_change_dialog
+        assert dialog is not None
+        assert dialog.isVisible()
+        assert dialog.isModal()
+        assert dialog.text() == text
+        assert controller.calls == []
+        dialog.accept()
+        app.processEvents()
+        assert controller.calls == ["tool_change_ready"]
+        assert window.drill_change_dialog is None
+    finally:
+        window.close()
+
+
+def test_two_stage_drill_prompts_confirm_tool_then_resume_after_probe(
+    app: QApplication, tmp_path: Path
+) -> None:
+    controller = FakeController()
+    controller.tool_change_ready = lambda: controller.calls.append("tool_change_ready")
+    window = MainWindow(controller, settings=_settings(tmp_path))
+    try:
+        window.operation_changed.emit(JOB_LABEL)
+        app.processEvents()
+        window.drill_change_received.emit(0.8, "Установите сверло Ø0.8 мм и подключите Z-щуп")
+        app.processEvents()
+        first = window.drill_change_dialog
+        assert first is not None
+        first.accept()
+        app.processEvents()
+        window.alert_received.emit("Снимите Z-щуп и нажмите ОК")
+        app.processEvents()
+        second = window.alert_dialog
+        assert second is not None
+        second.accept()
+        app.processEvents()
+        assert controller.calls == ["tool_change_ready", "resume"]
+        assert window.drill_change_dialog is None
+        assert window.alert_dialog is None
+    finally:
+        window.close()

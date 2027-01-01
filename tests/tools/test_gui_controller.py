@@ -2023,3 +2023,57 @@ def test_active_probe_allows_homing_and_xy_but_refuses_z_down_and_probe(
         )
     finally:
         controller.shutdown()
+
+
+def test_drill_change_job_auto_probes_then_waits_for_second_prompt(
+    tmp_path: Path,
+) -> None:
+    from harness.common.gcode_contract import drill_change_message, drill_probe_ready_message
+
+    fake = FakeGrbl()
+    fake.set_probe_surface(lambda x, y: 0.0)
+    controller = _controller(tmp_path, fake)
+    alerts: list[str] = []
+    drills: list[tuple[float, str]] = []
+    reports: list[ProbeReport] = []
+    finished: list[JobResult] = []
+
+    def on_drill(diameter: float, text: str) -> None:
+        drills.append((diameter, text))
+        controller.tool_change_ready()
+
+    def on_alert(text: str) -> None:
+        alerts.append(text)
+        if text == drill_probe_ready_message():
+            controller.resume_job()
+
+    controller.on_drill_change = on_drill
+    controller.on_alert = on_alert
+    controller.on_probe_report = reports.append
+    controller.on_job_finished = finished.append
+    nc = tmp_path / "drill.nc"
+    nc.write_text(
+        f"G21 G90\n(MSG, {drill_change_message(0.8)})\nM0\nG0 X5 Y5 Z5\nG1 X6 Y5 F100\nM2\n",
+        encoding="utf-8",
+    )
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        _mark_homed(controller)
+        controller.load_job(nc)
+        _wait_until(lambda: controller.current_plan is not None and not controller.worker.busy)
+        controller.start_job()
+        _wait_until(lambda: bool(finished))
+        assert drills == [(0.8, drill_change_message(0.8))]
+        assert alerts == [drill_probe_ready_message()]
+        assert reports[-1].ok is True
+        assert reports[-1].z_mm == pytest.approx(0.0)
+        assert finished[-1].outcome == "completed"
+        assert "G92 Z0" in fake.written
+        assert any(_wire_has_xy(line) and "X0" in line and "Y0" in line for line in fake.written)
+        events = list(read_events(tmp_path / "gui.jsonl"))
+        assert sum(1 for event in events if event.type == "realtime_cmd") == 1
+        assert sum(1 for event in events if event.type == "job_resume") == 1
+        assert not any(event.type == "job_abort" for event in events)
+    finally:
+        controller.shutdown()

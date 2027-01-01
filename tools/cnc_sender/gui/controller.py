@@ -93,6 +93,7 @@ BusyCallback = Callable[[bool], None]
 OperationCallback = Callable[[str | None], None]
 CalibrationCallback = Callable[[CalibrationReference], None]
 CalibrationSavedCallback = Callable[[str, float], None]
+DrillChangeCallback = Callable[[float, str], None]
 
 
 @dataclass(frozen=True)
@@ -380,6 +381,7 @@ class SenderController:
         self.on_error: TextCallback | None = None
         self.on_job_loaded: JobCallback | None = None
         self.on_job_finished: JobResultCallback | None = None
+        self.on_drill_change: DrillChangeCallback | None = None
         self.on_map_ready: MapCallback | None = None
         self.on_map_start: MapStartCallback | None = None
         self.on_map_point: MapPointCallback | None = None
@@ -593,6 +595,10 @@ class SenderController:
 
     def resume_job(self) -> None:
         self._dispatch_control("resume")
+
+    def tool_change_ready(self) -> None:
+        if self._queue_control("tool_change_ready"):
+            self._emit_text(self.on_log, "сверло установлено, Z-щуп подключён")
 
     def stop_job(self) -> None:
         self._dispatch_control("stop")
@@ -1076,6 +1082,34 @@ class SenderController:
         self._pending_controls.discard(action)
         return action
 
+    def _emit_drill_change(self, diameter_mm: float, text: str) -> None:
+        self._emit_text(self.on_log, f"смена сверла Ø{diameter_mm:g} мм: {text}")
+        if self.on_drill_change is not None:
+            self.on_drill_change(diameter_mm, text)
+
+    def _prepare_tool_change(self, session: Session, diameter_mm: float) -> None:
+        self._emit_text(self.on_log, f"Z-проба для сверла Ø{diameter_mm:g} мм")
+        limits = self._require_limits()
+        config = self._require_probe_config()
+        validate_probe_limits(config, limits)
+        self._require_session_gate(session, "смена сверла: проба Z", "coordinates")
+        goto_work_xy(session, limits, actor="gui")
+        try:
+            contact = probe_z(session, config, limits=limits, actor="gui")
+        except ProbeError as exc:
+            telemetry = self._probe_telemetry_summary()
+            self._emit_text(self.on_log, f"проба Z прервана: {exc}")
+            self._emit_alert(f"проба прервана: {exc}; телеметрия: {telemetry}")
+            self._emit_probe_report(False, None, str(exc))
+            raise
+        telemetry = self._probe_telemetry_summary()
+        self._emit_text(
+            self.on_log,
+            f"Z0 на контакте: {contact:.3f} мм; телеметрия: {telemetry}",
+        )
+        self._emit_probe_report(True, contact)
+        self._emit_status(session.machine)
+
     def _start_job(self, check_mode: bool, use_map: bool) -> None:
         session = self._require_session()
         self._require_session_gate(session, JOB_LABEL, "coordinates")
@@ -1104,6 +1138,8 @@ class SenderController:
                 check_mode=check_mode,
                 on_alert=self._emit_alert,
                 depth=self._engraving_depth,
+                on_drill_change=self._emit_drill_change,
+                prepare_tool_change=self._prepare_tool_change,
             )
         except ConnectionLostError as exc:
             self._finish_lost_job(plan, exc, check_mode)
@@ -1393,6 +1429,7 @@ class SenderController:
 
 __all__ = [
     "ControllerError",
+    "DrillChangeCallback",
     "HeightmapReport",
     "ProbeReport",
     "RawCommand",

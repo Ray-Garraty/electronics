@@ -490,6 +490,37 @@ def _make_control(session: Session, journal: Path) -> Control:
     return Control(_stdin_poll(sys.stdin), on_status=render_status)
 
 
+def _drill_callbacks(
+    args: argparse.Namespace,
+    plan: JobPlan,
+    limits: LimitsConfig | None,
+    probing: ProbeConfig | None,
+) -> tuple[
+    Callable[[float, str], None] | None,
+    Callable[[Session, float], None] | None,
+]:
+    has_drill_change = any(line.drill_change_mm is not None for line in plan.wire_lines)
+    if has_drill_change and not args.check and (limits is None or probing is None):
+        raise ValueError(
+            "job run with drill changes requires --limits and --probing for automatic Z-probe"
+        )
+    if limits is not None and probing is not None:
+        validate_probe_limits(probing, limits)
+    if args.check or limits is None or probing is None:
+        return None, None
+    bound_limits = limits
+    bound_probing = probing
+
+    def prepare_tool_change(session: Session, diameter_mm: float) -> None:
+        goto_work_xy(session, bound_limits, actor=args.actor)
+        probe_z(session, bound_probing, limits=bound_limits, actor=args.actor)
+
+    def on_drill_change(_diameter_mm: float, text: str) -> None:
+        _print_alert(text)
+
+    return on_drill_change, prepare_tool_change
+
+
 def _run_job(args: argparse.Namespace) -> int:
     if args.job_command != "run":
         return _fail("a job command is required")
@@ -509,6 +540,8 @@ def _run_job(args: argparse.Namespace) -> int:
         plan = transform.plan
     try:
         resolved_baud = _resolve_baud(repo_root, args.baud)
+        limits, probing = _load_bound_profiles(repo_root, args.limits, args.probing)
+        on_drill_change, prepare_tool_change = _drill_callbacks(args, plan, limits, probing)
         with open_session(
             journal,
             port=args.port,
@@ -529,6 +562,8 @@ def _run_job(args: argparse.Namespace) -> int:
                 actor=args.actor,
                 check_mode=args.check,
                 on_alert=_print_alert,
+                on_drill_change=on_drill_change,
+                prepare_tool_change=prepare_tool_change,
             )
     except (OSError, EventError, SessionError, GcodeError, ValueError) as exc:
         return _fail(exc)
@@ -559,6 +594,8 @@ def _add_connection_options(parser: argparse.ArgumentParser, *, actor: str) -> N
 def _add_job_options(parser: argparse.ArgumentParser) -> None:
     _add_connection_options(parser, actor="job")
     parser.add_argument("--check", action="store_true", help="Grbl check mode; no motion")
+    parser.add_argument("--limits", default=None, help="machine limits YAML for drill Z-probe")
+    parser.add_argument("--probing", default=None, help="probing profile YAML for drill Z-probe")
 
 
 def _parser() -> argparse.ArgumentParser:

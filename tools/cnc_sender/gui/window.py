@@ -80,6 +80,7 @@ class MainWindow(QMainWindow):
     session_event_received = Signal(object)
     progress_received = Signal(str, int, int)
     alert_received = Signal(str)
+    drill_change_received = Signal(float, str)
     connection_lost_received = Signal(str)
     machine_reset_received = Signal(str)
     connected_received = Signal()
@@ -128,6 +129,9 @@ class MainWindow(QMainWindow):
         self.alert_prompt: Callable[[str], None] | None = None
         self.alert_dialog: MessageDialog | None = None
         self.alert_modal_count = 0
+        self.drill_change_prompt: Callable[[float, str], None] | None = None
+        self.drill_change_dialog: MessageDialog | None = None
+        self.drill_change_modal_count = 0
         self.error_dialog_box: MessageDialog | None = None
         self.error_modal_count = 0
         self._active_operation: str | None = None
@@ -177,6 +181,7 @@ class MainWindow(QMainWindow):
         self.controller.on_session_event = self._post_session_event
         self.controller.on_progress = self._post_progress
         self.controller.on_alert = self._post_alert
+        self.controller.on_drill_change = self._post_drill_change
         self.controller.on_connection_lost = self._post_connection_lost
         self.controller.on_machine_reset = self._post_machine_reset
         self.controller.on_connected = self._post_connected
@@ -200,6 +205,7 @@ class MainWindow(QMainWindow):
         self.progress_received.connect(self._apply_progress)
         self.alert_received.connect(lambda text: self.log_panel.append(f"ALERT: {text}"))
         self.alert_received.connect(self._show_alert)
+        self.drill_change_received.connect(self._show_drill_change)
         self.job_panel.alert_requested.connect(self._post_alert)
         self.connection_lost_received.connect(self._show_connection_lost)
         self.machine_reset_received.connect(self._show_machine_reset)
@@ -284,6 +290,33 @@ class MainWindow(QMainWindow):
 
     def _show_alert(self, text: str) -> None:
         self._show_message("Сообщение", text)
+
+    def _show_drill_change(self, diameter_mm: float, text: str) -> None:
+        if self.drill_change_prompt is not None:
+            self.drill_change_modal_count += 1
+            self.drill_change_prompt(diameter_mm, text)
+            return
+        if self.drill_change_dialog is not None:
+            self.drill_change_modal_count += 1
+            self.drill_change_dialog.append_text(text)
+            return
+        self.drill_change_modal_count += 1
+        dialog = notice_dialog(self, "Смена сверла", text)
+        dialog.setModal(True)
+        dialog.accepted.connect(self._tool_change_ready_after_prompt)
+        dialog.finished.connect(self._on_drill_change_dialog_finished)
+        self.drill_change_dialog = dialog
+        dialog.open()
+
+    def _tool_change_ready_after_prompt(self) -> None:
+        if self._active_operation == JOB_LABEL:
+            self.controller.tool_change_ready()
+
+    def _on_drill_change_dialog_finished(self, _result: int) -> None:
+        dialog = self.drill_change_dialog
+        self.drill_change_dialog = None
+        if dialog is not None:
+            dialog.deleteLater()
 
     def _show_job_result(self, result: JobResult) -> None:
         if result.reason == "pass_complete":
@@ -592,6 +625,9 @@ class MainWindow(QMainWindow):
     def _post_alert(self, text: str) -> None:
         self.alert_received.emit(text)
 
+    def _post_drill_change(self, diameter_mm: float, text: str) -> None:
+        self.drill_change_received.emit(diameter_mm, text)
+
     def _post_connection_lost(self, text: str) -> None:
         self.connection_lost_received.emit(text)
 
@@ -824,6 +860,11 @@ class MainWindow(QMainWindow):
         if self.alert_dialog is not None:
             dialog = self.alert_dialog
             self.alert_dialog = None
+            dialog.close()
+            dialog.deleteLater()
+        if self.drill_change_dialog is not None:
+            dialog = self.drill_change_dialog
+            self.drill_change_dialog = None
             dialog.close()
             dialog.deleteLater()
         if self.error_dialog_box is not None:

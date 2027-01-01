@@ -7,6 +7,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from harness.render.cam import format_number
+from harness.render.drill import DrillSpec
 from scripts.postprocessing.gcode_soft_plunge import APPROACH_MM, SLOW_FEED_MM_MIN
 
 TIMESTAMP_LINE_PREFIX = "- Сгенерирован: "
@@ -32,6 +33,7 @@ class RunbookFile:
     sha256: str
     angle_deg: float | None = None
     tip_mm: float | None = None
+    drill_depths_mm: tuple[tuple[float, float], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -62,7 +64,7 @@ class RunbookData:
     require_height_map: bool
     gcode_dialect: str
     files: tuple[RunbookFile, ...]
-    drill_tools: tuple[tuple[float, int], ...]
+    drill_tools: tuple[DrillSpec, ...]
     assembly_bom_path: str
     assembly_items: tuple[tuple[str, str, int, str], ...]
     generated_at: str = ""
@@ -101,6 +103,15 @@ def _tool_size_text(item: RunbookFile) -> str:
     return f"{_diameters(item.diameters_mm)} мм"
 
 
+def _depth_text(item: RunbookFile) -> str:
+    if item.drill_depths_mm:
+        return "; ".join(
+            f"Ø{format_number(diameter)}: {format_number(depth)}"
+            for diameter, depth in item.drill_depths_mm
+        )
+    return format_number(item.depth_mm)
+
+
 def _file_rows(files: tuple[RunbookFile, ...]) -> list[str]:
     lines = [
         "| Порядок | Файл | Операция | Инструмент | Размер инструмента | Глубина (мм) "
@@ -110,7 +121,7 @@ def _file_rows(files: tuple[RunbookFile, ...]) -> list[str]:
     lines.extend(
         f"| {item.order} | `{item.path}` | {_OPERATION_RU.get(item.operation, item.operation)} "
         f"| {_TOOL_RU.get(item.tool, item.tool)} "
-        f"| {_tool_size_text(item)} | {format_number(item.depth_mm)} "
+        f"| {_tool_size_text(item)} | {_depth_text(item)} "
         f"| {format_number(item.feed_mm_min)} | {item.spindle_rpm} |"
         for item in files
     )
@@ -134,15 +145,18 @@ def _deepest_file_depth(data: RunbookData) -> float:
     return min(item.depth_mm for item in data.files)
 
 
-def _drill_rows(tools: tuple[tuple[float, int], ...]) -> list[str]:
+def _drill_rows(tools: tuple[DrillSpec, ...]) -> list[str]:
     if not tools:
         return ["В файле сверления нет отверстий."]
     lines = [
-        "| № | Сверло (мм) | Отверстий |",
-        "|---|---|---|",
+        "| № | Сверло (мм) | Отверстий | Глубина (мм) |",
+        "|---|---|---|---|",
     ]
-    for index, (diameter, hits) in enumerate(tools, start=1):
-        lines.append(f"| {index} | {format_number(diameter)} | {hits} |")
+    for index, tool in enumerate(tools, start=1):
+        lines.append(
+            f"| {index} | {format_number(tool.diameter_mm)} | {tool.hole_count} "
+            f"| {format_number(tool.depth_mm)} |"
+        )
     return lines
 
 
@@ -206,16 +220,19 @@ def _drill_change_block(data: RunbookData) -> list[str]:
         "",
         *_drill_rows(data.drill_tools),
         "",
-        "Сверление выполняется с лицевой стороны до переворота: файлы сверловки не зеркалируются.",
+        "Сверление выполняется единым файлом с лицевой стороны до переворота: файл сверловки "
+        "не зеркалируется.",
         "",
-        "1. Установите сверло из первой строки таблицы.",
-        "2. Выполните Z-probe (касание меди) и задайте Z0.",
-        "3. Запустите соответствующий файл сверловки из таблицы.",
-        "4. Сверление идёт с выводом стружки (peck), а не одним проходом на полную глубину.",
-        "5. По завершении Candle покажет «Job done» — установите следующее сверло и повторите.",
+        "1. Откройте файл сверления в pcb-sender и запустите задание.",
+        "2. Перед каждым сверлом pcb-sender покажет диаметр: установите это сверло, подключите "
+        "Z-щуп и нажмите ОК.",
+        "3. Станок переедет к рабочему нулю и выполнит Z-пробу, затем попросит снять Z-щуп.",
+        "4. Снимите Z-щуп и нажмите ОК — начнётся сверление этим сверлом.",
+        "5. После сверления pcb-sender остановится перед следующим сверлом и повторит цикл.",
         "",
-        "Не запускайте файл сверловки из машинного нуля: Z0 должен быть задан probe именно для "
-        "установленного сверла.",
+        "Сверление идёт с выводом стружки (peck), а не одним проходом на полную глубину.",
+        "Не запускайте файл сверления в Candle без ручной Z-пробы: автоматический цикл пробы "
+        "доступен в pcb-sender.",
         "Свёрла идут от большего к меньшему; хрупкое сверло 0,4 мм устанавливается последним.",
     ]
 
@@ -223,13 +240,14 @@ def _drill_change_block(data: RunbookData) -> list[str]:
 def _runbook_steps(data: RunbookData) -> list[str]:
     top = _file_path(data, "isolation")
     back = _file_path(data, "isolation_back")
+    drill = _file_path(data, "drill")
     outline = _file_path(data, "outline")
     if data.back_copper == "signal":
         steps = [
             f"1. Запустите `{top}` для лицевой стороны.",
-            "2. Просверлите отверстия по таблице «Порядок смены свёрл» ниже, запуская "
-            "файлы сверловки от большого сверла к малому. Сверление выполняется с "
-            "лицевой стороны, до переворота.",
+            f"2. Просверлите отверстия по таблице «Порядок смены свёрл» ниже единым файлом "
+            f"`{drill}`: pcb-sender сам остановит задание перед каждым сверлом от большого "
+            "к малому. Сверление выполняется с лицевой стороны, до переворота.",
             f"3. Пометьте верхний край. Переверните заготовку вокруг вертикальной оси "
             f"X={format_number(data.mirror_axis_mm)} мм: левый и правый края меняются местами, "
             f"верхний и нижний остаются на месте. Не поворачивайте на 180°. Затем запустите "
@@ -240,8 +258,9 @@ def _runbook_steps(data: RunbookData) -> list[str]:
     else:
         steps = [
             f"1. Запустите `{top}` первым.",
-            "2. Просверлите отверстия по таблице «Порядок смены свёрл» ниже, запуская "
-            "файлы сверловки от большого сверла к малому.",
+            f"2. Просверлите отверстия по таблице «Порядок смены свёрл» ниже единым файлом "
+            f"`{drill}`: pcb-sender сам остановит задание перед каждым сверлом от большого "
+            "к малому.",
             f"3. Запускайте `{outline}` последним, чтобы плата оставалась закреплённой "
             "во время фрезеровки.",
         ]

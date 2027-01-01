@@ -18,7 +18,12 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from harness.common.gcode_contract import load_message_markers
+from harness.common.gcode_contract import (
+    drill_change_message,
+    drill_probe_ready_message,
+    load_message_markers,
+    parse_drill_change_message,
+)
 from harness.common.gcode_z import rewrite_z, word_values, z_values
 from harness.common.hashing import sha256_bytes
 from tools.cnc_sender import preflight
@@ -54,6 +59,7 @@ class JobLine:
     text: str
     pauses: bool
     map_delta: float = 0.0
+    drill_change_mm: float | None = None
 
 
 @dataclass(frozen=True)
@@ -105,9 +111,26 @@ def _parse(text: str, prefix: str) -> tuple[tuple[JobLine, ...], tuple[JobAlert,
         raw_lines.pop()
     lines: list[JobLine] = []
     alerts: list[JobAlert] = []
+    pending_drill_mm: float | None = None
     for line_no, raw in enumerate(raw_lines, start=1):
         kind, wire, pauses, line_alerts = _classify(raw, prefix, line_no)
-        lines.append(JobLine(line_no=line_no, kind=kind, text=wire, pauses=pauses))
+        for alert in line_alerts:
+            parsed = parse_drill_change_message(alert.text)
+            if parsed is not None:
+                pending_drill_mm = parsed
+        drill_change_mm = None
+        if pauses and pending_drill_mm is not None:
+            drill_change_mm = pending_drill_mm
+            pending_drill_mm = None
+        lines.append(
+            JobLine(
+                line_no=line_no,
+                kind=kind,
+                text=wire,
+                pauses=pauses,
+                drill_change_mm=drill_change_mm,
+            )
+        )
         alerts.extend(line_alerts)
     return tuple(lines), tuple(alerts)
 
@@ -161,6 +184,7 @@ _ACTION_ALIASES: Mapping[str, str] = {
     "resume": "resume",
     "status": "status",
     "stop": "stop",
+    "tool_change_ready": "tool_change_ready",
 }
 _HOLD_POLL_SECONDS = 0.2
 _RESUME_POLL_SECONDS = 0.2
@@ -171,9 +195,11 @@ _RESUMED_STATES = frozenset({"Run", "Idle", "Check"})
 class Control:
     """Operator input for a running job (plan 004 D-2).
 
-    ``poll`` returns ``"pause"``, ``"resume"``, ``"status"``, ``"stop"`` or
-    ``None``; the raw ``! ~ ? q`` characters are accepted too. ``status``
-    renders the projection when the operator asks for it.
+    ``poll`` returns ``"pause"``, ``"resume"``, ``"status"``, ``"stop"``,
+    ``"tool_change_ready"`` or ``None``; the raw ``! ~ ? q`` characters are
+    accepted too. ``status`` renders the projection when the operator asks for it.
+    ``tool_change_ready`` confirms the first drill-change prompt in the
+    automatic Z-probe workflow.
     """
 
     def __init__(
@@ -307,6 +333,8 @@ class _Runner:
         check_mode: bool,
         on_alert: Callable[[str], None] | None,
         depth: EngravingDepth | None,
+        on_drill_change: Callable[[float, str], None] | None = None,
+        prepare_tool_change: Callable[[Session, float], None] | None = None,
     ) -> None:
         self._session = session
         self._plan = plan
@@ -315,6 +343,11 @@ class _Runner:
         self._check_mode = check_mode
         self._on_alert = on_alert
         self._depth = depth
+        self._on_drill_change = on_drill_change
+        self._prepare_tool_change = prepare_tool_change
+        self._drill_stage: str | None = None
+        self._tool_change_ready = False
+        self._drill_second_resume = False
         self._depth_factor = depth.factor() if depth is not None else 1.0
         self._modal_z: float | None = None
         self._current_delta = 0.0
@@ -422,7 +455,13 @@ class _Runner:
 
     def _stream(self) -> None:
         for line in self._plan.wire_lines:
-            self._emit_alerts(line.line_no)
+            suppress_drill = (
+                not self._check_mode
+                and line.pauses
+                and line.drill_change_mm is not None
+                and self._prepare_tool_change is not None
+            )
+            self._emit_alerts(line.line_no, suppress_drill_callback=suppress_drill)
             self._control_checkpoint()
             self._sync_depth()
             prepared = self._prepare_line(line)
@@ -550,6 +589,9 @@ class _Runner:
             self._session.realtime(b"!", actor=self._actor)
 
     def _pause_for_tool_change(self, line: JobLine) -> None:
+        if line.drill_change_mm is not None and self._prepare_tool_change is not None:
+            self._drill_change_cycle(line, line.drill_change_mm)
+            return
         self._request_pause("tool_change", line_no=line.line_no, feed_hold=False)
         self._session.send_unacked(
             line.text,
@@ -561,6 +603,96 @@ class _Runner:
         self._last_line_no = line.line_no
         self._control.progress(self._lines_sent, len(self._plan.wire_lines))
         self._resolve_control_cycle(allow_boundary_pause=False)
+
+    def _drill_change_cycle(self, line: JobLine, diameter_mm: float) -> None:
+        self._tool_change_ready = False
+        self._drill_second_resume = False
+        self._begin_drill_hold(line)
+        try:
+            self._await_drill_tool_change(diameter_mm)
+            self._probe_for_drill_change(line, diameter_mm)
+        except _InterruptError:
+            self._drill_stage = None
+            raise
+        except _FailedError:
+            self._drill_stage = None
+            raise
+        except Exception as exc:
+            self._drill_stage = None
+            raise _FailedError(f"drill change failed: {exc}") from exc
+        self._drill_stage = None
+        self._confirm_resume()
+
+    def _begin_drill_hold(self, line: JobLine) -> None:
+        self._drill_stage = "await_hold"
+        self._request_pause("drill_change", line_no=line.line_no, feed_hold=False)
+        self._session.send_unacked(
+            line.text,
+            actor=self._actor,
+            subsystem="job",
+            metadata={"line_no": line.line_no, "file_sha256": self._plan.sha256},
+        )
+        self._lines_sent += 1
+        self._last_line_no = line.line_no
+        self._control.progress(self._lines_sent, len(self._plan.wire_lines))
+        while not self._pause_confirmed:
+            self._poll_control()
+            if not self._pause_confirmed:
+                self._refresh_pause(allow_boundary_pause=False)
+
+    def _await_drill_tool_change(self, diameter_mm: float) -> None:
+        self._drill_stage = "await_tool_change"
+        prompt = drill_change_message(diameter_mm)
+        if self._on_drill_change is not None:
+            self._on_drill_change(diameter_mm, prompt)
+        while not self._tool_change_ready:
+            self._poll_control()
+            time.sleep(_RESUME_POLL_SECONDS)
+        self._tool_change_ready = False
+
+    def _probe_for_drill_change(self, line: JobLine, diameter_mm: float) -> None:
+        self._drill_stage = "await_probe"
+        self._release_drill_hold()
+        self._wait_drill_idle()
+        self._drill_stage = "probing"
+        prepare = self._prepare_tool_change
+        if prepare is None:
+            raise _FailedError("drill Z-probe is not configured")
+        try:
+            prepare(self._session, diameter_mm)
+        except SessionCancelledError as exc:
+            raise _InterruptError(str(exc)) from exc
+        except ConnectionLostError:
+            raise
+        except Exception as exc:
+            raise _FailedError(f"drill Z-probe failed: {exc}") from exc
+        self._drill_stage = "await_resume_after_probe"
+        ready_text = drill_probe_ready_message()
+        self._emit(
+            "alert",
+            {"text": ready_text, "source": "probe", "line_no": line.line_no},
+        )
+        if self._on_alert is not None:
+            self._on_alert(ready_text)
+        while not self._drill_second_resume:
+            self._poll_control()
+            time.sleep(_RESUME_POLL_SECONDS)
+        self._drill_second_resume = False
+
+    def _release_drill_hold(self) -> None:
+        self._resume_requested_generation = self._status_generation
+        self._resume_sent = True
+        self._session.realtime(b"~", actor=self._actor)
+
+    def _wait_drill_idle(self) -> None:
+        while not self._resume_observation_matches():
+            self._poll_control()
+            if self._resume_observation_matches():
+                return
+            self._query()
+            if self._resume_observation_matches():
+                return
+            time.sleep(_HOLD_POLL_SECONDS)
 
     def _control_checkpoint(self) -> None:
         self._poll_control()
@@ -655,7 +787,7 @@ class _Runner:
         if self._pause_confirmed and self._resume_requested and not self._resume_sent:
             self._send_resume()
             return
-        if self._resume_sent and self._resume_observation_matches():
+        if self._resume_sent and self._drill_stage is None and self._resume_observation_matches():
             self._confirm_resume()
 
     def _refresh_pause(self, *, allow_boundary_pause: bool) -> None:
@@ -719,14 +851,22 @@ class _Runner:
         if action == "pause":
             self._request_pause("operator")
         elif action == "resume":
-            self._request_resume()
+            if self._drill_stage == "await_tool_change":
+                self._tool_change_ready = True
+            elif self._drill_stage == "await_resume_after_probe":
+                self._drill_second_resume = True
+            elif self._drill_stage is None:
+                self._request_resume()
+        elif action == "tool_change_ready":
+            if self._drill_stage == "await_tool_change":
+                self._tool_change_ready = True
         elif action == "status":
             self._control.status()
         elif action == "stop":
             self._stop()
         self._advance_control(boundary=False)
 
-    def _emit_alerts(self, line_no: int) -> None:
+    def _emit_alerts(self, line_no: int, *, suppress_drill_callback: bool = False) -> None:
         while self._alert_index < len(self._plan.alerts):
             alert = self._plan.alerts[self._alert_index]
             if alert.line_no > line_no:
@@ -735,9 +875,12 @@ class _Runner:
                 "alert",
                 {"text": alert.text, "source": "file", "line_no": alert.line_no},
             )
+            suppressed_drill = (
+                suppress_drill_callback and parse_drill_change_message(alert.text) is not None
+            )
             if _PASS_DONE_ALERT.match(alert.text):
                 self._pass_done_pending = True
-            elif _PASS_START_ALERT.match(alert.text):
+            elif _PASS_START_ALERT.match(alert.text) or suppressed_drill:
                 pass
             elif self._on_alert is not None:
                 self._on_alert(alert.text)
@@ -784,6 +927,8 @@ def run_job(
     check_mode: bool = False,
     on_alert: Callable[[str], None] | None = None,
     depth: EngravingDepth | None = None,
+    on_drill_change: Callable[[float, str], None] | None = None,
+    prepare_tool_change: Callable[[Session, float], None] | None = None,
 ) -> JobResult:
     """Stream ``plan`` through an open session with pause/resume/stop control."""
     runner = _Runner(
@@ -794,6 +939,8 @@ def run_job(
         check_mode,
         on_alert,
         depth,
+        on_drill_change=on_drill_change,
+        prepare_tool_change=prepare_tool_change,
     )
     return runner.run()
 

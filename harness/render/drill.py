@@ -3,6 +3,10 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from harness.common.gcode_contract import (
+    drill_change_message,
+    drill_probe_ready_message,
+)
 from harness.render.cam import format_number
 
 _TOOL_LINE = re.compile(r"^\s*T(\d+)\b")
@@ -18,7 +22,7 @@ _DRILL_SIZE = re.compile(r"drill size\s+([0-9]+(?:\.[0-9]+)?)\s*mm", re.IGNORECA
 
 
 class DrillRenderError(Exception):
-    """The pcb2gcode drill file cannot be split into safe per-bit programs."""
+    """The pcb2gcode drill file cannot be rendered as one safe program."""
 
 
 @dataclass(frozen=True)
@@ -30,16 +34,16 @@ class DrillTool:
 
 
 @dataclass(frozen=True)
-class DrillProgram:
+class DrillSpec:
     diameter_mm: float
-    token: str
     hole_count: int
     depth_mm: float
+
+
+@dataclass(frozen=True)
+class DrillProgram:
+    tools: tuple[DrillSpec, ...]
     text: str
-
-
-def drill_token(diameter_mm: float) -> str:
-    return format_number(diameter_mm).replace(".", "p")
 
 
 def _tool_blocks(text: str) -> tuple[tuple[str, ...], tuple[tuple[int, tuple[str, ...]], ...]]:
@@ -99,7 +103,7 @@ def _coordinate(value: float) -> str:
     return f"{value:.5f}"
 
 
-def _preamble(header: tuple[str, ...], diameter_mm: float) -> list[str]:
+def _preamble(header: tuple[str, ...], tools: tuple[DrillSpec, ...]) -> list[str]:
     version = next(
         (line.strip() for line in header if _VERSION_LINE.match(line)),
         "( pcb2gcode )",
@@ -108,12 +112,13 @@ def _preamble(header: tuple[str, ...], diameter_mm: float) -> list[str]:
         (line.strip() for line in header if _SPINDLE_LINE.match(line)),
         None,
     )
+    sizes = " ".join(f"[{format_number(tool.diameter_mm)}mm]" for tool in tools)
     lines = [
         version,
         "( Software-independent Gcode )",
         "",
-        "( This file uses 1 drill bit sizes. )",
-        f"( Bit sizes: [{format_number(diameter_mm)}mm] )",
+        f"( This file uses {len(tools)} drill bit sizes. )",
+        f"( Bit sizes: {sizes} )",
         "",
         "G94       (Millimeters per minute feed rate.)",
         "G21       (Units == Millimeters.)",
@@ -129,18 +134,20 @@ def _is_registration(diameter_mm: float, registration_mm: tuple[float, ...]) -> 
     return any(abs(diameter_mm - value) <= 1e-9 for value in registration_mm)
 
 
-def _program(
+def _tool_section(
     tool: DrillTool,
+    spec: DrillSpec,
     z_safe_mm: float,
     z_change_mm: float,
     feed_mm_min: float,
     *,
     max_peck_mm: float,
-    depth_mm: float,
 ) -> list[str]:
     step = min(tool.diameter_mm, max_peck_mm)
-    levels = _peck_levels(depth_mm, step)
+    levels = _peck_levels(spec.depth_mm, step)
     lines = [
+        f"(MSG, {drill_change_message(spec.diameter_mm)})",
+        "M0      (Temporary machine stop.)",
         f"G00 Z{_coordinate(z_safe_mm)} (Retract to safe Z)",
         "M3      (Spindle on clockwise.)",
         f"G1 F{_coordinate(feed_mm_min)}",
@@ -158,27 +165,13 @@ def _program(
             "",
             "M5      (Spindle off.)",
             "G04 P1.000000",
-            "M9      (Coolant off.)",
-            "M2      (Program end.)",
             "",
         ]
     )
     return lines
 
 
-def _tokens(tools: tuple[DrillTool, ...]) -> tuple[str, ...]:
-    counts: dict[str, int] = {}
-    tokens: list[str] = []
-    for tool in tools:
-        token = drill_token(tool.diameter_mm)
-        counts[token] = counts.get(token, 0) + 1
-        if counts[token] > 1:
-            token = f"{token}_{counts[token]}"
-        tokens.append(token)
-    return tuple(tokens)
-
-
-def render_drill_files(
+def render_drill_program(
     text: str,
     *,
     z_safe_mm: float,
@@ -187,11 +180,11 @@ def render_drill_files(
     max_peck_mm: float,
     registration_drill_diameters_mm: tuple[float, ...] = (),
     registration_depth_mm: float | None = None,
-) -> tuple[DrillProgram, ...]:
-    """Split a pcb2gcode drill file into one guarded program per drill diameter."""
+) -> DrillProgram | None:
+    """Render one guarded program that pauses before every drill diameter."""
     header, blocks = _tool_blocks(text)
     if not blocks:
-        return ()
+        return None
     tools = tuple(
         sorted(
             (_parse_tool(number, body) for number, body in blocks),
@@ -199,9 +192,9 @@ def render_drill_files(
             reverse=True,
         )
     )
-    tokens = _tokens(tools)
-    programs: list[DrillProgram] = []
-    for tool, token in zip(tools, tokens, strict=True):
+    specs: list[DrillSpec] = []
+    depths: list[float] = []
+    for tool in tools:
         depth_mm = tool.depth_mm
         if _is_registration(tool.diameter_mm, registration_drill_diameters_mm):
             if registration_depth_mm is None:
@@ -210,33 +203,42 @@ def render_drill_files(
                     "diameter but no registration depth was supplied"
                 )
             depth_mm = registration_depth_mm
-        lines = _preamble(header, tool.diameter_mm)
+        specs.append(
+            DrillSpec(
+                diameter_mm=tool.diameter_mm,
+                hole_count=len(tool.holes),
+                depth_mm=depth_mm,
+            )
+        )
+        depths.append(depth_mm)
+    lines = _preamble(header, tuple(specs))
+    for tool, spec in zip(tools, specs, strict=True):
         lines.extend(
-            _program(
+            _tool_section(
                 tool,
+                spec,
                 z_safe_mm,
                 z_change_mm,
                 feed_mm_min,
                 max_peck_mm=max_peck_mm,
-                depth_mm=depth_mm,
             )
         )
-        programs.append(
-            DrillProgram(
-                diameter_mm=tool.diameter_mm,
-                token=token,
-                hole_count=len(tool.holes),
-                depth_mm=depth_mm,
-                text="\n".join(lines) + "\n",
-            )
-        )
-    return tuple(programs)
+    lines.extend(
+        [
+            "M9      (Coolant off.)",
+            "M2      (Program end.)",
+            "",
+        ]
+    )
+    return DrillProgram(tools=tuple(specs), text="\n".join(lines) + "\n")
 
 
 __all__ = [
     "DrillProgram",
     "DrillRenderError",
+    "DrillSpec",
     "DrillTool",
-    "drill_token",
-    "render_drill_files",
+    "drill_change_message",
+    "drill_probe_ready_message",
+    "render_drill_program",
 ]
