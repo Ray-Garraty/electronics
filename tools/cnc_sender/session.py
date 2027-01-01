@@ -306,6 +306,11 @@ class Session:
         self.limits: LimitsConfig | None = None
 
     @property
+    def repo_root(self) -> Path:
+        """Repository root bound to this session's profiles and contracts."""
+        return self._repo_root
+
+    @property
     def generation(self) -> int:
         """Live-event generation, incremented by each successful open()."""
         return self._generation

@@ -63,12 +63,15 @@ def _fail(reason: object, code: int = EXIT_FAILURE) -> int:
 
 
 def _preflight_payload(report: PreflightReport) -> dict[str, object]:
-    return {
+    payload: dict[str, object] = {
         "ok": report.ok,
-        "checks": [
-            {"name": check.name, "ok": check.ok, "detail": check.detail} for check in report.checks
-        ],
+        "checks": [check.to_payload() for check in report.checks],
     }
+    if report.warnings:
+        payload["warnings"] = [
+            {"name": check.name, "detail": check.detail} for check in report.warnings
+        ]
+    return payload
 
 
 def _diag_digest(path: Path, *, markdown: bool) -> int:

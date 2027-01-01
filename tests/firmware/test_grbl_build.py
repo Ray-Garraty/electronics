@@ -133,6 +133,24 @@ def test_version_string(tmp_path: Path) -> None:
     )
 
     assert version_string(grbl_h) == "1.1f.20170801"
+    assert version_string(grbl_h, build_id="abc12345") == "1.1f.abc12345"
+
+
+def test_build_id_patch_keeps_the_fallback_and_allows_override(tmp_path: Path) -> None:
+    tree = tmp_path / "tree"
+    (tree / "grbl").mkdir(parents=True)
+    shutil.copyfile(
+        REPO_ROOT / "vendor" / "grbl" / "grbl" / "grbl.h",
+        tree / "grbl" / "grbl.h",
+    )
+    patch = REPO_ROOT / "firmware" / "grbl_cnc3020" / "patches" / "0009-build-id-override.patch"
+
+    apply_patch(tree, patch, git=shutil.which("git") or "git")
+
+    grbl_h = tree / "grbl" / "grbl.h"
+    text = grbl_h.read_text(encoding="utf-8")
+    assert "#ifndef GRBL_VERSION_BUILD" in text
+    assert version_string(grbl_h) == "1.1f.20170801"
 
 
 def test_pin_makefile_replaces_single_compile_line(tmp_path: Path) -> None:

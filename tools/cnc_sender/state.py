@@ -93,6 +93,7 @@ class CheckSummary:
     name: str
     ok: bool
     detail: str
+    warning: bool = False
 
 
 @dataclass(frozen=True)
@@ -310,8 +311,9 @@ def _check_summaries(value: object) -> tuple[CheckSummary, ...] | None:
         name = _as_str(record.get("name"))
         ok = _as_bool(record.get("ok"))
         detail = _as_str(record.get("detail"))
+        warning = _as_bool(record.get("warning")) is True
         if name is not None and ok is not None and detail is not None:
-            summaries.append(CheckSummary(name=name, ok=ok, detail=detail))
+            summaries.append(CheckSummary(name=name, ok=ok, detail=detail, warning=warning))
     return tuple(summaries) if summaries else None
 
 

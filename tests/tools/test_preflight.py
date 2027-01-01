@@ -28,8 +28,9 @@ GOOD_VALUES: dict[int, float] = {
 }
 
 
-def _baseline() -> dict[str, tuple[str, ...]]:
+def _baseline(version: str = "1.1f.20170801") -> dict[str, tuple[str, ...]]:
     baseline = dict.fromkeys(BASELINE_COMMANDS, ("ok",))
+    baseline["$I"] = (f"[VER:{version}:]", "[OPT:V,15,128]", "ok")
     baseline["$#"] = ("[G54:0.000,0.000,0.000]",)
     return baseline
 
@@ -61,9 +62,11 @@ def _check(report: PreflightReport, name: str) -> bool:
 
 
 def test_healthy_machine_passes_every_check() -> None:
-    report = evaluate(_machine())
+    baseline = _baseline(version="1.1f.abc12345")
+    report = evaluate(_machine(baseline=baseline), expected_firmware="1.1f.abc12345")
     assert report.ok is True
     assert report.failed == ()
+    assert report.warnings == ()
     assert {check.name for check in report.checks} == {
         "connection",
         "baseline",
@@ -74,6 +77,7 @@ def test_healthy_machine_passes_every_check() -> None:
         "homing",
         "soft_limits",
         "numeric_parameters",
+        "firmware",
     }
 
 
@@ -264,6 +268,59 @@ def test_run_fails_closed_when_the_session_is_closed(tmp_path: Path) -> None:
     report = run(session)
     assert report.ok is False
     assert report.checks[0].name == "connection"
+
+
+def test_firmware_check_warns_for_legacy_build_without_failing_preflight() -> None:
+    report = evaluate(_machine(), expected_firmware="1.1f.abc12345")
+    assert report.ok is True
+    assert report.failed == ()
+    firmware = next(check for check in report.checks if check.name == "firmware")
+    assert firmware.ok is True
+    assert firmware.warning is True
+    assert "1.1f.20170801" in firmware.detail
+    assert "1.1f.abc12345" in firmware.detail
+    assert [check.name for check in report.warnings] == ["firmware"]
+
+
+def test_firmware_check_warns_when_latest_build_is_unavailable() -> None:
+    report = evaluate(_machine())
+    assert report.ok is True
+    firmware = next(check for check in report.checks if check.name == "firmware")
+    assert firmware.warning is True
+    assert "unavailable" in firmware.detail
+
+
+def test_firmware_check_passes_without_warning_for_matching_build() -> None:
+    baseline = _baseline(version="1.1f.abc12345")
+    report = evaluate(_machine(baseline=baseline), expected_firmware="1.1f.abc12345")
+    firmware = next(check for check in report.checks if check.name == "firmware")
+    assert firmware.ok is True
+    assert firmware.warning is False
+    assert "matches" in firmware.detail
+
+
+def test_run_records_a_firmware_warning_in_the_preflight_event(tmp_path: Path) -> None:
+    session, journal, _fake = _wco_session(tmp_path)
+    session.open("fake")
+    report = run(session, actor="preflight")
+    session.release()
+    assert report.ok is True
+    assert [check.name for check in report.warnings] == ["firmware"]
+    events = list(read_events(journal))
+    recorded = [event for event in events if event.type == "preflight"]
+    assert len(recorded) == 1
+    payload = recorded[0].payload
+    assert payload.get("ok") is True
+    checks = payload.get("checks")
+    assert isinstance(checks, list)
+    firmware = next(
+        item for item in checks if isinstance(item, dict) and item.get("name") == "firmware"
+    )
+    assert firmware.get("ok") is True
+    assert firmware.get("warning") is True
+    warnings = payload.get("warnings")
+    assert isinstance(warnings, list)
+    assert warnings[0]["name"] == "firmware"
 
 
 def test_run_records_a_preflight_event(tmp_path: Path) -> None:

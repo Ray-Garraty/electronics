@@ -643,6 +643,28 @@ def test_preflight_runs_automatically_after_connect(tmp_path: Path) -> None:
         controller.shutdown()
 
 
+def test_preflight_logs_the_firmware_warning_for_an_outdated_controller(
+    tmp_path: Path,
+) -> None:
+    controller = _controller(tmp_path)
+    logs: list[str] = []
+    reports: list[object] = []
+    controller.on_log = logs.append
+    controller.on_preflight = reports.append
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and bool(reports))
+        _wait_until(lambda: not controller.worker.busy)
+        report = reports[-1]
+        firmware = next(check for check in report.checks if check.name == "firmware")
+        assert firmware.warning is True
+        assert any(
+            line.startswith("preflight firmware: WARN") and "1.1f.20170801" in line for line in logs
+        )
+    finally:
+        controller.shutdown()
+
+
 def test_connect_clears_alarm_during_preflight_and_readies_the_gate(tmp_path: Path) -> None:
     fake = FakeGrbl()
     fake.set_state("Alarm")

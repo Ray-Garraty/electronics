@@ -952,7 +952,12 @@ class SenderController:
 
     def _publish_preflight(self, session: Session, report: PreflightReport) -> None:
         for check in report.checks:
-            verdict = "OK" if check.ok else "FAIL"
+            if check.warning:
+                verdict = "WARN"
+            elif check.ok:
+                verdict = "OK"
+            else:
+                verdict = "FAIL"
             detail = f" ({check.detail})" if check.detail else ""
             self._emit_text(self.on_log, f"preflight {check.name}: {verdict}{detail}")
         if self.on_preflight is not None:

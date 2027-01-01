@@ -25,6 +25,10 @@ REPO_ROOT = HERE.parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from harness.common.firmware_identity import (  # noqa: E402
+    FirmwareIdentityError,
+    firmware_build_id,
+)
 from harness.gates.machine import MachineError, load_limits  # noqa: E402
 from tools.cnc_sender.serial_config import (  # noqa: E402
     SerialConfigError,
@@ -36,7 +40,7 @@ DEFAULT_CONFIG = HERE / "config" / "compile_config.json"
 DEFAULT_PATCHES = HERE / "patches"
 DEFAULT_LIMITS = REPO_ROOT / "lib" / "machine" / "cnc3020" / "limits.yaml"
 DEFAULT_SERIAL = REPO_ROOT / "lib" / "machine" / "cnc3020" / "serial.yaml"
-STRING_MARKERS = (b"Grbl 1.1f", b"[VER:1.1f.20170801:")
+STRING_MARKERS = (b"Grbl 1.1f", b"[VER:1.1f.")
 SOURCE_SUFFIXES = (".c", ".h")
 TOOLS = ("avr-gcc", "avr-objcopy", "make", "git")
 # Size flags used only for the patched build; the unmodified tree keeps the pinned
@@ -59,6 +63,22 @@ class CompileConfig:
     required_defines: tuple[str, ...]
     forbidden_defines: tuple[str, ...]
     required_macros: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class BuildResult:
+    """Paths, identity and size facts for one deterministic patched build."""
+
+    hex_path: Path
+    bin_path: Path
+    version: str
+    build_id: str | None
+    patched: bool
+    patches_count: int
+    hex_sha256: str
+    bin_sha256: str
+    bin_bytes: int
+    bootloader_start: int
 
 
 @dataclass(frozen=True)
@@ -196,8 +216,8 @@ def check_image_fits(bin_path: Path, bootloader_start: int) -> int:
     return size
 
 
-def version_string(grbl_h: Path) -> str:
-    """Return ``<version>.<build>`` from the copied grbl.h."""
+def version_string(grbl_h: Path, *, build_id: str | None = None) -> str:
+    """Return ``<version>.<build>`` from the copied grbl.h or the embedded build id."""
     text = grbl_h.read_text(encoding="utf-8")
 
     def macro(name: str) -> str:
@@ -206,7 +226,8 @@ def version_string(grbl_h: Path) -> str:
             raise BuildError(f"{name} not found in {grbl_h}")
         return match.group(1)
 
-    return f"{macro('GRBL_VERSION')}.{macro('GRBL_VERSION_BUILD')}"
+    build = macro("GRBL_VERSION_BUILD") if build_id is None else build_id
+    return f"{macro('GRBL_VERSION')}.{build}"
 
 
 def _run(
@@ -379,6 +400,94 @@ def _emit(line: str) -> None:
     sys.stdout.write(line + "\n")
 
 
+def _machine_id() -> str:
+    prefix = "grbl_"
+    if not HERE.name.startswith(prefix) or len(HERE.name) == len(prefix):
+        raise BuildError(f"firmware directory '{HERE.name}' is not named grbl_<machine>")
+    return HERE.name.removeprefix(prefix)
+
+
+def build_latest(
+    out: Path,
+    *,
+    patched: bool = True,
+    patches_dir: Path = DEFAULT_PATCHES,
+    limits_path: Path = DEFAULT_LIMITS,
+    serial_path: Path = DEFAULT_SERIAL,
+    jobs: int | None = None,
+) -> BuildResult:
+    """Build the patched (or unmodified) image twice and verify determinism."""
+    config = load_config(DEFAULT_CONFIG)
+    check_baud_rate(config, serial_path)
+    tools = {name: _which(name) for name in TOOLS}
+    workers = jobs if jobs is not None else (os.cpu_count() or 2)
+    out.mkdir(parents=True, exist_ok=True)
+
+    patches: list[Path] = []
+    extra_flags: tuple[str, ...] = ()
+    build_id: str | None = None
+    if patched:
+        patches = patch_series(patches_dir)
+        if not patches:
+            raise BuildError(f"no patches found in {patches_dir}")
+        try:
+            build_id = firmware_build_id(
+                REPO_ROOT,
+                _machine_id(),
+                limits_path=limits_path,
+                patches_dir=patches_dir,
+            )
+        except FirmwareIdentityError as exc:
+            raise BuildError(str(exc)) from exc
+        extra_flags = (
+            *PATCH_FLAGS,
+            *pulloff_defines(limits_path),
+            f"-DGRBL_VERSION_BUILD='\"{build_id}\"'",
+        )
+
+    hex_a, bin_a = build_tree(
+        DEFAULT_VENDOR,
+        out / "build-a",
+        config,
+        jobs=workers,
+        tools=tools,
+        patches=patches,
+        extra_flags=extra_flags,
+    )
+    hex_b, bin_b = build_tree(
+        DEFAULT_VENDOR,
+        out / "build-b",
+        config,
+        jobs=workers,
+        tools=tools,
+        patches=patches,
+        extra_flags=extra_flags,
+    )
+    hex_sha = _sha256(hex_a)
+    if hex_sha != _sha256(hex_b) or bin_a.read_bytes() != bin_b.read_bytes():
+        raise BuildError("two independent builds are not byte-identical")
+
+    version = version_string(
+        out / "build-a" / "grbl" / "grbl.h",
+        build_id=build_id,
+    )
+    bin_bytes = bin_a.stat().st_size
+    if patched:
+        bin_bytes = check_image_fits(bin_a, config.bootloader_start)
+    return BuildResult(
+        hex_path=hex_a,
+        bin_path=bin_a,
+        version=version,
+        build_id=build_id,
+        patched=patched,
+        patches_count=len(patches),
+        hex_sha256=hex_sha,
+        bin_sha256=_sha256(bin_a),
+        bin_bytes=bin_bytes,
+        bootloader_start=config.bootloader_start,
+    )
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="build.sh",
@@ -409,54 +518,23 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _build_and_report(args: argparse.Namespace) -> int:
-    config = load_config(DEFAULT_CONFIG)
-    check_baud_rate(config, Path(args.serial))
-    tools = {name: _which(name) for name in TOOLS}
-    jobs = os.cpu_count() or 2
     out = Path(args.out_dir) if args.out_dir else Path(tempfile.mkdtemp(prefix="grbl-build."))
-    out.mkdir(parents=True, exist_ok=True)
-
-    patched = not args.no_patch
-    patches: list[Path] = []
-    extra_flags: tuple[str, ...] = ()
-    if patched:
-        patches = patch_series(Path(args.patches))
-        if not patches:
-            raise BuildError(f"no patches found in {args.patches}")
-        extra_flags = (*PATCH_FLAGS, *pulloff_defines(Path(args.limits)))
-
-    hex_a, bin_a = build_tree(
-        DEFAULT_VENDOR,
-        out / "build-a",
-        config,
-        jobs=jobs,
-        tools=tools,
-        patches=patches,
-        extra_flags=extra_flags,
+    result = build_latest(
+        out,
+        patched=not args.no_patch,
+        patches_dir=Path(args.patches),
+        limits_path=Path(args.limits),
+        serial_path=Path(args.serial),
     )
-    hex_b, bin_b = build_tree(
-        DEFAULT_VENDOR,
-        out / "build-b",
-        config,
-        jobs=jobs,
-        tools=tools,
-        patches=patches,
-        extra_flags=extra_flags,
-    )
-    hex_sha = _sha256(hex_a)
-    if hex_sha != _sha256(hex_b) or bin_a.read_bytes() != bin_b.read_bytes():
-        raise BuildError("two independent builds are not byte-identical")
-
-    version = version_string(out / "build-a" / "grbl" / "grbl.h")
-    _emit(f"Grbl {version}")
-    _emit(f"BUILD: hex={hex_a} sha256={hex_sha}")
-    _emit(f"BUILD: bin={bin_a} bytes={bin_a.stat().st_size} sha256={_sha256(bin_a)}")
+    tools = {name: _which(name) for name in TOOLS}
+    _emit(f"Grbl {result.version}")
+    _emit(f"BUILD: hex={result.hex_path} sha256={result.hex_sha256}")
+    _emit(f"BUILD: bin={result.bin_path} bytes={result.bin_bytes} sha256={result.bin_sha256}")
     _emit("BUILD: deterministic (two independent trees are byte-identical)")
-    if patched:
-        size = check_image_fits(bin_a, config.bootloader_start)
+    if result.patched:
         _emit(
-            f"BUILD: patched ({len(patches)} patches), image={size} "
-            f"limit={config.bootloader_start} margin={config.bootloader_start - size}"
+            f"BUILD: patched ({result.patches_count} patches), image={result.bin_bytes} "
+            f"limit={result.bootloader_start} margin={result.bootloader_start - result.bin_bytes}"
         )
     else:
         _emit("BUILD: unmodified pinned tree (TASK-4)")
@@ -483,7 +561,11 @@ def _build_and_report(args: argparse.Namespace) -> int:
             ]
         )
     flash = flash_bin.read_bytes()
-    comparison = compare_images(bin_a.read_bytes(), flash, config.bootloader_start)
+    comparison = compare_images(
+        result.bin_path.read_bytes(),
+        flash,
+        result.bootloader_start,
+    )
     for line in comparison_lines(comparison, str(flash_path), _sha256(flash_bin)):
         _emit(line)
     if not comparison.matched and args.strict:

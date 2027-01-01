@@ -9,11 +9,14 @@ the rest of the session.
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Protocol, cast
 
-from tools.cnc_sender.profiles import profile_event_payload
+from harness.common.firmware_identity import FirmwareIdentityError, firmware_build_id
+from tools.cnc_sender.profiles import ProfileError, locate, profile_event_payload
 from tools.cnc_sender.state import BASELINE_COMMANDS, MachineState, parse_work_coordinates
 
 REQUIRED_BASELINE = BASELINE_COMMANDS
@@ -33,6 +36,17 @@ class CheckResult:
     name: str
     ok: bool
     detail: str
+    warning: bool = False
+
+    def to_payload(self) -> dict[str, object]:
+        payload: dict[str, object] = {
+            "name": self.name,
+            "ok": self.ok,
+            "detail": self.detail,
+        }
+        if self.warning:
+            payload["warning"] = True
+        return payload
 
 
 @dataclass(frozen=True)
@@ -46,6 +60,10 @@ class PreflightReport:
     @property
     def failed(self) -> tuple[CheckResult, ...]:
         return tuple(check for check in self.checks if not check.ok)
+
+    @property
+    def warnings(self) -> tuple[CheckResult, ...]:
+        return tuple(check for check in self.checks if check.warning)
 
 
 class PreflightSession(Protocol):
@@ -159,6 +177,71 @@ def _soft_limits(machine: MachineState) -> CheckResult:
     return CheckResult("soft_limits", True, detail)
 
 
+_VERSION_LINE = re.compile(r"^\[VER:([^\]]*)\]$")
+
+
+def _version_from_baseline(machine: MachineState) -> str | None:
+    for line in machine.baseline.get("$I", ()):
+        match = _VERSION_LINE.fullmatch(line.strip())
+        if match is not None:
+            return match.group(1).split(":", 1)[0]
+    return None
+
+
+def _firmware(
+    machine: MachineState,
+    *,
+    expected_firmware: str | None,
+    firmware_error: str | None,
+) -> CheckResult:
+    if firmware_error is not None:
+        return CheckResult(
+            "firmware",
+            True,
+            f"cannot determine the latest firmware build: {firmware_error}",
+            warning=True,
+        )
+    if expected_firmware is None:
+        return CheckResult(
+            "firmware",
+            True,
+            "latest firmware build id is unavailable; freshness was not verified",
+            warning=True,
+        )
+    observed = _version_from_baseline(machine)
+    if observed is None:
+        return CheckResult(
+            "firmware",
+            True,
+            f"firmware version is missing from $I; latest build is {expected_firmware}",
+            warning=True,
+        )
+    if observed == expected_firmware:
+        return CheckResult(
+            "firmware",
+            True,
+            f"firmware version {observed} matches the latest build",
+        )
+    return CheckResult(
+        "firmware",
+        True,
+        f"firmware version {observed} differs from the latest build "
+        f"{expected_firmware}; flash the latest firmware (firmware.sh flash)",
+        warning=True,
+    )
+
+
+def _expected_firmware(repo_root: Path | None) -> tuple[str | None, str | None]:
+    if repo_root is None:
+        return None, None
+    try:
+        profile = locate(repo_root)
+        build_id = firmware_build_id(repo_root, profile.machine)
+    except (ProfileError, FirmwareIdentityError, OSError) as exc:
+        return None, str(exc)
+    return f"1.1f.{build_id}", None
+
+
 def _numeric_parameters(machine: MachineState) -> CheckResult:
     missing: list[str] = []
     invalid: list[str] = []
@@ -192,8 +275,21 @@ _CHECKS = (
 )
 
 
-def evaluate(machine: MachineState) -> PreflightReport:
-    return PreflightReport(tuple(check(machine) for check in _CHECKS))
+def evaluate(
+    machine: MachineState,
+    *,
+    expected_firmware: str | None = None,
+    firmware_error: str | None = None,
+) -> PreflightReport:
+    checks = [check(machine) for check in _CHECKS]
+    checks.append(
+        _firmware(
+            machine,
+            expected_firmware=expected_firmware,
+            firmware_error=firmware_error,
+        )
+    )
+    return PreflightReport(tuple(checks))
 
 
 def refresh(session: PreflightSession, *, actor: str = "preflight") -> MachineState:
@@ -211,12 +307,27 @@ def clear_alarm(session: PreflightSession, *, actor: str = "preflight") -> Machi
     return refresh(session, actor=actor)
 
 
-def run(session: PreflightSession, *, actor: str = "preflight") -> PreflightReport:
+def run(
+    session: PreflightSession,
+    *,
+    actor: str = "preflight",
+    repo_root: Path | None = None,
+) -> PreflightReport:
+    resolved_root = repo_root
+    if resolved_root is None:
+        candidate = getattr(session, "repo_root", None)
+        if isinstance(candidate, Path):
+            resolved_root = candidate
     try:
         machine = refresh(session, actor=actor)
         if machine.state == "Alarm":
             machine = clear_alarm(session, actor=actor)
-        report = evaluate(machine)
+        expected, error = _expected_firmware(resolved_root)
+        report = evaluate(
+            machine,
+            expected_firmware=expected,
+            firmware_error=error,
+        )
     except Exception as exc:
         report = PreflightReport((CheckResult("connection", False, f"cannot query status: {exc}"),))
     _record(session, report, actor)
@@ -226,10 +337,12 @@ def run(session: PreflightSession, *, actor: str = "preflight") -> PreflightRepo
 def _record(session: PreflightSession, report: PreflightReport, actor: str) -> None:
     payload: dict[str, object] = {
         "ok": report.ok,
-        "checks": [
-            {"name": check.name, "ok": check.ok, "detail": check.detail} for check in report.checks
-        ],
+        "checks": [check.to_payload() for check in report.checks],
     }
+    if report.warnings:
+        payload["warnings"] = [
+            {"name": check.name, "detail": check.detail} for check in report.warnings
+        ]
     hashes = getattr(session, "profile_hashes", None)
     if isinstance(hashes, Mapping):
         payload.update(profile_event_payload(cast(Mapping[str, str], hashes)))
