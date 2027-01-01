@@ -58,6 +58,11 @@ GUI was not running before the change, start it if the operator had it open.
 
 ## Ground rules (polish)
 
+- **No unauthorized GUI changes (hard rule).** Never add, remove, reorder,
+  resize, restyle, relabel or otherwise change GUI widgets, layout or behavior
+  unless the operator explicitly requested that exact change. A related bug or
+  defect is not authorization; ask via the Question Tool first. No "helpful"
+  extra GUI edits.
 - **No hardware.** Snapshots and the offscreen self-check never open a serial
   port. Use the inert controller stub, not a live session.
 - **View only.** Keep `tools/cnc_sender/gui/controller.py` behavior intact; layout

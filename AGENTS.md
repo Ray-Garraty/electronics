@@ -11,6 +11,11 @@ not belong here.
   Unavailable gate → `SKIPPED_WITH_RISK` + explicit human override only.
 - **No silent assumptions**: numeric/protocol/sourcing ambiguity → Question Tool,
   not an invented default.
+- **No unauthorized GUI changes (hard rule)**: never add, remove, reorder, resize,
+  restyle, relabel or otherwise change `tools/cnc_sender/gui` widgets, layout or
+  behavior unless the operator explicitly requested that exact change. A related
+  bug or defect is not authorization; ask via the Question Tool first. No
+  "helpful" extra GUI edits.
 - **Questions only via the runtime Question Tool**: never ask the operator in
   prose. Options, approvals and ambiguities go through the Question Tool; if it
   is unavailable, stop and report the missing capability.

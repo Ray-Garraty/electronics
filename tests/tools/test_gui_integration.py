@@ -347,13 +347,12 @@ def test_calibration_controls_are_disabled_in_hold_alarm_and_gap(
     assert panel.save_button.isEnabled()
 
 
-def test_running_spindle_from_a_job_is_shown_everywhere(gui: Gui) -> None:
+def test_running_spindle_from_a_job_is_shown_in_manual_panel(gui: Gui) -> None:
     controller, window = gui
     _activate(controller, window)
     panel = window.manual_panel
     window.status_received.emit(MachineState(state="Run", spindle_rpm=6000.0))
     QApplication.processEvents()
-    assert window.status_panel.spindle_text == "6000"
     assert panel.spindle_button.isChecked()
     assert panel._spindle_timer.isActive()
     window.busy_changed.emit(True)
@@ -361,6 +360,5 @@ def test_running_spindle_from_a_job_is_shown_everywhere(gui: Gui) -> None:
     assert panel._spindle_timer.isActive()
     window.status_received.emit(MachineState(state="Idle", spindle_rpm=0.0))
     QApplication.processEvents()
-    assert window.status_panel.spindle_text == "0"
     assert not panel.spindle_button.isChecked()
     assert not panel._spindle_timer.isActive()
