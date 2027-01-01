@@ -300,10 +300,30 @@ def test_status_panel_has_no_duplicate_map_progress_bar(app: QApplication, tmp_p
     window = MainWindow(controller, settings=_settings(tmp_path))
     try:
         panel = window.status_panel
-        assert len(panel.findChildren(QProgressBar)) == 1
+        assert len(panel.findChildren(QProgressBar)) == 0
         window.progress_received.emit("map", 2, 6)
         app.processEvents()
         assert panel.map_text == "проба · 2/6"
+    finally:
+        window.close()
+
+
+def test_status_panel_shows_current_axis_feed(app: QApplication, tmp_path: Path) -> None:
+    controller = FakeController()
+    controller.connected = True
+    window = MainWindow(controller, settings=_settings(tmp_path))
+    try:
+        panel = window.status_panel
+        now = [10.0]
+        panel._clock = lambda: now[0]
+        panel.update_state(MachineState(state="Run", position=(0.0, 0.0, 0.0)), homed=True)
+        assert panel.feed_text == "X: —, Y: —, Z: —"
+        now[0] = 10.5
+        panel.update_state(MachineState(state="Run", position=(1.0, 0.0, -0.05)), homed=True)
+        assert panel.feed_text == "X: 120.0, Y: 0.0, Z: 6.0"
+        now[0] = 11.0
+        panel.update_state(MachineState(state="Idle", position=(1.0, 0.0, -0.05)), homed=False)
+        assert panel.feed_text == "—"
     finally:
         window.close()
 
@@ -500,26 +520,35 @@ def test_alert_ok_does_not_resume_without_a_running_job(app: QApplication, tmp_p
         window.close()
 
 
-def test_alert_messages_are_queued_in_modal_dialogs(app: QApplication, tmp_path: Path) -> None:
+def test_alert_messages_are_merged_into_one_modal(app: QApplication, tmp_path: Path) -> None:
     window = MainWindow(FakeController(), settings=_settings(tmp_path))
     try:
         window.alert_received.emit("first")
         window.alert_received.emit("second")
         app.processEvents()
         assert window.alert_modal_count == 2
-        first = window.alert_dialog
-        assert first is not None
-        assert first.isVisible()
-        assert first.isModal()
-        assert first.text() == "first"
-        first.accept()
+        dialog = window.alert_dialog
+        assert dialog is not None
+        assert dialog.isVisible()
+        assert dialog.isModal()
+        assert dialog.text() == "first\n\nsecond"
+        dialog.accept()
         app.processEvents()
-        second = window.alert_dialog
-        assert second is not None
-        assert second.isVisible()
-        assert second.isModal()
-        assert second.text() == "second"
-        second.accept()
+        assert window.alert_dialog is None
+    finally:
+        window.close()
+
+
+def test_pass_complete_shows_a_brief_success_modal(app: QApplication, tmp_path: Path) -> None:
+    window = MainWindow(FakeController(), settings=_settings(tmp_path))
+    try:
+        result = JobResult("completed", "pass_complete", "sha", 10, 5, 0, 5, False)
+        window.job_finished.emit(result)
+        app.processEvents()
+        dialog = window.alert_dialog
+        assert dialog is not None
+        assert dialog.text() == "Проход завершён успешно. Задание остановлено."
+        dialog.accept()
         app.processEvents()
         assert window.alert_dialog is None
     finally:
@@ -537,7 +566,7 @@ def test_job_finished_is_shown_in_a_modal(app: QApplication, tmp_path: Path) -> 
         assert dialog is not None
         assert dialog.isVisible()
         assert dialog.isModal()
-        assert dialog.text() == "задание: completed"
+        assert dialog.text() == "Задание завершено успешно."
         dialog.accept()
         app.processEvents()
         assert window.alert_dialog is None

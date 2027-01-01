@@ -65,9 +65,8 @@ def test_scales_each_pass_and_pauses_between() -> None:
     assert "Pass 50% done at Z -0.06000 mm" in generated
     assert "Pass 75% done at Z -0.09000 mm" in generated
     assert "Pass 100%" not in generated
-    assert "Pass 1/3: 50% depth, Z -0.06000 mm, start" in generated
-    assert "Pass 2/3: 75% depth, Z -0.09000 mm, start" in generated
-    assert "Pass 3/3: 100% depth, Z -0.12000 mm, start" in generated
+    assert "depth, Z" not in generated
+    assert "start )" not in generated
 
 
 def test_scaling_scales_only_negative_z_and_keeps_comments() -> None:

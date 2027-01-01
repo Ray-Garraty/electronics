@@ -104,6 +104,40 @@ def test_completed_run_streams_alerts_and_pauses_on_m0(tmp_path: Path) -> None:
     assert len(session._protocol.tracker) == 0
 
 
+def test_pass_complete_stops_the_job_at_m0_without_a_pause(tmp_path: Path) -> None:
+    path = tmp_path / "pass.nc"
+    path.write_text(
+        "G21 G90\n"
+        "G1 X1 Y0 F200\n"
+        "M5\n"
+        "G04 P0.5\n"
+        "(MSG, Pass 50% done at Z -0.06000 mm; inspect, then Cycle Start )\n"
+        "M0\n"
+        "G1 X2 Y0 F200\n",
+        encoding="utf-8",
+    )
+    session, journal, _fake = _session(tmp_path)
+    plan = JobPlan.from_path(path, repo_root=REPO_ROOT)
+    alerts: list[str] = []
+    result = run_job(
+        session, plan, control=_resume_when_paused(session), actor="job", on_alert=alerts.append
+    )
+    session.release()
+    assert result.outcome == "completed"
+    assert result.reason == "pass_complete"
+    assert alerts == []
+    events = list(read_events(journal))
+    assert not any(event.type in {"job_pause", "job_resume"} for event in events)
+    sent = [
+        event.payload.get("line")
+        for event in events
+        if event.type == "line_sent" and event.subsystem == "job"
+    ]
+    assert "M0" not in sent
+    assert "G1 X2 Y0 F200" not in sent
+    assert result.lines_sent < len(plan.wire_lines)
+
+
 def test_mid_file_error_stops_every_later_line(tmp_path: Path) -> None:
     path = tmp_path / "error.nc"
     path.write_text(

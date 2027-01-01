@@ -10,6 +10,7 @@ ETA_PLACEHOLDER = "ETA: —"
 _MIN_ELAPSED_S = 10.0
 _MAX_REASONABLE_S = 3600.0
 _SAMPLE_LIMIT = 8
+_MAX_GAP_S = 2.0
 
 
 class EtaTracker:
@@ -23,6 +24,7 @@ class EtaTracker:
         self._active_before = 0.0
         self._samples: list[tuple[float, int]] = []
         self._done = 0
+        self._last_tick: float | None = None
 
     def begin(self) -> None:
         self._started = True
@@ -31,6 +33,7 @@ class EtaTracker:
         self._run_started_at = self._clock()
         self._samples = [(0.0, 0)]
         self._done = 0
+        self._last_tick = None
 
     def pause(self) -> None:
         if not self._started or not self._running:
@@ -51,6 +54,7 @@ class EtaTracker:
         self._run_started_at = 0.0
         self._samples = []
         self._done = 0
+        self._last_tick = None
 
     def _active_time(self) -> float:
         if not self._started:
@@ -66,11 +70,15 @@ class EtaTracker:
         if not self._started:
             self.begin()
         now = self._active_time()
+        if self._running and self._last_tick is not None and now - self._last_tick > _MAX_GAP_S:
+            self._run_started_at += now - self._last_tick - _MAX_GAP_S
+            now = self._active_time()
+        self._last_tick = now
         if done > self._done:
             self._done = done
             self._samples.append((now, done))
             if len(self._samples) > _SAMPLE_LIMIT:
-                self._samples = self._samples[-_SAMPLE_LIMIT:]
+                self._samples = [self._samples[0], *self._samples[-(_SAMPLE_LIMIT - 1) :]]
         return self._estimate(now, done, total)
 
     def _estimate(self, now: float, done: int, total: int) -> str:

@@ -186,13 +186,13 @@ def test_job_eta_tracks_progress_and_excludes_pause(app: QApplication) -> None:
     assert panel.eta.text() == "ETA: —"
     now[0] = 112.0
     panel.set_progress(2, 6)
-    assert panel.eta.text() == "ETA: 24 с"
+    assert panel.eta.text() == "ETA: 22 с"
     panel.update_job(JobState(status="paused", line_count=6, lines_sent=2))
     now[0] = 500.0
     panel.update_job(JobState(status="running", line_count=6, lines_sent=2))
     now[0] = 503.0
     panel.set_progress(3, 6)
-    assert panel.eta.text() == "ETA: 15 с"
+    assert panel.eta.text() == "ETA: 13 с"
     now[0] = 520.0
     panel.set_progress(6, 6)
     assert panel.eta.text() == "ETA: 0 с"
@@ -203,6 +203,20 @@ def test_job_eta_tracks_progress_and_excludes_pause(app: QApplication) -> None:
     panel.reset()
     assert panel.eta.text() == "ETA: —"
     assert panel.eta.isHidden()
+
+
+def test_job_eta_ignores_long_stalls(app: QApplication) -> None:
+    panel = _panel()
+    now = [100.0]
+    panel._clock = lambda: now[0]
+    panel.set_loaded(_plan())
+    panel.update_job(JobState(status="running", line_count=100, lines_sent=0))
+    for done in range(1, 11):
+        now[0] = 110.0 + done * 0.1
+        panel.set_progress(done, 100)
+    now[0] = 175.0
+    panel.set_progress(11, 100)
+    assert panel.eta.text() == "ETA: 1 мин 45 с"
 
 
 def test_job_controls_require_ready_and_keep_stop_available(app: QApplication) -> None:

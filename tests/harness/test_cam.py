@@ -217,9 +217,9 @@ def test_g7_passes_and_writes_artifacts(tmp_path: Path) -> None:
     assert "--nom6" in result.generator_flags
     assert result.isolation_path.is_file()
     isolation_text = result.isolation_path.read_text(encoding="utf-8")
-    assert "Pass 1/3: 50% depth" in isolation_text
-    assert "Pass 2/3: 75% depth" in isolation_text
-    assert "Pass 3/3: 100% depth" in isolation_text
+    assert "Pass 50% done" in isolation_text
+    assert "Pass 75% done" in isolation_text
+    assert "start )" not in isolation_text
     assert "V-bit 0.1 мм, 60°" in isolation_text
     assert "Change tool bit to mill diameter" not in isolation_text
     assert "G01 Z1.00000" in isolation_text
@@ -253,7 +253,7 @@ def test_g7_two_sided_exports_back_isolation(tmp_path: Path) -> None:
     assert result.isolation_back.min_z_mm == pytest.approx(-0.12)
     assert result.isolation_back.min_x_mm >= 0
     assert result.isolation_back.min_y_mm >= 0
-    assert "Pass 3/3: 100% depth" in result.isolation_back_path.read_text(encoding="utf-8")
+    assert "Pass 75% done" in result.isolation_back_path.read_text(encoding="utf-8")
     assert result.mirror_axis_mm == pytest.approx(
         (result.outline.min_x_mm + result.outline.max_x_mm) / 2.0
     )

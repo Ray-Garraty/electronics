@@ -13,11 +13,14 @@ from pathlib import Path
 
 import pytest
 import yaml
+from PySide6.QtWidgets import QApplication
 
 from tools.cnc_sender.events import read_events
 from tools.cnc_sender.fake_grbl import FakeGrbl
 from tools.cnc_sender.gui.controller import SenderController
+from tools.cnc_sender.gui.job_panel import JobPanel
 from tools.cnc_sender.session import EMERGENCY_STOP_BYTES, Session
+from tools.cnc_sender.state import JobState
 
 REPO_ROOT = Path(__file__).parents[2]
 CONTRACT = REPO_ROOT / "lib" / "sender" / "emergency_stop.yaml"
@@ -64,6 +67,13 @@ def test_contract_matches_spec_and_wire_bytes() -> None:
     assert "**any** active operation" in spec
     assert "There are no" in spec
     assert "state_checks: none" in spec
+
+
+@pytest.fixture(scope="module")
+def app() -> object:
+    existing = QApplication.instance()
+    application = existing if isinstance(existing, QApplication) else QApplication([])
+    yield application
 
 
 @pytest.mark.parametrize("state", ["Idle", "Run", "Hold", "Jog", "Alarm"])
@@ -222,4 +232,43 @@ def test_machine_reset_shows_modal_once_and_stops_status_spam(tmp_path: Path) ->
         controller.refresh()
         assert len(resets) == 1
     finally:
+        controller.shutdown()
+
+
+def test_job_tab_stop_button_stops_the_spindle_immediately(
+    app: QApplication, tmp_path: Path
+) -> None:
+    fake = _RecordingGrbl()
+    controller = SenderController(
+        REPO_ROOT,
+        tmp_path / "job_stop.jsonl",
+        session_factory=lambda journal: Session(
+            journal,
+            repo_root=REPO_ROOT,
+            transport_factory=lambda port, baud: fake,
+            clock=lambda: FIXED_TS,
+            timeout=1.0,
+        ),
+    )
+    panel = JobPanel()
+    panel.stop_requested.connect(controller.stop_job)
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        session = controller._session
+        assert session is not None
+        session.mark_position_homed()
+        session.command("M3 S1000", actor="gui")
+        assert fake._spindle == "M3"
+        fake.set_state("Run")
+        panel.set_connected(True)
+        panel.update_job(JobState(status="running", line_count=10, lines_sent=2))
+        assert panel.run_button.toolTip() == "Стоп"
+        panel.run_button.click()
+        assert fake.raw[-1] == EMERGENCY_STOP_BYTES
+        _wait_until(lambda: not controller.worker.busy)
+        assert fake._spindle == "M5"
+        assert fake.state == "Idle"
+    finally:
+        panel.close()
         controller.shutdown()

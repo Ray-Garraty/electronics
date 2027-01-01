@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import time
+from collections.abc import Callable
+
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QResizeEvent
 from PySide6.QtWidgets import (
@@ -9,7 +12,6 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QLabel,
-    QProgressBar,
     QSizePolicy,
     QWidget,
 )
@@ -67,25 +69,22 @@ class StatusPanel(QGroupBox):
         self._operation: str | None = None
         self._position = QLabel("—")
         self._pins = QLabel("—")
-        self._job = QLabel("—")
-        self._job_bar = QProgressBar()
-        self._job_bar.setRange(0, 1)
-        self._job_bar.setValue(0)
-        self._job_bar.setVisible(False)
         self._map = _ElidedLabel("—")
         self._work_coords = QLabel("—")
         self._workpiece_z = QLabel("—")
         self._z_probe = QLabel("—")
+        self._feed = QLabel("—")
+        self._clock: Callable[[], float] = time.monotonic
+        self._last_sample: tuple[float, tuple[float, ...]] | None = None
         left = QFormLayout()
         left.addRow("Статус", self._status)
         left.addRow("Текущ. поз.", self._position)
         left.addRow("Концевики", self._pins)
         left.addRow("Z щуп", self._z_probe)
+        left.addRow("Подача, мм/мин", self._feed)
         right = QFormLayout()
         right.addRow("Раб. коорд.", self._work_coords)
         right.addRow("Z заготовки", self._workpiece_z)
-        right.addRow("Задание", self._job)
-        right.addRow(self._job_bar)
         right.addRow("Карта высот", self._map)
         columns = QHBoxLayout(self)
         columns.addLayout(left, 1)
@@ -105,6 +104,10 @@ class StatusPanel(QGroupBox):
         return self._work_coords.text()
 
     @property
+    def feed_text(self) -> str:
+        return self._feed.text()
+
+    @property
     def map_text(self) -> str:
         return self._map.full_text
 
@@ -117,6 +120,7 @@ class StatusPanel(QGroupBox):
         self._machine_state = state.state
         self._render_status()
         self._position.setText(_position_text(state, homed=homed))
+        self._feed.setText(self._feed_text(state, homed=homed))
         limit_pins = sorted(pin for pin in state.pins if pin in _LIMIT_PINS)
         self._pins.setText(", ".join(limit_pins) or "—")
         coordinates = parse_work_coordinates(state.baseline.get("$#", ()))
@@ -131,15 +135,6 @@ class StatusPanel(QGroupBox):
         else:
             self._z_probe.setText("—")
             self._z_probe.setStyleSheet("")
-        job = state.job
-        has_job = job.status != "idle"
-        self._job_bar.setVisible(has_job)
-        if not has_job:
-            self._job.setText("—")
-            _set_bar(self._job_bar, 0, 0)
-        else:
-            self._job.setText(f"{job.status} · {job.lines_sent}/{job.line_count}")
-            _set_bar(self._job_bar, job.lines_sent, job.line_count)
         if state.map.path is not None:
             self._map.setText(f"{state.map.path} · {state.map.grid_x}x{state.map.grid_y}")
         elif state.probe.status != "idle":
@@ -148,6 +143,27 @@ class StatusPanel(QGroupBox):
             )
         else:
             self._map.setText("—")
+
+    def _feed_text(self, state: MachineState, *, homed: bool) -> str:
+        if not homed or state.position is None:
+            self._last_sample = None
+            return "—"
+        position = tuple(state.position[:3])
+        now = self._clock()
+        previous = self._last_sample
+        self._last_sample = (now, position)
+        if previous is None:
+            return "X: —, Y: —, Z: —"
+        elapsed = now - previous[0]
+        if elapsed <= 0.0:
+            return self._feed.text() if self._feed.text() != "—" else "X: —, Y: —, Z: —"
+        rates = [
+            abs(current - before) / elapsed * 60.0
+            for current, before in zip(position, previous[1], strict=False)
+        ]
+        while len(rates) < 3:
+            rates.append(0.0)
+        return ", ".join(f"{axis}: {rate:.1f}" for axis, rate in zip("XYZ", rates, strict=True))
 
     def set_busy(self, busy: bool) -> None:
         self._busy_active = busy
@@ -171,18 +187,8 @@ class StatusPanel(QGroupBox):
         self._status.setText(text)
 
     def set_progress(self, kind: str, done: int, total: int) -> None:
-        if kind == "job":
-            self._job_bar.setVisible(True)
-            self._job.setText(f"выполняется · {done}/{total}")
-            _set_bar(self._job_bar, done, total)
-        elif kind == "map":
+        if kind == "map":
             self._map.setText(f"проба · {done}/{total}")
-
-
-def _set_bar(bar: QProgressBar, value: int, total: int) -> None:
-    maximum = max(total, 1)
-    bar.setRange(0, maximum)
-    bar.setValue(min(value, maximum))
 
 
 def _position_text(state: MachineState, *, homed: bool) -> str:

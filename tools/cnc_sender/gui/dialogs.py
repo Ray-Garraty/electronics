@@ -40,7 +40,8 @@ class MessageDialog(QDialog):
         icon_label.setPixmap(self.style().standardIcon(icon).pixmap(32, 32))
         icon_label.setAlignment(Qt.AlignmentFlag.AlignTop)
         body = text if not detail else f"{text}\n\n{detail}"
-        text_label = QLabel(body)
+        self._label = QLabel(body)
+        text_label = self._label
         text_label.setWordWrap(True)
         text_label.setTextFormat(Qt.TextFormat.PlainText)
         text_label.setTextInteractionFlags(
@@ -72,6 +73,10 @@ class MessageDialog(QDialog):
 
     def text(self) -> str:
         return self._text
+
+    def append_text(self, text: str) -> None:
+        self._text = f"{self._text}\n\n{text}"
+        self._label.setText(self._text)
 
     def informativeText(self) -> str:  # noqa: N802 - QMessageBox-compatible accessor
         return self._detail

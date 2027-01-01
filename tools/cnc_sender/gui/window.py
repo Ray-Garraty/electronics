@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import tempfile
-from collections import deque
 from collections.abc import Callable
 from pathlib import Path
 from uuid import uuid4
@@ -129,7 +128,6 @@ class MainWindow(QMainWindow):
         self.alert_prompt: Callable[[str], None] | None = None
         self.alert_dialog: MessageDialog | None = None
         self.alert_modal_count = 0
-        self._alert_queue: deque[tuple[str, str]] = deque()
         self._active_operation: str | None = None
         self._skip_close_confirmation = False
         self.setWindowTitle("pcb-sender — CNC control panel")
@@ -241,21 +239,26 @@ class MainWindow(QMainWindow):
         self._show_message("Сообщение", text)
 
     def _show_job_result(self, result: JobResult) -> None:
-        text = f"задание: {result.outcome} {result.reason}".strip()
-        self._show_message("Задание", text)
+        if result.reason == "pass_complete":
+            title, text = "Проход завершён", "Проход завершён успешно. Задание остановлено."
+        elif result.outcome == "completed":
+            title, text = "Задание", "Задание завершено успешно."
+        elif result.outcome in {"failed", "lost"}:
+            detail = result.reason or result.outcome
+            title, text = "Задание", f"Задание не выполнено: {detail}."
+        else:
+            detail = result.reason or result.outcome
+            title, text = "Задание", f"Задание прервано: {detail}."
+        self._show_message(title, text)
 
     def _show_message(self, title: str, text: str) -> None:
         self.alert_modal_count += 1
         if self.alert_prompt is not None:
             self.alert_prompt(text)
             return
-        self._alert_queue.append((title, text))
-        self._open_next_alert()
-
-    def _open_next_alert(self) -> None:
-        if self.alert_dialog is not None or not self._alert_queue:
+        if self.alert_dialog is not None:
+            self.alert_dialog.append_text(text)
             return
-        title, text = self._alert_queue.popleft()
         dialog = notice_dialog(self, title, text)
         dialog.setModal(True)
         dialog.accepted.connect(self._resume_after_alert_ack)
@@ -272,7 +275,6 @@ class MainWindow(QMainWindow):
         self.alert_dialog = None
         if dialog is not None:
             dialog.deleteLater()
-        self._open_next_alert()
 
     def _on_error(self, text: str) -> None:
         self.log_panel.append(f"ОШИБКА: {text}")
@@ -748,7 +750,6 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         self._timer.stop()
-        self._alert_queue.clear()
         if self.alert_dialog is not None:
             dialog = self.alert_dialog
             self.alert_dialog = None

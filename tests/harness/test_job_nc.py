@@ -52,7 +52,9 @@ def test_runtime_generation_works_without_g5_g6_or_constraints(tmp_path: Path) -
     text = result.top_path.read_text(encoding="utf-8")
     assert "V-bit 0.1 мм, 60°" in text
     assert "isolation cut width 0.238564 mm" in text
-    assert "Pass 3/3: 100% depth" in text
+    assert "Pass 50% done" in text
+    assert "Pass 75% done" in text
+    assert "start )" not in text
     assert "Change tool bit to mill diameter" not in text
     assert (result.top_path.parent / "millproject").is_file()
     assert not (root / BOARD / "design" / "machine_constraints.json").exists()
@@ -71,7 +73,8 @@ def test_runtime_generation_uses_selected_non_default_vbit(tmp_path: Path) -> No
     text = result.top_path.read_text(encoding="utf-8")
     assert "V-bit 0.1 мм, 30°" in text
     assert f"isolation cut width {result.effective_diameter_mm:.6f} mm" in text
-    assert "Pass 1/3: 50% depth" in text
+    assert "Pass 50% done" in text
+    assert "start )" not in text
     millproject = (result.top_path.parent / "millproject").read_text(encoding="utf-8")
     assert f"mill-diameters = {result.effective_diameter_mm:.6f}" in millproject
 
@@ -89,7 +92,8 @@ def test_runtime_generation_two_sided_writes_top_and_back(tmp_path: Path) -> Non
     assert result.back_path is not None
     assert result.top_path.is_file()
     assert result.back_path.is_file()
-    assert "Pass 3/3: 100% depth" in result.back_path.read_text(encoding="utf-8")
+    assert "Pass 75% done" in result.back_path.read_text(encoding="utf-8")
+    assert "start )" not in result.back_path.read_text(encoding="utf-8")
     millproject = (result.top_path.parent / "millproject").read_text(encoding="utf-8")
     assert "mirror-axis = 0.00000" not in millproject
 

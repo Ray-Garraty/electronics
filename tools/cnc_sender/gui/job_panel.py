@@ -587,9 +587,9 @@ class JobPanel(QWidget):
         self.pause_button.setEnabled(self._connected and job_running)
         self.pause_button.setIcon(self._play_icon if paused else self._pause_icon)
         self.pause_button.setToolTip("Продолжить" if paused else "Пауза")
-        use_map = controls and self._ready and self._map_available
-        self.use_map.setEnabled(use_map)
-        if not use_map:
+        map_usable = self._ready and self._map_available
+        self.use_map.setEnabled(controls and map_usable)
+        if not map_usable:
             self.use_map.setChecked(False)
         depth_enabled = self._connected and self._engraving_depth and not self._generating
         self.depth_slider.setEnabled(depth_enabled)

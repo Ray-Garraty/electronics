@@ -76,10 +76,6 @@ def _pause_block(level: int, depth: float, safe_retract: str) -> list[str]:
     ]
 
 
-def _stage_message(index: int, total: int, level: int, depth: float) -> str:
-    return f"(MSG, Pass {index}/{total}: {level}% depth, Z {depth:.5f} mm, start )"
-
-
 def multipass(text: str, levels: list[int]) -> tuple[str, list[float]]:
     lines = text.splitlines()
     body_start, body_end, tail_start, safe_retract = _find_body(lines)
@@ -97,8 +93,8 @@ def multipass(text: str, levels: list[int]) -> tuple[str, list[float]]:
         coefficient = level / 100.0
         depth = base * coefficient
         depths.append(depth)
-        out.append("")
-        out.append(_stage_message(index + 1, total, level, depth))
+        if index > 0:
+            out.append("")
         out.extend(_scale_line(line, coefficient) for line in body)
         if index != total - 1:
             out.append("")

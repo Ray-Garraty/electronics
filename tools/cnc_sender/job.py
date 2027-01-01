@@ -215,6 +215,7 @@ ENGRAVING_DEPTH_DEFAULT_PERCENT = 50
 ENGRAVING_DEPTH_MIN_PERCENT = 1
 ENGRAVING_DEPTH_MAX_PERCENT = 100
 _VBIT_MARKER = re.compile(r"^Change tool bit to V-bit(?:\s|$)", re.IGNORECASE)
+_PASS_DONE_ALERT = re.compile(r"^Pass \d+% done\b")
 
 
 class EngravingDepth:
@@ -320,6 +321,8 @@ class _Runner:
         self._pause_active = False
         self._stopping = False
         self._resume_requested = False
+        self._pass_done_pending = False
+        self._pass_end_stop = False
         self._lines_sent = 0
         self._last_line_no = 0
         self._lines_skipped = plan.line_count - len(plan.wire_lines)
@@ -346,6 +349,8 @@ class _Runner:
                 self._enter_check_mode()
                 check_active = True
             self._stream()
+            if self._pass_end_stop:
+                outcome, reason = "completed", "pass_complete"
             if check_active:
                 self._session.soft_reset("check_done", actor=self._actor)
                 check_active = False
@@ -361,7 +366,7 @@ class _Runner:
             if check_active:
                 self._session.soft_reset("check_failed", actor=self._actor)
                 check_active = False
-        if outcome == "completed":
+        if outcome == "completed" and not self._pass_end_stop:
             self._emit_alerts(self._plan.line_count + 1)
         return self._finish(outcome, reason)
 
@@ -392,6 +397,9 @@ class _Runner:
             self._sync_depth()
             prepared = self._prepare_line(line)
             if line.pauses and not self._check_mode:
+                if self._pass_done_pending:
+                    self._pass_end_stop = True
+                    return
                 self._pause_for_tool_change(line)
             else:
                 self._send_line(line, prepared)
@@ -607,7 +615,9 @@ class _Runner:
                 "alert",
                 {"text": alert.text, "source": "file", "line_no": alert.line_no},
             )
-            if self._on_alert is not None:
+            if _PASS_DONE_ALERT.match(alert.text):
+                self._pass_done_pending = True
+            elif self._on_alert is not None:
                 self._on_alert(alert.text)
             self._alert_index += 1
 
