@@ -437,7 +437,7 @@ uncertainty: med
         - `make check`.
       VALIDATES: OC-2, OC-3, OC-5.
 
-- [ ] TASK-6: Rebuild JobRunner control as a confirmed-state machine, red-first
+- [x] TASK-6: Rebuild JobRunner control as a confirmed-state machine, red-first
       DEPENDS ON: TASK-5
       PRECONDITIONS:
         - Session control/status separation from TASK-5 is green; `tools/cnc_sender/job.py`
@@ -751,5 +751,5 @@ uncertainty: med
 Completion rule: the `[x]` checkbox is the single source of truth for a card;
 tick it in the same step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-6
+current_task: TASK-7
 last_updated: 2027-01-01

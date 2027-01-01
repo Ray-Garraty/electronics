@@ -29,6 +29,7 @@ from tools.cnc_sender.session import (
     SessionCancelledError,
     SessionError,
 )
+from tools.cnc_sender.state import MachineState
 
 _M0 = re.compile(r"(?:^|\s)M00?(?=\s|$)")
 LINE_BLANK = "blank"
@@ -163,6 +164,8 @@ _ACTION_ALIASES: Mapping[str, str] = {
 }
 _HOLD_POLL_SECONDS = 0.2
 _RESUME_POLL_SECONDS = 0.2
+_BOUNDARY_PAUSED_STATES = frozenset({"Idle", "Check"})
+_RESUMED_STATES = frozenset({"Run", "Idle", "Check"})
 
 
 class Control:
@@ -318,10 +321,18 @@ class _Runner:
         self._modal_feed: float | None = None
         self._plunge_feed: float | None = None
         self._alert_index = 0
-        self._paused = False
-        self._pause_active = False
-        self._stopping = False
+        self._pause_requested = False
+        self._pause_requested_generation = 0
+        self._pause_confirmed = False
+        self._pause_reason: str | None = None
+        self._pause_line_no: int | None = None
         self._resume_requested = False
+        self._resume_sent = False
+        self._resume_requested_generation = 0
+        self._status_generation = 0
+        self._reported_state = session.machine.state
+        self._previous_on_status: Callable[[MachineState], None] | None = None
+        self._stopping = False
         self._pass_done_pending = False
         self._pass_end_stop = False
         self._lines_sent = 0
@@ -329,6 +340,24 @@ class _Runner:
         self._lines_skipped = plan.line_count - len(plan.wire_lines)
 
     def run(self) -> JobResult:
+        previous = self._session.on_status
+        self._previous_on_status = previous
+        self._session.on_status = self._on_session_status
+        try:
+            return self._run()
+        finally:
+            self._previous_on_status = None
+            if self._session.on_status is self._on_session_status:
+                self._session.on_status = previous
+
+    def _on_session_status(self, machine: MachineState) -> None:
+        self._status_generation += 1
+        self._reported_state = machine.state
+        callback = self._previous_on_status
+        if callback is not None:
+            callback(machine)
+
+    def _run(self) -> JobResult:
         report = preflight.run(self._session, actor=self._actor)
         if not report.ok:
             failed = ", ".join(check.name for check in report.failed)
@@ -394,7 +423,7 @@ class _Runner:
     def _stream(self) -> None:
         for line in self._plan.wire_lines:
             self._emit_alerts(line.line_no)
-            self._maybe_pause()
+            self._control_checkpoint()
             self._sync_depth()
             prepared = self._prepare_line(line)
             if line.pauses and not self._check_mode:
@@ -404,7 +433,7 @@ class _Runner:
                 self._pause_for_tool_change(line)
             else:
                 self._send_line(line, prepared)
-                self._maybe_pause()
+                self._control_checkpoint()
 
     def _sync_depth(self) -> None:
         if self._depth is None:
@@ -521,9 +550,7 @@ class _Runner:
             self._session.realtime(b"!", actor=self._actor)
 
     def _pause_for_tool_change(self, line: JobLine) -> None:
-        self._paused = False
-        self._pause_active = True
-        self._resume_requested = False
+        self._request_pause("tool_change", line_no=line.line_no, feed_hold=False)
         self._session.send_unacked(
             line.text,
             actor=self._actor,
@@ -533,39 +560,139 @@ class _Runner:
         self._lines_sent += 1
         self._last_line_no = line.line_no
         self._control.progress(self._lines_sent, len(self._plan.wire_lines))
-        self._wait_for_hold()
-        self._emit("job_pause", {"reason": "tool_change", "line_no": line.line_no})
-        self._wait_for_resume()
-        self._pause_active = False
-        self._session.realtime(b"~", actor=self._actor)
-        self._query()
-        self._emit("job_resume", {"reason": "tool_change", "line_no": line.line_no})
+        self._resolve_control_cycle(allow_boundary_pause=False)
 
-    def _wait_for_hold(self) -> None:
-        while self._session.machine.state != "Hold":
+    def _control_checkpoint(self) -> None:
+        self._poll_control()
+        self._advance_control(boundary=True)
+        self._resolve_control_cycle(allow_boundary_pause=True)
+
+    def _pause_cycle_active(self) -> bool:
+        return (
+            self._pause_requested
+            or self._pause_confirmed
+            or self._resume_requested
+            or self._resume_sent
+        )
+
+    def _request_pause(
+        self,
+        reason: str,
+        *,
+        line_no: int | None = None,
+        feed_hold: bool = True,
+    ) -> None:
+        if self._pause_requested or self._pause_confirmed:
+            return
+        self._pause_requested = True
+        self._pause_requested_generation = self._status_generation
+        self._pause_reason = reason
+        self._pause_line_no = line_no
+        if feed_hold:
+            with contextlib.suppress(SessionError):
+                self._session.realtime(b"!", actor=self._actor)
+
+    def _request_resume(self) -> None:
+        if not (self._pause_requested or self._pause_confirmed):
+            return
+        if self._resume_sent:
+            return
+        self._resume_requested = True
+
+    def _confirm_pause(self) -> None:
+        if not self._pause_requested or self._pause_confirmed:
+            return
+        self._pause_confirmed = True
+        payload: dict[str, object] = {"reason": self._pause_reason or "operator"}
+        if self._pause_line_no is not None:
+            payload["line_no"] = self._pause_line_no
+        self._emit("job_pause", payload)
+
+    def _send_resume(self) -> None:
+        if not self._pause_confirmed or not self._resume_requested or self._resume_sent:
+            return
+        self._resume_requested_generation = self._status_generation
+        self._session.realtime(b"~", actor=self._actor)
+        self._resume_sent = True
+
+    def _confirm_resume(self) -> None:
+        if not self._pause_confirmed or not self._resume_sent:
+            return
+        payload: dict[str, object] = {"reason": self._pause_reason or "operator"}
+        if self._pause_line_no is not None:
+            payload["line_no"] = self._pause_line_no
+        self._emit("job_resume", payload)
+        self._pause_requested = False
+        self._pause_requested_generation = 0
+        self._pause_confirmed = False
+        self._pause_reason = None
+        self._pause_line_no = None
+        self._resume_requested = False
+        self._resume_sent = False
+        self._resume_requested_generation = 0
+
+    def _pause_observation_matches(self, *, boundary: bool) -> bool:
+        if self._status_generation <= self._pause_requested_generation:
+            return False
+        state = self._reported_state
+        return state == "Hold" or (boundary and state in _BOUNDARY_PAUSED_STATES)
+
+    def _resume_observation_matches(self) -> bool:
+        return (
+            self._status_generation > self._resume_requested_generation
+            and self._reported_state in _RESUMED_STATES
+        )
+
+    def _advance_control(self, *, boundary: bool) -> None:
+        if self._stopping:
+            return
+        if (
+            self._pause_requested
+            and not self._pause_confirmed
+            and self._pause_observation_matches(boundary=boundary)
+        ):
+            self._confirm_pause()
+        if self._pause_confirmed and self._resume_requested and not self._resume_sent:
+            self._send_resume()
+            return
+        if self._resume_sent and self._resume_observation_matches():
+            self._confirm_resume()
+
+    def _refresh_pause(self, *, allow_boundary_pause: bool) -> None:
+        if not self._pause_observation_matches(boundary=allow_boundary_pause):
             self._query()
+            self._advance_control(boundary=allow_boundary_pause)
+        if self._pause_requested and not self._pause_confirmed:
             time.sleep(_HOLD_POLL_SECONDS)
 
-    def _maybe_pause(self) -> None:
-        if not self._paused:
-            return
-        self._paused = False
-        self._resume_requested = False
-        self._pause_active = True
-        self._emit("job_pause", {"reason": "operator"})
-        self._wait_for_resume()
-        self._pause_active = False
-        self._session.realtime(b"~", actor=self._actor)
-        self._query()
-        self._emit("job_resume", {"reason": "operator"})
+    def _refresh_resume(self) -> None:
+        if not self._resume_observation_matches():
+            self._query()
+            self._advance_control(boundary=True)
+        if self._pause_cycle_active():
+            time.sleep(_HOLD_POLL_SECONDS)
 
-    def _wait_for_resume(self) -> None:
-        while not self._resume_requested:
+    def _resolve_control_cycle(self, *, allow_boundary_pause: bool) -> None:
+        while self._pause_cycle_active():
             self._poll_control()
-            if self._resume_requested:
-                break
-            time.sleep(_RESUME_POLL_SECONDS)
-        self._resume_requested = False
+            self._advance_control(boundary=allow_boundary_pause)
+            if not self._pause_cycle_active():
+                return
+            if self._pause_requested and not self._pause_confirmed:
+                self._refresh_pause(allow_boundary_pause=allow_boundary_pause)
+            elif self._pause_confirmed and self._resume_requested and not self._resume_sent:
+                self._advance_control(boundary=allow_boundary_pause)
+            elif self._resume_sent:
+                self._refresh_resume()
+            else:
+                time.sleep(_RESUME_POLL_SECONDS)
+
+    def _stop(self) -> None:
+        if not self._stopping:
+            self._stopping = True
+            with contextlib.suppress(SessionError):
+                self._session.emergency_stop(actor=self._actor)
+        raise _InterruptError
 
     def _query(self) -> tuple[str, ...]:
         try:
@@ -589,23 +716,15 @@ class _Runner:
 
     def _poll_control(self) -> None:
         action = self._control.poll()
-        if action is None:
-            return
         if action == "pause":
-            if not self._paused and not self._pause_active:
-                self._session.realtime(b"!", actor=self._actor)
-                self._paused = True
+            self._request_pause("operator")
         elif action == "resume":
-            if self._pause_active:
-                self._resume_requested = True
+            self._request_resume()
         elif action == "status":
             self._control.status()
         elif action == "stop":
-            if not self._stopping:
-                self._stopping = True
-                with contextlib.suppress(SessionError):
-                    self._session.emergency_stop(actor=self._actor)
-            raise _InterruptError
+            self._stop()
+        self._advance_control(boundary=False)
 
     def _emit_alerts(self, line_no: int) -> None:
         while self._alert_index < len(self._plan.alerts):
