@@ -5,7 +5,7 @@
 - Scope: CNC sender (`tools/cnc_sender/`), `Session`, `SenderController` and the
   PySide6 `MainWindow` live-notification path
 - Related: `docs/adr/0007_diagnostics_first_sender.md`;
-  `docs/plans/021_sender_live_event_architecture.md`;
+  `docs/plans/archive/021_sender_live_event_architecture.md`;
   `docs/specs/cnc_sender_event_architecture.md`;
   `docs/issues/27_01_01_stale_probe_guard_alerts_replayed_on_gui_startup.md`
 

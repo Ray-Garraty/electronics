@@ -13,7 +13,7 @@ invariants.
 
 This specification defines how the CNC sender distinguishes append-only journal
 history from live session events consumed by the desktop GUI. It covers slice M1
-of plan 021 (`docs/plans/021_sender_live_event_architecture.md`): session
+of plan 021 (`docs/plans/archive/021_sender_live_event_architecture.md`): session
 generation and the `Session.on_event` channel, controller forwarding, and window
 reaction to live firmware alert and limit events.
 

@@ -173,6 +173,20 @@ def _wait_until(predicate: Callable[[], bool], timeout: float = 3.0) -> None:
     raise AssertionError("condition was not reached before the timeout")
 
 
+def _process_until(app: QApplication, predicate: Callable[[], bool], timeout: float = 3.0) -> None:
+    def polled() -> bool:
+        app.processEvents()
+        return predicate()
+
+    _wait_until(polled, timeout)
+
+
+def _connect_controller(app: QApplication, controller: SenderController) -> None:
+    controller.connect("fake")
+    _process_until(app, lambda: controller.connected and not controller.worker.busy)
+    app.processEvents()
+
+
 class _BlockedProbeGrbl(FakeGrbl):
     def __init__(self) -> None:
         super().__init__()
@@ -188,6 +202,13 @@ class _BlockedProbeGrbl(FakeGrbl):
             time.sleep(0.02 if timeout is None else min(timeout, 0.02))
             return b""
         return super().read(timeout)
+
+
+class _DuplicateLimitGrbl(FakeGrbl):
+    def _send(self, line: str) -> None:
+        super()._send(line)
+        if "LIMIT_EVENT" in line:
+            super()._send(line)
 
 
 def _controller(tmp_path: Path, fake: FakeGrbl | None = None) -> SenderController:
@@ -1273,6 +1294,205 @@ def test_real_chain_with_historical_journal_shows_no_modal(
         assert "ALERT:" not in window.log_panel.text()
     finally:
         window.close()
+
+
+def test_matrix_historical_journal_and_repeated_status_polls_show_no_notifications(
+    app: QApplication, tmp_path: Path
+) -> None:
+    _seed_historical_journal(tmp_path / "window.jsonl")
+    controller = _controller(tmp_path, FakeGrbl())
+    window = MainWindow(controller, settings=_settings(tmp_path))
+    window.homing_prompt = lambda: False
+    try:
+        _connect_controller(app, controller)
+        for _ in range(3):
+            controller.refresh()
+            _process_until(app, lambda: not controller.worker.busy)
+        app.processEvents()
+        assert window.alert_modal_count == 0
+        assert window.limit_modal_count == 0
+        assert "ALERT:" not in window.log_panel.text()
+    finally:
+        window.close()
+
+
+def test_matrix_live_probe_guard_jog_shows_one_alert_and_polls_add_none(
+    app: QApplication, tmp_path: Path
+) -> None:
+    fake = FakeGrbl()
+    controller = _controller(tmp_path, fake)
+    window = MainWindow(controller, settings=_settings(tmp_path))
+    window.homing_prompt = lambda: False
+    messages: list[str] = []
+    errors: list[str] = []
+    window.alert_prompt = messages.append
+    window.error_dialog = errors.append
+    try:
+        _connect_controller(app, controller)
+        fake.emit_probe_guard_next("stopped", on="$J=G91 Z-")
+        controller.jog("Z", -1, 1.0, 100.0)
+        _process_until(
+            app,
+            lambda: (
+                not controller.worker.busy
+                and window.alert_modal_count == 1
+                and "ALERT:" in window.log_panel.text()
+            ),
+        )
+        assert messages == ["PROBE_EVENT axis=Z dir=-1 state=stopped"]
+        assert window.log_panel.text().count("ALERT:") == 1
+        for _ in range(3):
+            controller.refresh()
+            _process_until(app, lambda: not controller.worker.busy)
+        app.processEvents()
+        assert window.alert_modal_count == 1
+        assert messages == ["PROBE_EVENT axis=Z dir=-1 state=stopped"]
+        assert window.log_panel.text().count("ALERT:") == 1
+    finally:
+        window.close()
+
+
+def test_matrix_duplicate_live_limit_frames_keep_one_limit_modal_and_show_alert(
+    app: QApplication, tmp_path: Path
+) -> None:
+    fake = _DuplicateLimitGrbl()
+    controller = _controller(tmp_path, fake)
+    window = MainWindow(controller, settings=_settings(tmp_path))
+    window.homing_prompt = lambda: False
+    messages: list[str] = []
+    errors: list[str] = []
+    window.alert_prompt = messages.append
+    window.error_dialog = errors.append
+    try:
+        _connect_controller(app, controller)
+        fake.limit_event_next("X", 1, "cancelled")
+        controller.jog("X", 1, 1.0, 100.0)
+        _process_until(
+            app,
+            lambda: not controller.worker.busy and window.limit_modal_count == 1 and bool(messages),
+        )
+        assert window.limit_modal_count == 1
+        assert window.limit_dialog is not None
+        assert window.limit_dialog.isVisible()
+        first = window.limit_dialog
+        expected = "LIMIT_EVENT axis=X dir=+1 state=cancelled"
+        assert set(messages) == {expected}
+        assert f"ALERT: {expected}" in window.log_panel.text()
+        for _ in range(2):
+            controller.refresh()
+            _process_until(app, lambda: not controller.worker.busy)
+        app.processEvents()
+        assert window.limit_modal_count == 1
+        assert window.limit_dialog is first
+    finally:
+        if window.limit_dialog is not None:
+            window.limit_dialog.close()
+        window.close()
+
+
+def test_matrix_disconnect_and_reconnect_same_journal_replays_no_alerts(
+    app: QApplication, tmp_path: Path
+) -> None:
+    fakes: list[FakeGrbl] = []
+
+    def factory(journal: Path) -> Session:
+        transport = FakeGrbl()
+        transport.set_wco((0.0, 0.0, 0.0))
+        fakes.append(transport)
+        return Session(
+            journal,
+            repo_root=REPO_ROOT,
+            transport_factory=lambda port, baud: transport,
+            clock=lambda: FIXED_TS,
+            timeout=1.0,
+        )
+
+    controller = SenderController(REPO_ROOT, tmp_path / "window.jsonl", session_factory=factory)
+    window = MainWindow(controller, settings=_settings(tmp_path))
+    window.homing_prompt = lambda: False
+    messages: list[str] = []
+    errors: list[str] = []
+    window.alert_prompt = messages.append
+    window.error_dialog = errors.append
+    try:
+        _connect_controller(app, controller)
+        first_fake = fakes[0]
+        first_fake.emit_probe_guard_next("stopped", on="$J=G91 Z-")
+        controller.jog("Z", -1, 1.0, 100.0)
+        _process_until(
+            app,
+            lambda: (
+                not controller.worker.busy and window.alert_modal_count == 1 and len(messages) == 1
+            ),
+        )
+        assert messages == ["PROBE_EVENT axis=Z dir=-1 state=stopped"]
+
+        controller.disconnect()
+        _process_until(app, lambda: not controller.connected and not controller.worker.busy)
+        _connect_controller(app, controller)
+        for _ in range(2):
+            controller.refresh()
+            _process_until(app, lambda: not controller.worker.busy)
+        app.processEvents()
+        assert window.alert_modal_count == 1
+        assert messages == ["PROBE_EVENT axis=Z dir=-1 state=stopped"]
+        assert window.log_panel.text().count("ALERT:") == 1
+
+        second_fake = fakes[1]
+        second_fake.emit_probe_guard_next("stopped", on="$J=G91 Z-")
+        controller.jog("Z", -1, 1.0, 100.0)
+        _process_until(app, lambda: not controller.worker.busy and len(messages) == 2)
+        assert messages == [
+            "PROBE_EVENT axis=Z dir=-1 state=stopped",
+            "PROBE_EVENT axis=Z dir=-1 state=stopped",
+        ]
+        assert window.alert_modal_count == 2
+        assert window.log_panel.text().count("ALERT:") == 2
+    finally:
+        window.close()
+
+
+def test_matrix_second_fresh_window_on_same_journal_shows_no_history(
+    app: QApplication, tmp_path: Path
+) -> None:
+    first_fake = FakeGrbl()
+    first_controller = _controller(tmp_path, first_fake)
+    first_window = MainWindow(first_controller, settings=_settings(tmp_path))
+    first_window.homing_prompt = lambda: False
+    first_messages: list[str] = []
+    first_errors: list[str] = []
+    first_window.alert_prompt = first_messages.append
+    first_window.error_dialog = first_errors.append
+    try:
+        _connect_controller(app, first_controller)
+        first_fake.emit_probe_guard_next("stopped", on="$J=G91 Z-")
+        first_controller.jog("Z", -1, 1.0, 100.0)
+        _process_until(
+            app,
+            lambda: not first_controller.worker.busy and len(first_messages) == 1,
+        )
+    finally:
+        first_window.close()
+
+    second_controller = _controller(tmp_path, FakeGrbl())
+    second_window = MainWindow(second_controller, settings=_settings(tmp_path))
+    second_window.homing_prompt = lambda: False
+    second_messages: list[str] = []
+    second_errors: list[str] = []
+    second_window.alert_prompt = second_messages.append
+    second_window.error_dialog = second_errors.append
+    try:
+        _connect_controller(app, second_controller)
+        for _ in range(3):
+            second_controller.refresh()
+            _process_until(app, lambda: not second_controller.worker.busy)
+        app.processEvents()
+        assert second_window.alert_modal_count == 0
+        assert second_window.limit_modal_count == 0
+        assert second_messages == []
+        assert "ALERT:" not in second_window.log_panel.text()
+    finally:
+        second_window.close()
 
 
 def test_disconnect_clears_loaded_job_map_and_use_map_from_the_window(

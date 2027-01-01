@@ -1,7 +1,7 @@
 # Sender live-event architecture and hardware-free integration coverage
 
 Document type: implementation plan
-Status: pending
+Status: completed
 Last updated: 2027-01-01
 Normative sources: `README.md` (§11 acceptance evidence); `AGENTS.md` (work order, hard rules);
 `docs/code_style.md`; `docs/adr/0007_diagnostics_first_sender.md`. On conflict, `README.md` wins.
@@ -134,12 +134,12 @@ uncertainty: med
       `AGENTS.md` 15,072 B; issue file 9,416 B; `cnc-sender-gui/SKILL.md` 14,431 B.
 - [x] Card budgets measured 2027-01-01 with `.venv/bin/python
       .opencode/skills/plan-authoring/scripts/card_context.py
-      docs/plans/021_sender_live_event_architecture.md TASK-<n>`: TASK-1 98,151 B FITS;
+      docs/plans/archive/021_sender_live_event_architecture.md TASK-<n>`: TASK-1 98,151 B FITS;
       TASK-2 73,747 B FITS; TASK-3 126,261 B TIGHT; TASK-4 134,441 B TIGHT;
       TASK-5 113,687 B TIGHT; TASK-6 99,261 B FITS; max 134,441 B <= 153,600 B hard cap.
       Cards touching the full chain are split by seam; no card exceeds the ceiling.
 - [x] Plan linter checked 2027-01-01: `.venv/bin/python scripts/checks/plans.py
-      docs/plans/021_sender_live_event_architecture.md` reports zero errors (only the
+      docs/plans/archive/021_sender_live_event_architecture.md` reports zero errors (only the
       expected `PLN-007` advisory for short labels/command lines).
 - [x] Unknowns listed: (1) whether offscreen reproduction reproduces stale replay (TASK-1
       kill-criterion); (2) exact live event ordering relative to status polls (contract test
@@ -422,7 +422,7 @@ uncertainty: med
         - implements `docs/specs/cnc_sender_event_architecture.md` (D-6 / I-6..I-8).
       VALIDATES: I-1, I-2, I-3, I-6, I-7, I-8.
 
-- [ ] TASK-6: Add the hardware-free process-chain regression matrix and run the full gate
+- [x] TASK-6: Add the hardware-free process-chain regression matrix and run the full gate
       DEPENDS ON: TASK-3, TASK-4, TASK-5
       PRECONDITIONS:
         - TASK-3, TASK-4 and TASK-5 tests are green; no history-diff cursor remains in
@@ -453,7 +453,7 @@ uncertainty: med
         - All five matrix scenarios are represented by named passing tests in
           `tests/tools/test_gui_window.py`; `make check` exits 0.
         - Cursor zero-match check exits 1 with the `_show_limit_modal` positive control > 0;
-          the plan linter exits 0 for `docs/plans/021_sender_live_event_architecture.md`.
+          the plan linter exits 0 for `docs/plans/archive/021_sender_live_event_architecture.md`.
         - Evidence `suite.log` and `gate.log` are recorded under
           `/tmp/opencode/sender_021_matrix/`.
       AFFECTS:
@@ -469,7 +469,7 @@ uncertainty: med
           tests/tools/test_state.py tests/tools/test_gui_controller.py
           tests/tools/test_gui_window.py tests/tools/test_gui_integration.py
           tests/tools/test_digest.py tests/tools/test_cli.py -q`.
-        - `.venv/bin/python scripts/checks/plans.py docs/plans/021_sender_live_event_architecture.md`.
+        - `.venv/bin/python scripts/checks/plans.py docs/plans/archive/021_sender_live_event_architecture.md`.
         - `make check`; cursor zero-match check with the `_show_limit_modal` control.
       EVIDENCE:
         - `/tmp/opencode/sender_021_matrix/suite.log` and `gate.log`.
@@ -509,6 +509,6 @@ uncertainty: med
 
 Completion rule: the `[x]` checkbox is the single source of truth for a card;
 tick it in the same step as the work, and an unticked card is not done.
-status: pending
-current_task: TASK-6
+status: completed
+current_task: none
 last_updated: 2027-01-01
