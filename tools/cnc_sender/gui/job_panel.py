@@ -121,6 +121,7 @@ class JobPanel(QWidget):
         self._tool_generator = generate_isolation_job if tool_generator is None else tool_generator
         self._board_generator = generate_board_nc if board_generator is None else board_generator
         self._status = "idle"
+        self._pending_control: str | None = None
         self._clock: Callable[[], float] = time.monotonic
         self._eta = EtaTracker(clock=lambda: self._clock(), formatter=format_mmss)
         self._eta_rendered_at: float | None = None
@@ -256,6 +257,8 @@ class JobPanel(QWidget):
 
     def set_connected(self, connected: bool) -> None:
         self._connected = connected
+        if not connected:
+            self._pending_control = None
         self._apply_state()
 
     def set_busy(self, busy: bool) -> None:
@@ -290,6 +293,7 @@ class JobPanel(QWidget):
         self._engraving_depth = False
         self._reset_depth()
         self._status = "idle"
+        self._pending_control = None
         self.use_map.setChecked(False)
         self.lines_label.setText("")
         self.lines_label.setVisible(False)
@@ -307,9 +311,22 @@ class JobPanel(QWidget):
         self.use_map.setChecked(available)
         self._apply_state()
 
+    def _resolve_pending_control(self, status: str) -> None:
+        pending = self._pending_control
+        if pending is None:
+            return
+        settled = (
+            status not in {"running", "paused"}
+            or (pending == "pause" and status == "paused")
+            or (pending == "resume" and status == "running")
+        )
+        if settled:
+            self._pending_control = None
+
     def update_job(self, job: JobState) -> None:
         previous = self._status
         self._status = job.status
+        self._resolve_pending_control(job.status)
         if job.status == "running":
             if previous not in {"running", "paused"}:
                 self._eta.begin()
@@ -621,9 +638,15 @@ class JobPanel(QWidget):
             self._emit_start()
 
     def _on_pause_clicked(self) -> None:
+        if self._pending_control is not None:
+            return
         if self._status == "paused":
+            self._pending_control = "resume"
+            self._apply_state()
             self.resume_requested.emit()
         elif self._status == "running":
+            self._pending_control = "pause"
+            self._apply_state()
             self.pause_requested.emit()
 
     def _on_generate_clicked(self) -> None:
@@ -656,7 +679,9 @@ class JobPanel(QWidget):
         self.run_button.setIcon(self._stop_icon if job_running else self._play_icon)
         self.run_button.setToolTip("Стоп" if job_running else "Старт")
         paused = self._status == "paused"
-        self.pause_button.setEnabled(self._connected and job_running)
+        self.pause_button.setEnabled(
+            self._connected and job_running and self._pending_control is None
+        )
         self.pause_button.setIcon(self._play_icon if paused else self._pause_icon)
         self.pause_button.setToolTip("Продолжить" if paused else "Пауза")
         map_usable = self._ready and self._map_available

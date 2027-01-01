@@ -546,7 +546,7 @@ uncertainty: med
         - `make check`.
       VALIDATES: OC-2, OC-3, OC-4.
 
-- [ ] TASK-8: Make JobPanel controls pending/confirmed-state driven, offscreen-tested
+- [x] TASK-8: Make JobPanel controls pending/confirmed-state driven, offscreen-tested
       DEPENDS ON: TASK-7
       PRECONDITIONS:
         - TASK-7 controller dispatch and outcome logging are green.
@@ -751,5 +751,5 @@ uncertainty: med
 Completion rule: the `[x]` checkbox is the single source of truth for a card;
 tick it in the same step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-8
+current_task: TASK-9
 last_updated: 2027-01-01
