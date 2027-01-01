@@ -324,7 +324,7 @@ uncertainty: med
         - `make check`.
       VALIDATES: OC-1; stop effect contract remains owned by emergency-stop spec.
 
-- [ ] TASK-4: Build the interactive host-firmware runner and manifest-driven firmware/Session matrix
+- [x] TASK-4: Build the interactive host-firmware runner and manifest-driven firmware/Session matrix
       DEPENDS ON: TASK-1, TASK-2, TASK-3
       PRECONDITIONS:
         - `docs/specs/cnc_sender_operator_control.md`, `lib/sender/operator_control.yaml` and
@@ -751,5 +751,5 @@ uncertainty: med
 Completion rule: the `[x]` checkbox is the single source of truth for a card;
 tick it in the same step as the work, and an unticked card is not done.
 status: in_progress
-current_task: TASK-4
+current_task: TASK-5
 last_updated: 2027-01-01
