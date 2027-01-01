@@ -243,3 +243,38 @@ FLASH: comparison skipped (no --flash-image)
   avrdude verified 30696 bytes of flash.
 - Post-flash serial check at 115200: `?` returns the Grbl boot banner
   (`Grbl 1.1f ['$' for help]`, homing init lock) — the controller booted the new image.
+- Live validation FAILED: the spindle kept rotating after Stop (see
+  `docs/issues/archive/27_01_01_job_stop_button_does_not_stop_spindle.md`).
+
+## Soft-stop ordering fix (patch 0007 rebuild)
+
+The defect was `spindle_stop()` before `limits_stop_and_flush()`: deceleration segments
+reloaded the modal PWM through `spindle_set_speed()` and left it enabled after Idle. The
+handler now stops the spindle after the flush, clears `gc_state.modal.spindle` and sets
+`sys.soft_stop`; homing abort follows the same order. The host-compiled firmware harness
+(`tests/firmware/soft_stop_hostsim/`) reproduced the pre-fix failure (`RESULT: FAIL (17)`)
+and passes after the fix.
+
+```
+Grbl 1.1f.20170801
+BUILD: hex=/tmp/opencode/grbl-softstop-fixed/build-a/grbl.hex sha256=d2a3659548915886ee5fa643a3ea7a768c82a9fcc394d58a11e3083da743d0b7
+BUILD: bin=/tmp/opencode/grbl-softstop-fixed/build-a/grbl.bin bytes=30706 sha256=695b329aec80c5b3f792dee4b24d3eb7e8e2910f68de618a4e02502c1b604d16
+BUILD: deterministic (two independent trees are byte-identical)
+BUILD: patched (7 patches), image=30706 limit=30720 margin=14
+```
+
+- `grbl.bin` sha256 `695b329aec80c5b3f792dee4b24d3eb7e8e2910f68de618a4e02502c1b604d16`
+  (30706 bytes) built and flashed; live validation is pending.
+- `pytest tests/firmware/test_soft_stop.py -q`: 2 passed; `pytest tests/firmware
+  tests/tools/test_emergency_stop.py -q`: 98 passed.
+- Flash: pre-flash backup `~/cnc3020_flash_backup/grbl_pre_softstop_fix.hex`
+  sha256 `64bce205eebf031128d6bded5855649e79e1d726b7237fd6f77a485fae2db16d`
+  (32768-byte full flash read); then
+  `avrdude -c arduino -p m328p -P /dev/ttyUSB0 -b 57600
+  -U flash:w:/tmp/opencode/grbl-softstop-flash/build-a/grbl.hex:i
+  -U flash:v:/tmp/opencode/grbl-softstop-flash/build-a/grbl.hex:i`
+  on board ATmega328P (signature 1E 95 0F) at `/dev/ttyUSB0`: avrdude
+  `30706 bytes of flash verified`, repeat verify `30706 bytes of flash verified`.
+- Post-flash serial check at 115200: `?` returned status
+  `<Alarm|MPos:0.000,0.000,0.000|WCO:-114.363,-62.173,-30.730>` (homing-init lock
+  after reset), controller booted the new image. EEPROM untouched; no sudo.

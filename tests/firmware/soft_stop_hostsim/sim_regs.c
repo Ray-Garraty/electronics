@@ -1,0 +1,10 @@
+#include <stdint.h>
+volatile uint8_t PORTB, PORTC, PORTD, DDRB, DDRC, DDRD, PINB, PINC, PIND;
+volatile uint8_t TCCR0A, TCCR0B, TCNT0, OCR0A, OCR0B, TIMSK0, TIFR0;
+volatile uint8_t TCCR1A, TCCR1B, TCCR1C, TCNT1L, TCNT1H, OCR1AL, OCR1AH, OCR1BL, OCR1BH, ICR1L, ICR1H, TIMSK1, TIFR1;
+volatile uint8_t TCCR2A, TCCR2B, TCNT2, OCR2A, OCR2B, TIMSK2, TIFR2, ASSR;
+volatile uint8_t UCSR0A, UCSR0B, UCSR0C, UBRR0L, UBRR0H, UDR0, UDRIE0;
+volatile uint8_t EECR, EEDR, EEARL, EEARH;
+volatile uint8_t SREG, SPMCSR, MCUSR, MCUCR, WDTCSR;
+volatile uint8_t PCICR, PCIFR, PCMSK0, PCMSK1, PCMSK2, EIMSK, EIFR, EICRA, GTCCR;
+volatile uint16_t hostsim_OCR1A, hostsim_ICR1, hostsim_TCNT1, hostsim_EEAR, hostsim_UBRR0, hostsim_ADC;

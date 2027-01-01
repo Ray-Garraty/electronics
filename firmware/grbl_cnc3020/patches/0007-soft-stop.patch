@@ -1,5 +1,5 @@
 diff --git a/grbl/config.h b/grbl/config.h
-index 130eb29..761f92b 100644
+index 130eb29..02a275b 100644
 --- a/grbl/config.h
 +++ b/grbl/config.h
 @@ -64,6 +64,7 @@
@@ -11,7 +11,7 @@ index 130eb29..761f92b 100644
  #define CMD_FEED_OVR_COARSE_PLUS 0x91
  #define CMD_FEED_OVR_COARSE_MINUS 0x92
 diff --git a/grbl/limits.c b/grbl/limits.c
-index 9a5ecae..77a09f6 100644
+index 9a5ecae..3d40fbb 100644
 --- a/grbl/limits.c
 +++ b/grbl/limits.c
 @@ -233,6 +233,30 @@ void limits_handle_probe_guard()
@@ -24,8 +24,8 @@ index 9a5ecae..77a09f6 100644
 +void limits_handle_soft_stop()
 +{
 +  if (!sys_rt_exec_soft_stop) { return; }
++  if (sys.state & STATE_HOMING) { return; } // Homing loop owns the flag and aborts itself.
 +  system_clear_exec_soft_stop_flag();
-+  spindle_stop();
 +  if (sys.probe_cycle || sys_probe_state == PROBE_ACTIVE) { sys.probe_aborted = true; }
 +  if (sys.state & (STATE_CYCLE | STATE_JOG)) {
 +    limits_stop_and_flush();
@@ -34,9 +34,9 @@ index 9a5ecae..77a09f6 100644
 +    sys.suspend = SUSPEND_DISABLE;
 +    sys.step_control = STEP_CONTROL_NORMAL_OP;
 +    limits_flush_sync();
-+  } else {
-+    return;
 +  }
++  spindle_stop(); // After flush: no deceleration segment can leave PWM enabled.
++  gc_state.modal.spindle = SPINDLE_DISABLE;
 +  sys.soft_stop = true;
 +  serial_reset_read_buffer();
 +}
@@ -45,19 +45,21 @@ index 9a5ecae..77a09f6 100644
  uint8_t limits_is_locked()
  {
    return(limit_locked);
-@@ -395,6 +418,17 @@ void limits_go_home(uint8_t cycle_mask)
+@@ -395,6 +419,19 @@ void limits_go_home(uint8_t cycle_mask)
      st_prep_buffer(); // Prep and fill segment buffer from newly planned block.
      st_wake_up(); // Initiate motion
      do {
 +      if (sys_rt_exec_soft_stop) {
 +        // Host soft stop aborts homing cleanly: Idle, step-exact position, no Alarm or reset.
 +        system_clear_exec_soft_stop_flag();
-+        spindle_stop();
 +        sys.state = STATE_IDLE;
 +        sys.suspend = SUSPEND_DISABLE;
 +        sys.step_control = STEP_CONTROL_NORMAL_OP;
 +        sys.homing_axis_lock = 0;
 +        limits_flush_sync();
++        spindle_stop();
++        gc_state.modal.spindle = SPINDLE_DISABLE;
++        sys.soft_stop = true;
 +        return;
 +      }
        if (approach) {

@@ -273,19 +273,27 @@ cycle). No new Alarm, `$X`, reset, pull-off or coordinate change is introduced.
 `patches/0007-soft-stop.patch` adds a normal stop realtime byte `CMD_SOFT_STOP = 0x87`
 (SSOT: `lib/sender/emergency_stop.yaml`, `docs/specs/cnc_sender_emergency_stop.md`).
 It is a normal stop, not a reset: no `mc_reset`, no Alarm, no position loss.
-The handler disables the spindle (`spindle_stop()`) in every state, so an aborted
-job cannot keep the spindle running at its last programmed M3/M4 speed.
+The handler disables the spindle (`spindle_stop()`) AFTER the flush and clears
+`gc_state.modal.spindle`, so deceleration segments cannot re-enable the modal PWM
+and a resumed `G1` without a new `M3` does not restore it.
 
 - `CYCLE`/`JOG`: the shared `limits_stop_and_flush` primitive decelerates, flushes
-  planner/stepper buffers, syncs positions and returns to `Idle`.
-- `HOLD`: state `Idle`, buffers flushed and synced.
+  planner/stepper buffers, syncs positions and returns to `Idle`; `spindle_stop()`
+  runs after it returns.
+- `HOLD`: state `Idle`, buffers flushed and synced, then `spindle_stop()`.
 - `G38.x` probe cycle: aborted with `sys.probe_aborted`; `mc_probe_cycle` exits to
   `Idle` without `ALARM:5`, without `[PRB:]` and clears `sys.probe_cycle`.
 - `HOMING`: `limits_go_home` checks `sys_rt_exec_soft_stop`; on stop it clears the
-  flag, flushes/syncs to step-exact current `sys_position`, returns to `Idle` and
-  `mc_homing_cycle` re-enables limits and exits without Alarm. Homing stays
-  unreferenced (the host never marks the session homed).
+  flag, flushes/syncs to step-exact current `sys_position`, calls `spindle_stop()`,
+  clears `gc_state.modal.spindle`, returns to `Idle` and `mc_homing_cycle`
+  re-enables limits and exits without Alarm. The realtime handler leaves the flag
+  alone while `STATE_HOMING`. Homing stays unreferenced (the host never marks the
+  session homed).
 - The main loop drops the line being parsed and resets the serial RX buffer when
   `sys.soft_stop` is set, so no buffered line starts new motion after the stop.
-- `Alarm`/`Check`/`Idle` are untouched (no Alarm clear). The physical red
-  emergency-stop button path (Arduino reset pin) is out of scope and unchanged.
+- `Alarm`/`Check`/`Idle`: the spindle still stops and the modal spindle flag clears;
+  no Alarm clear and no position change. The physical red emergency-stop button
+  path (Arduino reset pin) is out of scope and unchanged.
+- `tests/firmware/soft_stop_hostsim/` compiles the real patched C sources with host
+  gcc and runs the cycle/jog/hold/idle/alarm/homing/probe stop paths through the
+  stepper ISR, `st_prep_buffer()` and `protocol_execute_realtime()`.
