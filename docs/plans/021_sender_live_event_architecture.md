@@ -361,7 +361,7 @@ uncertainty: med
         - implements `docs/specs/cnc_sender_event_architecture.md` (D-5 / I-5).
       VALIDATES: I-5.
 
-- [ ] TASK-5: Consume live events in MainWindow and remove the history-diff cursors
+- [x] TASK-5: Consume live events in MainWindow and remove the history-diff cursors
       DEPENDS ON: TASK-4
       PRECONDITIONS:
         - `SenderController.on_session_event` exists per TASK-4.
@@ -510,5 +510,5 @@ uncertainty: med
 Completion rule: the `[x]` checkbox is the single source of truth for a card;
 tick it in the same step as the work, and an unticked card is not done.
 status: pending
-current_task: TASK-5
+current_task: TASK-6
 last_updated: 2027-01-01

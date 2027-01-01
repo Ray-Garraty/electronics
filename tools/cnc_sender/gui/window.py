@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from uuid import uuid4
 
@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from tools.cnc_sender.calibration import STEPS_SETTING_KEYS, CalibrationReference
+from tools.cnc_sender.events import SessionEvent
 from tools.cnc_sender.gui.calibration_panel import CalibrationPanel
 from tools.cnc_sender.gui.connection_panel import ConnectionPanel
 from tools.cnc_sender.gui.controller import (
@@ -75,6 +76,7 @@ class _TabView(QWidget):
 
 class MainWindow(QMainWindow):
     status_received = Signal(object)
+    session_event_received = Signal(object)
     progress_received = Signal(str, int, int)
     alert_received = Signal(str)
     connection_lost_received = Signal(str)
@@ -122,8 +124,6 @@ class MainWindow(QMainWindow):
         self.connection_lost_modal_count = 0
         self._connection_lost_acknowledged = False
         self._suppress_connection_lost_ack = False
-        self._limit_hits_seen: int | None = None
-        self._last_firmware_alert_seq = 0
         self.alert_prompt: Callable[[str], None] | None = None
         self.alert_dialog: MessageDialog | None = None
         self.alert_modal_count = 0
@@ -170,6 +170,7 @@ class MainWindow(QMainWindow):
 
     def _wire_controller(self) -> None:
         self.controller.on_status = self._post_status
+        self.controller.on_session_event = self._post_session_event
         self.controller.on_progress = self._post_progress
         self.controller.on_alert = self._post_alert
         self.controller.on_connection_lost = self._post_connection_lost
@@ -191,6 +192,7 @@ class MainWindow(QMainWindow):
 
     def _wire_panels(self) -> None:
         self.status_received.connect(self._apply_status)
+        self.session_event_received.connect(self._apply_session_event)
         self.progress_received.connect(self._apply_progress)
         self.alert_received.connect(lambda text: self.log_panel.append(f"ALERT: {text}"))
         self.alert_received.connect(self._show_alert)
@@ -537,6 +539,9 @@ class MainWindow(QMainWindow):
     def _post_status(self, state: MachineState) -> None:
         self.status_received.emit(state)
 
+    def _post_session_event(self, event: SessionEvent) -> None:
+        self.session_event_received.emit(event)
+
     def _post_progress(self, kind: str, done: int, total: int) -> None:
         self.progress_received.emit(kind, done, total)
 
@@ -695,27 +700,20 @@ class MainWindow(QMainWindow):
             }
         )
         self.status_panel.update_state(state, homed=self.controller.homed_in_session)
-        self._apply_firmware_alerts(state)
-        self._maybe_show_limit(state)
 
-    def _apply_firmware_alerts(self, state: MachineState) -> None:
-        for alert in state.alerts:
-            if alert.source != "firmware" or alert.seq <= self._last_firmware_alert_seq:
-                continue
-            self._last_firmware_alert_seq = alert.seq
-            self.alert_received.emit(alert.text)
-
-    def _maybe_show_limit(self, state: MachineState) -> None:
-        hits = state.motion.limit_hits
-        if self._limit_hits_seen is None:
-            self._limit_hits_seen = hits
+    def _apply_session_event(self, event: SessionEvent) -> None:
+        live = event.event
+        if live.type == "alert":
+            if live.payload.get("source") != "firmware":
+                return
+            text = live.payload.get("text")
+            if isinstance(text, str) and text:
+                self.alert_received.emit(text)
             return
-        if hits <= self._limit_hits_seen:
-            return
-        self._limit_hits_seen = hits
-        if self._active_operation == JOG_TO_LIMIT_LABEL:
-            return
-        self._show_limit_modal(state.motion.limit)
+        if live.type == "limit_hit":
+            if self._active_operation == JOG_TO_LIMIT_LABEL:
+                return
+            self._show_limit_modal(_motion_limit(live.payload))
 
     def _show_limit_modal(self, limit: MotionLimit | None) -> None:
         if self.limit_dialog is not None and self.limit_dialog.isVisible():
@@ -795,6 +793,28 @@ class MainWindow(QMainWindow):
         self._apply_status(MachineState())
         self._apply_busy(False)
         super().closeEvent(event)
+
+
+def _motion_limit(payload: Mapping[str, object]) -> MotionLimit:
+    axis = payload.get("axis")
+    direction = payload.get("direction")
+    state = payload.get("state")
+    code = payload.get("code")
+    position = payload.get("position")
+    resolved_position: tuple[float, ...] | None = None
+    if isinstance(position, (list, tuple)):
+        resolved_position = tuple(
+            float(item) for item in position if isinstance(item, (int, float))
+        )
+    return MotionLimit(
+        axis=axis if isinstance(axis, str) else None,
+        direction=(
+            direction if isinstance(direction, int) and not isinstance(direction, bool) else None
+        ),
+        code=code if isinstance(code, str) else None,
+        position=resolved_position,
+        state=state if isinstance(state, str) else None,
+    )
 
 
 def _setting_int(value: object, default: int) -> int:

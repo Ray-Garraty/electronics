@@ -16,6 +16,7 @@ from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication, QProgressBar, QPushButton
 
 from tools.cnc_sender.calibration import CalibrationReference
+from tools.cnc_sender.events import Event, EventLog, SessionEvent
 from tools.cnc_sender.fake_grbl import FakeGrbl
 from tools.cnc_sender.gui.controller import (
     JOB_LABEL,
@@ -442,10 +443,19 @@ def test_limit_hit_opens_one_modal_and_shows_the_alert(app: QApplication, tmp_pa
     window = MainWindow(FakeController(), settings=_settings(tmp_path))
     messages: list[str] = []
     window.alert_prompt = messages.append
+    limit_payload = {
+        "axis": "X",
+        "direction": 1,
+        "state": "cancelled",
+        "code": None,
+        "position": [0.0, 0.0, 0.0],
+        "pins": [],
+        "source": "firmware",
+    }
+    alert_payload = {"text": "LIMIT_EVENT axis=X dir=+1 state=cancelled", "source": "firmware"}
     try:
-        window.status_received.emit(MachineState(state="Idle"))
-        app.processEvents()
-        window.status_received.emit(_limit_state())
+        window.controller.on_session_event(_session_event("limit_hit", limit_payload, seq=10))
+        window.controller.on_session_event(_session_event("alert", alert_payload, seq=11))
         app.processEvents()
         assert window.limit_modal_count == 1
         assert window.limit_dialog is not None
@@ -454,7 +464,8 @@ def test_limit_hit_opens_one_modal_and_shows_the_alert(app: QApplication, tmp_pa
         assert messages == ["LIMIT_EVENT axis=X dir=+1 state=cancelled"]
         assert "LIMIT_EVENT axis=X dir=+1 state=cancelled" in window.log_panel.text()
         first = window.limit_dialog
-        window.status_received.emit(_limit_state(seq=6))
+        window.controller.on_session_event(_session_event("limit_hit", limit_payload, seq=12))
+        window.controller.on_session_event(_session_event("alert", alert_payload, seq=13))
         app.processEvents()
         assert window.limit_modal_count == 1
         assert window.limit_dialog is first
@@ -953,7 +964,7 @@ def test_window_surfaces_a_rejected_raw_command_without_a_traceback(
         window.close()
 
 
-def test_first_status_firmware_alert_is_shown_once(app: QApplication, tmp_path: Path) -> None:
+def test_first_live_firmware_alert_is_shown_once(app: QApplication, tmp_path: Path) -> None:
     window = MainWindow(FakeController(), settings=_settings(tmp_path))
     alert = Alert(
         text="PROBE_EVENT axis=Z dir=-1 state=blocked",
@@ -964,12 +975,14 @@ def test_first_status_firmware_alert_is_shown_once(app: QApplication, tmp_path: 
     messages: list[str] = []
     window.alert_prompt = messages.append
     try:
-        state = MachineState(state="Idle", alerts=(alert,))
-        window.status_received.emit(state)
+        window.controller.on_session_event(
+            _session_event("alert", {"text": alert.text, "source": "firmware"}, seq=1)
+        )
         app.processEvents()
         assert f"ALERT: {alert.text}" in window.log_panel.text()
         assert window.alert_modal_count == 1
         assert messages == [alert.text]
+        state = MachineState(state="Idle", alerts=(alert,))
         window.status_received.emit(state)
         app.processEvents()
         assert window.alert_modal_count == 1
@@ -1040,21 +1053,225 @@ def test_duplicate_limit_hits_do_not_stack_a_second_modal(
     app: QApplication, tmp_path: Path
 ) -> None:
     window = MainWindow(FakeController(), settings=_settings(tmp_path))
+    payload = {
+        "axis": "X",
+        "direction": 1,
+        "state": "cancelled",
+        "code": None,
+        "position": [0.0, 0.0, 0.0],
+        "pins": [],
+        "source": "firmware",
+    }
     try:
-        window.status_received.emit(MachineState(state="Idle"))
-        app.processEvents()
-        window.status_received.emit(_limit_state(seq=5, hits=1))
+        window.controller.on_session_event(_session_event("limit_hit", payload, seq=10))
         app.processEvents()
         assert window.limit_modal_count == 1
         first = window.limit_dialog
         assert first is not None
-        window.status_received.emit(_limit_state(seq=7, hits=2))
+        window.controller.on_session_event(_session_event("limit_hit", payload, seq=11))
         app.processEvents()
         assert window.limit_modal_count == 1
         assert window.limit_dialog is first
     finally:
         if window.limit_dialog is not None:
             window.limit_dialog.close()
+        window.close()
+
+
+def _session_event(
+    event_type: str,
+    payload: dict[str, object],
+    *,
+    seq: int = 10,
+    generation: int = 1,
+) -> SessionEvent:
+    return SessionEvent(
+        generation=generation,
+        event=Event(
+            seq=seq,
+            ts=FIXED_TS,
+            actor="sender",
+            type=event_type,
+            subsystem="session",
+            payload=payload,
+        ),
+    )
+
+
+def _seed_historical_journal(journal: Path) -> None:
+    with EventLog(journal, clock=lambda: FIXED_TS, actor="sender") as log:
+        log.append(
+            "probe_guard",
+            subsystem="probe",
+            payload={
+                "axis": "Z",
+                "direction": -1,
+                "state": "stopped",
+                "raw": "PROBE_EVENT axis=Z dir=-1 state=stopped",
+                "position": [0.0, 0.0, 0.0],
+                "pins": ["P"],
+                "source": "firmware",
+            },
+        )
+        log.append(
+            "alert",
+            subsystem="session",
+            payload={"text": "PROBE_EVENT axis=Z dir=-1 state=stopped", "source": "firmware"},
+        )
+        log.append(
+            "limit_hit",
+            subsystem="session",
+            payload={
+                "axis": "X",
+                "direction": 1,
+                "state": "cancelled",
+                "code": None,
+                "position": [0.0, 0.0, 0.0],
+                "pins": [],
+                "source": "firmware",
+            },
+        )
+        log.append(
+            "alert",
+            subsystem="session",
+            payload={"text": "LIMIT_EVENT axis=X dir=+1 state=cancelled", "source": "firmware"},
+        )
+
+
+def test_historical_status_alerts_and_limit_hits_show_nothing(
+    app: QApplication, tmp_path: Path
+) -> None:
+    window = MainWindow(FakeController(), settings=_settings(tmp_path))
+    try:
+        window.status_received.emit(MachineState(state="Idle"))
+        app.processEvents()
+        window.status_received.emit(_limit_state(seq=5, hits=1))
+        app.processEvents()
+        assert window.alert_modal_count == 0
+        assert window.limit_modal_count == 0
+        assert "ALERT:" not in window.log_panel.text()
+    finally:
+        if window.limit_dialog is not None:
+            window.limit_dialog.close()
+        window.close()
+
+
+def test_live_firmware_alert_event_shows_one_modal(app: QApplication, tmp_path: Path) -> None:
+    window = MainWindow(FakeController(), settings=_settings(tmp_path))
+    messages: list[str] = []
+    window.alert_prompt = messages.append
+    event = _session_event(
+        "alert",
+        {"text": "PROBE_EVENT axis=Z dir=-1 state=stopped", "source": "firmware"},
+        seq=10,
+    )
+    try:
+        window.controller.on_session_event(event)
+        app.processEvents()
+        assert window.alert_modal_count == 1
+        assert messages == ["PROBE_EVENT axis=Z dir=-1 state=stopped"]
+        assert "ALERT: PROBE_EVENT axis=Z dir=-1 state=stopped" in window.log_panel.text()
+    finally:
+        window.close()
+
+
+def test_duplicate_live_firmware_alerts_merge_in_open_modal(
+    app: QApplication, tmp_path: Path
+) -> None:
+    window = MainWindow(FakeController(), settings=_settings(tmp_path))
+    event = _session_event(
+        "alert",
+        {"text": "PROBE_EVENT axis=Z dir=-1 state=stopped", "source": "firmware"},
+        seq=10,
+    )
+    try:
+        window.controller.on_session_event(event)
+        app.processEvents()
+        first = window.alert_dialog
+        assert first is not None
+        window.controller.on_session_event(event)
+        app.processEvents()
+        assert window.alert_dialog is first
+        assert first.text() == (
+            "PROBE_EVENT axis=Z dir=-1 state=stopped\n\nPROBE_EVENT axis=Z dir=-1 state=stopped"
+        )
+    finally:
+        window.close()
+
+
+def test_live_limit_and_firmware_alert_show_one_limit_modal_with_alert(
+    app: QApplication, tmp_path: Path
+) -> None:
+    window = MainWindow(FakeController(), settings=_settings(tmp_path))
+    messages: list[str] = []
+    window.alert_prompt = messages.append
+    limit_event = _session_event(
+        "limit_hit",
+        {
+            "axis": "X",
+            "direction": 1,
+            "state": "cancelled",
+            "code": None,
+            "position": [0.0, 0.0, 0.0],
+            "pins": [],
+            "source": "firmware",
+        },
+        seq=10,
+    )
+    alert_event = _session_event(
+        "alert",
+        {"text": "LIMIT_EVENT axis=X dir=+1 state=cancelled", "source": "firmware"},
+        seq=11,
+    )
+    try:
+        window.controller.on_session_event(limit_event)
+        window.controller.on_session_event(alert_event)
+        app.processEvents()
+        assert window.limit_modal_count == 1
+        assert window.limit_dialog is not None
+        assert window.limit_dialog.isVisible()
+        assert messages == ["LIMIT_EVENT axis=X dir=+1 state=cancelled"]
+        assert window.alert_modal_count == 1
+        assert "ALERT: LIMIT_EVENT axis=X dir=+1 state=cancelled" in window.log_panel.text()
+    finally:
+        if window.limit_dialog is not None:
+            window.limit_dialog.close()
+        window.close()
+
+
+def test_live_file_alert_event_is_not_shown_by_the_window(
+    app: QApplication, tmp_path: Path
+) -> None:
+    window = MainWindow(FakeController(), settings=_settings(tmp_path))
+    event = _session_event(
+        "alert",
+        {"text": "file alert", "source": "file"},
+        seq=10,
+    )
+    try:
+        window.controller.on_session_event(event)
+        app.processEvents()
+        assert window.alert_modal_count == 0
+        assert "ALERT:" not in window.log_panel.text()
+    finally:
+        window.close()
+
+
+def test_real_chain_with_historical_journal_shows_no_modal(
+    app: QApplication, tmp_path: Path
+) -> None:
+    _seed_historical_journal(tmp_path / "window.jsonl")
+    controller = _controller(tmp_path, FakeGrbl())
+    window = MainWindow(controller, settings=_settings(tmp_path))
+    window.homing_prompt = lambda: False
+    try:
+        controller.connect("fake")
+        _wait_until(lambda: controller.connected and not controller.worker.busy)
+        app.processEvents()
+        assert window.alert_modal_count == 0
+        assert window.limit_modal_count == 0
+        assert "ALERT:" not in window.log_panel.text()
+    finally:
         window.close()
 
 
