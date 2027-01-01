@@ -16,7 +16,7 @@ from typing import cast
 import yaml
 
 from harness.common.gcode_contract import GrblResponses, load_grbl_responses
-from tools.cnc_sender.events import Event, EventLog, read_events
+from tools.cnc_sender.events import Event, EventLog, SessionEvent, read_events
 from tools.cnc_sender.limits_config import LimitsConfig
 from tools.cnc_sender.profiles import (
     active_profile_hashes,
@@ -248,6 +248,7 @@ class Session:
         self._protocol = GrblProtocol(self._responses, self._firmware_events, self._probe_events)
         self._log: EventLog | None = None
         self._transport: Transport | None = None
+        self._generation = 0
         self._lock_fd: int | None = None
         self._persisted_events: list[Event] = []
         self._live_events: list[Event] = []
@@ -273,7 +274,13 @@ class Session:
         self.on_tx: Callable[[str], None] | None = None
         self.on_rx: Callable[[str], None] | None = None
         self.on_status: Callable[[MachineState], None] | None = None
+        self.on_event: Callable[[SessionEvent], None] | None = None
         self.limits: LimitsConfig | None = None
+
+    @property
+    def generation(self) -> int:
+        """Live-event generation, incremented by each successful open()."""
+        return self._generation
 
     @property
     def profile_hashes(self) -> dict[str, str]:
@@ -333,6 +340,7 @@ class Session:
             raise SessionError("session is already open")
         resolved = port or resolve_port(None, os.environ.get(ENV_PORT))
         profile_hashes = active_profile_hashes(self._repo_root)
+        previous_generation = self._generation
         self._acquire_lock()
         try:
             self._transport = self._factory(resolved, baud)
@@ -359,6 +367,7 @@ class Session:
             self._protocol.reset()
             self._reset_framing()
             self._profile_hashes = profile_hashes
+            self._generation = previous_generation + 1
             self._emit(
                 "session_start",
                 subsystem="session",
@@ -366,6 +375,7 @@ class Session:
             )
             self._baseline()
         except Exception:
+            self._generation = previous_generation
             self.release()
             raise
         return self.projection
@@ -1479,6 +1489,8 @@ class Session:
             )
             self._persisted_events.append(event)
             self._live_events.append(event)
+            if self.on_event is not None:
+                self.on_event(SessionEvent(generation=self._generation, event=event))
             return event
         seq = self._persisted_events[-1].seq if self._persisted_events else 1
         event = log.ephemeral(

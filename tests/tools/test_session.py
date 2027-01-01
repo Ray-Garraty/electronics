@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from harness.common.gcode_contract import load_grbl_responses
-from tools.cnc_sender.events import EventError, read_events
+from tools.cnc_sender.events import EVENT_TYPES, EventError, EventLog, read_events
 from tools.cnc_sender.fake_grbl import FakeGrbl
 from tools.cnc_sender.preflight import evaluate as evaluate_preflight
 from tools.cnc_sender.protocol import MAX_PENDING_COMMANDS
@@ -1501,3 +1501,192 @@ def test_malformed_and_overlong_lines_from_fake_fail_closed(tmp_path: Path) -> N
     codes = [event.payload.get("code") for event in events if event.type == "line_error"]
     assert codes == ["error:2", "error:11"]
     assert fake.position == (0.0, 0.0, 0.0)
+
+
+def _seed_history(journal: Path) -> None:
+    with EventLog(journal, clock=lambda: FIXED_TS, actor="sender") as log:
+        log.append(
+            "probe_guard",
+            subsystem="probe",
+            payload={
+                "axis": "Z",
+                "direction": -1,
+                "state": "stopped",
+                "raw": "PROBE_EVENT axis=Z dir=-1 state=stopped",
+                "position": [0.0, 0.0, 0.0],
+                "pins": ["P"],
+                "source": "firmware",
+            },
+        )
+        log.append(
+            "alert",
+            subsystem="session",
+            payload={"text": "PROBE_EVENT axis=Z dir=-1 state=stopped", "source": "firmware"},
+        )
+        log.append(
+            "limit_hit",
+            subsystem="session",
+            payload={
+                "axis": "X",
+                "direction": 1,
+                "state": "cancelled",
+                "code": None,
+                "position": [0.0, 0.0, 0.0],
+                "pins": [],
+                "source": "firmware",
+            },
+        )
+        log.append(
+            "alert",
+            subsystem="session",
+            payload={"text": "LIMIT_EVENT axis=X dir=+1 state=cancelled", "source": "firmware"},
+        )
+
+
+def test_on_event_never_delivers_history_loaded_at_open(tmp_path: Path) -> None:
+    from tools.cnc_sender.events import SessionEvent
+
+    journal = tmp_path / "history.jsonl"
+    _seed_history(journal)
+    session, _journal, _fake = _session(tmp_path, "history")
+    received: list[SessionEvent] = []
+    session.on_event = received.append
+    session.open("fake")
+    session.release()
+    assert received
+    assert session.generation == 1
+    assert received[0].event.type == "session_start"
+    assert received[0].generation == 1
+    assert all(isinstance(item, SessionEvent) for item in received)
+    assert all(item.event.seq > 4 for item in received)
+    assert all(item.generation == 1 for item in received)
+    assert {item.event.type for item in received}.isdisjoint({"probe_guard", "limit_hit"})
+    assert not [item for item in received if item.event.type == "alert"]
+
+
+def test_on_event_delivers_every_persisted_event_type_once_in_order(tmp_path: Path) -> None:
+    from tools.cnc_sender.events import SessionEvent
+
+    session, _journal, _fake = _session(tmp_path, "all_types")
+    received: list[SessionEvent] = []
+    session.on_event = received.append
+    session.open("fake")
+    received.clear()
+    for event_type in sorted(EVENT_TYPES):
+        session.record(event_type, subsystem="test", payload={"marker": event_type})
+    session.release()
+    assert [item.event.type for item in received] == sorted(EVENT_TYPES)
+    assert all(item.generation == 1 for item in received)
+    assert all(item.event.payload.get("marker") == item.event.type for item in received)
+
+
+def test_on_event_never_delivers_ephemeral_status_ack(tmp_path: Path) -> None:
+    from tools.cnc_sender.events import SessionEvent
+
+    session, _journal, _fake = _session(tmp_path, "ephemeral")
+    received: list[SessionEvent] = []
+    session.on_event = received.append
+    session.open("fake")
+    received.clear()
+    ephemeral = session._record_event(
+        "ack",
+        subsystem="session",
+        payload={"line": "?", "response": ["<Idle|MPos:0,0,0>"]},
+        persist=False,
+    )
+    session.release()
+    assert ephemeral.seq > 0
+    assert received == []
+
+
+def test_reconnect_delivers_live_gap_and_reconnect_with_same_generation(tmp_path: Path) -> None:
+    from tools.cnc_sender.events import SessionEvent
+
+    journal = tmp_path / "reconnect.jsonl"
+    fakes: list[FakeGrbl] = []
+
+    def factory(port: str, baud: int) -> FakeGrbl:
+        fake = FakeGrbl()
+        fakes.append(fake)
+        return fake
+
+    session = Session(
+        journal,
+        repo_root=REPO_ROOT,
+        transport_factory=factory,
+        clock=lambda: FIXED_TS,
+        timeout=1.0,
+    )
+    received: list[SessionEvent] = []
+    session.on_event = received.append
+    session.open("fake")
+    last_before = received[-1].event.seq
+    received.clear()
+    session.reconnect("fake")
+    session.release()
+    assert session.generation == 1
+    types = [item.event.type for item in received]
+    assert "gap" in types
+    assert "reconnect" in types
+    assert "session_start" not in types
+    assert all(item.generation == 1 for item in received)
+    assert all(item.event.seq > last_before for item in received)
+    assert types.index("gap") < types.index("reconnect")
+
+
+def test_reopen_increments_generation_and_delivers_new_session_start(tmp_path: Path) -> None:
+    from tools.cnc_sender.events import SessionEvent
+
+    journal = tmp_path / "reopen.jsonl"
+    fakes: list[FakeGrbl] = []
+
+    def factory(port: str, baud: int) -> FakeGrbl:
+        fake = FakeGrbl()
+        fakes.append(fake)
+        return fake
+
+    session = Session(
+        journal,
+        repo_root=REPO_ROOT,
+        transport_factory=factory,
+        clock=lambda: FIXED_TS,
+        timeout=1.0,
+    )
+    received: list[SessionEvent] = []
+    session.on_event = received.append
+    session.open("fake")
+    last_first = received[-1].event.seq
+    received.clear()
+    session.release()
+    session.open("fake")
+    session.release()
+    assert session.generation == 2
+    assert received[0].event.type == "session_start"
+    assert received[0].generation == 2
+    assert all(item.generation == 2 for item in received)
+    assert all(item.event.seq > last_first for item in received)
+    assert not [item for item in received if item.event.type == "session_start"][1:]
+
+
+def test_on_event_exception_propagates_after_recording(tmp_path: Path) -> None:
+    from tools.cnc_sender.events import SessionEvent
+
+    session, journal, _fake = _session(tmp_path, "callback_error")
+    calls: list[str] = []
+
+    def fail(item: SessionEvent) -> None:
+        event = item.event
+        calls.append(event.type)
+        if event.type == "alert" and event.payload.get("text") == "x":
+            raise RuntimeError("callback failed")
+
+    session.on_event = fail
+    session.open("fake")
+    with pytest.raises(RuntimeError, match="callback failed"):
+        session.record("alert", subsystem="session", payload={"source": "file", "text": "x"})
+    session.release()
+    assert calls[0] == "session_start"
+    assert calls[-1] == "alert"
+    assert any(
+        event.type == "alert" and event.payload.get("text") == "x" for event in read_events(journal)
+    )

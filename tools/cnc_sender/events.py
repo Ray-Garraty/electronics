@@ -179,6 +179,12 @@ class Event:
             raise EventError(f"{where}{exc}") from exc
 
 
+@dataclass(frozen=True)
+class SessionEvent:
+    generation: int
+    event: Event
+
+
 def read_events(path: Path) -> Iterator[Event]:
     previous = 0
     with path.open("r", encoding="utf-8") as stream:
@@ -377,5 +383,6 @@ __all__ = [
     "Event",
     "EventError",
     "EventLog",
+    "SessionEvent",
     "read_events",
 ]

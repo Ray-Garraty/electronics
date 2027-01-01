@@ -250,7 +250,7 @@ uncertainty: med
         - creates `docs/specs/cnc_sender_event_architecture.md` and ADR 0013 (owner documents).
       VALIDATES: D-1, D-2; architecture contract consumed by TASK-3..TASK-6.
 
-- [ ] TASK-3: Add the session live-event channel and generation with red-first contract tests
+- [x] TASK-3: Add the session live-event channel and generation with red-first contract tests
       DEPENDS ON: TASK-1, TASK-2
       PRECONDITIONS:
         - `docs/specs/cnc_sender_event_architecture.md` exists and defines D-4.
@@ -510,5 +510,5 @@ uncertainty: med
 Completion rule: the `[x]` checkbox is the single source of truth for a card;
 tick it in the same step as the work, and an unticked card is not done.
 status: pending
-current_task: TASK-3
+current_task: TASK-4
 last_updated: 2027-01-01
