@@ -241,6 +241,62 @@ def test_start_click_blocks_run_button_immediately(app: QApplication) -> None:
     assert panel.run_button.isEnabled()
 
 
+@pytest.mark.parametrize("name", ["01_drill.nc", "04_outline.nc"])
+def test_height_map_checkbox_is_disabled_for_drill_and_outline(
+    app: QApplication, tmp_path: Path, name: str
+) -> None:
+    gcode = _tool_repo(tmp_path)
+    path = gcode / name
+    path.write_text("G0 X0\n", encoding="utf-8")
+    panel = _panel(tmp_path)
+    panel.set_map_available(True)
+    panel.file_combo.setCurrentIndex(panel.file_combo.findData(str(path)))
+    panel.set_loaded(JobPlan.from_path(path, repo_root=REPO_ROOT))
+    assert not panel.use_map.isChecked()
+    assert not panel.use_map.isEnabled()
+    received: list[bool] = []
+    panel.start_requested.connect(received.append)
+    panel.run_button.click()
+    assert received == [False]
+
+
+def test_height_map_checkbox_stays_disabled_when_map_arrives_for_outline(
+    app: QApplication, tmp_path: Path
+) -> None:
+    gcode = _tool_repo(tmp_path)
+    path = gcode / "04_outline.nc"
+    path.write_text("G0 X0\n", encoding="utf-8")
+    panel = _panel(tmp_path)
+    panel.file_combo.setCurrentIndex(panel.file_combo.findData(str(path)))
+    panel.set_loaded(JobPlan.from_path(path, repo_root=REPO_ROOT))
+    panel.set_map_available(True)
+    assert not panel.use_map.isChecked()
+    assert not panel.use_map.isEnabled()
+
+
+def test_height_map_checkbox_returns_for_isolation_after_outline(
+    app: QApplication, tmp_path: Path
+) -> None:
+    gcode = _tool_repo(tmp_path)
+    outline = gcode / "04_outline.nc"
+    outline.write_text("G0 X0\n", encoding="utf-8")
+    isolation = gcode / "02_isolation_top.nc"
+    panel = _panel(tmp_path)
+    panel.set_map_available(True)
+    panel.file_combo.setCurrentIndex(panel.file_combo.findData(str(isolation)))
+    panel.set_loaded(JobPlan.from_path(isolation, repo_root=REPO_ROOT))
+    assert panel.use_map.isChecked()
+    assert panel.use_map.isEnabled()
+    panel.file_combo.setCurrentIndex(panel.file_combo.findData(str(outline)))
+    panel.set_loaded(JobPlan.from_path(outline, repo_root=REPO_ROOT))
+    assert not panel.use_map.isChecked()
+    assert not panel.use_map.isEnabled()
+    panel.file_combo.setCurrentIndex(panel.file_combo.findData(str(isolation)))
+    panel.set_loaded(JobPlan.from_path(isolation, repo_root=REPO_ROOT))
+    assert panel.use_map.isChecked()
+    assert panel.use_map.isEnabled()
+
+
 def test_loading_a_height_map_checks_the_use_map_checkbox(app: QApplication) -> None:
     panel = _panel()
     panel.set_connected(True)

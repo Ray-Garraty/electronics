@@ -17,6 +17,7 @@ from tools.cnc_sender.gui.job_tools import (
     has_approved_routing,
     isolation_side,
     list_isolation_tools,
+    supports_height_map,
 )
 
 
@@ -122,6 +123,19 @@ def test_missing_or_malformed_inventory_lists_nothing(tmp_path: Path) -> None:
 )
 def test_isolation_side(name: str, expected: str | None) -> None:
     assert isolation_side(Path(name)) == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("01_isolation_top.nc", True),
+        ("02_isolation_back.nc", True),
+        ("02_drill_3.nc", False),
+        ("08_outline.nc", False),
+    ],
+)
+def test_supports_height_map(name: str, expected: bool) -> None:
+    assert supports_height_map(Path(name)) is expected
 
 
 def _run_result(stdout: str = "", stderr: str = "", returncode: int = 0) -> Any:

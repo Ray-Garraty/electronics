@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -129,6 +130,11 @@ def isolation_side(path: Path) -> str | None:
     if "isolation" not in name:
         return None
     return "back" if "back" in name else "top"
+
+
+def supports_height_map(path: Path) -> bool:
+    tokens = set(re.split(r"[^a-z0-9]+", path.stem.lower()))
+    return not tokens.intersection({"drill", "outline"})
 
 
 def _relative_path(repo_root: Path, value: object, label: str) -> Path:

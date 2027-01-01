@@ -35,6 +35,7 @@ from tools.cnc_sender.gui.job_tools import (
     has_approved_routing,
     isolation_side,
     list_isolation_tools,
+    supports_height_map,
 )
 from tools.cnc_sender.job import (
     ENGRAVING_DEPTH_DEFAULT_PERCENT,
@@ -100,8 +101,10 @@ class JobPanel(QWidget):
         self._busy = False
         self._ready = False
         self._loaded = False
+        self._loaded_path: Path | None = None
         self._loaded_sha256 = None
         self._map_available = False
+        self._map_operation_allowed = True
         self._engraving_depth = False
         self._syncing_depth = False
         self._syncing_sources = False
@@ -271,6 +274,7 @@ class JobPanel(QWidget):
 
     def set_loaded(self, plan: JobPlan) -> None:
         self._loaded = True
+        self._loaded_path = plan.path
         self._loaded_sha256 = plan.sha256
         self._engraving_depth = engraving_base_z_mm(plan) is not None
         self._reset_depth()
@@ -288,8 +292,10 @@ class JobPanel(QWidget):
         """Clear loaded job, map availability and use_map after a disconnect/loss."""
         self._cancel_generation()
         self._loaded = False
+        self._loaded_path: Path | None = None
         self._loaded_sha256 = None
         self._map_available = False
+        self._map_operation_allowed = True
         self._engraving_depth = False
         self._reset_depth()
         self._status = "idle"
@@ -463,6 +469,7 @@ class JobPanel(QWidget):
 
     def _emit_load(self, path: Path) -> None:
         self._loaded = False
+        self._loaded_path = None
         self._engraving_depth = False
         self._reset_depth()
         self._apply_state()
@@ -627,8 +634,18 @@ class JobPanel(QWidget):
         finally:
             self._syncing_sources = False
 
+    def _active_nc_path(self) -> Path | None:
+        if self._loaded_path is not None:
+            return self._loaded_path
+        current = self.file_combo.currentData()
+        return Path(current) if isinstance(current, str) and current else None
+
+    def _height_map_allowed(self) -> bool:
+        path = self._active_nc_path()
+        return path is None or supports_height_map(path)
+
     def _emit_start(self) -> None:
-        self.start_requested.emit(self.use_map.isChecked())
+        self.start_requested.emit(self.use_map.isChecked() and self._height_map_allowed())
 
     def _on_run_clicked(self) -> None:
         if self._status in {"running", "paused"}:
@@ -684,10 +701,14 @@ class JobPanel(QWidget):
         )
         self.pause_button.setIcon(self._play_icon if paused else self._pause_icon)
         self.pause_button.setToolTip("Продолжить" if paused else "Пауза")
-        map_usable = self._ready and self._map_available
+        map_allowed = self._height_map_allowed()
+        map_usable = self._ready and self._map_available and map_allowed
         self.use_map.setEnabled(controls and map_usable)
-        if not self._map_available:
+        if not self._map_available or not map_allowed:
             self.use_map.setChecked(False)
+        elif not self._map_operation_allowed:
+            self.use_map.setChecked(True)
+        self._map_operation_allowed = map_allowed
         depth_enabled = self._connected and self._engraving_depth and not self._generating
         self.depth_slider.setEnabled(depth_enabled)
         self.depth_field.setEnabled(depth_enabled)
