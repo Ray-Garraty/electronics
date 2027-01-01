@@ -42,7 +42,7 @@ staged issue file. Follow every rule below in order.
   landed; the frontmatter `status` is authoritative for the state machine (§4).
 - `<YY_MM_DD>` is the issue date (for example `26_12_20`), `<slug>` is lowercase,
   underscore-separated, concise, descriptive.
-- Example: `docs/issues/26_12_20_staged_issue_gate_missed.md` (or the `archive/`
+- Example: `docs/issues/<YY_MM_DD>_<slug>.md` (or the `archive/`
   variant once settled).
 - One issue = one file. Do not duplicate a filename.
 - `index.md` and `log.md` are reserved filenames - never use them for an issue.

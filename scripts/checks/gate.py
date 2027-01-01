@@ -361,6 +361,24 @@ def _run_architecture_checks(layout: Layout, files: list[str], root: Path) -> No
         )
 
 
+def _run_reference_checks(files: list[str], root: Path) -> None:
+    targets = [name for name in files if name.endswith(".md")]
+    if not targets:
+        return
+    _run_check(
+        "REF-001",
+        [
+            sys.executable,
+            "-m",
+            "scripts.checks.references",
+            "--root",
+            str(root),
+            *targets,
+        ],
+        root,
+    )
+
+
 def _run_feed_checks(files: list[str], root: Path) -> None:
     if not files:
         return
@@ -509,6 +527,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     _run_shell_checks(layout, root)
     _run_architecture_checks(layout, files, root)
     _run_timeout_checks(layout.python, root)
+    _run_reference_checks(all_files, root)
     _run_feed_checks(all_files, root)
     board_schematics = [
         name

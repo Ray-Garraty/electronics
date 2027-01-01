@@ -18,6 +18,15 @@ not belong here.
   existing requirements and agreements, it does not replace them. Never silently
   forget prior requirements or decisions. If unsure what still applies, stop and
   ask via the Question Tool before acting.
+- **No guessing — log-first answers (hard rule)**: every answer about the GUI,
+  the sender or the machine state MUST follow analysis of logs and live
+  observation artifacts. Hedge guesses ("наверное", "скорее всего", "probably",
+  "most likely", "должно быть") are forbidden as answers: if the cause is not
+  established from evidence, say the data is insufficient and gather more. The
+  full rule and log locations live in the `cnc-sender-gui` skill.
+- **Instructions are binding**: "забыл" / "не подумал" / "forgot" is never a
+  valid reason for a missed instruction. The ledger, reconciliation and closure
+  rules below apply to every response.
 - **Human approvals stay human**: invariants, BOM/sourcing, fabrication data
   (README §3). Not self-issued.
 - **Evidence over invention**: component params from datasheets/vendor data; every
@@ -85,6 +94,11 @@ points.
 | Shared sheets | `lib/blocks/<id>/` (plain `.kicad_sch`, no versioning) |
 | Agent permissions, MCP, formatters | `opencode.json` |
 | Code style, static gate, rule catalog | `docs/code_style.md` |
+| Bug reports, issue format, status machine | `.opencode/skills/bug-reporting/` + `scripts/checks/issues.py` (`ISS-001`–`ISS-008`) |
+| Work plans | `.opencode/skills/plan-authoring/` + `scripts/checks/plans.py` (`PLN-001`–`PLN-011`) |
+| Architecture decision records | `docs/adr/` |
+| Golden schematic references | `docs/reference/` |
+| Document reference + skill-index actuality | `scripts/checks/references.py` (`REF-001`) |
 | Current design facts | design artifacts + pipeline reports |
 
 Do not restate a fact owned by another file. Point at it.
@@ -127,6 +141,12 @@ gaps; never mask a missing critical dependency.
 - An inline script needed more than once → promote under `harness/` or `scripts/`
   with tests. One-off investigation may stay inline.
 - Logs/captures: git-ignored or out of repo.
+- **Referenced paths stay actual**: staged live Markdown (`AGENTS.md`, `README.md`,
+  `docs/` excluding frozen `plans/`, `issues/`, `adr/`, and `.opencode/skills/`)
+  must cite existing repository paths; the `AGENTS.md` skill index must cover every
+  `.opencode/skills/*/SKILL.md`, and each `SKILL.md` frontmatter `name` must match
+  its directory. Enforced by `REF-001` (`scripts/checks/references.py`) in the
+  commit hook; fix stale references or the skill index instead of waiving it.
 - Staged files pass the commit gate (`scripts/checks/run.sh` / `make check`);
   PASS/FAIL only, fails closed on missing tool/library/package.
 - Comments cite the spec section, not a date, status, or one-off task.
@@ -165,9 +185,15 @@ gaps; never mask a missing critical dependency.
   load when working on the `pcb-sender`/`cnc_sender` GUI — live CNC debugging
   (launch/restart, hung GUI, serial-port check/free, live operator observations)
   or visual polish (tabs, group boxes, layout, placeholders; offscreen snapshots).
+  Owns the hard **no guessing — log-first answers** rule (journal, GUI log,
+  `observe_gui.sh` evidence before any state claim), the skill's `scripts/`
+  wrappers (`start_gui.sh`, `restart_gui.sh`, `serial_port.sh`, `observe_gui.sh`,
+  `gui_snapshot.py`) and motion/probing safety (`docs/specs/cnc_sender_emergency_stop.md`).
   Mandatory: after ANY cnc_sender change, restart the GUI immediately without
-  waiting for a reminder; motion/probing safety follows the operator e-stop and
-  `docs/specs/cnc_sender_emergency_stop.md`.
+  waiting for a reminder.
+
+This list mirrors `.opencode/skills/`; `REF-001` fails a staged `AGENTS.md` that
+misses a skill directory or names one whose `SKILL.md` does not exist.
 
 ## Repo shape
 
@@ -177,11 +203,16 @@ project-root/
 ├── README.md          # the authoritative specification
 ├── opencode.json      # agent config
 ├── workspace.yaml     # active board selection only
-├── harness/           # board-agnostic: cli, stages, gates, schemas, resolve, render, common, templates
-├── vendor/            # pinned third-party engines with provenance (e.g. grbl/)
+├── Makefile           # hooks / check / check-all / sync aliases
+├── pcb                # thin launcher for harness.cli
+├── .opencode/skills/  # agent skills (index kept in sync by REF-001)
+├── docs/              # specs, code style, ADRs, plans, issues, golden reference
+├── harness/           # board-agnostic: cli, stages, gates, schemas, resolve, render, layout, common, templates
+├── vendor/            # pinned third-party engines with provenance (grbl/, copperhead/)
 ├── firmware/          # CNC3020 Grbl config, patch series and build scripts
-├── lib/               # shared: components, blocks, machine profiles, dialects, sender contract, vendors
+├── lib/               # shared: components, gcode dialects, machine profiles, sender contract
 ├── tools/             # bounded leaf: cnc_sender imports only harness.common and harness.schemas
+├── tests/             # acceptance, harness, checks, tools, scripts, firmware tests
 ├── boards/<id>/       # spec/ bom/ design/ sim/ fabrication/ cam/ gcode/ reports/
 │   ├── output/        # candidate evidence (ignored)
 │   └── logs/          # raw logs (ignored)

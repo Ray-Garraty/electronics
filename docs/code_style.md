@@ -56,7 +56,8 @@ Out of scope:
 - KiCad design sources (`.kicad_sch`, `.kicad_pcb`, `.kicad_pro`) — validated by
   the stage gates, not by style linters;
 - Markdown formatting, including this document and `README.md` — editor
-  formatting (see `opencode.json`) is a convenience, not a committed gate;
+  formatting (see `opencode.json`) is a convenience, not a committed gate
+  (path and skill reference actuality is `REF-001`, see §6.3);
 - YAML/JSON reformatting. Configuration is syntax- and schema-validated, not
   reflowed; avoiding a Node/prettier dependency is a deliberate cost decision.
 
@@ -285,6 +286,7 @@ matter of visual review.
 | `CFG-003` | A staged `opencode.json` loads like startup | ERROR | `opencode debug config` |
 | `CFG-004` | `uv.lock` is consistent with `pyproject.toml` | ERROR | `uv lock --check` (or equivalent locked check) |
 | `CFG-005` | No generated artifact is committed through a rename or add | ERROR | `ARCH-002` |
+| `REF-001` | Repository paths cited in live Markdown (`AGENTS.md`, `README.md`, `docs/` excluding frozen `plans/`, `issues/`, `adr/`, and `.opencode/skills/`) exist; the `AGENTS.md` skill index covers every `.opencode/skills/*/SKILL.md`; each `SKILL.md` frontmatter `name` matches its skill directory | ERROR | `scripts.checks.references` in the commit gate |
 | `PROC-001` | No active feed setting or G-code feed word equals the forbidden XY value; the isolation V-bit cap is 200 mm/min | ERROR | `scripts.checks.feeds` |
 | `PROC-002` | Machine-operation code in `tools/cnc_sender/` has no autonomous timeout: no numeric timeout literal/default or numeric deadline; waits end on a terminal protocol event, error, limit event, transport error or an explicit operator-supplied timeout (ADR 0009) | ERROR | `scripts.checks.timeouts` |
 
@@ -326,9 +328,9 @@ rule and the rule is named by `README.md` or this document. Then:
   delete it. Never accumulate waivers to keep a brittle rule alive.
 
 The custom checks allowed today are `ARCH-001`, the shared comment checker
-(`CMT-001` / `CMT-002`), `ARCH-004`, `ARCH-006`, `PROC-001`, `PROC-002`, the plan linter
-(`PLN-001`-`PLN-011`), the issue linter (`ISS-001`-`ISS-008`) and the `STY-009`
-precision filter around pinned `vulture`.
+(`CMT-001` / `CMT-002`), `ARCH-004`, `ARCH-006`, `PROC-001`, `PROC-002`, `REF-001`, the
+plan linter (`PLN-001`-`PLN-011`), the issue linter (`ISS-001`-`ISS-008`) and the
+`STY-009` precision filter around pinned `vulture`.
 `STY-009` keeps the heavy scan in the pinned tool and only post-processes its
 output in stdlib; it runs only when Python files are staged and stays within the
 §4.3 commit budget. `ARCH-004` is added before the first harness layer exists
@@ -393,8 +395,8 @@ When Semgrep is used:
 
 - **Pinned.** Installed through `uv.lock`; no floating version, no implicit
   updates.
-- **Local rules only.** Rules live in `scripts/checks/semgrep/` and are
-  reviewed like code. No unvetted registry bundles; a vendored rule set must be
+- **Local rules only.** Rules live in a `semgrep/` directory under
+  `scripts/checks/` and are reviewed like code. No unvetted registry bundles; a vendored rule set must be
   pinned and reviewed.
 - **Tested.** Every rule ships `bad_*` / `good_*` fixtures and is exercised by
   the gate self-tests. A rule with no negative fixture is not enabled.

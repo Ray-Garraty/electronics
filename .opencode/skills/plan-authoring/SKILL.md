@@ -354,7 +354,7 @@ relocated.
 #### 5.5.1 Post-mortem: plan 012 TASK-7 (2026-12-19)
 
 **Symptom:** an executing agent spent >250 KB of context on `[ ] TASK-7` of
-`docs/plans/012_schematic_svg_generator_redesign.md` and could not finish. It
+`docs/plans/archive/012_schematic_svg_generator_redesign.md` and could not finish. It
 left uncommitted partial edits: the renderer called `_pin_lines()` without its
 new `bounds`/`static_boxes` arguments, 18 tests failed, and the card stayed
 unticked.
@@ -403,7 +403,7 @@ unticked.
 
 ### 5.6 Post-move path audit (mandatory for moves)
 When a plan moves files between directory depths (for example
-`tests/harness/x.py` -> `tests/harness/unit/x.py`), every `dirname`/`parents`
+`tests/harness/<x>.py` -> `tests/harness/unit/<x>.py`), every `dirname`/`parents`
 chain and every import that targets the old location breaks. The plan MUST
 include a dedicated audit card that greps the moved files for the path
 assumptions, traces each against the new location, applies the fix, and
