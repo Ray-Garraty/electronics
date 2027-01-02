@@ -469,6 +469,54 @@ def test_job_status_drives_the_buttons(app: QApplication) -> None:
     assert not panel.pause_button.isEnabled()
 
 
+def test_loaded_plan_line_counter_excludes_skipped_lines(app: QApplication, tmp_path: Path) -> None:
+    path = tmp_path / "commented.nc"
+    path.write_text("(comment)\nG21\nG90\nM2\n", encoding="utf-8")
+    plan = JobPlan.from_path(path, repo_root=REPO_ROOT)
+    assert plan.line_count == 4
+    assert len(plan.wire_lines) == 3
+    panel = _panel()
+    panel.set_loaded(plan)
+    assert panel.lines_label.text() == "0 / 3"
+
+
+def test_completed_job_shows_full_progress_and_executable_line_count(
+    app: QApplication,
+) -> None:
+    panel = _panel()
+    panel.set_loaded(_plan())
+    panel.update_job(
+        JobState(
+            status="running",
+            file_sha256="derived-sha",
+            line_count=3142,
+            lines_sent=0,
+            lines_skipped=64,
+        )
+    )
+    assert panel.progress.maximum() == 3078
+    assert panel.lines_label.text() == "0 / 3078"
+    panel.set_progress(3075, 3078)
+    assert panel.progress.maximum() == 3078
+    assert panel.progress.value() == 3075
+    assert panel.lines_label.text() == "3075 / 3078"
+    panel.set_progress(3078, 3078)
+    assert panel.progress.value() == 3078
+    assert panel.lines_label.text() == "3078 / 3078"
+    panel.update_job(
+        JobState(
+            status="completed",
+            file_sha256="derived-sha",
+            line_count=3142,
+            lines_sent=3078,
+            lines_skipped=64,
+        )
+    )
+    assert panel.progress.maximum() == 3078
+    assert panel.progress.value() == 3078
+    assert panel.lines_label.text() == "3078 / 3078"
+
+
 def test_transformed_job_updates_the_line_counter(app: QApplication) -> None:
     panel = _panel()
     plan = _plan()

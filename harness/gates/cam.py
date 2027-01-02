@@ -42,7 +42,6 @@ from harness.schemas.manifest import (
     ManifestError,
     validate_document,
 )
-from scripts.postprocessing.gcode_multipass import DEFAULT_LEVELS, multipass
 from scripts.postprocessing.gcode_soft_plunge import soft_plunge
 
 GATE = "G7"
@@ -520,22 +519,6 @@ def _apply_soft_plunge(board_root: Path, path: Path) -> None:
         raise CamError(f"{GATE}: cannot write '{path}': {exc}") from exc
 
 
-def _apply_multipass(board_root: Path, path: Path) -> None:
-    target = board_root / path
-    try:
-        text = target.read_text(encoding="utf-8")
-    except OSError as exc:
-        raise CamError(f"{GATE}: cannot read '{path}': {exc}") from exc
-    try:
-        generated, _ = multipass(text, list(DEFAULT_LEVELS))
-    except ValueError as exc:
-        raise CamError(f"{GATE}: multi-pass failed for '{path}': {exc}") from exc
-    try:
-        target.write_text(generated, encoding="utf-8")
-    except OSError as exc:
-        raise CamError(f"{GATE}: cannot write '{path}': {exc}") from exc
-
-
 def _split_drill(
     board_root: Path,
     limits: Limits,
@@ -852,10 +835,8 @@ def check_g7(repo_root: Path, board_root: Path, board_id: str, machine: str) -> 
     _rewrite_isolation_tool(board_root, isolation_path, constraints)
     if isolation_back_path is not None:
         _rewrite_isolation_tool(board_root, isolation_back_path, constraints)
-    _apply_multipass(board_root, isolation_path)
     _apply_soft_plunge(board_root, isolation_path)
     if isolation_back_path is not None:
-        _apply_multipass(board_root, isolation_back_path)
         _apply_soft_plunge(board_root, isolation_back_path)
     _check_corner_radius(constraints)
     isolation, isolation_back, outline = _lint(

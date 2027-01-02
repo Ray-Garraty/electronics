@@ -355,7 +355,7 @@ class JobPanel(QWidget):
         self._loaded_sha256 = plan.sha256
         self._engraving_depth = engraving_base_z_mm(plan) is not None
         self._reset_depth()
-        self.lines_label.setText(f"0 / {plan.line_count}")
+        self.lines_label.setText(f"0 / {len(plan.wire_lines)}")
         self.lines_label.setVisible(True)
         self._eta.reset()
         self._eta_rendered_at = None
@@ -438,15 +438,19 @@ class JobPanel(QWidget):
             self._render_drill_list()
         if job.status in {"running", "paused"} and job.file_sha256 is not None:
             self._loaded_sha256 = job.file_sha256
-        self.progress.setRange(0, max(job.line_count, 1))
-        self.progress.setValue(min(job.lines_sent, max(job.line_count, 1)))
+        total = job.line_count - job.lines_skipped
+        if total <= 0:
+            total = job.line_count
+        total = max(total, 1)
+        self.progress.setRange(0, total)
+        self.progress.setValue(min(job.lines_sent, total))
         same_job = (
             job.file_sha256 is None
             or self._loaded_sha256 is None
             or job.file_sha256 == self._loaded_sha256
         )
         if job.line_count > 0 and same_job and not self._generating:
-            self.lines_label.setText(f"{job.lines_sent} / {job.line_count}")
+            self.lines_label.setText(f"{job.lines_sent} / {total}")
         self._apply_state()
 
     def set_progress(self, done: int, total: int) -> None:
@@ -458,6 +462,7 @@ class JobPanel(QWidget):
             self._eta_rendered_at = None
             self.eta.setText(text)
             return
+        self.lines_label.setText(f"{min(done, total)} / {total}")
         now = self._clock()
         due = self._eta_rendered_at is None or now - self._eta_rendered_at >= _ETA_RENDER_INTERVAL_S
         if due or done >= total:

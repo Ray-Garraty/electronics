@@ -1,6 +1,6 @@
 """Slow the V-bit plunge into the workpiece for isolation G-code.
 
-The G7 CAM gate applies this after multipass: every plunge to a negative Z is
+The G7 CAM gate applies this to isolation files: every plunge to a negative Z is
 split into a fast approach to a point above the surface and a slow entry at the
 configured feed, then the previous feed is restored. Board-agnostic: it takes
 file text, never edits inputs and never runs pipeline gates. See README section

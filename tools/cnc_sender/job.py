@@ -251,9 +251,9 @@ _PASS_START_ALERT = re.compile(r"^Pass \d+/\d+:.*\bstart\b")
 class EngravingDepth:
     """Thread-safe live Z-depth scale for one loaded V-bit engraving job.
 
-    The value is the absolute Z of the 100% pass as a percentage of the
-    nominal cutting depth from the NC file.  Only shallower values are
-    allowed (``[base, 0)``) and the base must satisfy the machine profile
+    The slider percent sets the actual single-pass cutting depth as a
+    percentage of the nominal negative cutting Z in the NC file.  The allowed
+    range is ``[1, 100]`` and the base must satisfy the machine profile
     (``base >= max_z_work``).  It is never persisted or logged.
     """
 

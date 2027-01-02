@@ -7,7 +7,6 @@ from pathlib import Path
 from harness.common.gcode_z import word_values
 from harness.common.hashing import sha256_file
 from harness.gates.cam import (
-    DEFAULT_LEVELS,
     OVERRIDES_PATH,
     CamError,
     CamSettings,
@@ -34,7 +33,6 @@ from harness.gates.machine import (
 )
 from harness.gates.pcb import BOARD_PATH
 from harness.resolve.context import BOARD_FILENAME, Context, ResolveError, resolve_context
-from scripts.postprocessing.gcode_multipass import multipass
 from scripts.postprocessing.gcode_soft_plunge import soft_plunge
 
 OUTPUT_DIR = Path("output") / "jobs"
@@ -245,7 +243,6 @@ def _postprocess_isolation(
 ) -> None:
     text = path.read_text(encoding="utf-8")
     text = rewrite_isolation_tool_banner(text, tip_mm, angle_deg, prepared.diameter)
-    text, _ = multipass(text, list(DEFAULT_LEVELS))
     path.write_text(soft_plunge(text), encoding="utf-8")
 
 
