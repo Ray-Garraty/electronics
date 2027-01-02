@@ -142,6 +142,26 @@ def test_pyright_targets_follow_configured_include(tmp_path: Path) -> None:
     assert pyright_targets(("harness/a.py",), tmp_path / "missing") == []
 
 
+def test_opencode_config_runs_mcp_command_path_check(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    calls: list[tuple[str, list[str]]] = []
+    monkeypatch.setattr(gate, "_which", lambda name: name)
+    monkeypatch.setattr(
+        gate,
+        "_run_check",
+        lambda label, argv, root: calls.append((label, argv)),
+    )
+    gate._run_external_config_checks(["opencode.json"], tmp_path)
+    by_label = dict(calls)
+    assert by_label["CFG-003"] == ["opencode", "debug", "config"]
+    assert "scripts.checks.opencode_mcp" in by_label["CFG-006"]
+    assert by_label["CFG-006"][-1] == "opencode.json"
+    calls.clear()
+    gate._run_external_config_checks(["harness/a.py"], tmp_path)
+    assert calls == []
+
+
 def test_python_checks_use_only_staged_targets(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

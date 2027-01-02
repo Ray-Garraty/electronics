@@ -286,10 +286,15 @@ matter of visual review.
 | `CFG-003` | A staged `opencode.json` loads like startup | ERROR | `opencode debug config` |
 | `CFG-004` | `uv.lock` is consistent with `pyproject.toml` | ERROR | `uv lock --check` (or equivalent locked check) |
 | `CFG-005` | No generated artifact is committed through a rename or add | ERROR | `ARCH-002` |
+| `CFG-006` | Every local MCP server command in `opencode.json` whose executable is a path points to an existing executable file | ERROR | `scripts.checks.opencode_mcp` in the commit gate |
 | `REF-001` | Repository paths cited in live Markdown (`AGENTS.md`, `README.md`, `docs/` excluding frozen `plans/`, `issues/`, `adr/`, and `.opencode/skills/`) exist; the `AGENTS.md` skill index covers every `.opencode/skills/*/SKILL.md` | ERROR | `scripts.checks.references` in the commit gate |
 | `SKL-001` | Every `.opencode/skills/<dir>/SKILL.md` exists and has valid YAML frontmatter with non-empty string `name` matching `<dir>` and non-empty string `description` | ERROR | `scripts.checks.skills` in the commit gate |
 | `PROC-001` | No active feed setting or G-code feed word equals the forbidden XY value; the isolation V-bit cap is 200 mm/min | ERROR | `scripts.checks.feeds` |
 | `PROC-002` | Machine-operation code in `tools/cnc_sender/` has no autonomous timeout: no numeric timeout literal/default or numeric deadline; waits end on a terminal protocol event, error, limit event, transport error or an explicit operator-supplied timeout (ADR 0009) | ERROR | `scripts.checks.timeouts` |
+
+`CFG-006` is worth its cost: a stale or mistyped absolute path in an MCP
+command leaves the server silently unavailable until a live session notices, so
+the gate rejects it at commit time.
 
 `PROC-001` is worth its cost: a too-high isolation feed breaks the V-bit tip,
 which is an operator-owned consumable. It matches only feed words, feed settings
@@ -329,8 +334,8 @@ rule and the rule is named by `README.md` or this document. Then:
   delete it. Never accumulate waivers to keep a brittle rule alive.
 
 The custom checks allowed today are `ARCH-001`, the shared comment checker
-(`CMT-001` / `CMT-002`), `ARCH-004`, `ARCH-006`, `PROC-001`, `PROC-002`, `REF-001`, `SKL-001`, the
-plan linter (`PLN-001`-`PLN-011`), the issue linter (`ISS-001`-`ISS-008`) and the
+(`CMT-001` / `CMT-002`), `ARCH-004`, `ARCH-006`, `CFG-006`, `PROC-001`, `PROC-002`,
+`REF-001`, `SKL-001`, the plan linter (`PLN-001`-`PLN-011`), the issue linter (`ISS-001`-`ISS-008`) and the
 `STY-009` precision filter around pinned `vulture`.
 `STY-009` keeps the heavy scan in the pinned tool and only post-processes its
 output in stdlib; it runs only when Python files are staged and stays within the

@@ -55,6 +55,7 @@ def _record(root: Path, monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, list
         calls.append((label, list(argv)))
 
     monkeypatch.setattr(gate, "_run_check", fake)
+    monkeypatch.setattr(gate, "_which", lambda name: name)
     monkeypatch.chdir(root)
     assert gate.main([]) == 0
     return calls
@@ -105,6 +106,22 @@ def test_staged_hook_does_not_run_gate_self_tests_when_nothing_selects_them(
     labels = {label for label, _ in calls}
     assert "DRIFT-004" not in labels
     assert "STY-003" in labels
+
+
+def test_staged_hook_checks_staged_opencode_mcp_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _repo(tmp_path)
+    _write(
+        root,
+        "opencode.json",
+        '{"mcp": {"x": {"type": "local", "command": ["/nonexistent/bin/x"]}}}',
+    )
+    _git(root, "add", "opencode.json")
+
+    calls = _record(root, monkeypatch)
+    args = dict(calls)["CFG-006"]
+    assert args[-1] == "opencode.json"
 
 
 def test_staged_hook_lints_only_staged_issue_reports(

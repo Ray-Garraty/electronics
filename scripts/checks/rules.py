@@ -27,6 +27,7 @@ IMPLEMENTED: dict[str, str] = {
     "CFG-003": "opencode debug config",
     "CFG-004": "uv lock --check",
     "CFG-005": "scripts.checks.generated",
+    "CFG-006": "scripts.checks.opencode_mcp",
     "PROC-001": "scripts.checks.feeds",
     "PROC-002": "scripts.checks.timeouts",
     "REF-001": "scripts.checks.references",

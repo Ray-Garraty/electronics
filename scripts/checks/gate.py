@@ -491,6 +491,18 @@ def _run_circuit_checks(all_files: list[str], root: Path, check_all: bool) -> No
 def _run_external_config_checks(files: list[str], root: Path) -> None:
     if "opencode.json" in files:
         _run_check("CFG-003", [_which("opencode"), "debug", "config"], root)
+        _run_check(
+            "CFG-006",
+            [
+                sys.executable,
+                "-m",
+                "scripts.checks.opencode_mcp",
+                "--root",
+                str(root),
+                "opencode.json",
+            ],
+            root,
+        )
     if "pyproject.toml" in files or "uv.lock" in files:
         _run_check("CFG-004", [_which("uv"), "lock", "--check"], root)
 

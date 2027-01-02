@@ -1,0 +1,9 @@
+{
+	"mcp": {
+		"kicad": {
+			"type": "local",
+			"command": ["/home/vlabe/.local/bin/kicad-mcp-pro", "serve"],
+			"enabled": true
+		}
+	}
+}
