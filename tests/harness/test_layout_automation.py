@@ -11,7 +11,10 @@ from harness.layout.board import (
     add_missing_footprints,
     apply_placement,
     parse_tracks,
+    remove_unexpected_footprints,
+    replace_mismatched_footprints,
     strip_routing,
+    sync_footprint_nets,
     write_tracks,
 )
 from harness.layout.route import run_freerouting
@@ -142,6 +145,99 @@ def test_add_missing_footprints_fails_closed_without_template(tmp_path: Path) ->
             {"J2": (10.0, 12.0, 0.0)},
             tmp_path / "out.kicad_pcb",
         )
+
+
+def test_remove_unexpected_footprints_prunes_refs_absent_from_circuit(tmp_path: Path) -> None:
+    root = _workspace(tmp_path)
+    circuit = _addition_circuit(
+        root,
+        {
+            "schema_version": 1,
+            "title": "Prune stale refs",
+            "parts": {"R4": "synth_resistor"},
+            "nets": {
+                "MID": [{"ref": "R4", "pin": "1"}],
+                "OUT": [{"ref": "R4", "pin": "2"}],
+            },
+        },
+    )
+    source = root / BOARD
+    output = tmp_path / "pruned.kicad_pcb"
+    removed = remove_unexpected_footprints(source, circuit, output)
+    assert removed == ("J1", "U1")
+    board = pcbnew().LoadBoard(str(output))
+    assert board.FindFootprintByReference("R4") is not None
+    assert board.FindFootprintByReference("J1") is None
+    assert board.FindFootprintByReference("U1") is None
+
+
+def test_sync_footprint_nets_reassigns_pad_nets_from_circuit(tmp_path: Path) -> None:
+    root = _workspace(tmp_path)
+    circuit = _addition_circuit(
+        root,
+        {
+            "schema_version": 1,
+            "title": "Sync R4 nets",
+            "parts": {"R4": "synth_resistor"},
+            "nets": {
+                "SYNC_A": [{"ref": "R4", "pin": "1"}],
+                "SYNC_B": [{"ref": "R4", "pin": "2"}],
+            },
+        },
+    )
+    source = root / BOARD
+    output = tmp_path / "synced.kicad_pcb"
+    assert sync_footprint_nets(source, circuit, output) > 0
+    board = pcbnew().LoadBoard(str(output))
+    footprint = board.FindFootprintByReference("R4")
+    assert footprint is not None
+    assert {pad.GetNumber(): pad.GetNetname() for pad in footprint.Pads()} == {
+        "1": "SYNC_A",
+        "2": "SYNC_B",
+    }
+
+
+def test_replace_mismatched_footprints_swaps_template_and_preserves_placement(
+    tmp_path: Path,
+) -> None:
+    root = _workspace(tmp_path)
+    circuit = _addition_circuit(
+        root,
+        {
+            "schema_version": 1,
+            "title": "Replace R4 footprint",
+            "parts": {"R4": "synth_opamp"},
+            "nets": {
+                "A": [{"ref": "R4", "pin": "1"}],
+                "B": [{"ref": "R4", "pin": "2"}],
+                "C": [{"ref": "R4", "pin": "3"}],
+                "D": [{"ref": "R4", "pin": "4"}],
+                "E": [{"ref": "R4", "pin": "5"}],
+            },
+        },
+    )
+    source = root / BOARD
+    original = pcbnew().LoadBoard(str(source))
+    before = original.FindFootprintByReference("R4")
+    assert before is not None
+    before_pos = (round(before.GetPosition().x / 1e6, 3), round(before.GetPosition().y / 1e6, 3))
+    output = tmp_path / "replaced.kicad_pcb"
+    assert replace_mismatched_footprints(source, circuit, output) == ("R4",)
+    board = pcbnew().LoadBoard(str(output))
+    footprint = board.FindFootprintByReference("R4")
+    assert footprint is not None
+    assert footprint.GetFPIDAsString() == "local:SOT-23-5"
+    assert {pad.GetNumber(): pad.GetNetname() for pad in footprint.Pads()} == {
+        "1": "A",
+        "2": "B",
+        "3": "C",
+        "4": "D",
+        "5": "E",
+    }
+    assert (
+        round(footprint.GetPosition().x / 1e6, 3),
+        round(footprint.GetPosition().y / 1e6, 3),
+    ) == before_pos
 
 
 def test_strip_routing_removes_tracks(tmp_path: Path) -> None:

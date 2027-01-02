@@ -119,6 +119,77 @@ def add_missing_footprints(
     return tuple(missing)
 
 
+def remove_unexpected_footprints(
+    board_path: Path,
+    circuit: CanonicalCircuit,
+    output_path: Path,
+) -> tuple[str, ...]:
+    board = load_board(board_path)
+    expected = set(circuit.parts)
+    removed: list[str] = []
+    for footprint in list(board.GetFootprints()):
+        reference = footprint.GetReference()
+        if not reference or reference.startswith("#") or reference in expected:
+            continue
+        board.RemoveNative(footprint)
+        removed.append(reference)
+    if removed:
+        save_board(board, output_path)
+    return tuple(sorted(removed))
+
+
+def replace_mismatched_footprints(
+    board_path: Path,
+    circuit: CanonicalCircuit,
+    output_path: Path,
+) -> tuple[str, ...]:
+    module = pcbnew()
+    board = load_board(board_path)
+    pin_nets = _pin_nets(circuit)
+    replaced: list[str] = []
+    for reference, part in sorted(circuit.parts.items()):
+        footprint = board.FindFootprintByReference(reference)
+        if footprint is None or footprint.GetFPIDAsString() == part.footprint:
+            continue
+        position = footprint.GetPosition()
+        rotation = footprint.GetOrientationDegrees()
+        coordinates = (module.ToMM(position.x), module.ToMM(position.y), rotation)
+        board.RemoveNative(footprint)
+        _add_footprint(board, module, part, pin_nets, coordinates)
+        replaced.append(reference)
+    if replaced:
+        save_board(board, output_path)
+    return tuple(replaced)
+
+
+def sync_footprint_nets(
+    board_path: Path,
+    circuit: CanonicalCircuit,
+    output_path: Path,
+) -> int:
+    module = pcbnew()
+    board = load_board(board_path)
+    pin_nets = _pin_nets(circuit)
+    changed = 0
+    for reference, part in circuit.parts.items():
+        footprint = board.FindFootprintByReference(reference)
+        if footprint is None:
+            raise LayoutToolError(f"board has no footprint '{reference}'")
+        pad_to_pin = {pad: pin for pin, pad in part.pin_map.items()}
+        for pad in footprint.Pads():
+            pin = pad_to_pin.get(pad.GetNumber())
+            if pin is None:
+                continue
+            net_name = pin_nets.get((reference, pin))
+            if net_name is None or pad.GetNetname() == net_name:
+                continue
+            pad.SetNet(_net(board, module, net_name))
+            changed += 1
+    if changed:
+        save_board(board, output_path)
+    return changed
+
+
 def strip_routing(board_path: Path, output_path: Path) -> int:
     board = load_board(board_path)
     tracks = list(board.GetTracks())

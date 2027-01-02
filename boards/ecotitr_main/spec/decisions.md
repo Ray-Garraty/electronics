@@ -242,3 +242,22 @@ netlist_sha256: f6cf91c2e0c604462f39feb4f799bb535d98f159fd2e2bddad980778e849c8f2
 svg_sha256: 2a94bd7b40b1d2f4c2ca00d2c7c63dcf8304424d55d4f139b2a2370bb810d7df
 schematic_json_sha256: ed053c935043507b9826f79c7ef54365ce8f67208d024128d5370649caf6fc98
 ```
+
+## G5 approval 2027-01-02
+
+The operator explicitly approved routing candidate `w5_p15_sequential_noopt`
+(38 vias, 2277.417 mm copper, 267 bends) from run `20270102-0645` for
+promotion and commit. G-Parity, layout invariants, effective minima and DRC pass
+with 0 errors and 0 unconnected; the 102 warnings are justified for the milled
+two-sided process.
+
+```yaml
+gate: G5
+approved: true
+date: 2027-01-02
+actor: operator
+rationale: "Operator: «Ладно, примем пока данного кандидата. Делай ему промоушен и делай коммит всех изменений». Promoted clean 38-via routing candidate w5_p15_sequential_noopt; G-Parity, layout invariants and DRC pass with 0 errors, 0 unconnected."
+board_sha256: 82237f7fccffa9cb5d2aebc5ddcbaf8181b310c5d0c58626a5b742b695ffa31b
+svg_sha256: 591513392a779c9c20f0054db34be958bd2fe10a04a69b7a6dea00d79a9b85ef
+constraints_sha256: bc14729fca2c40e7218b64013f302c3704fe2afe94605c786cd169090ee0087e
+```

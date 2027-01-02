@@ -39,7 +39,10 @@ from harness.gates.simulation import SimulationError
 from harness.layout.board import (
     add_missing_footprints,
     apply_placement,
+    remove_unexpected_footprints,
+    replace_mismatched_footprints,
     strip_routing,
+    sync_footprint_nets,
     write_tracks,
 )
 from harness.layout.freespace import (
@@ -539,6 +542,21 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     layout_place.add_argument(
         "--strip-routing", action="store_true", help="remove all tracks and vias from the output"
+    )
+    layout_place.add_argument(
+        "--prune-unexpected",
+        action="store_true",
+        help="remove board footprints whose references are absent from the circuit",
+    )
+    layout_place.add_argument(
+        "--sync-nets",
+        action="store_true",
+        help="reassign existing footprint pad nets from the canonical circuit",
+    )
+    layout_place.add_argument(
+        "--replace-mismatched",
+        action="store_true",
+        help="replace board footprints whose footprint differs from the circuit part",
     )
     layout_place.add_argument("--output", metavar="PATH", help="output board (default: in place)")
     layout_search = layout_commands.add_parser(
@@ -1753,6 +1771,31 @@ def _layout_route(args: argparse.Namespace) -> int:
     return 0
 
 
+def _sync_layout_footprints(
+    args: argparse.Namespace,
+    root: Path,
+    board_root: Path,
+    output: Path,
+    moves: dict[str, tuple[float, float, float]],
+) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], int]:
+    if not (args.add_missing or args.prune_unexpected or args.sync_nets or args.replace_mismatched):
+        return (), (), (), 0
+    circuit = load_circuit(root, board_root)
+    added: tuple[str, ...] = ()
+    removed: tuple[str, ...] = ()
+    replaced: tuple[str, ...] = ()
+    synced = 0
+    if args.add_missing:
+        added = add_missing_footprints(output, circuit, moves, output)
+    if args.prune_unexpected:
+        removed = remove_unexpected_footprints(output, circuit, output)
+    if args.replace_mismatched:
+        replaced = replace_mismatched_footprints(output, circuit, output)
+    if args.sync_nets:
+        synced = sync_footprint_nets(output, circuit, output)
+    return added, removed, replaced, synced
+
+
 def _layout_place(args: argparse.Namespace) -> int:
     try:
         root = _root()
@@ -1763,8 +1806,18 @@ def _layout_place(args: argparse.Namespace) -> int:
         moves = dict(_parse_move(text) for text in args.move)
     except ValueError as exc:
         return _fail(str(exc))
-    if not moves and not args.strip_routing and not args.add_missing:
-        return _fail("nothing to do; pass --move, --strip-routing and/or --add-missing")
+    if (
+        not moves
+        and not args.strip_routing
+        and not args.add_missing
+        and not args.prune_unexpected
+        and not args.sync_nets
+        and not args.replace_mismatched
+    ):
+        return _fail(
+            "nothing to do; pass --move, --strip-routing, --add-missing, "
+            "--prune-unexpected, --sync-nets and/or --replace-mismatched"
+        )
     board = _layout_board(root, context)
     output = Path(args.output).resolve() if args.output else board
     try:
@@ -1772,16 +1825,16 @@ def _layout_place(args: argparse.Namespace) -> int:
             strip_routing(board, output)
         elif output != board:
             shutil.copy2(board, output)
-        added: tuple[str, ...] = ()
-        if args.add_missing:
-            circuit = load_circuit(root, context.root)
-            added = add_missing_footprints(output, circuit, moves, output)
+        added, removed, replaced, synced = _sync_layout_footprints(
+            args, root, context.root, output, moves
+        )
         remaining = {ref: position for ref, position in moves.items() if ref not in added}
         moved = apply_placement(output, remaining, output) if remaining else 0
     except (LayoutToolError, CircuitError) as exc:
         return _fail(str(exc))
     print(
-        f"PASS: added={len(added)} moved={moved} strip_routing={args.strip_routing} board={output}"
+        f"PASS: added={len(added)} removed={len(removed)} replaced={len(replaced)} "
+        f"synced_nets={synced} moved={moved} strip_routing={args.strip_routing} board={output}"
     )
     return 0
 
