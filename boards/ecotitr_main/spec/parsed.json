@@ -22,7 +22,7 @@
         "max": 3.6,
         "measure": "v_empty_idle",
         "min": 3.0,
-        "statement": "EMPTY limit idle level is pulled HIGH through 10 kOhm to 3V3",
+        "statement": "EMPTY limit idle level is pulled HIGH through 10 kOhm to 3V3 with the sensor output off",
         "ts_clause": "TS §2.5",
         "unit": "V"
       },
@@ -32,7 +32,7 @@
         "max": 0.825,
         "measure": "v_empty_active",
         "min": 0.0,
-        "statement": "EMPTY limit closed to GND reads below ESP32 VIL",
+        "statement": "EMPTY limit output sinking to GND (Vce <= 0.4 V) reads below ESP32 VIL",
         "ts_clause": "TS §2.5",
         "unit": "V"
       },

@@ -129,8 +129,8 @@ invariants:
     allow_extra: true
 - id: INV-008
   ts_clause: "TS \xA73.2"
-  statement: The 5 V converter U3 switch node drives L1; after L1 the +5V_RAW output
-    feeds U3 FB (pin 4) and enters fuse F2.
+  statement: The 5 V converter module U3 output (pin 3) drives the +5V_RAW net
+    into fuse F2 and decoupling capacitor C13.
   phase: netlist
   check: net_membership
   target:
@@ -140,9 +140,9 @@ invariants:
     - ref: F2
       pin: '1'
     - ref: U3
-      pin: '4'
-    - ref: L1
-      pin: '2'
+      pin: '3'
+    - ref: C13
+      pin: '1'
     excludes: []
     allow_extra: true
 - id: INV-009
@@ -188,8 +188,8 @@ invariants:
     allow_extra: true
 - id: INV-010
   ts_clause: "TS \xA73.3"
-  statement: The 3.3 V converter U4 switch node drives L2; after L2 the +3V3_RAW output
-    feeds U4 FB (pin 4) and enters fuse F3.
+  statement: The 3.3 V converter module U4 output (pin 3) drives the +3V3_RAW net
+    into fuse F3 and decoupling capacitor C11.
   phase: netlist
   check: net_membership
   target:
@@ -199,9 +199,9 @@ invariants:
     - ref: F3
       pin: '1'
     - ref: U4
-      pin: '4'
-    - ref: L2
-      pin: '2'
+      pin: '3'
+    - ref: C11
+      pin: '1'
     excludes: []
     allow_extra: true
 - id: INV-011
@@ -576,8 +576,8 @@ invariants:
     exact: true
 - id: INV-030
   ts_clause: "TS \xA73.4"
-  statement: The 3.3 V power indicator LED D5 and its series resistor R16 are on +3V3,
-    not driven by any GPIO.
+  statement: The 3.3 V power indicator LED connector J11 and its series resistor R16
+    are on +3V3, not driven by any GPIO; J11 pin 2 is on LED_A and pin 1 is GND.
   phase: netlist
   check: component_on_net
   target:
@@ -585,10 +585,10 @@ invariants:
   params:
     allowed_refs:
     - R16
-    - D5
+    - J11
     required_refs:
     - R16
-    - D5
+    - J11
     exact: true
 - id: INV-031
   ts_clause: "TS \xA72.9"

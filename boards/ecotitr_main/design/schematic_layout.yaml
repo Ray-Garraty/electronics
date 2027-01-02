@@ -8,23 +8,24 @@ sheets:
   reg3: [U4, C11, F3]
   crowbar: [D4, Q3, R17]
   mcu_core: [U1, C5, C6, C7, C10, C12]
-  mcu_boot: [R1, R2, R16, SW1, SW2, D5]
+  mcu_boot: [R1, R2, SW1, SW2]
+  led_out: [R16, J11]
+  comm: [R3, R4, R11, J8, J9, J10]
   stepper: [U2, J2, R10]
+  limits: [R5, R6, R7, R18, J5]
   valve: [F4, D2, J3, Q1, R12, R13]
   stirrer: [F5, D3, J4, Q2, R14, R15]
-  limits: [R5, R6, R7, R18, J5]
   temp: [J7, R8, R9]
-  comm: [R3, R4, R11, J8, J9, J10]
+
+placement:
+  left_of:
+    F1: D1
+  right_of:
+    J11: R16
 
 # L6 drawing-quality gates (G3). Copperhead routes the MCU enable/boot networks
 # and the switched MOSFET gate/rail feeds around their local parts; these nets
 # carry the recorded geometric limits.
-placement:
-  right_of:
-    J2: U2
-  gaps:
-    J2: 22
-
 quality:
   bend_max: 2
   bend_exceptions:

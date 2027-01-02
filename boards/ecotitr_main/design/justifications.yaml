@@ -1,0 +1,14 @@
+# ERC warning justifications. G3 reads `erc:`; the gate generates
+# reports/erc_report.md from this plus the actual warning types and counts. A
+# warning type absent here fails the gate.
+erc:
+  lib_symbol_issues: >-
+    Every placed symbol is an embedded snapshot in the schematic's lib_symbols
+    block (README section 6.8); the design deliberately has no external `local`
+    symbol library table, so KiCad reports the `local:` prefix as an
+    unconfigured library. The netlist and G-Lib use the embedded definitions,
+    not an external library.
+  footprint_link_issues: >-
+    Footprints are named `local:*` and fixed by the catalog variant (G-Lib); no
+    external `local` footprint library table is loaded during schematic ERC.
+    Package manufacturability is checked by G2 and footprint parity by G-Parity.

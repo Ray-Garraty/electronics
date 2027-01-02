@@ -33,7 +33,6 @@ local_parts:
 - D2
 - D3
 - D4
-- D5
 - F1
 - F2
 - F3
@@ -41,6 +40,7 @@ local_parts:
 - F5
 - J1
 - J10
+- J11
 - J2
 - J3
 - J4

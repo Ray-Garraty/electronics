@@ -76,11 +76,6 @@ parts:
     value: BZX84C2V7
     symbol: local:ZENER3
     footprint: local:SOT-23
-  D5:
-    local: true
-    value: Power LED
-    symbol: local:LED
-    footprint: local:LED-0805
   F1:
     local: true
     value: PTC 2.5A
@@ -292,6 +287,11 @@ parts:
   U4:
     variant: recom_r78e3_3_1_0
     value: R-78E3.3-1.0
+  J11:
+    local: true
+    value: JST-XH 1x02
+    symbol: local:CONN_1X02
+    footprint: local:JST-XH-2
 nets:
   +24V:
   - ref: D1
@@ -498,8 +498,6 @@ nets:
     pin: '2'
   - ref: SW2
     pin: '2'
-  - ref: D5
-    pin: '1'
   - ref: Q3
     pin: '1'
   - ref: C11
@@ -510,6 +508,8 @@ nets:
     pin: '2'
   - ref: U4
     pin: '2'
+  - ref: J11
+    pin: '1'
   I2C_SCL:
   - ref: U1
     pin: '31'
@@ -523,7 +523,7 @@ nets:
   LED_A:
   - ref: R16
     pin: '2'
-  - ref: D5
+  - ref: J11
     pin: '2'
   LIMIT_EMPTY:
   - ref: U1

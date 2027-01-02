@@ -6,6 +6,8 @@ from pathlib import Path
 import yaml
 
 from harness.gates.connectivity import library_pins, placed_pins
+from harness.gates.schematic_drawing import measure_schematic
+from harness.gates.schematic_geometry import _boxes_overlap, _property_text_items
 from harness.gates.sexpr import child_value, first_child, parse, scalar
 from harness.stages.schematic import build_copperhead
 from harness.stages.schematic_placement import (
@@ -13,6 +15,7 @@ from harness.stages.schematic_placement import (
     _choose_stub,
     _parse_groups,
     _property,
+    _resolve_property_collisions,
     _symbol_blocks,
     _wire_blocks,
 )
@@ -116,7 +119,7 @@ def test_ph_power_value_labels_sit_at_symbol_offsets() -> None:
         if at.group(3) not in (None, "0"):
             continue
         assert abs(float(value.group(1)) - float(at.group(1))) < 1e-6
-        assert abs(abs(float(value.group(2)) - float(at.group(2))) - 3.556) < 1e-6
+        assert abs(float(value.group(2)) - float(at.group(2))) >= 3.556 - 1e-6
         checked += 1
     assert checked >= 4
 
@@ -203,3 +206,53 @@ def test_stub_ignores_zone_containing_its_start_point() -> None:
     _segment, target, _justify = stub
     assert target[0] == 0.0
     assert target[1] == -2 * GRID
+
+
+POWER_VALUE_OVERLAP = (
+    "(kicad_sch\n"
+    "\t(lib_symbols)\n"
+    "\t(symbol\n"
+    '\t\t(lib_id "power:+3V3")\n'
+    "\t\t(at 50.8 50.8 90)\n"
+    "\t\t(unit 1)\n"
+    '\t\t(property "Reference" "#PWR01" (at 50.8 50.8 0)\n'
+    "\t\t\t(effects (font (size 1.27 1.27)) hide)\n"
+    "\t\t)\n"
+    '\t\t(property "Value" "+3V3" (at 44.323 50.8 90)\n'
+    "\t\t\t(effects (font (size 1.27 1.27)))\n"
+    "\t\t)\n"
+    '\t\t(pin "1")\n'
+    "\t)\n"
+    "\t(symbol\n"
+    '\t\t(lib_id "power:GND")\n'
+    "\t\t(at 50.8 53.34 270)\n"
+    "\t\t(unit 1)\n"
+    '\t\t(property "Reference" "#PWR02" (at 50.8 53.34 0)\n'
+    "\t\t\t(effects (font (size 1.27 1.27)) hide)\n"
+    "\t\t)\n"
+    '\t\t(property "Value" "GND" (at 44.323 50.8 90)\n'
+    "\t\t\t(effects (font (size 1.27 1.27)))\n"
+    "\t\t)\n"
+    '\t\t(pin "1")\n'
+    "\t)\n"
+    ")\n"
+)
+
+
+def test_power_value_texts_are_resolved_off_each_other() -> None:
+    resolved = _resolve_property_collisions(POWER_VALUE_OVERLAP)
+    assert resolved != POWER_VALUE_OVERLAP
+    items = _property_text_items(parse(resolved))
+    assert len(items) == 2
+    assert not _boxes_overlap(items[0].box, items[1].box)
+
+
+def test_ecotitr_collinear_led_pair_uses_matched_labels_without_alignment_offset() -> None:
+    board = REPO / "boards" / "ecotitr_main"
+    build = build_copperhead(board)
+    metrics = measure_schematic(build.kicad_text)
+    assert metrics.align_offsets == 0
+    led = [net for net in metrics.nets if net.net == "LED_A"]
+    assert len(led) == 1
+    assert led[0].bends == 0
+    assert build.kicad_text.count('(global_label "LED_A"') == 2

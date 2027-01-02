@@ -172,3 +172,73 @@ rationale: "Operator approved the rendered G1 invariants checklist for ecotitr_m
 invariants_sha256: 808c3b2e39943b344106b3cf79e388696474ed370c4db0d5f366970140e49739
 invariants_md_sha256: 40ce7d37217bd40146481586947fce5a6790aaaa686729771bb80e6d1987b6b7
 ```
+
+## Indicator LED connector decision 2027-01-02
+
+```yaml
+decisions:
+  - id: REQ-022
+    date: 2027-01-02
+    actor: operator+agent
+    topic: indicator_led_connector
+    decision: "The 3.3 V power indicator LED is moved off-board to the enclosure and connects through a two-pin JST-XH connector J11 on the controller board. J11 pin 1 is GND (LED cathode) and pin 2 is LED_A (external LED anode side after the on-board series resistor R16 from +3V3). D5 (local LED-0805) is removed; R16 stays on the board and the indicator remains not driven by any GPIO."
+    rationale: "Operator: «Проект boards/ecotitr_main/ Надо заменить LED на двухконтактный разъём. Сигнальный светодиод будет устанавливаться не на плате, а на корпусе, и подключаться к разъёму на плате». JST-XH 1x02 matches the board connector standard (TS §3.6, REQ-006) and the existing two-pin connectors J1/J3/J4."
+```
+
+## G1 approval 2027-01-02
+
+Operator approved the updated rendered invariants checklist through the Question Tool.
+
+```yaml
+gate: G1
+approved: true
+date: 2027-01-02
+actor: operator
+rationale: "Operator approved the updated G1 invariants checklist for the indicator LED connector change via the Question Tool."
+invariants_sha256: abdbd3db8919f66755905adc9a15cf34b40ed30370491975f3305a8c4e4a39dc
+invariants_md_sha256: ab4aaa0f8b92351fb654e8306350e5bfc06a40e5304dbe7abf54b511bc89fc66
+```
+
+## G2 approval 2027-01-02
+
+Operator approved the current BOM hashes through the Question Tool.
+
+```yaml
+gate: G2
+approved: true
+date: 2027-01-02
+actor: operator
+rationale: "Operator approved the current G2 BOM selected/candidates hashes via the Question Tool."
+selected_sha256: 4b140bad452842f610bb24c65ff541c7ed4fd074f54ab4ebe0742b04446cd10d
+candidates_sha256: de33f18bb5fbe6c85230dcc2b62cd18c72ff323de667d387da768e4e9a69fc56
+```
+
+## G1 re-approval 2027-01-02
+
+Operator approved the corrected INV-008/INV-010 and refreshed checklist through the Question Tool.
+
+```yaml
+gate: G1
+approved: true
+date: 2027-01-02
+actor: operator
+rationale: "Operator approved the refreshed G1 invariants checklist after INV-008/INV-010 were corrected to the RECOM R-78E module topology via the Question Tool."
+invariants_sha256: 8105830596ae94b3d8f96d37cc059418606f1221161bc8331ae57624890ccda8
+invariants_md_sha256: 99eadc4e18e92f921db409fac263181ffd59536628d7e332a3d32c0c224060b3
+```
+
+## G3 approval 2027-01-02
+
+Operator approved the updated schematic image and sidecar through the Question Tool after `R16` and `J11` were grouped in `led_out`.
+
+```yaml
+gate: G3
+approved: true
+date: 2027-01-02
+actor: operator
+rationale: "Operator approved the G3 schematic with R16 and J11 together in led_out, LED_A connected by a matched label pair, and no title or text overlaps, via the Question Tool."
+schematic_sha256: b52810657fff20a9498a26aeaf73ff03bf1a5f879ba3a54f34199e37ef31ec8b
+netlist_sha256: f6cf91c2e0c604462f39feb4f799bb535d98f159fd2e2bddad980778e849c8f2
+svg_sha256: 2a94bd7b40b1d2f4c2ca00d2c7c63dcf8304424d55d4f139b2a2370bb810d7df
+schematic_json_sha256: ed053c935043507b9826f79c7ef54365ce8f67208d024128d5370649caf6fc98
+```

@@ -17,7 +17,8 @@ external USB-UART adapter, and supplies power (24 V input, on-board 5 V and
 
 ### 1.2 In scope
 - Controller board: ESP32-WROOM-32E (classic ESP32-D0WD-V3, PSRAM=0) soldered
-  on the board; BOOT/RESET buttons and EN reset network; power-on indicator LED.
+  on the board; BOOT/RESET buttons and EN reset network; power-on indicator LED
+  connector for an external chassis-mounted LED.
 - TMC2209 stepstick socket (step/dir only) and 4-wire motor connector.
 - Solenoid valve driver (24 V, 0.1 A coil) and stirrer driver (5 V, 0.2 A DC).
 - Two active limit-sensor inputs (NPN open collector), DS18B20 input, UART2
@@ -244,7 +245,7 @@ external USB-UART adapter, and supplies power (24 V input, on-board 5 V and
 ### 3.3 3.3 V rail and fault protection
 - On-board step-down converter from the 24 V input produces `+3V3`
   (`REQ-010`), sized for the ESP32-WROOM-32E plus logic loads (DS18B20, limit
-  sensors 2 × 15 mA max, limit pull-ups, power LED, TMC2209 logic interface,
+  sensors 2 × 15 mA max, limit pull-ups, external power LED via J11, TMC2209 logic interface,
   `ph_orp_ise` digital 3.3 V).
   The module datasheet requires the external supply to deliver at least
   0.5 A (WROOM datasheet Table 14) and the peak RF current is 379 mA in
@@ -266,9 +267,11 @@ external USB-UART adapter, and supplies power (24 V input, on-board 5 V and
 - Bulk/decoupling at ESP32 per ESP32 hardware design guidelines.
 
 ### 3.4 Power indicator
-- Power LED with series resistor from `+3V3` to GND, always lit when 3.3 V
-  is present; not driven by any GPIO (`REQ-015`). Current limited (typical
-  1–5 mA; exact resistor/LED at Stage 2).
+- External chassis-mounted power LED connects through the two-pin JST-XH
+  connector J11 with series resistor R16 from `+3V3` to GND, always lit when
+  3.3 V is present; not driven by any GPIO (`REQ-015`, `REQ-022`). Current
+  limited (typical 1–5 mA; exact resistor/LED at Stage 2). J11 pin 1 is GND
+  (LED cathode) and pin 2 is the LED anode side after R16.
 
 ### 3.5 Pull-ups and logic levels
 | Signal | Conditioning on this board | Source |
@@ -305,6 +308,7 @@ fixed at Stage 3 and protected by invariants.
 | J8 | UART2 to RPi | 3 | 1 `U2RXD`, 2 `U2TXD`, 3 `GND` |
 | J9 | UART0 adapter | 3 | 1 `U0TXD`, 2 `U0RXD`, 3 `GND` |
 | J10 | ph_orp_ise interface | 5 | 1 `+5V`, 2 `+3V3`, 3 `GND`, 4 `SDA`, 5 `SCL` |
+| J11 | Power indicator LED (external chassis-mounted) | 2 | 1 `GND` (LED cathode), 2 LED anode (via R16 from `+3V3`) |
 
 - TMC2209 socket: standard 2x8 stepstick pinout per the selected module
   datasheet (Stage 2); STEP/DIR/EN, VMOT `+24V`, GND, logic supply per module
@@ -409,8 +413,8 @@ Bench checks are operator-recorded; they do not replace G4.
 - **I2C**: with `ph_orp_ise` connected, ADS1115 responds at 0x48 at 100 and
   400 kHz; SDA/SCL idle HIGH; controller board has no extra pull-ups.
 - **Buttons/LED**: BOOT held during reset enters ROM download through the
-  external adapter; RESET restarts the ESP32; power LED lit when 3.3 V is
-  present.
+  external adapter; RESET restarts the ESP32; external power LED on J11 lit
+  when 3.3 V is present.
 - **Rail currents**: 5 V and 3.3 V load currents within the selected
   converters' ratings and the 1.5 A PSU budget.
 
@@ -577,7 +581,7 @@ simulation:
     GPIO18/19; no I2C pull-ups on the controller board.
   - §2.8 — U2RXD pull-up to `+3V3`; U2TXD series resistor; J9 pin nets; no
     pull on GPIO3.
-  - §3.3, §3.4 — LED on `+3V3` not a GPIO; series fuse/clamp components on
+  - §3.3, §3.4 — LED connector on `+3V3` not a GPIO; series fuse/clamp components on
     the 3.3 V rail (verified on the bench and by `component_on_net` where a
     net-level invariant applies).
   - §3.6 — connector pinouts fixed at Stage 3 and verified by net

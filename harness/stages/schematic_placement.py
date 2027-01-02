@@ -999,6 +999,46 @@ def _segment_candidate_points(
     return unique
 
 
+def _attach_label_pair(
+    net_name: str,
+    group: list[tuple[str, str, tuple[float, float]]],
+    boxes: list[tuple[float, float, float, float]],
+    foreign: list[tuple[float, float]],
+    existing: list[tuple[tuple[float, float], tuple[float, float]]],
+    label_boxes: list[tuple[float, float, float, float]],
+    wire_index: int,
+) -> tuple[str, int] | None:
+    stubs: list[
+        tuple[tuple[tuple[float, float], tuple[float, float]], tuple[float, float], str]
+    ] = []
+    pair_existing = list(existing)
+    pair_labels = list(label_boxes)
+    for _ref, _pin, point in group:
+        stub = _choose_stub(
+            net_name,
+            point,
+            boxes,
+            foreign,
+            pair_existing,
+            pair_labels,
+        )
+        if stub is None:
+            return None
+        seg, target, justify = stub
+        stubs.append((seg, target, justify))
+        pair_existing.append(seg)
+        pair_labels.append(_label_box_at(net_name, target, justify))
+    additions = ""
+    for seg, target, justify in stubs:
+        additions += _wire_element(net_name, wire_index, seg[0], seg[1])
+        wire_index += 1
+        existing.append(seg)
+        additions += _label_element(net_name, target, wire_index, justify)
+        wire_index += 1
+        label_boxes.append(_label_box_at(net_name, target, justify))
+    return additions, wire_index
+
+
 def _attach_flag(
     net_name: str,
     segments: list[tuple[tuple[float, float], tuple[float, float]]],
@@ -2231,8 +2271,6 @@ def _resolve_property_collisions(text: str) -> str:
         ]
         moved = False
         for item in properties:
-            if _instance_ref(item.owner).startswith("#PWR"):
-                continue
             others = _other_property_items(item, items)
             if not _property_collides(item, others, bodies, wires, labels):
                 continue
@@ -2610,6 +2648,30 @@ def _rewire_signal_nets(  # noqa: C901
                         connected.append(target)
                     remaining = [p for p in remaining if p != target]
                 segments.extend(best[1])
+            straight_pair = (
+                tap is None
+                and len(ordered_group) == 2
+                and not base_segments
+                and len(segments) == 1
+                and (
+                    _close(ordered_group[0][2][0], ordered_group[1][2][0])
+                    or _close(ordered_group[0][2][1], ordered_group[1][2][1])
+                )
+            )
+            if straight_pair:
+                attached_pair = _attach_label_pair(
+                    net_name,
+                    ordered_group,
+                    boxes,
+                    foreign,
+                    existing,
+                    label_boxes,
+                    wire_index,
+                )
+                if attached_pair is not None:
+                    addition, wire_index = attached_pair
+                    additions += addition
+                    continue
             for start, end in base_segments:
                 additions += _wire_element(net_name, wire_index, start, end)
                 wire_index += 1
