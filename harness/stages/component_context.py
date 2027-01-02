@@ -262,6 +262,88 @@ def _present_lines(
     return lines
 
 
+def _variant_catalog_line(repo_root: Path, variant_id: str | None) -> str:
+    if variant_id is None:
+        return "impact_catalog: local part (no catalog variant)"
+    base = repo_root / "lib" / "components" / variant_id
+    variant_file = base / f"{variant_id}.yaml"
+    params_file = base / "params.yaml"
+    datasheet_dir = base / "datasheets"
+    datasheets = (
+        sorted(path.name for path in datasheet_dir.iterdir() if path.is_file())
+        if datasheet_dir.is_dir()
+        else []
+    )
+    return (
+        f"impact_catalog: lib/components/{variant_id}/<variant>.yaml="
+        f"{'present' if variant_file.is_file() else 'MISSING'} "
+        f"params.yaml={'present' if params_file.is_file() else 'MISSING'} "
+        f"datasheets={datasheets or 'MISSING'}"
+    )
+
+
+def _impact_lines(
+    repo_root: Path,
+    board_root: Path,
+    circuit: CanonicalCircuit,
+    ref: str,
+    variant_override: str | None,
+) -> list[str]:
+    part = circuit.parts.get(ref)
+    variant_id = variant_override or (part.variant_id if part is not None else None)
+    touched_nets = sorted(
+        {
+            name
+            for name, nodes in circuit.nets.items()
+            for node_ref, _pin in nodes
+            if node_ref == ref
+        }
+    )
+    lines = [
+        "impact_auto_sweep: design/circuit.yaml; design/placement.yaml; "
+        "design/schematic_layout.yaml; bom/selected.csv; board.yaml "
+        "(pcb component --apply-sweep)",
+        "impact_generated: design/schematic.kicad_sch; design/netlist.net; "
+        "design/schematic.svg; design/schematic.json; spec/parsed.json (pcb spec parse); "
+        "spec/invariants.md (pcb invariants render); reports/erc_report.md (pcb erc)",
+        "impact_human_owned: spec/ts.md; spec/invariants.yaml; spec/decisions.md; "
+        "design/justifications.yaml; bom/candidates.csv; sim/testbench.sp",
+        "impact_touched_nets=" + (", ".join(touched_nets) if touched_nets else "none"),
+        _variant_catalog_line(repo_root, variant_id),
+    ]
+    for relative in (
+        "spec/ts.md",
+        "spec/invariants.yaml",
+        "spec/decisions.md",
+        "design/justifications.yaml",
+        "sim/testbench.sp",
+    ):
+        hits = _find_text(board_root / relative, ref)
+        lines.append(
+            f"impact_ref_hits {relative}="
+            + (f"{len(hits)} [{' | '.join(hits)}]" if hits else "none")
+        )
+    selected = [
+        row for row in _csv_rows(board_root / "bom" / "selected.csv") if row.get("ref") == ref
+    ]
+    lines.append("impact_selected_row=" + ("present" if selected else "absent"))
+    candidates = _csv_rows(board_root / "bom" / "candidates.csv")
+    candidate_count = (
+        len([row for row in candidates if row.get("variant") == variant_id])
+        if variant_id is not None
+        else 0
+    )
+    lines.append(f"impact_candidate_rows={candidate_count}")
+    local_parts = _yaml(board_root / "board.yaml").get("local_parts")
+    local_in_board = isinstance(local_parts, list) and ref in cast(list[object], local_parts)
+    lines.append(f"impact_board_local_part={'present' if local_in_board else 'absent'}")
+    lines.append(
+        "impact_next: run `pcb component ... --dry-run` before writing and "
+        "`approval_hashes.py --gate all` after generated artifacts are current"
+    )
+    return lines
+
+
 def context_header(repo_root: Path, context: Context) -> str:
     try:
         root = context.root.relative_to(repo_root).as_posix()
@@ -275,6 +357,8 @@ def render_component_context(
     context: Context,
     ref: str,
     variant_override: str | None = None,
+    *,
+    impact: bool = False,
 ) -> str:
     from harness.gates.circuit import CircuitError, load_circuit
 
@@ -287,6 +371,8 @@ def render_component_context(
         lines.extend(_present_lines(repo_root, context.root, circuit, ref, variant_override))
     else:
         lines.extend(_absent_lines(repo_root, circuit, ref, variant_override))
+    if impact:
+        lines.extend(_impact_lines(repo_root, context.root, circuit, ref, variant_override))
     return "\n".join(lines)
 
 

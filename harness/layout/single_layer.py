@@ -49,6 +49,7 @@ class AttemptConfig:
     optimize: bool = True
     optimize_budget: int = 16
     cache: bool = True
+    timeout_seconds: int = FREEROUTING_TIMEOUT_SECONDS
 
 
 @dataclass(frozen=True)
@@ -256,10 +257,10 @@ def _freerouting(dsn: Path, ses: Path, log: Path, config: AttemptConfig) -> None
             capture_output=True,
             text=True,
             check=False,
-            timeout=FREEROUTING_TIMEOUT_SECONDS,
+            timeout=config.timeout_seconds,
         )
     except subprocess.TimeoutExpired as exc:
-        raise SingleLayerError(f"freerouting exceeded {FREEROUTING_TIMEOUT_SECONDS} s") from exc
+        raise SingleLayerError(f"freerouting exceeded {config.timeout_seconds} s") from exc
     log.write_text(completed.stdout + completed.stderr, encoding="utf-8")
     if not ses.is_file():
         tail = (completed.stderr or completed.stdout).strip()[-400:]

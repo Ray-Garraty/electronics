@@ -12,7 +12,8 @@ description: >
 
 Goal: one component add/change/delete is a **15-minute, <=200 KB** session.
 Work through `pcb component` and the compact helpers; never explore the whole
-repository to discover the workflow.
+repository to discover the workflow. Topology-changing replacements use the
+atomic `pcb component swap` instead of a manual remove/add/sweep chain.
 
 ## Boundary
 
@@ -34,7 +35,7 @@ Run from the repository root:
 # With --variant on an existing ref it prints variant_change and params_diff
 # (old -> new) to seed the mandatory compatibility delta below.
 .venv/bin/python .opencode/skills/schematic-component-edit/scripts/component_context.py \
-  R8 --board <id> [--variant <variant>]
+  R8 --board <id> [--variant <variant>] [--impact]
 
 # Current G2/G3 hashes + approval status + read-only YAML approval template.
 .venv/bin/python .opencode/skills/schematic-component-edit/scripts/approval_hashes.py \
@@ -45,9 +46,13 @@ Run from the repository root:
 ```
 
 `component_context.py` replaces opening six or more files by hand; read a file
-directly only for a detail the script does not print. `approval_hashes.py` never
-writes `decisions.md` and never approves anything: paste its template only after
-the operator approves via the Question Tool.
+directly only for a detail the script does not print. `--impact` appends the
+automation manifest: auto-sweep files, generated artifacts, human-owned files,
+touched nets, catalog presence, and ref hits in spec/justifications/testbench;
+run it before the first edit to plan the whole change set. `approval_hashes.py`
+never writes `decisions.md` and never approves anything: run `--gate all` once
+after artifacts are current, then paste templates only after the operator
+approves via the Question Tool.
 
 ## Minimum read set (read only this)
 
@@ -72,6 +77,8 @@ Use `rg`/targeted reads; do not dump whole files.
 ### 0. Establish the change
 
 Choose the next free refdes and a catalog variant already in `lib/components/`.
+Run `component_context.py <REF> --board <id> --impact` first to see the auto-sweep,
+generated, human-owned, catalog and ref-hit file set before any edit.
 Do not invent a value, pin map, vendor, SKU, price, stock, or invariant. If the
 request leaves a material choice open (value/variant, pin swap, merge-vs-split,
 or new sourcing), ask once via the Question Tool with concrete options.
@@ -143,10 +150,29 @@ destinations and invariant references stay human findings.
 
 `component replace` edits only the part declaration, preserves nets/no-connects/
 rails, preserves an explicit value override, and fails closed on a different
-`pin_map` or footprint. If the pin map, symbol or net membership changes, treat it
-as topology: `./pcb component remove` plus `./pcb component add` and
-`./pcb circuit net merge|split|rename` (all support `--dry-run`); never hand-edit
-`circuit.yaml:nets`.
+`pin_map` or footprint. If the refdes, pin map, symbol or net membership changes,
+use the atomic swap below instead of a manual remove/add/sweep chain; never
+hand-edit `circuit.yaml:nets`.
+
+**Swap a part for a new refdes/topology (one command):**
+
+```bash
+./pcb component swap D5 --new J11 --local --value "JST-XH 1x02" \
+  --symbol local:CONN_1X02 --footprint local:JST-XH-2 \
+  --inherit-nets --apply-sweep --dry-run
+./pcb component swap D5 --new J11 --local --value "JST-XH 1x02" \
+  --symbol local:CONN_1X02 --footprint local:JST-XH-2 \
+  --inherit-nets --apply-sweep
+```
+
+`--inherit-nets` copies the old ref's pin-number to net/no-connect mapping before
+applying explicit `--pin PIN=NET`/`--nc PIN` overrides; use explicit `--pin`/`--nc`
+when the new pinout differs. The swap removes the old ref, adds the new ref,
+runs the mechanical sweep (layout sheet/group, placement group, local-part list,
+BOM placeholder) and then the ordered circuit/G2/G3/G4 checks in one command. A
+`--dry-run` reports the edit and sweep findings without writing; check the old/new
+pinout and `--impact` first. Ambient net merges/splits still use
+`./pcb circuit net merge|split|rename` (all support `--dry-run`).
 
 **Remove a part** (a two-net bridge requires an explicit choice):
 
@@ -170,9 +196,11 @@ both nets stay. Ask if that electrical decision is not explicit.
   at least two distinct candidates, one row per `(block, variant)`, and the selected
   row has stock > 0. For deletion, remove the selected row; keep candidate history.
 - **`spec/ts.md` / `spec/invariants.yaml`:** change only if the component changes a
-  requirement or an invariant. If invariants change, regenerate the checklist
-  (`./pcb invariants render`) and expect G1 re-approval. The workflow only reports
-  invariant findings; it never rewrites them.
+  requirement or an invariant. If the parsed-spec block changes, run
+  `./pcb spec parse` to regenerate `spec/parsed.json` (never hand-edit it). If
+  invariants change, regenerate the checklist (`./pcb invariants render`) and
+  expect G1 re-approval. The workflow only reports invariant findings; it never
+  rewrites them.
 - **`spec/decisions.md`:** append a concise decision record for the component change;
   approvals are appended later.
 - **If simulation behavior changed:** update `sim/testbench.sp`; never edit
@@ -223,8 +251,15 @@ the approved new baseline or stop and report it as a separate test change.
 If a gate reports a layout/geometry collision, fix the owning
 `schematic_layout.yaml` entry (sheet/group/rank/region), run
 `./pcb circuit promote`, then `./pcb component check <REF>`. Do not patch generated
-SVG; if the generator itself cannot express the fix, stop and report that as a
-separate harness task.
+SVG.
+
+**Harness/geometry defect stop-rule (hard).** A component edit must not silently
+expand into a generator/renderer fix. Before touching `harness/**` or `tests/**`,
+stop and report the exact failing command and error to the operator via the
+Question Tool; if the owning `schematic_layout.yaml` entries cannot express the
+fix, ask whether to split a separate harness task. Only explicit operator
+authorization expands scope; that harness change then follows its own
+spec -> tests -> code loop and is reported separately from the component edit.
 
 ### 4. Stop and hand off
 
@@ -240,7 +275,7 @@ DRC/G5 are untouched and need the layout routing skill. Do not commit unless ask
   `schematic.svg`, `schematic.json`, `sim/verdict.md`, reports, or ledger JSONL.
   Regenerate through `pcb` commands.
 - Do not hand-edit `circuit.yaml` declarations or `circuit.yaml:nets`; use
-  `pcb component add|replace|remove` for mechanical edits and `pcb circuit net`
+  `pcb component add|replace|swap|remove` for mechanical edits and `pcb circuit net`
   for topology changes.
 - Do not run `--apply-sweep` without inspecting the report-only findings first, and
   do not let it silently resolve ambiguous sheet/group destinations or invariants.
@@ -251,6 +286,8 @@ DRC/G5 are untouched and need the layout routing skill. Do not commit unless ask
   drift by alternating `promote` and `erc`; diagnose pipeline defects instead.
 - Do not remove a bridging part without an explicit `--merge`/`--keep-nets`
   decision.
+- Do not edit `harness/**` or `tests/**` during a component edit without explicit
+  operator scope via the Question Tool; follow the harness/geometry stop-rule.
 - Do not run `scripts/checks/run.sh --all` or a broad pytest suite for a normal
   component edit; use `pcb component` and `pcb component check`. No tests/library
   edits unless the user explicitly asks for harness work, except updating a pinned

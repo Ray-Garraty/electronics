@@ -18,6 +18,7 @@ from harness.stages.circuit_edit import (
     rename_net,
     replace_ref,
     split_net,
+    swap_ref,
 )
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "workspace"
@@ -124,6 +125,84 @@ def test_add_local_part_updates_the_board_manifest(tmp_path: Path) -> None:
     manifest = (board / "board.yaml").read_text(encoding="utf-8")
     assert "local_parts: [J9, J8]" in manifest
     assert "J8" in cast(dict[str, object], _document(board)["parts"])
+
+
+def test_swap_ref_moves_local_part_and_inherits_net_map(tmp_path: Path) -> None:
+    root, board = _workspace(tmp_path)
+    _set_layout_sheets(board, {"amp": ["U1"], "passive": ["R1", "R2"], "io": ["J8"]})
+    result = swap_ref(
+        root,
+        board,
+        "J9",
+        "J8",
+        local=True,
+        value="HEADER",
+        symbol="local:SYNTH_HEADER",
+        footprint="local:CONN_1X02",
+        inherit_nets=True,
+    )
+    document = _document(board)
+    parts = cast(dict[str, object], document["parts"])
+    assert "J9" not in parts
+    assert "J8" in parts
+    nets = _nets(document)
+    assert _pin_refs(nets["VIN"]) == {("R1", "1"), ("J8", "1")}
+    assert _pin_refs(nets["OUT"]) == {("R2", "2"), ("U1", "2"), ("J8", "2")}
+    assert _pin_refs(nets["GND"]) == {("U1", "4"), ("J8", "3")}
+    assert _pin_refs(nets["+5V"]) == {("U1", "3"), ("J8", "4")}
+    assert "no_connect" in document
+    assert {"ref": "J8", "pin": "5"} in cast(list[object], document["no_connect"])
+    assert "J8" in (board / "board.yaml").read_text(encoding="utf-8")
+    assert any(
+        finding.path == "board.yaml" and "J9" in finding.message for finding in result.findings
+    )
+
+
+def test_swap_ref_explicit_pin_and_nc_override_inherited_map(tmp_path: Path) -> None:
+    root, board = _workspace(tmp_path)
+    _set_layout_sheets(board, {"amp": ["U1"], "passive": ["R1", "R2"], "io": ["J8"]})
+    result = swap_ref(
+        root,
+        board,
+        "J9",
+        "J8",
+        local=True,
+        value="HEADER",
+        symbol="local:SYNTH_HEADER",
+        footprint="local:CONN_1X02",
+        pin_nets={"2": "MID"},
+        no_connect=("1", "5"),
+        inherit_nets=True,
+        dry_run=True,
+    )
+    assert result.net_partition["MID"] == frozenset(
+        {("R1", "2"), ("R2", "1"), ("U1", "1"), ("J8", "2")}
+    )
+    assert ("J8", "2") not in result.net_partition["OUT"]
+    assert ("J8", "1") not in result.net_partition["VIN"]
+    assert ("J8", "3") in result.net_partition["GND"]
+    assert "J8" not in cast(dict[str, object], _document(board)["parts"])
+
+
+def test_swap_ref_dry_run_writes_nothing_and_rejects_duplicate_ref(tmp_path: Path) -> None:
+    root, board = _workspace(tmp_path)
+    before = {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
+    result = swap_ref(
+        root,
+        board,
+        "J9",
+        "J8",
+        local=True,
+        value="HEADER",
+        symbol="local:SYNTH_HEADER",
+        footprint="local:CONN_1X02",
+        inherit_nets=True,
+        dry_run=True,
+    )
+    assert result.dry_run is True
+    assert {path: path.read_bytes() for path in root.rglob("*") if path.is_file()} == before
+    with pytest.raises(CircuitEditError, match="already in the circuit"):
+        swap_ref(root, board, "J9", "U1", variant="synth_opamp", dry_run=True)
 
 
 def test_add_duplicate_ref_fails(tmp_path: Path) -> None:

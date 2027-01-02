@@ -126,6 +126,7 @@ from harness.stages.component_workflow import (
     check_component,
     remove_component,
     replace_component,
+    swap_component,
 )
 from harness.stages.fabrication import check_board as check_fabrication_board
 from harness.stages.handoff import check_board as check_handoff_board
@@ -414,6 +415,46 @@ def _build_parser() -> argparse.ArgumentParser:
         "--dry-run", action="store_true", help="validate and report without writing"
     )
     _add_board_option(component_replace)
+
+    component_swap = component_commands.add_parser(
+        "swap",
+        help="replace an old ref with a new topology-mapped ref, then sync and run checks",
+    )
+    component_swap.add_argument("old", metavar="OLD_REF")
+    component_swap.add_argument("--new", required=True, metavar="NEW_REF", help="new refdes")
+    component_swap.add_argument("--variant", metavar="ID", help="catalog variant id")
+    component_swap.add_argument("--local", action="store_true", help="declare a board-local part")
+    component_swap.add_argument("--value", metavar="V")
+    component_swap.add_argument("--symbol", metavar="S")
+    component_swap.add_argument("--footprint", metavar="F")
+    component_swap.add_argument(
+        "--pin",
+        action="append",
+        default=[],
+        metavar="PIN=NET",
+        help="connect a new pin to a net (repeatable; overrides inherited mapping)",
+    )
+    component_swap.add_argument(
+        "--nc",
+        action="append",
+        default=[],
+        metavar="PIN",
+        help="mark a new pin no-connect (repeatable; overrides inherited mapping)",
+    )
+    component_swap.add_argument(
+        "--inherit-nets",
+        action="store_true",
+        help="copy the old ref pin-to-net/no-connect mapping by pin number before overrides",
+    )
+    component_swap.add_argument(
+        "--apply-sweep",
+        action="store_true",
+        help="apply mechanical refdes/BOM/local-part/placement/layout updates (default: report only)",
+    )
+    component_swap.add_argument(
+        "--dry-run", action="store_true", help="validate and report without writing"
+    )
+    _add_board_option(component_swap)
 
     component_remove = component_commands.add_parser(
         "remove", help="remove a part, then sync and run the ordered checks"
@@ -1442,8 +1483,9 @@ def _print_component_outcome(outcome: ComponentOutcome, root: Path, context: Con
         if edit.dry_run:
             for finding in edit.findings:
                 print(f"sweep: {finding.line()}")
+            replaced = f" (replaces {outcome.replaced_ref})" if outcome.replaced_ref else ""
             print(
-                f"DRY-RUN: {outcome.action} {outcome.ref} "
+                f"DRY-RUN: {outcome.action} {outcome.ref}{replaced} "
                 f"components={edit.parts} nets={edit.nets} (no files written)"
             )
         else:
@@ -1505,6 +1547,24 @@ def _component(args: argparse.Namespace) -> int:
                 cast(str, args.ref),
                 variant=cast(str, args.variant),
                 value=cast(str | None, args.value),
+                apply_sweep=bool(args.apply_sweep),
+                dry_run=bool(args.dry_run),
+            )
+        elif command == "swap":
+            pins = dict(parse_pin_net(spec) for spec in cast(list[str], args.pin))
+            outcome = swap_component(
+                root,
+                context,
+                cast(str, args.old),
+                cast(str, args.new),
+                variant=cast(str | None, args.variant),
+                local=bool(args.local),
+                value=cast(str | None, args.value),
+                symbol=cast(str | None, args.symbol),
+                footprint=cast(str | None, args.footprint),
+                pin_nets=pins,
+                no_connect=cast(list[str], args.nc),
+                inherit_nets=bool(args.inherit_nets),
                 apply_sweep=bool(args.apply_sweep),
                 dry_run=bool(args.dry_run),
             )

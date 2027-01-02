@@ -111,7 +111,9 @@ Invariants that mention a removed ref/net and ambiguous sheet/group destinations
 stay human-only findings. `pcb component add|replace|remove` wraps the circuit edit,
 the mechanical sync (explicit `--apply-sweep`) and the ordered G2/G3/G4 checks, stops
 at the first failure, and reports next steps and approval needs; it never records
-human approvals or edits human-owned inputs. `pcb component check` resumes after
+human approvals or edits human-owned inputs. `pcb component swap` performs an atomic
+old-ref removal plus new-ref addition with inherited or explicit pin-to-net mapping
+and the same sync/gate ordering. `pcb component check` resumes after
 approvals. Edited YAML is validated against its schema before an
 atomic write. Shared blocks are flattened into the single
 sheet; no child-sheet references. A separate placement pass for the image is

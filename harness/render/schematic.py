@@ -1117,6 +1117,23 @@ def _layout_texts(  # noqa: C901
                     break
             if selected is not None:
                 break
+        if selected is None and constrained:
+            for dx, dy in _candidate_offsets(0.25, ring_limit):
+                px, py = base_x + dx, base_y + dy
+                for trial_anchor in (anchor, alternate):
+                    box = _text_box_mm(px, py, size, trial_anchor, content)
+                    if any(
+                        bound is not None and not _inside(box, bound)
+                        for bound in (label_bounds, flag_bounds)
+                    ):
+                        continue
+                    if _overlaps_any(box, placed, margin=0.1):
+                        continue
+                    selected = (px, py)
+                    anchor = trial_anchor
+                    break
+                if selected is not None:
+                    break
         if selected is None:
             if constrained:
                 raise SchematicRenderError(

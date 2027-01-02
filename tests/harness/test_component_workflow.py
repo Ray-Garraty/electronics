@@ -19,6 +19,7 @@ from harness.stages.component_workflow import (
     check_component,
     remove_component,
     replace_component,
+    swap_component,
 )
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "workspace"
@@ -231,6 +232,50 @@ def test_sync_report_only_then_apply_sweep(tmp_path: Path, monkeypatch: pytest.M
     assert not (board / DECISIONS).exists()
 
 
+def test_swap_component_edits_moves_local_part_and_applies_sweep(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    layout = """date: "2026-12-31"
+sheets:
+  amp: [U1]
+  passive: [R1, R2]
+  io: [J8]
+"""
+    root, board = _workspace(tmp_path, layout=layout)
+    calls: list[str] = []
+    _patch_passing_gates(monkeypatch, calls)
+
+    outcome = swap_component(
+        root,
+        _context(root),
+        "J9",
+        "J8",
+        local=True,
+        value="HEADER",
+        symbol="local:SYNTH_HEADER",
+        footprint="local:CONN_1X02",
+        inherit_nets=True,
+        apply_sweep=True,
+    )
+
+    assert outcome.ok is True
+    assert outcome.action == "swap"
+    assert outcome.ref == "J8"
+    assert outcome.replaced_ref == "J9"
+    assert [gate.gate for gate in outcome.gates] == ["circuit", "G2", "G3", "G4"]
+    assert calls == ["G2", "G3", "G4"]
+    document = cast(dict[str, object], yaml.safe_load((board / CIRCUIT).read_text()))
+    assert "J9" not in cast(dict[str, object], document["parts"])
+    assert "J8" in cast(dict[str, object], document["parts"])
+    manifest = (board / "board.yaml").read_text(encoding="utf-8")
+    assert "local_parts: [J8]" in manifest
+    payload = outcome.to_dict()
+    assert payload["action"] == "swap"
+    assert payload["ref"] == "J8"
+    assert payload["replaced_ref"] == "J9"
+    assert not (board / DECISIONS).exists()
+
+
 def test_add_component_edits_syncs_and_runs_gates(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -361,10 +406,14 @@ def test_check_component_stops_after_nonapproval_failure(
 @pytest.mark.parametrize(
     ("argv", "tokens"),
     [
-        (["component", "--help"], ["add", "replace", "remove", "check"]),
+        (["component", "--help"], ["add", "replace", "swap", "remove", "check"]),
         (
             ["component", "replace", "--help"],
             ["--variant", "--value", "--apply-sweep", "--dry-run"],
+        ),
+        (
+            ["component", "swap", "--help"],
+            ["--new", "--inherit-nets", "--apply-sweep", "--dry-run"],
         ),
         (["circuit", "ref", "replace", "--help"], ["--variant", "--value", "--dry-run"]),
     ],
@@ -413,6 +462,48 @@ def test_component_cli_dry_run_leaves_diff_empty(
     assert cast(dict[str, object], payload["edit"])["dry_run"] is True
     assert payload["gates"] == []
     assert payload["next_steps"] == []
+    assert _snapshot(root) == before
+    assert not (board / DECISIONS).exists()
+
+
+def test_component_cli_swap_dry_run_reports_replaced_ref(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root, board = _workspace(tmp_path)
+    before = _snapshot(root)
+    monkeypatch.chdir(root)
+
+    assert (
+        main(
+            [
+                "component",
+                "swap",
+                "J9",
+                "--new",
+                "J8",
+                "--local",
+                "--value",
+                "HEADER",
+                "--symbol",
+                "local:SYNTH_HEADER",
+                "--footprint",
+                "local:CONN_1X02",
+                "--inherit-nets",
+                "--dry-run",
+            ]
+        )
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert "DRY-RUN: swap J8 (replaces J9)" in out
+    outcome_line = next(line for line in out.splitlines() if line.startswith("outcome: "))
+    payload = cast(dict[str, object], json.loads(outcome_line.removeprefix("outcome: ")))
+    assert payload["action"] == "swap"
+    assert payload["ref"] == "J8"
+    assert payload["replaced_ref"] == "J9"
+    assert payload["ok"] is True
     assert _snapshot(root) == before
     assert not (board / DECISIONS).exists()
 

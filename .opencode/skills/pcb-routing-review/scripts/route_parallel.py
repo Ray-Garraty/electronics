@@ -100,6 +100,14 @@ def _parser() -> argparse.ArgumentParser:
         help="comma-separated Freerouting -is selections (default: sequential,prioritized)",
     )
     parser.add_argument(
+        "--configs",
+        metavar="LIST",
+        help=(
+            "explicit comma-separated PASSES:SELECTION pairs, e.g. "
+            "'20:sequential,40:prioritized'; overrides the --passes x --selections matrix"
+        ),
+    )
+    parser.add_argument(
         "--workers",
         type=int,
         metavar="N",
@@ -195,6 +203,31 @@ def _parse_selections(text: str) -> tuple[str, ...]:
     if not values:
         raise RouteParallelError("--selections must contain at least one selection mode")
     return tuple(values)
+
+
+def _parse_configs(text: str) -> list[tuple[int, str]]:
+    pairs: list[tuple[int, str]] = []
+    for token in text.split(","):
+        item = token.strip()
+        if not item:
+            continue
+        pass_text, sep, selection = item.partition(":")
+        if not sep:
+            raise RouteParallelError(f"--configs entry must be PASSES:SELECTION, got '{item}'")
+        parsed = _parse_passes(pass_text)
+        if len(parsed) != 1:
+            raise RouteParallelError(f"--configs entry must name one pass count, got '{item}'")
+        selected = _parse_selections(selection)
+        if len(selected) != 1:
+            raise RouteParallelError(f"--configs entry must name one selection, got '{item}'")
+        pair = (parsed[0], selected[0])
+        if pair not in pairs:
+            pairs.append(pair)
+    if len(pairs) < 2:
+        raise RouteParallelError(
+            "parallel routing requires at least two distinct (passes, selection) combinations"
+        )
+    return pairs
 
 
 def _parameter_pairs(passes: tuple[int, ...], selections: tuple[str, ...]) -> list[tuple[int, str]]:
@@ -295,8 +328,11 @@ def _build_jobs(
     cache: bool,
     allow_bcu: bool,
     allow_vias: bool,
+    pairs: list[tuple[int, str]] | None = None,
+    timeout_seconds: int | None = None,
 ) -> list[dict[str, Any]]:
-    pairs = _parameter_pairs(passes, selections)
+    if pairs is None:
+        pairs = _parameter_pairs(passes, selections)
     jobs: list[dict[str, Any]] = []
     for source in sources:
         for pass_count, selection in pairs:
@@ -325,6 +361,7 @@ def _build_jobs(
                     "cache": cache,
                     "allow_bcu": allow_bcu,
                     "allow_vias": allow_vias,
+                    "timeout_seconds": timeout_seconds,
                 }
             )
     return jobs
@@ -559,6 +596,7 @@ def _worker_main(argv: list[str]) -> int:
             optimize=bool(job["optimize"]),
             optimize_budget=int(job["optimize_budget"]),
             cache=bool(job["cache"]),
+            timeout_seconds=int(job.get("timeout_seconds") or 1200),
         )
         result = single_layer.run_attempt(
             Path(cast(str, job["board_root"])),
@@ -643,7 +681,7 @@ def _run(args: argparse.Namespace) -> int:
 
     passes = _parse_passes(args.passes)
     selections = _parse_selections(args.selections)
-    _parameter_pairs(passes, selections)
+    pairs = _parse_configs(args.configs) if args.configs else _parameter_pairs(passes, selections)
     objective = str(args.objective or DEFAULT_OBJECTIVE)
     if args.threads_per_instance < 1:
         raise RouteParallelError("--threads-per-instance must be >= 1")
@@ -694,6 +732,8 @@ def _run(args: argparse.Namespace) -> int:
         cache=bool(args.cache),
         allow_bcu=allow_bcu,
         allow_vias=allow_vias,
+        pairs=pairs,
+        timeout_seconds=int(math.ceil(float(args.budget_min) * 60.0)) + 120,
     )
     workers = args.workers if args.workers is not None else min(_MAX_WORKERS_DEFAULT, len(jobs))
     if workers < 2:

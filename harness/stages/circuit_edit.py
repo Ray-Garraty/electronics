@@ -717,6 +717,97 @@ def replace_ref(
     return _finalize(repo_root, board_root, document, dry_run=dry_run)
 
 
+def _pin_net_map(document: Mapping[str, object], ref: str) -> dict[str, str]:
+    result: dict[str, str] = {}
+    for name, nodes in _nets(document).items():
+        for node in nodes:
+            if node.get("ref") == ref and node.get("pin") is not None:
+                result[str(node.get("pin"))] = name
+    return result
+
+
+def _nc_pins(document: Mapping[str, object], ref: str) -> set[str]:
+    entries = document.get("no_connect")
+    if not isinstance(entries, list):
+        return set()
+    result: set[str] = set()
+    for node in cast(list[object], entries):
+        if (
+            isinstance(node, dict)
+            and cast(dict[str, object], node).get("ref") == ref
+            and cast(dict[str, object], node).get("pin") is not None
+        ):
+            result.add(str(cast(dict[str, object], node).get("pin")))
+    return result
+
+
+def swap_ref(
+    repo_root: Path,
+    board_root: Path,
+    old_ref: str,
+    new_ref: str,
+    *,
+    variant: str | None = None,
+    local: bool = False,
+    value: str | None = None,
+    symbol: str | None = None,
+    footprint: str | None = None,
+    pin_nets: Mapping[str, str] | None = None,
+    no_connect: Sequence[str] = (),
+    inherit_nets: bool = False,
+    dry_run: bool = False,
+) -> EditResult:
+    document = _load_document(board_root)
+    parts = _parts(document)
+    if old_ref not in parts:
+        raise CircuitEditError(f"ref swap: old ref '{old_ref}' is not in the circuit")
+    if new_ref in parts:
+        raise CircuitEditError(f"ref swap: new ref '{new_ref}' is already in the circuit")
+    if old_ref == new_ref:
+        raise CircuitEditError(f"ref swap: old and new ref are both '{old_ref}'")
+    before_nets = set(_nets(document))
+    inherited_pin_nets = _pin_net_map(document, old_ref) if inherit_nets else {}
+    inherited_nc: set[str] = _nc_pins(document, old_ref) if inherit_nets else set()
+    explicit_pin_nets = dict(pin_nets or {})
+    explicit_nc = set(no_connect)
+    for pin in explicit_nc:
+        inherited_pin_nets.pop(pin, None)
+    for pin in explicit_pin_nets:
+        inherited_nc.discard(pin)
+    merged_pin_nets = {**inherited_pin_nets, **explicit_pin_nets}
+    merged_nc = sorted(inherited_nc | explicit_nc)
+    _remove_part(document, old_ref, merge=None, keep_nets=True)
+    _add_part(
+        document,
+        new_ref,
+        variant=variant,
+        local=local,
+        value=value,
+        symbol=symbol,
+        footprint=footprint,
+        pin_nets=merged_pin_nets,
+        no_connect=merged_nc,
+    )
+    removed_nets = before_nets - set(_nets(document))
+    local_parts: frozenset[str] | None = None
+    new_local_part: str | None = None
+    if local:
+        current = _board_local_parts(board_root)
+        local_parts = frozenset(set(current) | {new_ref})
+        if new_ref not in current:
+            new_local_part = new_ref
+    return _finalize(
+        repo_root,
+        board_root,
+        document,
+        dry_run=dry_run,
+        removed_refs=frozenset({old_ref}),
+        removed_nets=frozenset(removed_nets),
+        local_parts=local_parts,
+        new_local_part=new_local_part,
+    )
+
+
 def merge_nets(
     repo_root: Path,
     board_root: Path,
@@ -1107,5 +1198,6 @@ __all__ = [
     "rename_net",
     "replace_ref",
     "split_net",
+    "swap_ref",
     "sync_board",
 ]

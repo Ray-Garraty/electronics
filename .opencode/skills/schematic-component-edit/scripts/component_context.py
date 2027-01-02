@@ -41,6 +41,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("ref")
     parser.add_argument("--board")
     parser.add_argument("--variant", help="catalog variant to inspect instead of the declared one")
+    parser.add_argument(
+        "--impact",
+        action="store_true",
+        help="also print the auto/generated/human-owned change manifest",
+    )
     args = parser.parse_args(argv)
     from harness.resolve.context import ResolveError, resolve_context
     from harness.stages.component_context import (
@@ -56,7 +61,11 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         text = render_component_context(
-            _repo_root(), context, cast(str, args.ref), cast(str | None, args.variant)
+            _repo_root(),
+            context,
+            cast(str, args.ref),
+            cast(str | None, args.variant),
+            impact=bool(args.impact),
         )
     except ComponentContextError as exc:
         _say(context_header(_repo_root(), context))

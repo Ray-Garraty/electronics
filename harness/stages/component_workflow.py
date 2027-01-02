@@ -25,6 +25,7 @@ from harness.stages.circuit_edit import (
     add_ref,
     remove_ref,
     replace_ref,
+    swap_ref,
     sync_board,
 )
 from harness.stages.schematic import check_board as check_schematic_board
@@ -62,11 +63,13 @@ class ComponentOutcome:
     gates: tuple[GateOutcome, ...]
     next_steps: tuple[str, ...]
     ok: bool
+    replaced_ref: str | None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
             "action": self.action,
             "ref": self.ref,
+            "replaced_ref": self.replaced_ref,
             "edit": _edit_dict(self.edit),
             "sync": _sync_dict(self.sync),
             "gates": [gate.to_dict() for gate in self.gates],
@@ -207,6 +210,8 @@ def _edit_outcome(
     edit: Callable[[], EditResult],
     apply_sweep: bool,
     dry_run: bool,
+    *,
+    replaced_ref: str | None = None,
 ) -> ComponentOutcome:
     try:
         result = edit()
@@ -221,6 +226,7 @@ def _edit_outcome(
             gates=(),
             next_steps=(),
             ok=True,
+            replaced_ref=replaced_ref,
         )
     try:
         sync = sync_board(repo_root, context.root, apply_sweep=apply_sweep)
@@ -243,6 +249,7 @@ def _edit_outcome(
             gates=tuple(gates),
             next_steps=tuple(next_steps),
             ok=False,
+            replaced_ref=replaced_ref,
         )
     gates.append(GateOutcome("circuit", True))
     ok = _run_ordered_gates(repo_root, context, ref, gates, next_steps)
@@ -254,6 +261,7 @@ def _edit_outcome(
         gates=tuple(gates),
         next_steps=tuple(next_steps),
         ok=ok,
+        replaced_ref=replaced_ref,
     )
 
 
@@ -308,6 +316,52 @@ def replace_component(
     return _edit_outcome(repo_root, context, "replace", ref, edit, apply_sweep, dry_run)
 
 
+def swap_component(
+    repo_root: Path,
+    context: Context,
+    old_ref: str,
+    new_ref: str,
+    *,
+    variant: str | None = None,
+    local: bool = False,
+    value: str | None = None,
+    symbol: str | None = None,
+    footprint: str | None = None,
+    pin_nets: Mapping[str, str] | None = None,
+    no_connect: Sequence[str] = (),
+    inherit_nets: bool = False,
+    apply_sweep: bool = False,
+    dry_run: bool = False,
+) -> ComponentOutcome:
+    def edit() -> EditResult:
+        return swap_ref(
+            repo_root,
+            context.root,
+            old_ref,
+            new_ref,
+            variant=variant,
+            local=local,
+            value=value,
+            symbol=symbol,
+            footprint=footprint,
+            pin_nets=pin_nets,
+            no_connect=no_connect,
+            inherit_nets=inherit_nets,
+            dry_run=dry_run,
+        )
+
+    return _edit_outcome(
+        repo_root,
+        context,
+        "swap",
+        new_ref,
+        edit,
+        apply_sweep,
+        dry_run,
+        replaced_ref=old_ref,
+    )
+
+
 def remove_component(
     repo_root: Path,
     context: Context,
@@ -360,4 +414,5 @@ __all__ = [
     "check_component",
     "remove_component",
     "replace_component",
+    "swap_component",
 ]

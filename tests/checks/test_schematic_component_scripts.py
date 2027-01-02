@@ -112,6 +112,21 @@ def test_component_context_absent_and_variant(
     assert "variant=synth_resistor" in out
 
 
+def test_component_context_impact_flag_prints_manifest(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _workspace(tmp_path, monkeypatch)
+    assert component_context.main(["R1", "--board", "synth_board", "--impact"]) == 0
+    out = capsys.readouterr().out
+    assert "ref=R1 state=present" in out
+    assert "impact_auto_sweep:" in out
+    assert "impact_human_owned:" in out
+    assert "impact_catalog: lib/components/synth_resistor" in out
+    assert "impact_touched_nets=MID, VIN" in out
+
+
 def test_component_context_malformed_circuit_exit_and_stdout(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

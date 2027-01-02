@@ -88,6 +88,38 @@ def test_layout_placement_and_doc_mentions(tmp_path: Path) -> None:
     assert "spec/decisions.md: 1: - 2026-12-31: R1 selected" in text
 
 
+def test_impact_manifest_lists_auto_generated_human_and_catalog_files(tmp_path: Path) -> None:
+    root = _workspace(tmp_path)
+    board = root / "boards" / "synth_board"
+    (board / "design" / "schematic_layout.yaml").write_text(
+        "date: '2026-12-31'\nsheets:\n  amp: [U1]\n  passive: [R1, R2]\n  io: [J9]\n",
+        encoding="utf-8",
+    )
+    context = resolve_context(root, "synth_board", {})
+    text = render_component_context(root, context, "R1", impact=True)
+    assert "impact_auto_sweep: design/circuit.yaml; design/placement.yaml" in text
+    assert "design/schematic.kicad_sch; design/netlist.net; design/schematic.svg" in text
+    assert "spec/parsed.json (pcb spec parse)" in text
+    assert "impact_human_owned: spec/ts.md; spec/invariants.yaml; spec/decisions.md" in text
+    assert "design/justifications.yaml; bom/candidates.csv; sim/testbench.sp" in text
+    assert "impact_touched_nets=MID, VIN" in text
+    assert "impact_catalog: lib/components/synth_resistor/<variant>.yaml=present" in text
+    assert "impact_selected_row=present" in text
+    assert "impact_candidate_rows=1" in text
+    assert "impact_board_local_part=absent" in text
+    assert "impact_ref_hits spec/invariants.yaml=" in text
+    assert "impact_next: run `pcb component ... --dry-run`" in text
+
+
+def test_absent_ref_impact_reports_catalog_and_nets(tmp_path: Path) -> None:
+    root = _workspace(tmp_path)
+    context = resolve_context(root, "synth_board", {})
+    text = render_component_context(root, context, "R9", "synth_resistor", impact=True)
+    assert "impact_catalog: lib/components/synth_resistor/<variant>.yaml=present" in text
+    assert "impact_selected_row=absent" in text
+    assert "impact_touched_nets=none" in text
+
+
 def test_malformed_circuit_raises_component_context_error(tmp_path: Path) -> None:
     root = _workspace(tmp_path)
     board = root / "boards" / "synth_board"

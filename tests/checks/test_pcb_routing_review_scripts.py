@@ -52,6 +52,19 @@ def test_parameter_validation_and_distinct_matrix() -> None:
         route_parallel._parse_selections("random")
     with pytest.raises(route_parallel.RouteParallelError, match="at least two distinct"):
         route_parallel._parameter_pairs((20,), ("sequential",))
+    assert route_parallel._parse_configs(
+        "20:sequential,20:prioritized,40:sequential,40:prioritized,60:prioritized"
+    ) == [
+        (20, "sequential"),
+        (20, "prioritized"),
+        (40, "sequential"),
+        (40, "prioritized"),
+        (60, "prioritized"),
+    ]
+    with pytest.raises(route_parallel.RouteParallelError, match="PASSES:SELECTION"):
+        route_parallel._parse_configs("20:sequential,40")
+    with pytest.raises(route_parallel.RouteParallelError, match="at least two distinct"):
+        route_parallel._parse_configs("20:sequential")
 
 
 def test_build_jobs_runs_distinct_parameter_combinations_and_sources(tmp_path: Path) -> None:
@@ -83,6 +96,24 @@ def test_build_jobs_runs_distinct_parameter_combinations_and_sources(tmp_path: P
     assert all(job["cache"] is False for job in jobs)
     assert all(job["threads"] == 1 for job in jobs)
     assert jobs[0]["label"] == "keep_p20_sequential_o16"
+
+    timed = route_parallel._build_jobs(
+        sources[:1],
+        (20, 40),
+        ("sequential",),
+        run_dir=tmp_path / "run2",
+        board_root=tmp_path / "board",
+        repo_root=tmp_path,
+        local_parts=(),
+        threads=1,
+        optimize=False,
+        optimize_budget=16,
+        cache=False,
+        allow_bcu=True,
+        allow_vias=True,
+        timeout_seconds=3720,
+    )
+    assert all(job["timeout_seconds"] == 3720 for job in timed)
 
 
 def test_execute_jobs_runs_workers_concurrently(
