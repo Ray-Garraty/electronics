@@ -21,9 +21,11 @@ class EtaTracker:
         clock: Callable[[], float] = time.monotonic,
         *,
         formatter: Callable[[float], str] | None = None,
+        max_gap_s: float | None = _MAX_GAP_S,
     ) -> None:
         self._clock = clock
         self._formatter = format_duration if formatter is None else formatter
+        self._max_gap_s = max_gap_s
         self._started = False
         self._running = False
         self._run_started_at = 0.0
@@ -76,8 +78,13 @@ class EtaTracker:
         if not self._started:
             self.begin()
         now = self._active_time()
-        if self._running and self._last_tick is not None and now - self._last_tick > _MAX_GAP_S:
-            self._run_started_at += now - self._last_tick - _MAX_GAP_S
+        if (
+            self._running
+            and self._max_gap_s is not None
+            and self._last_tick is not None
+            and now - self._last_tick > self._max_gap_s
+        ):
+            self._run_started_at += now - self._last_tick - self._max_gap_s
             now = self._active_time()
         self._last_tick = now
         if done > self._done:

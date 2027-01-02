@@ -57,7 +57,7 @@ class HeightmapPanel(QWidget):
         self._ready = False
         self._job_available = False
         self._clock: Callable[[], float] = time.monotonic
-        self._eta = EtaTracker(clock=lambda: self._clock())
+        self._eta = EtaTracker(clock=lambda: self._clock(), max_gap_s=None)
         self.x_points = QSpinBox()
         self.x_points.setRange(2, 500)
         self.x_points.setValue(2)

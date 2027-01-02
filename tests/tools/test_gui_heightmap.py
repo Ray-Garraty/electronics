@@ -139,10 +139,10 @@ def test_eta_is_blank_before_start_then_updates_and_hides_unrealistic_values(
     assert panel.eta.text() == "ETA: —"
     now[0] = 112.0
     panel.set_progress(2, 6)
-    assert panel.eta.text() == "ETA: 22 с"
+    assert panel.eta.text() == "ETA: 24 с"
     now[0] = 118.0
     panel.set_progress(3, 6)
-    assert panel.eta.text() == "ETA: 13 с"
+    assert panel.eta.text() == "ETA: 18 с"
 
     now[0] = 0.0
     panel.prepare_map(3, 2, Border(x=0.0, y=0.0, width=20.0, height=10.0))
@@ -151,6 +151,21 @@ def test_eta_is_blank_before_start_then_updates_and_hides_unrealistic_values(
     assert panel.eta.text() == "ETA: —"
     panel.show_map(load_map(FIXTURE))
     assert panel.eta.text() == "ETA: —"
+
+
+def test_eta_between_probe_points_does_not_treat_the_gap_as_a_pause(
+    app: QApplication,
+) -> None:
+    panel = _panel()
+    now = [100.0]
+    panel._clock = lambda: now[0]
+    panel.prepare_map(5, 5, Border(x=0.0, y=0.0, width=20.0, height=10.0))
+    for done in range(1, 26):
+        now[0] = 100.0 + done * 7.0
+        panel.set_progress(done, 25)
+        if done == 19:
+            assert panel.eta.text() == "ETA: 42 с"
+    assert panel.eta.text() == "ETA: 0 с"
 
 
 def test_outliers_are_marked_yellow_and_red_in_the_table(app: QApplication) -> None:
